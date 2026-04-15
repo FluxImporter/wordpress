@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Plugin Name: Flux Importer
+ * Description: Import data from APIs, files and more into WordPress posts, users and terms.
+ * Version:     0.1.0
+ * Requires PHP: 8.1
+ * Requires at least: 5.0
+ * Text Domain: flux-importer
+ * Domain Path: /languages
+ * License:     GPL-2.0-or-later
+ */
+
+if (! defined('ABSPATH')) {
+    exit;
+}
+
+define('FLUX_IMPORTER_VERSION', '0.1.0');
+define('FLUX_IMPORTER_DB_VERSION', 3);
+define('FLUX_IMPORTER_PLUGIN_DIR', plugin_dir_path(__FILE__));
+define('FLUX_IMPORTER_PLUGIN_URL', plugin_dir_url(__FILE__));
+define('FLUX_IMPORTER_PLUGIN_BASENAME', plugin_basename(__FILE__));
+define('FLUX_IMPORTER_TEXT_DOMAIN', 'flux-importer');
+define('FLUX_IMPORTER_BUILD_DIR', FLUX_IMPORTER_PLUGIN_DIR . 'build/');
+define('FLUX_IMPORTER_BUILD_URL', FLUX_IMPORTER_PLUGIN_URL . 'build/');
+
+if (file_exists(__DIR__ . '/vendor/autoload.php')) {
+    require_once __DIR__ . '/vendor/autoload.php';
+} else {
+    require_once __DIR__ . '/includes/class-autoloader.php';
+}
+
+register_activation_hook(__FILE__, static function (): void {
+    \FluxImporter\Activator::activate(
+        \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Storage\Database\Migrator::class)
+    );
+});
+
+register_deactivation_hook(__FILE__, static function (): void {
+    \FluxImporter\Deactivator::deactivate();
+});
+
+\FluxImporter\Plugin::getInstance()->boot();
