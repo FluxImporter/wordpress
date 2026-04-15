@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Api;
+
+use WP_Error;
+use WP_REST_Response;
+
+abstract class BaseEndpoint
+{
+    public const NAMESPACE = 'wp/v2/fluximporter';
+
+    abstract public function register(): void;
+
+    protected function registerRoute(string $path, array $args, string $method = 'GET'): void
+    {
+        $args['methods'] = $args['methods'] ?? $method;
+        $args['permission_callback'] = $args['permission_callback'] ?? fn (): bool => $this->checkPermission();
+
+        register_rest_route(self::NAMESPACE, '/' . ltrim($path, '/'), $args);
+    }
+
+    protected function checkPermission(): bool
+    {
+        $can = current_user_can('manage_options');
+        /** @var bool $filtered */
+        $filtered = apply_filters('flux-importer/user/can-manage-options', $can);
+        return (bool) $filtered;
+    }
+
+    protected function success(mixed $data, int $status = 200): WP_REST_Response
+    {
+        return new WP_REST_Response(['success' => true, 'data' => $data], $status);
+    }
+
+    protected function error(string $code, string $message, int $status = 400, array $data = []): WP_Error
+    {
+        $data['status'] = $status;
+        return new WP_Error($code, $message, $data);
+    }
+}
