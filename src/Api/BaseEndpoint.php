@@ -13,6 +13,9 @@ abstract class BaseEndpoint
 
     abstract public function register(): void;
 
+    /**
+     * @param array<string, mixed> $args
+     */
     protected function registerRoute(string $path, array $args, string $method = 'GET'): void
     {
         $args['methods'] = $args['methods'] ?? $method;
@@ -34,6 +37,9 @@ abstract class BaseEndpoint
         return new WP_REST_Response(['success' => true, 'data' => $data], $status);
     }
 
+    /**
+     * @param array<string, mixed> $data
+     */
     protected function error(string $code, string $message, int $status = 400, array $data = []): WP_Error
     {
         $data['status'] = $status;
