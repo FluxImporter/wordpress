@@ -9,7 +9,7 @@ interface SourceInterface
     /**
      * Fetch records from the source.
      *
-     * @return list<array<string, mixed>>
+     * @return list<array<array-key, mixed>>
      */
     public function fetch(): array;
 
