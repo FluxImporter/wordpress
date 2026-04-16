@@ -6,6 +6,8 @@ namespace FluxImporter\Tests\Unit;
 
 use FluxImporter\Api\RestController;
 use FluxImporter\Core\Container;
+use FluxImporter\Core\SourceFactory;
+use FluxImporter\Core\SourceRegistry;
 use FluxImporter\Plugin;
 use FluxImporter\Storage\Database\Migrator;
 use PHPUnit\Framework\TestCase;
@@ -70,5 +72,7 @@ final class PluginTest extends TestCase
         self::assertInstanceOf(Container::class, $plugin->container());
         self::assertInstanceOf(Migrator::class, $plugin->container()->get(Migrator::class));
         self::assertInstanceOf(RestController::class, $plugin->container()->get(RestController::class));
+        self::assertInstanceOf(SourceFactory::class, $plugin->container()->get(SourceFactory::class));
+        self::assertInstanceOf(SourceRegistry::class, $plugin->container()->get(SourceRegistry::class));
     }
 }
