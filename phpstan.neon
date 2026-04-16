@@ -1,0 +1,16 @@
+includes:
+    - vendor/szepeviktor/phpstan-wordpress/extension.neon
+
+parameters:
+    level: 8
+    paths:
+        - src
+        - fluximporter.php
+        - uninstall.php
+    bootstrapFiles:
+        - vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
+    ignoreErrors:
+        -
+            message: '#Constant FLUX_IMPORTER_[A-Z_]+ not found.#'
+            reportUnmatched: false
+    treatPhpDocTypesAsCertain: false
