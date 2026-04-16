@@ -8,9 +8,9 @@
 
 Persistence + HTTP surface for the importer lifecycle up to the point of running. Slice D (runner) will add the execution endpoints on top of this.
 
-- `src/Storage/Repositories/ImporterRepository.php` — CRUD on `flux_importer_importers`
-- `src/Storage/Repositories/FileRepository.php` — CRUD on `flux_importer_files`
-- `src/Storage/Repositories/LogRepository.php` — CRUD on `flux_importer_logs` (repository only, no endpoints yet)
+- `src/Storage/Repositories/ImporterRepository.php` — CRUD on `{$wpdb->prefix}fluximporter_importers`
+- `src/Storage/Repositories/FileRepository.php` — CRUD on `{$wpdb->prefix}fluximporter_files`
+- `src/Storage/Repositories/LogRepository.php` — CRUD on `{$wpdb->prefix}fluximporter_logs` (repository only, no endpoints yet)
 - `src/Storage/FileResolver.php` — translates `{file_id: N}` → `{path: '/abs/…'}` in source config
 - `src/Core/Uuid.php` — UUIDv4 via `random_bytes`
 - `src/Core/ImporterValidator.php` — schema validation for `draft → published`
