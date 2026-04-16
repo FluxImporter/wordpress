@@ -143,6 +143,105 @@ if (! function_exists('dbDelta')) {
     }
 }
 
+if (! function_exists('wp_remote_request')) {
+    /**
+     * Test stub. Pops the next entry from $GLOBALS['wp_test_http_queue'].
+     * Queue entry shape: ['body' => string, 'status' => int, 'headers' => array<string,string>]
+     * or a WP_Error instance. Exhausted queue returns a 200 empty response.
+     */
+    function wp_remote_request(string $url, array $args = []): array|WP_Error
+    {
+        $GLOBALS['wp_test_http_calls'][] = ['url' => $url, 'args' => $args];
+        $queue = $GLOBALS['wp_test_http_queue'] ?? [];
+        if ([] === $queue) {
+            return ['body' => '', 'response' => ['code' => 200, 'message' => 'OK'], 'headers' => []];
+        }
+        $next = array_shift($queue);
+        $GLOBALS['wp_test_http_queue'] = $queue;
+        if ($next instanceof WP_Error) {
+            return $next;
+        }
+        return [
+            'body'     => (string) ($next['body'] ?? ''),
+            'response' => ['code' => (int) ($next['status'] ?? 200), 'message' => 'OK'],
+            'headers'  => (array) ($next['headers'] ?? []),
+        ];
+    }
+}
+
+if (! function_exists('wp_remote_get')) {
+    function wp_remote_get(string $url, array $args = []): array|WP_Error
+    {
+        $args['method'] = 'GET';
+        return wp_remote_request($url, $args);
+    }
+}
+
+if (! function_exists('wp_remote_post')) {
+    function wp_remote_post(string $url, array $args = []): array|WP_Error
+    {
+        $args['method'] = 'POST';
+        return wp_remote_request($url, $args);
+    }
+}
+
+if (! function_exists('wp_remote_retrieve_body')) {
+    function wp_remote_retrieve_body(array|WP_Error $response): string
+    {
+        if ($response instanceof WP_Error) {
+            return '';
+        }
+        return (string) ($response['body'] ?? '');
+    }
+}
+
+if (! function_exists('wp_remote_retrieve_response_code')) {
+    function wp_remote_retrieve_response_code(array|WP_Error $response): int
+    {
+        if ($response instanceof WP_Error) {
+            return 0;
+        }
+        return (int) ($response['response']['code'] ?? 0);
+    }
+}
+
+if (! function_exists('is_wp_error')) {
+    function is_wp_error(mixed $thing): bool
+    {
+        return $thing instanceof WP_Error;
+    }
+}
+
+if (! function_exists('wp_json_encode')) {
+    function wp_json_encode(mixed $data, int $flags = 0): string|false
+    {
+        return json_encode($data, $flags);
+    }
+}
+
+if (! function_exists('add_query_arg')) {
+    /**
+     * Simplified reimplementation matching core's two common call signatures:
+     * add_query_arg(array $args, string $url) or add_query_arg(string $key, string $value, string $url).
+     */
+    function add_query_arg(mixed ...$args): string
+    {
+        if (is_array($args[0])) {
+            [$params, $url] = [$args[0], (string) $args[1]];
+        } else {
+            $params = [(string) $args[0] => (string) $args[1]];
+            $url = (string) $args[2];
+        }
+        $parsed = parse_url($url);
+        parse_str($parsed['query'] ?? '', $existing);
+        $merged = array_merge($existing, $params);
+        $query = http_build_query($merged);
+        $rebuilt = ($parsed['scheme'] ?? '') . '://' . ($parsed['host'] ?? '')
+            . ($parsed['path'] ?? '') . ('' !== $query ? '?' . $query : '');
+        return $rebuilt;
+    }
+}
+
 if (! defined('ABSPATH')) {
     define('ABSPATH', '/tmp/wp/');
 }
