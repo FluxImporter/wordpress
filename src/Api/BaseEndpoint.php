@@ -14,7 +14,9 @@ abstract class BaseEndpoint
     abstract public function register(): void;
 
     /**
-     * @param array<string, mixed> $args
+     * @param string               $path   Route path relative to the plugin namespace.
+     * @param array<string, mixed> $args   Route arguments (callback, methods, permission_callback, ...).
+     * @param string               $method Default HTTP method when `$args` does not specify one.
      */
     protected function registerRoute(string $path, array $args, string $method = 'GET'): void
     {
@@ -38,7 +40,10 @@ abstract class BaseEndpoint
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param string               $code    Machine-readable error code.
+     * @param string               $message Human-readable error message.
+     * @param int                  $status  HTTP status code.
+     * @param array<string, mixed> $data    Additional error data merged into the response.
      */
     protected function error(string $code, string $message, int $status = 400, array $data = []): WP_Error
     {

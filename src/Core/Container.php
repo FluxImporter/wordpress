@@ -34,7 +34,7 @@ final class Container
 
         if (! isset($this->factories[$id])) {
             throw new ContainerNotFoundException(
-                sprintf('No factory registered for id "%s".', $id)
+                sprintf('No factory registered for id "%s".', $id),
             );
         }
 

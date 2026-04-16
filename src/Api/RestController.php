@@ -9,7 +9,8 @@ use FluxImporter\Core\Container;
 final class RestController
 {
     /**
-     * @param list<class-string<BaseEndpoint>> $endpoints
+     * @param Container                        $container Service container used to resolve endpoints.
+     * @param list<class-string<BaseEndpoint>> $endpoints Class names of endpoints to register.
      */
     public function __construct(
         private readonly Container $container,

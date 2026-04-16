@@ -62,12 +62,12 @@ final class Plugin
 
         $this->container->set(
             Migrator::class,
-            static fn (): Migrator => new Migrator(currentVersion: $version)
+            static fn (): Migrator => new Migrator(currentVersion: $version),
         );
 
         $this->container->set(
             RestController::class,
-            static fn (Container $c): RestController => new RestController($c, [])
+            static fn (Container $c): RestController => new RestController($c, []),
         );
     }
 }

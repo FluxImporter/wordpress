@@ -34,7 +34,7 @@ if (file_exists(__DIR__ . '/vendor/autoload.php')) {
 
 register_activation_hook(__FILE__, static function (): void {
     \FluxImporter\Activator::activate(
-        \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Storage\Database\Migrator::class)
+        \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Storage\Database\Migrator::class),
     );
 });
 
