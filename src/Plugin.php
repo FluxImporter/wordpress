@@ -6,6 +6,8 @@ namespace FluxImporter;
 
 use FluxImporter\Api\RestController;
 use FluxImporter\Core\Container;
+use FluxImporter\Core\SourceFactory;
+use FluxImporter\Core\SourceRegistry;
 use FluxImporter\Storage\Database\Migrator;
 
 final class Plugin
@@ -68,6 +70,16 @@ final class Plugin
         $this->container->set(
             RestController::class,
             static fn (Container $c): RestController => new RestController($c, []),
+        );
+
+        $this->container->set(
+            SourceFactory::class,
+            static fn (): SourceFactory => new SourceFactory(),
+        );
+
+        $this->container->set(
+            SourceRegistry::class,
+            static fn (): SourceRegistry => SourceRegistry::getInstance(),
         );
     }
 }
