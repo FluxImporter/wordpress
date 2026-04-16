@@ -6,6 +6,8 @@ declare(strict_types=1);
 $GLOBALS['wp_test_calls'] = [];
 $GLOBALS['wp_test_options'] = [];
 $GLOBALS['wp_test_filters'] = [];
+$GLOBALS['wp_test_http_calls'] ??= [];
+$GLOBALS['wp_test_http_queue'] ??= [];
 
 if (! function_exists('add_action')) {
     function add_action(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
@@ -232,13 +234,24 @@ if (! function_exists('add_query_arg')) {
             $params = [(string) $args[0] => (string) $args[1]];
             $url = (string) $args[2];
         }
+
         $parsed = parse_url($url);
         parse_str($parsed['query'] ?? '', $existing);
         $merged = array_merge($existing, $params);
         $query = http_build_query($merged);
-        $rebuilt = ($parsed['scheme'] ?? '') . '://' . ($parsed['host'] ?? '')
-            . ($parsed['path'] ?? '') . ('' !== $query ? '?' . $query : '');
-        return $rebuilt;
+
+        $scheme   = isset($parsed['scheme']) ? $parsed['scheme'] . '://' : '';
+        $userinfo = '';
+        if (isset($parsed['user'])) {
+            $userinfo = $parsed['user'] . (isset($parsed['pass']) ? ':' . $parsed['pass'] : '') . '@';
+        }
+        $host     = $parsed['host'] ?? '';
+        $port     = isset($parsed['port']) ? ':' . $parsed['port'] : '';
+        $path     = $parsed['path'] ?? '';
+        $queryStr = '' !== $query ? '?' . $query : '';
+        $fragment = isset($parsed['fragment']) ? '#' . $parsed['fragment'] : '';
+
+        return $scheme . $userinfo . $host . $port . $path . $queryStr . $fragment;
     }
 }
 
