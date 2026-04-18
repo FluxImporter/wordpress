@@ -90,3 +90,167 @@ if (! class_exists('WP_REST_Request')) {
         }
     }
 }
+
+if (! defined('ARRAY_A')) {
+    define('ARRAY_A', 'ARRAY_A');
+}
+
+if (! class_exists('wpdb')) {
+    /**
+     * Minimal in-memory wpdb stub. Supports boring SQL only: INSERT, UPDATE, DELETE
+     * via direct method calls, plus SELECT-single-column-equality via regex in
+     * get_row/get_results/get_var. No JOINs, aggregates, ORDER BY, LIMIT, or charset.
+     */
+    class wpdb
+    {
+        public string $prefix = 'wp_';
+        public int $insert_id = 0;
+        public string $last_error = '';
+
+        /** @var array<string, list<array<string, mixed>>> */
+        private array $tables = [];
+
+        /** @var array<string, int> */
+        private array $autoIncrement = [];
+
+        public function get_charset_collate(): string
+        {
+            return '';
+        }
+
+        public function prepare(string $query, mixed ...$args): string
+        {
+            if ([] !== $args && is_array($args[0])) {
+                $args = $args[0];
+            }
+            $i = 0;
+            return (string) preg_replace_callback(
+                '/%[sdf]/',
+                static function (array $m) use (&$i, $args): string {
+                    $val = $args[$i++] ?? '';
+                    return match ($m[0]) {
+                        '%s'    => "'" . addslashes((string) $val) . "'",
+                        '%d'    => (string) (int) $val,
+                        '%f'    => (string) (float) $val,
+                        default => (string) $val,
+                    };
+                },
+                $query
+            );
+        }
+
+        /**
+         * @param array<string, mixed> $data
+         * @param list<string>|null    $format
+         */
+        public function insert(string $table, array $data, ?array $format = null): int
+        {
+            if (! isset($this->tables[$table])) {
+                $this->tables[$table] = [];
+                $this->autoIncrement[$table] = 0;
+            }
+            if (! isset($data['id'])) {
+                $data['id'] = ++$this->autoIncrement[$table];
+            } elseif (is_int($data['id']) && $data['id'] > $this->autoIncrement[$table]) {
+                $this->autoIncrement[$table] = $data['id'];
+            }
+            $this->tables[$table][] = $data;
+            $this->insert_id = is_int($data['id']) ? $data['id'] : ++$this->autoIncrement[$table];
+            return 1;
+        }
+
+        /**
+         * @param array<string, mixed> $data
+         * @param array<string, mixed> $where
+         */
+        public function update(string $table, array $data, array $where, mixed $format = null, mixed $whereFormat = null): int
+        {
+            $affected = 0;
+            foreach ($this->tables[$table] ?? [] as $i => $row) {
+                if ($this->matches($row, $where)) {
+                    $this->tables[$table][$i] = array_merge($row, $data);
+                    $affected++;
+                }
+            }
+            return $affected;
+        }
+
+        /**
+         * @param array<string, mixed> $where
+         */
+        public function delete(string $table, array $where, mixed $whereFormat = null): int
+        {
+            $before = count($this->tables[$table] ?? []);
+            $this->tables[$table] = array_values(array_filter(
+                $this->tables[$table] ?? [],
+                fn (array $row): bool => ! $this->matches($row, $where)
+            ));
+            return $before - count($this->tables[$table]);
+        }
+
+        /**
+         * @return array<string, mixed>|null
+         */
+        public function get_row(string $query, string $output = ARRAY_A): ?array
+        {
+            $rows = $this->runSelect($query);
+            return $rows[0] ?? null;
+        }
+
+        /**
+         * @return list<array<string, mixed>>
+         */
+        public function get_results(string $query, string $output = ARRAY_A): array
+        {
+            return $this->runSelect($query);
+        }
+
+        public function get_var(string $query): mixed
+        {
+            $rows = $this->runSelect($query, firstColumnOnly: true);
+            if ([] === $rows) {
+                return null;
+            }
+            $row = $rows[0];
+            return array_values($row)[0] ?? null;
+        }
+
+        /**
+         * Parses `SELECT ... FROM {table} [WHERE {col} = '{val}']` into matches.
+         *
+         * @return list<array<string, mixed>>
+         */
+        private function runSelect(string $query, bool $firstColumnOnly = false): array
+        {
+            if (! preg_match('/FROM\s+([a-zA-Z0-9_]+)/i', $query, $m)) {
+                return [];
+            }
+            $table = $m[1];
+            $rows = $this->tables[$table] ?? [];
+
+            if (preg_match("/WHERE\s+([a-zA-Z0-9_]+)\s*=\s*'([^']*)'/i", $query, $w)) {
+                [$col, $val] = [$w[1], $w[2]];
+                $rows = array_values(array_filter($rows, static fn (array $r): bool => (string) ($r[$col] ?? '') === $val));
+            } elseif (preg_match('/WHERE\s+([a-zA-Z0-9_]+)\s*=\s*(\d+)/i', $query, $w)) {
+                [$col, $val] = [$w[1], (int) $w[2]];
+                $rows = array_values(array_filter($rows, static fn (array $r): bool => (int) ($r[$col] ?? 0) === $val));
+            }
+
+            return $rows;
+        }
+
+        /**
+         * @param array<string, mixed> $row
+         * @param array<string, mixed> $where
+         */
+        private function matches(array $row, array $where): bool
+        {
+            foreach ($where as $col => $val) {
+                if (! array_key_exists($col, $row) || (string) $row[$col] !== (string) $val) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+}
