@@ -9,8 +9,8 @@ final class Uuid
     public static function v4(): string
     {
         $bytes = random_bytes(16);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40); // version 4
-        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80); // variant 10xx
+        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40); // Version 4.
+        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80); // Variant 10xx.
 
         $hex = bin2hex($bytes);
         return sprintf(
@@ -19,7 +19,7 @@ final class Uuid
             substr($hex, 8, 4),
             substr($hex, 12, 4),
             substr($hex, 16, 4),
-            substr($hex, 20, 12)
+            substr($hex, 20, 12),
         );
     }
 }
