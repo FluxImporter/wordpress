@@ -155,7 +155,7 @@ if (! class_exists('wpdb')) {
                 $this->autoIncrement[$table] = $data['id'];
             }
             $this->tables[$table][] = $data;
-            $this->insert_id = is_int($data['id']) ? $data['id'] : ++$this->autoIncrement[$table];
+            $this->insert_id = is_int($data['id']) ? $data['id'] : 0;
             return 1;
         }
 
@@ -216,7 +216,7 @@ if (! class_exists('wpdb')) {
         }
 
         /**
-         * Parses `SELECT ... FROM {table} [WHERE {col} = '{val}']` into matches.
+         * Parses `SELECT ... FROM {table} [WHERE {col} = '{val}' | WHERE {col} = {int}]`.
          *
          * @return list<array<string, mixed>>
          */

@@ -76,4 +76,14 @@ final class WpdbStubTest extends TestCase
         $sql = $this->wpdb->prepare("SELECT * FROM wp_things WHERE id = %s AND n = %d", 'x', 3);
         self::assertSame("SELECT * FROM wp_things WHERE id = 'x' AND n = 3", $sql);
     }
+
+    public function test_insert_with_string_id_returns_zero_insert_id_and_keeps_int_counter(): void
+    {
+        $this->wpdb->insert('wp_things', ['id' => 'uuid-1', 'name' => 'a'], ['%s', '%s']);
+        self::assertSame(0, $this->wpdb->insert_id);
+
+        // Int counter should be untouched by a string-id row.
+        $this->wpdb->insert('wp_things', ['name' => 'b'], ['%s']);
+        self::assertSame(1, $this->wpdb->insert_id);
+    }
 }
