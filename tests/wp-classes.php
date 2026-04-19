@@ -88,6 +88,14 @@ if (! class_exists('WP_REST_Request')) {
         {
             return $this->params;
         }
+
+        /**
+         * @return array<string, array{name:string,tmp_name:string,error:int,size:int,type:string}>
+         */
+        public function get_file_params(): array
+        {
+            return $GLOBALS['wp_test_files'] ?? [];
+        }
     }
 }
 
