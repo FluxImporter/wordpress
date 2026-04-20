@@ -102,7 +102,13 @@ final class ImporterLifecycleTest extends TestCase
             'file_type'    => 'xml',
             'element_path' => '/catalog/product',
         ]);
-        $updateReq->set_param('field_mapping', ['title' => 'name', 'sku' => 'sku']);
+        $updateReq->set_param('field_mapping', [
+            'title'   => 'name',
+            'sku'     => 'sku',
+            'filters' => [
+                ['field' => 'sku', 'operator' => 'starts_with', 'value' => ''],
+            ],
+        ]);
         $updateReq->set_param('post_type', 'product');
         $updateReq->set_param('unique_field', 'sku');
         $importersEndpoint->update($updateReq);
