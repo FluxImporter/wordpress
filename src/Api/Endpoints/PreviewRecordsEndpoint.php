@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Api\Services\RecordFilter;
 use FluxImporter\Core\Exceptions\FileResolverException;
 use FluxImporter\Core\Exceptions\SourceFactoryException;
 use FluxImporter\Core\SourceFactory;
@@ -20,7 +21,8 @@ final class PreviewRecordsEndpoint extends BaseEndpoint
 
     public function __construct(
         private readonly SourceFactory $factory,
-        private readonly FileResolver $resolver
+        private readonly FileResolver $resolver,
+        private readonly RecordFilter $filter
     ) {
     }
 
@@ -53,6 +55,16 @@ final class PreviewRecordsEndpoint extends BaseEndpoint
             return $this->error('unknown_type', $e->getMessage(), 404);
         }
 
-        return $this->success(array_slice($source->fetch(), 0, $limit));
+        $records = $source->fetch();
+
+        $filters = $request->get_param('filters');
+        if (is_array($filters) && array_is_list($filters) && [] !== $filters) {
+            $logic = (string) ($request->get_param('filter_logic') ?? 'AND');
+            /** @var list<array<string, mixed>> $filters */
+            /** @var list<array<array-key, mixed>> $records */
+            $records = $this->filter->apply($records, $filters, $logic);
+        }
+
+        return $this->success(array_slice($records, 0, $limit));
     }
 }

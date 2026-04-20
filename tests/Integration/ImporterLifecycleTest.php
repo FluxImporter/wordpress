@@ -24,6 +24,8 @@ final class ImporterLifecycleTest extends TestCase
         $GLOBALS['wp_test_filters'] = [];
         $GLOBALS['wp_test_http_queue'] = [];
         $GLOBALS['wp_test_http_calls'] = [];
+        $GLOBALS['wp_test_max_upload_size'] = 2 * 1024 * 1024;
+        $GLOBALS['wp_test_upload_override'] = null;
 
         global $wpdb;
         $wpdb = new \wpdb();
@@ -102,7 +104,13 @@ final class ImporterLifecycleTest extends TestCase
             'file_type'    => 'xml',
             'element_path' => '/catalog/product',
         ]);
-        $updateReq->set_param('field_mapping', ['title' => 'name', 'sku' => 'sku']);
+        $updateReq->set_param('field_mapping', [
+            'title'   => 'name',
+            'sku'     => 'sku',
+            'filters' => [
+                ['field' => 'sku', 'operator' => 'starts_with', 'value' => ''],
+            ],
+        ]);
         $updateReq->set_param('post_type', 'product');
         $updateReq->set_param('unique_field', 'sku');
         $importersEndpoint->update($updateReq);

@@ -47,6 +47,22 @@ final class ImporterValidator
             $errors['field_mapping'] = 'required';
         }
 
+        if (is_array($mapping) && array_key_exists('filters', $mapping)) {
+            $filters = $mapping['filters'];
+            $filtersValid = is_array($filters) && array_is_list($filters);
+            if ($filtersValid) {
+                foreach ($filters as $rule) {
+                    if (! is_array($rule) || '' === (string) ($rule['field'] ?? '')) {
+                        $filtersValid = false;
+                        break;
+                    }
+                }
+            }
+            if (! $filtersValid) {
+                $errors['filters'] = 'invalid';
+            }
+        }
+
         if ('' === (string) ($row['post_type'] ?? '')) {
             $errors['post_type'] = 'required';
         }

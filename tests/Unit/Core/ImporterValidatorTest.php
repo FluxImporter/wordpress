@@ -85,4 +85,57 @@ final class ImporterValidatorTest extends TestCase
         self::assertSame('required', $errors['post_type']);
         self::assertSame('required', $errors['unique_field']);
     }
+
+    public function test_validate_rejects_malformed_filters(): void
+    {
+        $errors = $this->validator->validateForPublish([
+            'name' => 'X', 'source_type' => 'api',
+            'source_config' => ['url' => 'https://api.example/x'],
+            'field_mapping' => ['title' => 'name', 'filters' => 'not-a-list'],
+            'post_type' => 'post', 'unique_field' => 's',
+        ]);
+        self::assertSame('invalid', $errors['filters']);
+    }
+
+    public function test_validate_rejects_filter_rule_without_field(): void
+    {
+        $errors = $this->validator->validateForPublish([
+            'name' => 'X', 'source_type' => 'api',
+            'source_config' => ['url' => 'https://api.example/x'],
+            'field_mapping' => [
+                'title' => 'name',
+                'filters' => [['operator' => 'equals', 'value' => 'pub']],
+            ],
+            'post_type' => 'post', 'unique_field' => 's',
+        ]);
+        self::assertSame('invalid', $errors['filters']);
+    }
+
+    public function test_validate_passes_unknown_operator_leniently(): void
+    {
+        $errors = $this->validator->validateForPublish([
+            'name' => 'X', 'source_type' => 'api',
+            'source_config' => ['url' => 'https://api.example/x'],
+            'field_mapping' => [
+                'title' => 'name',
+                'filters' => [['field' => 'status', 'operator' => 'contians', 'value' => 'x']],
+            ],
+            'post_type' => 'post', 'unique_field' => 's',
+        ]);
+        self::assertArrayNotHasKey('filters', $errors);
+    }
+
+    public function test_validate_passes_well_formed_filters(): void
+    {
+        $errors = $this->validator->validateForPublish([
+            'name' => 'X', 'source_type' => 'api',
+            'source_config' => ['url' => 'https://api.example/x'],
+            'field_mapping' => [
+                'title' => 'name',
+                'filters' => [['field' => 'status', 'operator' => 'equals', 'value' => 'pub']],
+            ],
+            'post_type' => 'post', 'unique_field' => 's',
+        ]);
+        self::assertArrayNotHasKey('filters', $errors);
+    }
 }

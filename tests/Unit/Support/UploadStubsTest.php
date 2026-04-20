@@ -10,6 +10,7 @@ final class UploadStubsTest extends TestCase
 {
     protected function setUp(): void
     {
+        unset($GLOBALS['wp_test_max_upload_size'], $GLOBALS['wp_test_upload_override']);
         $GLOBALS['wp_test_uploads_base'] = sys_get_temp_dir() . '/flux-uploads-' . uniqid();
         mkdir($GLOBALS['wp_test_uploads_base'], 0777, true);
     }

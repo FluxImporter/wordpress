@@ -163,6 +163,11 @@ final class Plugin
                 ),
         );
         $this->container->set(
+            \FluxImporter\Api\Services\RecordFilter::class,
+            static fn (): \FluxImporter\Api\Services\RecordFilter =>
+                new \FluxImporter\Api\Services\RecordFilter(),
+        );
+        $this->container->set(
             \FluxImporter\Core\ImporterValidator::class,
             static fn (Container $c): \FluxImporter\Core\ImporterValidator =>
                 new \FluxImporter\Core\ImporterValidator(
@@ -208,6 +213,14 @@ final class Plugin
                 new \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint(
                     $c->get(SourceFactory::class),
                     $c->get(\FluxImporter\Storage\FileResolver::class),
+                    $c->get(\FluxImporter\Api\Services\RecordFilter::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\FilterRecordsEndpoint =>
+                new \FluxImporter\Api\Endpoints\FilterRecordsEndpoint(
+                    $c->get(\FluxImporter\Api\Services\RecordFilter::class),
                 ),
         );
 
@@ -217,6 +230,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
             \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
             \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
+            \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
         ];
         $this->container->set(
             RestController::class,
