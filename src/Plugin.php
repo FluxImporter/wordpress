@@ -163,6 +163,11 @@ final class Plugin
                 ),
         );
         $this->container->set(
+            \FluxImporter\Api\Services\RecordFilter::class,
+            static fn (): \FluxImporter\Api\Services\RecordFilter =>
+                new \FluxImporter\Api\Services\RecordFilter(),
+        );
+        $this->container->set(
             \FluxImporter\Core\ImporterValidator::class,
             static fn (Container $c): \FluxImporter\Core\ImporterValidator =>
                 new \FluxImporter\Core\ImporterValidator(
@@ -208,6 +213,7 @@ final class Plugin
                 new \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint(
                     $c->get(SourceFactory::class),
                     $c->get(\FluxImporter\Storage\FileResolver::class),
+                    $c->get(\FluxImporter\Api\Services\RecordFilter::class),
                 ),
         );
 

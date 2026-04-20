@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Api\Endpoints;
 
 use FluxImporter\Api\Endpoints\PreviewRecordsEndpoint;
+use FluxImporter\Api\Services\RecordFilter;
 use FluxImporter\Core\SourceFactory;
 use FluxImporter\Storage\FileResolver;
 use FluxImporter\Storage\Repositories\FileRepository;
@@ -22,7 +23,11 @@ final class PreviewRecordsEndpointTest extends TestCase
         global $wpdb;
         $wpdb = new \wpdb();
         $this->files = new FileRepository($wpdb);
-        $this->endpoint = new PreviewRecordsEndpoint(new SourceFactory(), new FileResolver($this->files));
+        $this->endpoint = new PreviewRecordsEndpoint(
+            new SourceFactory(),
+            new FileResolver($this->files),
+            new RecordFilter()
+        );
     }
 
     protected function tearDown(): void
@@ -120,5 +125,62 @@ final class PreviewRecordsEndpointTest extends TestCase
         $resp = $this->endpoint->handle($req);
         self::assertInstanceOf(\WP_Error::class, $resp);
         self::assertSame('file_resolution_failed', $resp->get_error_code());
+    }
+
+    public function test_preview_applies_filters_before_slice(): void
+    {
+        $this->tmp = tempnam(sys_get_temp_dir(), 'csv');
+        $lines = ['id,status'];
+        for ($i = 1; $i <= 5; $i++) {
+            $lines[] = "$i,pub";
+        }
+        for ($i = 6; $i <= 10; $i++) {
+            $lines[] = "$i,draft";
+        }
+        file_put_contents($this->tmp, implode("\n", $lines));
+        $fileId = $this->files->create([
+            'name'     => 'x.csv',
+            'filename' => 'x.csv',
+            'path'     => $this->tmp,
+            'type'     => 'text/csv',
+            'size'     => 100,
+        ]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('type', 'file');
+        $req->set_param('config', ['file_id' => $fileId, 'file_type' => 'csv', 'has_header' => true]);
+        $req->set_param('filters', [['field' => 'status', 'operator' => 'equals', 'value' => 'pub']]);
+        $req->set_param('limit', 10);
+
+        $data = $this->endpoint->handle($req)->get_data()['data'];
+        self::assertCount(5, $data);
+        foreach ($data as $row) {
+            self::assertSame('pub', $row['status']);
+        }
+    }
+
+    public function test_preview_filter_logic_or_is_passed_through(): void
+    {
+        $this->tmp = tempnam(sys_get_temp_dir(), 'csv');
+        file_put_contents($this->tmp, "id,status\n1,pub\n2,draft\n3,archived\n");
+        $fileId = $this->files->create([
+            'name'     => 'x.csv',
+            'filename' => 'x.csv',
+            'path'     => $this->tmp,
+            'type'     => 'text/csv',
+            'size'     => 100,
+        ]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('type', 'file');
+        $req->set_param('config', ['file_id' => $fileId, 'file_type' => 'csv', 'has_header' => true]);
+        $req->set_param('filters', [
+            ['field' => 'status', 'operator' => 'equals', 'value' => 'pub'],
+            ['field' => 'status', 'operator' => 'equals', 'value' => 'archived'],
+        ]);
+        $req->set_param('filter_logic', 'OR');
+
+        $data = $this->endpoint->handle($req)->get_data()['data'];
+        self::assertCount(2, $data);
     }
 }
