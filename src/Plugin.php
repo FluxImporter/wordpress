@@ -177,6 +177,7 @@ final class Plugin
                 new \FluxImporter\Api\Endpoints\ImportersEndpoint(
                     $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
                     $c->get(\FluxImporter\Core\ImporterValidator::class),
+                    $c->get(\FluxImporter\Storage\FileResolver::class),
                 ),
         );
         $this->container->set(

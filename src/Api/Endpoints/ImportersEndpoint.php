@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Core\Exceptions\FileResolverException;
 use FluxImporter\Core\ImporterValidator;
 use FluxImporter\Core\Uuid;
+use FluxImporter\Storage\FileResolver;
 use FluxImporter\Storage\Repositories\ImporterRepository;
 use WP_Error;
 use WP_REST_Request;
@@ -22,7 +24,8 @@ final class ImportersEndpoint extends BaseEndpoint
 
     public function __construct(
         private readonly ImporterRepository $importers,
-        private readonly ImporterValidator $validator
+        private readonly ImporterValidator $validator,
+        private readonly FileResolver $resolver
     ) {
     }
 
@@ -78,7 +81,7 @@ final class ImportersEndpoint extends BaseEndpoint
         $merged = array_merge($existing, $patch);
 
         if ('published' === (string) ($merged['status'] ?? '')) {
-            $errors = $this->validator->validateForPublish($merged);
+            $errors = $this->validator->validateForPublish($this->resolveForValidation($merged));
             if ([] !== $errors) {
                 return $this->error('validation_failed', 'Importer is not valid', 422, ['errors' => $errors]);
             }
@@ -105,7 +108,7 @@ final class ImportersEndpoint extends BaseEndpoint
         if (null === $row) {
             return $this->error('not_found', 'Importer not found', 404);
         }
-        $errors = $this->validator->validateForPublish($row);
+        $errors = $this->validator->validateForPublish($this->resolveForValidation($row));
         if ([] !== $errors) {
             return $this->error('validation_failed', 'Importer is not valid', 422, ['errors' => $errors]);
         }
@@ -120,5 +123,23 @@ final class ImportersEndpoint extends BaseEndpoint
     private function pickWritable(array $params): array
     {
         return array_intersect_key($params, array_flip(self::WRITABLE));
+    }
+
+    /**
+     * @phpstan-param array<string, mixed> $row
+     * @phpstan-return array<string, mixed>
+     */
+    private function resolveForValidation(array $row): array
+    {
+        $config = $row['source_config'] ?? null;
+        if (! is_array($config)) {
+            return $row;
+        }
+        try {
+            $row['source_config'] = $this->resolver->resolve($config);
+        } catch (FileResolverException) {
+            return $row;
+        }
+        return $row;
     }
 }

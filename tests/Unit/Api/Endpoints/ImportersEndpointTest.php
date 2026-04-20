@@ -8,6 +8,8 @@ use FluxImporter\Api\Endpoints\ImportersEndpoint;
 use FluxImporter\Core\ImporterValidator;
 use FluxImporter\Core\SourceFactory;
 use FluxImporter\Core\SourceRegistry;
+use FluxImporter\Storage\FileResolver;
+use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Storage\Repositories\ImporterRepository;
 use PHPUnit\Framework\TestCase;
 use WP_REST_Request;
@@ -26,7 +28,8 @@ final class ImportersEndpointTest extends TestCase
         $this->repo = new ImporterRepository($wpdb);
         $this->endpoint = new ImportersEndpoint(
             $this->repo,
-            new ImporterValidator(new SourceFactory(), SourceRegistry::getInstance())
+            new ImporterValidator(new SourceFactory(), SourceRegistry::getInstance()),
+            new FileResolver(new FileRepository($wpdb))
         );
     }
 
