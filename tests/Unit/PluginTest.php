@@ -122,5 +122,13 @@ final class PluginTest extends TestCase
             \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
             $c->get(\FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class)
         );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Services\RecordFilter::class,
+            $c->get(\FluxImporter\Api\Services\RecordFilter::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class)
+        );
     }
 }

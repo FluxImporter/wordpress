@@ -216,6 +216,13 @@ final class Plugin
                     $c->get(\FluxImporter\Api\Services\RecordFilter::class),
                 ),
         );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\FilterRecordsEndpoint =>
+                new \FluxImporter\Api\Endpoints\FilterRecordsEndpoint(
+                    $c->get(\FluxImporter\Api\Services\RecordFilter::class),
+                ),
+        );
 
         $endpoints = [
             \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
@@ -223,6 +230,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
             \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
             \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
+            \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
         ];
         $this->container->set(
             RestController::class,
