@@ -60,4 +60,21 @@ final class SourceRegistryTest extends TestCase
             }
         }
     }
+
+    public function test_has_returns_true_for_registered_type(): void
+    {
+        self::assertTrue(SourceRegistry::getInstance()->has('api'));
+    }
+
+    public function test_has_returns_false_for_unknown_type(): void
+    {
+        self::assertFalse(SourceRegistry::getInstance()->has('nope'));
+    }
+
+    public function test_reset_clears_singleton(): void
+    {
+        $first = SourceRegistry::getInstance();
+        SourceRegistry::reset();
+        self::assertNotSame($first, SourceRegistry::getInstance());
+    }
 }

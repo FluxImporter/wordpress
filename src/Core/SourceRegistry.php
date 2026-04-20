@@ -60,4 +60,14 @@ final class SourceRegistry
         $merged = apply_filters('flux_importer_import_sources', $defaults);
         return $merged;
     }
+
+    public static function reset(): void
+    {
+        self::$instance = null;
+    }
+
+    public function has(string $type): bool
+    {
+        return isset($this->getSources()[$type]);
+    }
 }

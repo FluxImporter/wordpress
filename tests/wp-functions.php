@@ -255,6 +255,101 @@ if (! function_exists('add_query_arg')) {
     }
 }
 
+if (! function_exists('wp_upload_dir')) {
+    function wp_upload_dir(): array
+    {
+        $base = $GLOBALS['wp_test_uploads_base'] ?? sys_get_temp_dir();
+        return [
+            'path'    => $base,
+            'url'     => 'https://example.test/uploads',
+            'subdir'  => '',
+            'basedir' => $base,
+            'baseurl' => 'https://example.test/uploads',
+            'error'   => false,
+        ];
+    }
+}
+
+if (! function_exists('wp_max_upload_size')) {
+    function wp_max_upload_size(): int
+    {
+        return (int) ($GLOBALS['wp_test_max_upload_size'] ?? 2 * 1024 * 1024);
+    }
+}
+
+if (! function_exists('wp_check_filetype')) {
+    function wp_check_filetype(string $filename, mixed $mimes = null): array
+    {
+        $map = [
+            'json' => 'application/json',
+            'xml'  => 'application/xml',
+            'csv'  => 'text/csv',
+        ];
+        $ext = strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
+        if (isset($map[$ext])) {
+            return ['ext' => $ext, 'type' => $map[$ext]];
+        }
+        return ['ext' => false, 'type' => false];
+    }
+}
+
+if (! function_exists('wp_handle_upload')) {
+    /**
+     * Test stub. Respects $GLOBALS['wp_test_upload_override'] to force an error.
+     * Moves $file['tmp_name'] to basedir/$file['name'] via copy().
+     *
+     * @param array{name: string, tmp_name: string, error: int, size: int, type: string} $file
+     * @param array<string, mixed>                                                       $overrides
+     * @return array{file: string, url: string, type: string}|array{error: string}
+     */
+    function wp_handle_upload(array $file, array $overrides = []): array
+    {
+        if (! empty($GLOBALS['wp_test_upload_override'])) {
+            return $GLOBALS['wp_test_upload_override'];
+        }
+        $base = $GLOBALS['wp_test_uploads_base'] ?? sys_get_temp_dir();
+        $dest = $base . '/' . basename($file['name']);
+        if (! @copy($file['tmp_name'], $dest)) {
+            return ['error' => 'copy failed'];
+        }
+        return [
+            'file' => $dest,
+            'url'  => 'https://example.test/uploads/' . basename($file['name']),
+            'type' => (string) ($file['type'] ?? 'application/octet-stream'),
+        ];
+    }
+}
+
+if (! function_exists('wp_delete_file')) {
+    function wp_delete_file(string $path): void
+    {
+        if (file_exists($path)) {
+            @unlink($path);
+        }
+    }
+}
+
+if (! function_exists('sanitize_file_name')) {
+    function sanitize_file_name(string $filename): string
+    {
+        $filename = basename($filename);
+        $filename = preg_replace('/[^A-Za-z0-9._-]+/', '-', $filename) ?? $filename;
+        return trim($filename, '-');
+    }
+}
+
+if (! function_exists('wp_generate_password')) {
+    function wp_generate_password(int $length = 12, bool $specialChars = true, bool $extraSpecialChars = false): string
+    {
+        $chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+        $out = '';
+        for ($i = 0; $i < $length; $i++) {
+            $out .= $chars[random_int(0, strlen($chars) - 1)];
+        }
+        return $out;
+    }
+}
+
 if (! defined('ABSPATH')) {
     define('ABSPATH', '/tmp/wp/');
 }

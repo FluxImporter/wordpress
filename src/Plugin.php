@@ -68,11 +68,6 @@ final class Plugin
         );
 
         $this->container->set(
-            RestController::class,
-            static fn (Container $c): RestController => new RestController($c, []),
-        );
-
-        $this->container->set(
             SourceFactory::class,
             static fn (): SourceFactory => new SourceFactory(),
         );
@@ -80,6 +75,152 @@ final class Plugin
         $this->container->set(
             SourceRegistry::class,
             static fn (): SourceRegistry => SourceRegistry::getInstance(),
+        );
+
+        $this->container->set(
+            \FluxImporter\Utils\FilesystemReader::class,
+            static fn (): \FluxImporter\Utils\FilesystemReader => new \FluxImporter\Utils\FilesystemReader(),
+        );
+        $this->container->set(
+            \FluxImporter\Detectors\JsonRecordDetector::class,
+            static fn (): \FluxImporter\Detectors\JsonRecordDetector =>
+                new \FluxImporter\Detectors\JsonRecordDetector(),
+        );
+        $this->container->set(
+            \FluxImporter\Detectors\CsvRecordDetector::class,
+            static fn (): \FluxImporter\Detectors\CsvRecordDetector => new \FluxImporter\Detectors\CsvRecordDetector(),
+        );
+        $this->container->set(
+            \FluxImporter\Detectors\XmlRecordDetector::class,
+            static fn (Container $c): \FluxImporter\Detectors\XmlRecordDetector =>
+                new \FluxImporter\Detectors\XmlRecordDetector(
+                    $c->get(\FluxImporter\Utils\FilesystemReader::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Detectors\FileRecordDetector::class,
+            static fn (Container $c): \FluxImporter\Detectors\FileRecordDetector =>
+                new \FluxImporter\Detectors\FileRecordDetector(
+                    $c->get(\FluxImporter\Detectors\XmlRecordDetector::class),
+                    $c->get(\FluxImporter\Detectors\JsonRecordDetector::class),
+                    $c->get(\FluxImporter\Detectors\CsvRecordDetector::class),
+                    $c->get(\FluxImporter\Utils\FilesystemReader::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Detectors\ApiRecordDetector::class,
+            static fn (Container $c): \FluxImporter\Detectors\ApiRecordDetector =>
+                new \FluxImporter\Detectors\ApiRecordDetector(
+                    $c->get(\FluxImporter\Detectors\JsonRecordDetector::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Detectors\DetectorRegistry::class,
+            static fn (): \FluxImporter\Detectors\DetectorRegistry =>
+                \FluxImporter\Detectors\DetectorRegistry::getInstance(),
+        );
+        $this->container->set(
+            \FluxImporter\Detectors\DetectorFactory::class,
+            static fn (Container $c): \FluxImporter\Detectors\DetectorFactory =>
+                new \FluxImporter\Detectors\DetectorFactory(
+                    $c->get(\FluxImporter\Detectors\DetectorRegistry::class),
+                    [
+                        \FluxImporter\Detectors\ApiRecordDetector::class
+                            => static fn () => $c->get(\FluxImporter\Detectors\ApiRecordDetector::class),
+                        \FluxImporter\Detectors\XmlRecordDetector::class
+                            => static fn () => $c->get(\FluxImporter\Detectors\XmlRecordDetector::class),
+                        \FluxImporter\Detectors\CsvRecordDetector::class
+                            => static fn () => $c->get(\FluxImporter\Detectors\CsvRecordDetector::class),
+                        \FluxImporter\Detectors\FileRecordDetector::class
+                            => static fn () => $c->get(\FluxImporter\Detectors\FileRecordDetector::class),
+                    ],
+                ),
+        );
+
+        /** @var \wpdb $wpdb */
+        global $wpdb;
+        $wpdbRef = $wpdb;
+        $this->container->set(
+            \FluxImporter\Storage\Repositories\ImporterRepository::class,
+            static fn (): \FluxImporter\Storage\Repositories\ImporterRepository =>
+                new \FluxImporter\Storage\Repositories\ImporterRepository($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Storage\Repositories\FileRepository::class,
+            static fn (): \FluxImporter\Storage\Repositories\FileRepository =>
+                new \FluxImporter\Storage\Repositories\FileRepository($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Storage\Repositories\LogRepository::class,
+            static fn (): \FluxImporter\Storage\Repositories\LogRepository =>
+                new \FluxImporter\Storage\Repositories\LogRepository($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Storage\FileResolver::class,
+            static fn (Container $c): \FluxImporter\Storage\FileResolver =>
+                new \FluxImporter\Storage\FileResolver(
+                    $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Core\ImporterValidator::class,
+            static fn (Container $c): \FluxImporter\Core\ImporterValidator =>
+                new \FluxImporter\Core\ImporterValidator(
+                    $c->get(SourceFactory::class),
+                    $c->get(SourceRegistry::class),
+                ),
+        );
+
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\ImportersEndpoint =>
+                new \FluxImporter\Api\Endpoints\ImportersEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
+                    $c->get(\FluxImporter\Core\ImporterValidator::class),
+                    $c->get(\FluxImporter\Storage\FileResolver::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\FileUploadEndpoint =>
+                new \FluxImporter\Api\Endpoints\FileUploadEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\FileDeleteEndpoint =>
+                new \FluxImporter\Api\Endpoints\FileDeleteEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint =>
+                new \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint(
+                    $c->get(\FluxImporter\Detectors\DetectorFactory::class),
+                    $c->get(\FluxImporter\Storage\FileResolver::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint =>
+                new \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint(
+                    $c->get(SourceFactory::class),
+                    $c->get(\FluxImporter\Storage\FileResolver::class),
+                ),
+        );
+
+        $endpoints = [
+            \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
+            \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
+            \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
+            \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
+            \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
+        ];
+        $this->container->set(
+            RestController::class,
+            static fn (Container $c): RestController => new RestController($c, $endpoints),
         );
     }
 }

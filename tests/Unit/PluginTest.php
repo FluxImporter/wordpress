@@ -18,15 +18,9 @@ final class PluginTest extends TestCase
     {
         $GLOBALS['wp_test_calls'] = [];
         $GLOBALS['wp_test_options'] = [];
-        $GLOBALS['wpdb'] = new class {
-            public string $prefix = 'wp_';
-            public function get_charset_collate(): string
-            {
-                return '';
-            }
-        };
+        global $wpdb;
+        $wpdb = new \wpdb();
 
-        // Reset singleton between tests.
         $ref = new \ReflectionProperty(Plugin::class, 'instance');
         $ref->setValue(null, null);
     }
@@ -74,5 +68,59 @@ final class PluginTest extends TestCase
         self::assertInstanceOf(RestController::class, $plugin->container()->get(RestController::class));
         self::assertInstanceOf(SourceFactory::class, $plugin->container()->get(SourceFactory::class));
         self::assertInstanceOf(SourceRegistry::class, $plugin->container()->get(SourceRegistry::class));
+    }
+
+    public function test_container_resolves_slice_b2_services(): void
+    {
+        $c = Plugin::getInstance()->container();
+
+        self::assertInstanceOf(
+            \FluxImporter\Storage\Repositories\ImporterRepository::class,
+            $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Storage\Repositories\FileRepository::class,
+            $c->get(\FluxImporter\Storage\Repositories\FileRepository::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Storage\Repositories\LogRepository::class,
+            $c->get(\FluxImporter\Storage\Repositories\LogRepository::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Storage\FileResolver::class,
+            $c->get(\FluxImporter\Storage\FileResolver::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Core\ImporterValidator::class,
+            $c->get(\FluxImporter\Core\ImporterValidator::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Detectors\DetectorRegistry::class,
+            $c->get(\FluxImporter\Detectors\DetectorRegistry::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Detectors\DetectorFactory::class,
+            $c->get(\FluxImporter\Detectors\DetectorFactory::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\ImportersEndpoint::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\FileUploadEndpoint::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\FileDeleteEndpoint::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class)
+        );
     }
 }

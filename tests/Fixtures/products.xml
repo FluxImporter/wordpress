@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<catalog>
+  <product><sku>A1</sku><name>Alpha</name></product>
+  <product><sku>B2</sku><name>Bravo</name></product>
+  <product><sku>C3</sku><name>Charlie</name></product>
+</catalog>
