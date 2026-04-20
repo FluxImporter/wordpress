@@ -24,6 +24,8 @@ final class ImporterLifecycleTest extends TestCase
         $GLOBALS['wp_test_filters'] = [];
         $GLOBALS['wp_test_http_queue'] = [];
         $GLOBALS['wp_test_http_calls'] = [];
+        $GLOBALS['wp_test_max_upload_size'] = 2 * 1024 * 1024;
+        $GLOBALS['wp_test_upload_override'] = null;
 
         global $wpdb;
         $wpdb = new \wpdb();

@@ -20,6 +20,9 @@ final class PreviewRecordsEndpointTest extends TestCase
 
     protected function setUp(): void
     {
+        $GLOBALS['wp_test_calls'] = [];
+        $GLOBALS['wp_test_options'] = [];
+        $GLOBALS['wp_test_filters'] = [];
         global $wpdb;
         $wpdb = new \wpdb();
         $this->files = new FileRepository($wpdb);
