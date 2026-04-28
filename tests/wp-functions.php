@@ -8,6 +8,12 @@ $GLOBALS['wp_test_options'] = [];
 $GLOBALS['wp_test_filters'] = [];
 $GLOBALS['wp_test_http_calls'] ??= [];
 $GLOBALS['wp_test_http_queue'] ??= [];
+$GLOBALS['wp_test_posts']        ??= [];
+$GLOBALS['wp_test_postmeta']     ??= [];
+$GLOBALS['wp_test_terms']        ??= [];
+$GLOBALS['wp_test_post_id_seq']  ??= 0;
+$GLOBALS['wp_test_transients']   ??= [];
+$GLOBALS['wp_test_cache_flushes'] ??= 0;
 
 if (! function_exists('add_action')) {
     function add_action(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
@@ -347,6 +353,129 @@ if (! function_exists('wp_generate_password')) {
             $out .= $chars[random_int(0, strlen($chars) - 1)];
         }
         return $out;
+    }
+}
+
+if (! function_exists('absint')) {
+    function absint(mixed $value): int
+    {
+        return abs((int) $value);
+    }
+}
+
+if (! function_exists('set_transient')) {
+    function set_transient(string $key, mixed $value, int $expiration = 0): bool
+    {
+        $GLOBALS['wp_test_transients'][$key] = [
+            'value'      => $value,
+            'expiration' => $expiration,
+        ];
+        return true;
+    }
+}
+
+if (! function_exists('get_transient')) {
+    function get_transient(string $key): mixed
+    {
+        return $GLOBALS['wp_test_transients'][$key]['value'] ?? false;
+    }
+}
+
+if (! function_exists('delete_transient')) {
+    function delete_transient(string $key): bool
+    {
+        $existed = array_key_exists($key, $GLOBALS['wp_test_transients']);
+        unset($GLOBALS['wp_test_transients'][$key]);
+        return $existed;
+    }
+}
+
+if (! function_exists('wp_cache_flush_runtime')) {
+    function wp_cache_flush_runtime(): bool
+    {
+        $GLOBALS['wp_test_cache_flushes']++;
+        return true;
+    }
+}
+
+if (! function_exists('wp_insert_post')) {
+    /**
+     * @param array<string, mixed> $postarr
+     */
+    function wp_insert_post(array $postarr, bool $wpError = false): int|WP_Error
+    {
+        if (! empty($GLOBALS['wp_test_insert_override'])) {
+            return $GLOBALS['wp_test_insert_override'];
+        }
+        $id = ++$GLOBALS['wp_test_post_id_seq'];
+        $GLOBALS['wp_test_posts'][$id] = array_merge(
+            ['ID' => $id, 'post_status' => 'publish', 'post_type' => 'post'],
+            $postarr,
+            ['ID' => $id]
+        );
+        return $id;
+    }
+}
+
+if (! function_exists('wp_update_post')) {
+    /**
+     * @param array<string, mixed> $postarr
+     */
+    function wp_update_post(array $postarr, bool $wpError = false): int|WP_Error
+    {
+        if (! empty($GLOBALS['wp_test_update_override'])) {
+            return $GLOBALS['wp_test_update_override'];
+        }
+        $id = (int) ($postarr['ID'] ?? 0);
+        if ($id <= 0 || ! isset($GLOBALS['wp_test_posts'][$id])) {
+            return $wpError ? new WP_Error('invalid_post', 'Post not found') : 0;
+        }
+        $GLOBALS['wp_test_posts'][$id] = array_merge($GLOBALS['wp_test_posts'][$id], $postarr);
+        return $id;
+    }
+}
+
+if (! function_exists('update_post_meta')) {
+    function update_post_meta(int $postId, string $key, mixed $value, mixed $prev = ''): bool
+    {
+        $GLOBALS['wp_test_postmeta'][$postId][$key] = $value;
+        return true;
+    }
+}
+
+if (! function_exists('get_post_meta')) {
+    function get_post_meta(int $postId, string $key = '', bool $single = false): mixed
+    {
+        $bag = $GLOBALS['wp_test_postmeta'][$postId] ?? [];
+        if ('' === $key) {
+            return $bag;
+        }
+        if (! array_key_exists($key, $bag)) {
+            return $single ? '' : [];
+        }
+        $value = $bag[$key];
+        return $single ? $value : [$value];
+    }
+}
+
+if (! function_exists('wp_set_object_terms')) {
+    /**
+     * @param int|list<int|string> $terms
+     * @return list<int>|WP_Error
+     */
+    function wp_set_object_terms(int $objectId, int|array $terms, string $taxonomy, bool $append = false): array|WP_Error
+    {
+        if (! empty($GLOBALS['wp_test_set_terms_override'])) {
+            return $GLOBALS['wp_test_set_terms_override'];
+        }
+        $list = is_array($terms) ? $terms : [$terms];
+        $GLOBALS['wp_test_terms'][$objectId][$taxonomy] = $append
+            ? array_values(array_unique(array_merge(
+                $GLOBALS['wp_test_terms'][$objectId][$taxonomy] ?? [],
+                $list
+            )))
+            : array_values($list);
+        return array_map('intval', range(1, count($list)));
     }
 }
 

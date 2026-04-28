@@ -262,3 +262,97 @@ if (! class_exists('wpdb')) {
         }
     }
 }
+
+if (! class_exists('WP_Query')) {
+    /**
+     * Minimal WP_Query stub. Supports:
+     *   - post_type (string)
+     *   - post_status (string|'any'|list<string>|'NOT IN' compare)
+     *   - posts_per_page (int; -1 means all)
+     *   - meta_query: list of {key, value, compare?='='} with implicit AND
+     * Returns matching post IDs in $this->posts (as int IDs) and exposes
+     * found_posts. Does NOT honor pagination, ordering, or other args.
+     */
+    class WP_Query
+    {
+        /** @var list<int> */
+        public array $posts = [];
+        public int $found_posts = 0;
+
+        /**
+         * @param array<string, mixed> $args
+         */
+        public function __construct(array $args = [])
+        {
+            $postType = $args['post_type'] ?? 'post';
+            $status   = $args['post_status'] ?? 'publish';
+            $metaQuery = $args['meta_query'] ?? [];
+            $perPage = (int) ($args['posts_per_page'] ?? 10);
+
+            $matches = [];
+            foreach ($GLOBALS['wp_test_posts'] ?? [] as $id => $post) {
+                if (is_string($postType) && 'any' !== $postType && ($post['post_type'] ?? '') !== $postType) {
+                    continue;
+                }
+                if (! $this->statusMatches($post['post_status'] ?? '', $status)) {
+                    continue;
+                }
+                if (is_array($metaQuery) && ! $this->metaMatches((int) $id, $metaQuery)) {
+                    continue;
+                }
+                $matches[] = (int) $id;
+            }
+            $this->found_posts = count($matches);
+            $this->posts = $perPage < 0 ? $matches : array_slice($matches, 0, $perPage);
+        }
+
+        private function statusMatches(string $current, mixed $expected): bool
+        {
+            if ('any' === $expected) {
+                return ! in_array($current, ['trash', 'auto-draft'], true);
+            }
+            if (is_array($expected)) {
+                if (isset($expected['compare']) && 'NOT IN' === $expected['compare']) {
+                    /** @var list<string> $list */
+                    $list = $expected['value'] ?? [];
+                    return ! in_array($current, $list, true);
+                }
+                return in_array($current, array_values($expected), true);
+            }
+            return (string) $expected === $current;
+        }
+
+        /**
+         * @param array<int|string, mixed> $metaQuery
+         */
+        private function metaMatches(int $postId, array $metaQuery): bool
+        {
+            $bag = $GLOBALS['wp_test_postmeta'][$postId] ?? [];
+            foreach ($metaQuery as $key => $clause) {
+                if ('relation' === $key) {
+                    continue;
+                }
+                if (! is_array($clause) || ! isset($clause['key'])) {
+                    continue;
+                }
+                $compare = (string) ($clause['compare'] ?? '=');
+                $expected = $clause['value'] ?? null;
+                $actual = $bag[$clause['key']] ?? null;
+                if ('=' === $compare) {
+                    if ((string) $actual !== (string) $expected) {
+                        return false;
+                    }
+                    continue;
+                }
+                if ('EXISTS' === $compare) {
+                    if (! array_key_exists($clause['key'], $bag)) {
+                        return false;
+                    }
+                    continue;
+                }
+                return false;
+            }
+            return true;
+        }
+    }
+}
