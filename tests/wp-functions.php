@@ -114,6 +114,12 @@ if (! function_exists('sanitize_text_field')) {
     }
 }
 
+if (! function_exists('wp_strip_all_tags')) {
+    function wp_strip_all_tags(string $text, bool $remove_breaks = false): string {
+        return $remove_breaks ? preg_replace('/\s+/', ' ', strip_tags($text)) : strip_tags($text);
+    }
+}
+
 if (! function_exists('flush_rewrite_rules')) {
     function flush_rewrite_rules(bool $hard = true): void {
         $GLOBALS['wp_test_calls']['flush_rewrite_rules'][] = ['hard' => $hard];
