@@ -88,6 +88,72 @@ final class LogRepository
     }
 
     /**
+     * Merge a partial stats patch into the existing JSON blob for log row $id (recursive merge for nested arrays).
+     *
+     * @param array<string, mixed> $patch
+     */
+    // phpcs:ignore Squiz.Commenting.FunctionComment.ParamNameNoMatch -- $id is native-typed; patch carries the non-obvious shape
+    public function mergeStats(int $id, array $patch): bool
+    {
+        $row = $this->find($id);
+        if (null === $row) {
+            return false;
+        }
+        $current = is_array($row['stats'] ?? null) ? $row['stats'] : [];
+        $merged = $this->deepMerge($current, $patch);
+        $this->wpdb->update(
+            $this->table(),
+            $this->encodeStats(['stats' => $merged]),
+            ['id' => $id],
+        );
+
+        return true;
+    }
+
+    public function updateCursor(int $id, int $chunkIndex, int $resumeOffset): bool
+    {
+        return $this->mergeStats($id, [
+            'cursor' => [
+                'chunk_index'   => $chunkIndex,
+                'resume_offset' => $resumeOffset,
+            ],
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findActiveByImporter(string $importerId): ?array
+    {
+        foreach ($this->findByImporter($importerId) as $row) {
+            $status = (string) ($row['status'] ?? '');
+            if (in_array($status, ['pending', 'running', 'paused'], true)) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed> $base
+     * @param  array<string, mixed> $patch
+     * @return array<string, mixed>
+     */
+    private function deepMerge(array $base, array $patch): array
+    {
+        foreach ($patch as $key => $value) {
+            if (is_array($value) && isset($base[$key]) && is_array($base[$key])) {
+                $base[$key] = $this->deepMerge($base[$key], $value);
+                continue;
+            }
+            $base[$key] = $value;
+        }
+
+        return $base;
+    }
+
+    /**
      * @param  array<string, mixed> $data
      * @return array<string, mixed>
      */
