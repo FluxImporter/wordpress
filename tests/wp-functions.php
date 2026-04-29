@@ -441,6 +441,13 @@ if (! function_exists('wp_update_post')) {
     }
 }
 
+if (! function_exists('get_post_status')) {
+    function get_post_status(int $postId): string|false
+    {
+        return $GLOBALS['wp_test_posts'][$postId]['post_status'] ?? false;
+    }
+}
+
 if (! function_exists('update_post_meta')) {
     function update_post_meta(int $postId, string $key, mixed $value, mixed $prev = ''): bool
     {
