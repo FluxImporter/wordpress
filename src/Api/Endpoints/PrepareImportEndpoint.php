@@ -12,6 +12,7 @@ use FluxImporter\Core\ImporterValidator;
 use FluxImporter\Core\SourceFactory;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ReconciliationService;
+use FluxImporter\Importer\UniqueFieldResolver;
 use FluxImporter\Queue\ChunkQueueInterface;
 use FluxImporter\Storage\FileResolver;
 use FluxImporter\Storage\Repositories\ImporterRepository;
@@ -99,7 +100,7 @@ final class PrepareImportEndpoint extends BaseEndpoint
         }
 
         /** @var list<array<string, mixed>> $records */
-        $uniqueFields = $this->resolveUniqueFields($importer, $mapping);
+        $uniqueFields = UniqueFieldResolver::resolve($importer, $mapping);
         $reconciliation = $this->reconciliation->reconcile(
             $importerId,
             $records,
@@ -144,23 +145,5 @@ final class PrepareImportEndpoint extends BaseEndpoint
                 'restored' => $reconciliation->restored,
             ],
         ]);
-    }
-
-    /**
-     * @param  array<string, mixed> $importer
-     * @param  array<string, mixed> $mapping
-     * @return list<string>
-     */
-    private function resolveUniqueFields(array $importer, array $mapping): array
-    {
-        if (
-            isset($mapping['unique_fields'])
-            && is_array($mapping['unique_fields'])
-            && [] !== $mapping['unique_fields']
-        ) {
-            return array_values(array_map('strval', $mapping['unique_fields']));
-        }
-        $legacy = (string) ($importer['unique_field'] ?? '');
-        return '' === $legacy ? [] : [$legacy];
     }
 }

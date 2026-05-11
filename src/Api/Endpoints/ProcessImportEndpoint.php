@@ -6,6 +6,7 @@ namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Importer\ChunkedProcessor;
+use FluxImporter\Importer\UniqueFieldResolver;
 use FluxImporter\Storage\Repositories\ImporterRepository;
 use FluxImporter\Storage\Repositories\LogRepository;
 use WP_Error;
@@ -61,11 +62,11 @@ final class ProcessImportEndpoint extends BaseEndpoint
         $this->logs->update($logId, $update);
 
         $mapping = is_array($importer['field_mapping'] ?? null) ? $importer['field_mapping'] : [];
-        $uniqueFields = isset($mapping['unique_fields']) && is_array($mapping['unique_fields'])
-            ? array_values(array_map('strval', $mapping['unique_fields']))
-            : null;
+        $resolved = UniqueFieldResolver::resolve($importer, $mapping);
+        $uniqueFields = [] === $resolved ? null : $resolved;
         $legacy = (string) ($importer['unique_field'] ?? '');
 
+        // 5th arg is the owner key for _flux_importer_id meta; currently always equals the importer id.
         $result = $this->processor->processChunk(
             $importerId,
             $chunkIndex,
@@ -79,6 +80,7 @@ final class ProcessImportEndpoint extends BaseEndpoint
 
         $this->logs->mergeStats($logId, $result->stats);
         $this->logs->updateCursor($logId, $result->nextChunkIndex, $result->resumeOffset);
+        $stats = $this->logs->find($logId)['stats'] ?? [];
 
         $totalChunks = (int) ($log['total_chunks'] ?? 0);
 
@@ -89,7 +91,7 @@ final class ProcessImportEndpoint extends BaseEndpoint
             ]);
             return $this->success([
                 'status' => 'completed',
-                'stats'  => $this->logs->find($logId)['stats'] ?? [],
+                'stats'  => $stats,
             ]);
         }
 
@@ -100,7 +102,7 @@ final class ProcessImportEndpoint extends BaseEndpoint
                 'reason'        => $result->reason,
                 'chunk_index'   => $result->nextChunkIndex,
                 'resume_offset' => $result->resumeOffset,
-                'stats'         => $this->logs->find($logId)['stats'] ?? [],
+                'stats'         => $stats,
             ]);
         }
 
@@ -111,7 +113,7 @@ final class ProcessImportEndpoint extends BaseEndpoint
             ]);
             return $this->success([
                 'status' => 'completed',
-                'stats'  => $this->logs->find($logId)['stats'] ?? [],
+                'stats'  => $stats,
             ]);
         }
 
@@ -119,7 +121,7 @@ final class ProcessImportEndpoint extends BaseEndpoint
             'status'           => 'running',
             'next_chunk_index' => $result->nextChunkIndex,
             'resume_offset'    => 0,
-            'stats'            => $this->logs->find($logId)['stats'] ?? [],
+            'stats'            => $stats,
         ]);
     }
 }
