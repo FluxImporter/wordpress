@@ -224,6 +224,93 @@ final class Plugin
                 ),
         );
 
+        $this->container->set(
+            \FluxImporter\Queue\ChunkQueueFactory::class,
+            static fn (): \FluxImporter\Queue\ChunkQueueFactory =>
+                new \FluxImporter\Queue\ChunkQueueFactory(),
+        );
+        $this->container->set(
+            \FluxImporter\Queue\ChunkQueueInterface::class,
+            static fn (Container $c): \FluxImporter\Queue\ChunkQueueInterface =>
+                $c->get(\FluxImporter\Queue\ChunkQueueFactory::class)->create(),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\ImportBudget::class,
+            static fn (): \FluxImporter\Importer\ImportBudget =>
+                new \FluxImporter\Importer\ImportBudget(),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\MappingTransforms::class,
+            static fn (): \FluxImporter\Importer\MappingTransforms =>
+                new \FluxImporter\Importer\MappingTransforms(),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\PostDestination::class,
+            static fn (): \FluxImporter\Importer\PostDestination =>
+                new \FluxImporter\Importer\PostDestination(),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\ImportEngine::class,
+            static fn (Container $c): \FluxImporter\Importer\ImportEngine =>
+                new \FluxImporter\Importer\ImportEngine(
+                    $c->get(\FluxImporter\Importer\MappingTransforms::class),
+                    $c->get(\FluxImporter\Importer\PostDestination::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\ReconciliationService::class,
+            static fn (): \FluxImporter\Importer\ReconciliationService =>
+                new \FluxImporter\Importer\ReconciliationService(),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\ChunkedProcessor::class,
+            static fn (Container $c): \FluxImporter\Importer\ChunkedProcessor =>
+                new \FluxImporter\Importer\ChunkedProcessor(
+                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
+                    $c->get(\FluxImporter\Importer\ImportEngine::class),
+                    $c->get(\FluxImporter\Importer\ImportBudget::class),
+                ),
+        );
+
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\PrepareImportEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\PrepareImportEndpoint =>
+                new \FluxImporter\Api\Endpoints\PrepareImportEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
+                    $c->get(SourceFactory::class),
+                    $c->get(\FluxImporter\Storage\FileResolver::class),
+                    $c->get(\FluxImporter\Core\ImporterValidator::class),
+                    $c->get(\FluxImporter\Api\Services\RecordFilter::class),
+                    $c->get(\FluxImporter\Importer\ReconciliationService::class),
+                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\ProcessImportEndpoint =>
+                new \FluxImporter\Api\Endpoints\ProcessImportEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
+                    $c->get(\FluxImporter\Importer\ChunkedProcessor::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\ImportControlEndpoint =>
+                new \FluxImporter\Api\Endpoints\ImportControlEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
+                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\ImportStatusEndpoint =>
+                new \FluxImporter\Api\Endpoints\ImportStatusEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
+                ),
+        );
+
         $endpoints = [
             \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
@@ -231,6 +318,10 @@ final class Plugin
             \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
             \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
             \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
+            \FluxImporter\Api\Endpoints\PrepareImportEndpoint::class,
+            \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
+            \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,
+            \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
         ];
         $this->container->set(
             RestController::class,
