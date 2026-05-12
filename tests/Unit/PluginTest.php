@@ -131,4 +131,58 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class)
         );
     }
+
+    public function test_container_resolves_slice_d_services(): void
+    {
+        $c = Plugin::getInstance()->container();
+
+        self::assertInstanceOf(
+            \FluxImporter\Queue\ChunkQueueFactory::class,
+            $c->get(\FluxImporter\Queue\ChunkQueueFactory::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Queue\ChunkQueueInterface::class,
+            $c->get(\FluxImporter\Queue\ChunkQueueInterface::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Importer\ImportBudget::class,
+            $c->get(\FluxImporter\Importer\ImportBudget::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Importer\MappingTransforms::class,
+            $c->get(\FluxImporter\Importer\MappingTransforms::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Importer\PostDestination::class,
+            $c->get(\FluxImporter\Importer\PostDestination::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Importer\ImportEngine::class,
+            $c->get(\FluxImporter\Importer\ImportEngine::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Importer\ReconciliationService::class,
+            $c->get(\FluxImporter\Importer\ReconciliationService::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Importer\ChunkedProcessor::class,
+            $c->get(\FluxImporter\Importer\ChunkedProcessor::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\PrepareImportEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\PrepareImportEndpoint::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\ProcessImportEndpoint::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\ImportControlEndpoint::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\ImportStatusEndpoint::class)
+        );
+    }
 }

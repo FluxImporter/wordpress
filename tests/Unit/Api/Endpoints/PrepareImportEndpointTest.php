@@ -1,0 +1,210 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Api\Endpoints;
+
+use FluxImporter\Api\Endpoints\PrepareImportEndpoint;
+use FluxImporter\Api\Services\RecordFilter;
+use FluxImporter\Core\ImporterValidator;
+use FluxImporter\Core\SourceFactory;
+use FluxImporter\Core\SourceRegistry;
+use FluxImporter\Importer\ReconciliationService;
+use FluxImporter\Queue\TransientChunkQueue;
+use FluxImporter\Storage\FileResolver;
+use FluxImporter\Storage\Repositories\FileRepository;
+use FluxImporter\Storage\Repositories\ImporterRepository;
+use FluxImporter\Storage\Repositories\LogRepository;
+use PHPUnit\Framework\TestCase;
+use WP_REST_Request;
+use wpdb;
+
+final class PrepareImportEndpointTest extends TestCase
+{
+    private wpdb $wpdb;
+    private ImporterRepository $importers;
+    private LogRepository $logs;
+    private FileRepository $files;
+    private TransientChunkQueue $queue;
+    private PrepareImportEndpoint $endpoint;
+
+    protected function setUp(): void
+    {
+        $GLOBALS['wp_test_calls'] = [];
+        $GLOBALS['wp_test_transients'] = [];
+        $GLOBALS['wp_test_posts'] = [];
+        $GLOBALS['wp_test_postmeta'] = [];
+        $GLOBALS['wp_test_http_calls'] = [];
+        $GLOBALS['wp_test_http_queue'] = [];
+        $GLOBALS['wp_test_post_id_seq'] = 0;
+        SourceRegistry::reset();
+
+        $this->wpdb = new wpdb();
+        $this->importers = new ImporterRepository($this->wpdb);
+        $this->logs = new LogRepository($this->wpdb);
+        $this->files = new FileRepository($this->wpdb);
+        $this->queue = new TransientChunkQueue();
+
+        $this->endpoint = new PrepareImportEndpoint(
+            $this->importers,
+            $this->logs,
+            new SourceFactory(),
+            new FileResolver($this->files),
+            new ImporterValidator(new SourceFactory(), SourceRegistry::getInstance()),
+            new RecordFilter(),
+            new ReconciliationService(),
+            $this->queue,
+        );
+    }
+
+    private function publishedApiImporter(string $url, string $unique = 'sku'): string
+    {
+        return $this->importers->create([
+            'id'            => 'imp-' . uniqid(),
+            'name'          => 'X',
+            'source_type'   => 'api',
+            'source_config' => ['url' => $url],
+            'field_mapping' => ['title_source' => 'name', 'sku' => 'meta_sku'],
+            'post_type'     => 'post',
+            'unique_field'  => $unique,
+            'status'        => 'published',
+        ]);
+    }
+
+    public function test_register_registers_prepare_route(): void
+    {
+        $this->endpoint->register();
+        $routes = array_column($GLOBALS['wp_test_calls']['register_rest_route'] ?? [], 'route');
+        self::assertContains('/import/prepare/(?P<id>[a-z0-9-]+)', $routes);
+    }
+
+    public function test_happy_path_returns_log_id_and_chunks(): void
+    {
+        $payload = json_encode([
+            ['name' => 'A', 'sku' => 'a1'],
+            ['name' => 'B', 'sku' => 'b1'],
+        ]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $payload, 'status' => 200]];
+
+        $id = $this->publishedApiImporter('https://api.example/data');
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+
+        $resp = $this->endpoint->handle($req);
+        $data = $resp->get_data()['data'];
+
+        self::assertArrayHasKey('log_id', $data);
+        self::assertSame(2, $data['total_records']);
+        self::assertSame(1, $data['total_chunks']);
+        self::assertArrayHasKey('reconciliation', $data);
+    }
+
+    public function test_purges_queue_before_enqueue(): void
+    {
+        $payload = json_encode([['name' => 'A', 'sku' => 'a1']]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $payload, 'status' => 200]];
+        $id = $this->publishedApiImporter('https://api.example/data');
+        $this->queue->enqueue($id, 99, [['stale' => true]]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $this->endpoint->handle($req);
+
+        self::assertNull($this->queue->dequeue($id, 99));
+    }
+
+    public function test_rejects_when_active_log_exists(): void
+    {
+        $payload = json_encode([['name' => 'A', 'sku' => 'a1']]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $payload, 'status' => 200]];
+        $id = $this->publishedApiImporter('https://api.example/data');
+        $this->logs->create(['importer_id' => $id, 'status' => 'running']);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('run_in_progress', $resp->get_error_code());
+    }
+
+    public function test_rejects_when_importer_not_published(): void
+    {
+        $id = $this->importers->create([
+            'id'            => 'imp-draft',
+            'name'          => 'X',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/data'],
+            'field_mapping' => ['title_source' => 'name', 'sku' => 'meta_sku'],
+            'post_type'     => 'post',
+            'unique_field'  => 'sku',
+            'status'        => 'draft',
+        ]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('not_publishable', $resp->get_error_code());
+    }
+
+    public function test_rejects_unknown_importer_with_404(): void
+    {
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', 'does-not-exist');
+        $resp = $this->endpoint->handle($req);
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('importer_not_found', $resp->get_error_code());
+    }
+
+    public function test_records_reconciliation_summary_in_response(): void
+    {
+        $payload = json_encode([['name' => 'A', 'sku' => 'a1']]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $payload, 'status' => 200]];
+        $id = $this->publishedApiImporter('https://api.example/data');
+
+        $GLOBALS['wp_test_posts'][1] = ['ID' => 1, 'post_status' => 'publish', 'post_type' => 'post'];
+        $GLOBALS['wp_test_postmeta'][1] = [
+            '_flux_importer_id'  => $id,
+            '_flux_unique_value' => 'sku=stale',
+        ];
+        $GLOBALS['wp_test_post_id_seq'] = 1;
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+        $data = $resp->get_data()['data'];
+
+        self::assertSame(1, $data['reconciliation']['removed']);
+        self::assertSame(0, $data['reconciliation']['restored']);
+    }
+
+    public function test_filters_apply_before_chunking(): void
+    {
+        $payload = json_encode([
+            ['name' => 'A', 'sku' => 'a1', 'status' => 'pub'],
+            ['name' => 'B', 'sku' => 'b1', 'status' => 'draft'],
+        ]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $payload, 'status' => 200]];
+        $id = $this->importers->create([
+            'id'            => 'imp-filter',
+            'name'          => 'X',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/data'],
+            'field_mapping' => [
+                'title_source' => 'name',
+                'sku'          => 'meta_sku',
+                'filters'      => [['field' => 'status', 'operator' => 'equals', 'value' => 'pub']],
+            ],
+            'post_type'    => 'post',
+            'unique_field' => 'sku',
+            'status'       => 'published',
+        ]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $data = $this->endpoint->handle($req)->get_data()['data'];
+        self::assertSame(1, $data['total_records']);
+    }
+}
