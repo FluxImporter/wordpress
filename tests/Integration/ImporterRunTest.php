@@ -208,11 +208,8 @@ final class ImporterRunTest extends TestCase
         $resp = $this->process->handle($req);
         self::assertSame('completed', $resp->get_data()['data']['status']);
 
-        // Per-chunk stats overwrite (mergeStats does not accumulate scalars),
-        // so the log reflects the last chunk only. The global post store
-        // confirms both chunks executed end-to-end.
         $row = $this->logs->find($logId);
-        self::assertSame(25, $row['stats']['processed']);
+        self::assertSame(75, $row['stats']['processed']);
         self::assertCount(75, $GLOBALS['wp_test_posts']);
     }
 

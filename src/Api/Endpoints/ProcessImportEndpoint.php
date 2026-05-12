@@ -78,7 +78,18 @@ final class ProcessImportEndpoint extends BaseEndpoint
             '' === $legacy ? null : $legacy,
         );
 
-        $this->logs->mergeStats($logId, $result->stats);
+        // mergeStats overwrites scalars; sum the per-chunk counters into prior totals
+        // so a multi-chunk run reports cumulative progress, not just the last chunk.
+        $priorStats = is_array($log['stats'] ?? null) ? $log['stats'] : [];
+        $accumulated = $result->stats;
+        foreach (['processed', 'created', 'updated', 'skipped', 'failed'] as $counter) {
+            if (! isset($priorStats[$counter]) && ! isset($result->stats[$counter])) {
+                continue;
+            }
+            $accumulated[$counter] = (int) ($priorStats[$counter] ?? 0)
+                + (int) ($result->stats[$counter] ?? 0);
+        }
+        $this->logs->mergeStats($logId, $accumulated);
         $this->logs->updateCursor($logId, $result->nextChunkIndex, $result->resumeOffset);
         $stats = $this->logs->find($logId)['stats'] ?? [];
 
