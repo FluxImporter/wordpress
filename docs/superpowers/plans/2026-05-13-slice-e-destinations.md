@@ -80,8 +80,9 @@ Find the existing `$GLOBALS['wp_test_posts'] ??= [];` block at the top of the fi
 $GLOBALS['wp_test_users']          ??= [];
 $GLOBALS['wp_test_usermeta']       ??= [];
 $GLOBALS['wp_test_user_id_seq']    ??= 0;
+$GLOBALS['wp_test_term_store']     ??= [];
 $GLOBALS['wp_test_termmeta']       ??= [];
-$GLOBALS['wp_test_term_id_seq']    ??= ($GLOBALS['wp_test_term_id_seq'] ?? 0);
+$GLOBALS['wp_test_term_id_seq']    ??= 0;
 $GLOBALS['wp_test_post_types']     ??= [];
 $GLOBALS['wp_test_taxonomies']     ??= [];
 $GLOBALS['wp_test_insert_user_override'] ??= null;
@@ -90,7 +91,7 @@ $GLOBALS['wp_test_insert_term_override'] ??= null;
 $GLOBALS['wp_test_update_term_override'] ??= null;
 ```
 
-Note: `wp_test_terms` already exists from slice D. We only add the meta companion and the id sequence.
+Note: slice D already has a `wp_test_terms` global, but it is keyed by **post ID** and holds object→term *assignments* (`wp_test_terms[$postId][$taxonomy] = [...]`), written by the `wp_set_object_terms` stub. The slice E term-entity stubs need a different shape — keyed by **term ID**, holding term field rows — so they use a dedicated `wp_test_term_store` global. This avoids a latent collision where a post ID and a term ID could clash in the same global. `wp_test_terms` is left untouched for slice D's `wp_set_object_terms`; `wp_test_term_store` is new.
 
 - [ ] **Step 2: Append user stubs to `tests/wp-functions.php`**
 
@@ -204,7 +205,7 @@ if (! function_exists('wp_insert_term')) {
             return new WP_Error('empty_term_name', 'A name is required to create a term.');
         }
         $id = ++$GLOBALS['wp_test_term_id_seq'];
-        $GLOBALS['wp_test_terms'][$id] = array_merge(
+        $GLOBALS['wp_test_term_store'][$id] = array_merge(
             [
                 'term_id'     => $id,
                 'name'        => $name,
@@ -230,11 +231,11 @@ if (! function_exists('wp_update_term')) {
         if (! empty($GLOBALS['wp_test_update_term_override'])) {
             return $GLOBALS['wp_test_update_term_override'];
         }
-        if (! isset($GLOBALS['wp_test_terms'][$termId])) {
+        if (! isset($GLOBALS['wp_test_term_store'][$termId])) {
             return new WP_Error('invalid_term', 'Term does not exist.');
         }
-        $GLOBALS['wp_test_terms'][$termId] = array_merge(
-            $GLOBALS['wp_test_terms'][$termId],
+        $GLOBALS['wp_test_term_store'][$termId] = array_merge(
+            $GLOBALS['wp_test_term_store'][$termId],
             $args,
             ['term_id' => $termId, 'taxonomy' => $taxonomy],
         );
@@ -245,7 +246,7 @@ if (! function_exists('wp_update_term')) {
 if (! function_exists('get_term')) {
     function get_term(int $termId, string $taxonomy = ''): object|null|WP_Error
     {
-        $term = $GLOBALS['wp_test_terms'][$termId] ?? null;
+        $term = $GLOBALS['wp_test_term_store'][$termId] ?? null;
         if (null === $term) {
             return null;
         }
@@ -282,7 +283,7 @@ if (! function_exists('update_term_meta')) {
 if (! function_exists('term_exists')) {
     function term_exists(string|int $term, string $taxonomy = ''): array|int|null
     {
-        foreach ($GLOBALS['wp_test_terms'] as $row) {
+        foreach ($GLOBALS['wp_test_term_store'] as $row) {
             if ('' !== $taxonomy && ($row['taxonomy'] ?? '') !== $taxonomy) {
                 continue;
             }
@@ -451,7 +452,7 @@ if (! class_exists('WP_Term_Query')) {
             unset($metaQuery['relation']);
 
             $matchingIds = [];
-            foreach ($GLOBALS['wp_test_terms'] as $term) {
+            foreach ($GLOBALS['wp_test_term_store'] as $term) {
                 $id = (int) ($term['term_id'] ?? 0);
                 if ($id <= 0) {
                     continue;
@@ -1497,7 +1498,7 @@ final class TermDestinationTest extends TestCase
 {
     protected function setUp(): void
     {
-        $GLOBALS['wp_test_terms'] = [];
+        $GLOBALS['wp_test_term_store'] = [];
         $GLOBALS['wp_test_termmeta'] = [];
         $GLOBALS['wp_test_term_id_seq'] = 0;
         $GLOBALS['wp_test_insert_term_override'] = null;
@@ -1534,9 +1535,9 @@ final class TermDestinationTest extends TestCase
 
         self::assertSame('created', $result->status);
         self::assertSame(1, $result->postId);
-        self::assertSame('Fiction', $GLOBALS['wp_test_terms'][1]['name']);
-        self::assertSame('category', $GLOBALS['wp_test_terms'][1]['taxonomy']);
-        self::assertSame('Fiction books', $GLOBALS['wp_test_terms'][1]['description']);
+        self::assertSame('Fiction', $GLOBALS['wp_test_term_store'][1]['name']);
+        self::assertSame('category', $GLOBALS['wp_test_term_store'][1]['taxonomy']);
+        self::assertSame('Fiction books', $GLOBALS['wp_test_term_store'][1]['description']);
         self::assertSame('imp-1', $GLOBALS['wp_test_termmeta'][1][PostDestination::META_IMPORTER_ID]);
         self::assertSame('slug=fiction', $GLOBALS['wp_test_termmeta'][1][PostDestination::META_UNIQUE_VALUE]);
     }
@@ -1551,7 +1552,7 @@ final class TermDestinationTest extends TestCase
 
     public function test_update_path_when_identity_already_exists(): void
     {
-        $GLOBALS['wp_test_terms'][4] = ['term_id' => 4, 'name' => 'Old name', 'taxonomy' => 'category'];
+        $GLOBALS['wp_test_term_store'][4] = ['term_id' => 4, 'name' => 'Old name', 'taxonomy' => 'category'];
         $GLOBALS['wp_test_termmeta'][4] = [
             PostDestination::META_IMPORTER_ID  => 'imp-1',
             PostDestination::META_UNIQUE_VALUE => 'slug=fiction',
@@ -1564,13 +1565,13 @@ final class TermDestinationTest extends TestCase
 
         self::assertSame('updated', $result->status);
         self::assertSame(4, $result->postId);
-        self::assertSame('Updated', $GLOBALS['wp_test_terms'][4]['description']);
+        self::assertSame('Updated', $GLOBALS['wp_test_term_store'][4]['description']);
     }
 
     public function test_no_match_with_different_taxonomy_inserts_new(): void
     {
         // Identical importer id + unique value, but stored in a different taxonomy.
-        $GLOBALS['wp_test_terms'][3] = ['term_id' => 3, 'name' => 'Fiction', 'taxonomy' => 'genre'];
+        $GLOBALS['wp_test_term_store'][3] = ['term_id' => 3, 'name' => 'Fiction', 'taxonomy' => 'genre'];
         $GLOBALS['wp_test_termmeta'][3] = [
             PostDestination::META_IMPORTER_ID  => 'imp-1',
             PostDestination::META_UNIQUE_VALUE => 'slug=fiction',
@@ -1590,7 +1591,7 @@ final class TermDestinationTest extends TestCase
             'coreFields' => ['description' => 'authoritative description'],
         ]));
 
-        self::assertSame('authoritative description', $GLOBALS['wp_test_terms'][$result->postId]['description']);
+        self::assertSame('authoritative description', $GLOBALS['wp_test_term_store'][$result->postId]['description']);
     }
 
     public function test_slug_and_parent_pass_through_from_core(): void
@@ -1599,8 +1600,8 @@ final class TermDestinationTest extends TestCase
             'coreFields' => ['slug' => 'fiction-genre', 'parent' => 9],
         ]));
 
-        self::assertSame('fiction-genre', $GLOBALS['wp_test_terms'][$result->postId]['slug']);
-        self::assertSame(9, $GLOBALS['wp_test_terms'][$result->postId]['parent']);
+        self::assertSame('fiction-genre', $GLOBALS['wp_test_term_store'][$result->postId]['slug']);
+        self::assertSame(9, $GLOBALS['wp_test_term_store'][$result->postId]['parent']);
     }
 
     public function test_wp_insert_term_error_returns_failed_result(): void
@@ -2550,8 +2551,8 @@ public function test_engine_dispatches_to_term_destination_for_term_entity(): vo
     );
 
     self::assertSame('created', $result->status);
-    self::assertSame('Fiction', $GLOBALS['wp_test_terms'][$result->postId]['name']);
-    self::assertSame('category', $GLOBALS['wp_test_terms'][$result->postId]['taxonomy']);
+    self::assertSame('Fiction', $GLOBALS['wp_test_term_store'][$result->postId]['name']);
+    self::assertSame('category', $GLOBALS['wp_test_term_store'][$result->postId]['taxonomy']);
 }
 
 public function test_user_entity_routes_user_prefix_to_core(): void
@@ -3227,8 +3228,8 @@ public function test_term_importer_routes_to_term_destination_with_settings_taxo
     $response = $this->endpoint->handle($request);
 
     self::assertSame('completed', $response->get_data()['data']['status']);
-    self::assertCount(1, $GLOBALS['wp_test_terms']);
-    self::assertSame('category', $GLOBALS['wp_test_terms'][1]['taxonomy']);
+    self::assertCount(1, $GLOBALS['wp_test_term_store']);
+    self::assertSame('category', $GLOBALS['wp_test_term_store'][1]['taxonomy']);
 }
 
 public function test_missing_entity_type_defaults_to_post(): void
@@ -3939,8 +3940,8 @@ public function test_term_importer_full_run_creates_terms_in_taxonomy(): void
     $resp = $this->process->handle($req);
     self::assertSame('completed', $resp->get_data()['data']['status']);
 
-    self::assertCount(2, $GLOBALS['wp_test_terms']);
-    foreach ($GLOBALS['wp_test_terms'] as $term) {
+    self::assertCount(2, $GLOBALS['wp_test_term_store']);
+    foreach ($GLOBALS['wp_test_term_store'] as $term) {
         self::assertSame('category', $term['taxonomy']);
     }
 }
@@ -3972,7 +3973,7 @@ use FluxImporter\Destination\DestinationFactory;
 use FluxImporter\Destination\DestinationRegistry;
 ```
 
-And in the existing setUp, add `$GLOBALS['wp_test_users']`, `$GLOBALS['wp_test_usermeta']`, `$GLOBALS['wp_test_user_id_seq']`, `$GLOBALS['wp_test_terms']`, `$GLOBALS['wp_test_termmeta']`, `$GLOBALS['wp_test_term_id_seq']` resets to the top alongside the existing resets.
+And in the existing setUp, add `$GLOBALS['wp_test_users']`, `$GLOBALS['wp_test_usermeta']`, `$GLOBALS['wp_test_user_id_seq']`, `$GLOBALS['wp_test_term_store']`, `$GLOBALS['wp_test_termmeta']`, `$GLOBALS['wp_test_term_id_seq']` resets to the top alongside the existing resets.
 
 - [ ] **Step 4: Run to verify the failures, then green**
 
@@ -4000,7 +4001,7 @@ test(slice-e): cover user and term importer round-trips in integration
 Two new tests in ImporterRunTest exercise prepare -> process end-to-end
 for the user entity and the term entity, asserting reconciliation is
 skipped (returns 0/0), users land in wp_test_users with identity meta,
-terms land in wp_test_terms in the configured taxonomy. Adds the
+terms land in wp_test_term_store in the configured taxonomy. Adds the
 required global resets and the DestinationFactory wiring to setUp.
 
 Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
