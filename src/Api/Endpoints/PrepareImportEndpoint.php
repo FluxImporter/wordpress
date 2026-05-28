@@ -11,6 +11,7 @@ use FluxImporter\Core\Exceptions\SourceFactoryException;
 use FluxImporter\Core\ImporterValidator;
 use FluxImporter\Core\SourceFactory;
 use FluxImporter\Importer\ChunkedProcessor;
+use FluxImporter\Importer\ReconciliationResult;
 use FluxImporter\Importer\ReconciliationService;
 use FluxImporter\Importer\UniqueFieldResolver;
 use FluxImporter\Queue\ChunkQueueInterface;
@@ -101,12 +102,17 @@ final class PrepareImportEndpoint extends BaseEndpoint
 
         /** @var list<array<string, mixed>> $records */
         $uniqueFields = UniqueFieldResolver::resolve($importer, $mapping);
-        $reconciliation = $this->reconciliation->reconcile(
-            $importerId,
-            $records,
-            $uniqueFields,
-            (string) ($importer['post_type'] ?? 'post'),
-        );
+        $entityType = (string) ($importer['entity_type'] ?? 'post');
+        if ('post' === $entityType) {
+            $reconciliation = $this->reconciliation->reconcile(
+                $importerId,
+                $records,
+                $uniqueFields,
+                (string) ($importer['post_type'] ?? 'post'),
+            );
+        } else {
+            $reconciliation = new ReconciliationResult(0, 0, []);
+        }
 
         $this->queue->purge($importerId);
         $chunks = array_chunk($records, ChunkedProcessor::DEFAULT_CHUNK_SIZE);
