@@ -66,6 +66,18 @@ final class ProcessImportEndpoint extends BaseEndpoint
         $uniqueFields = [] === $resolved ? null : $resolved;
         $legacy = (string) ($importer['unique_field'] ?? '');
 
+        $entityType = (string) ($importer['entity_type'] ?? 'post');
+        $entityHint = match ($entityType) {
+            'post' => (string) ($importer['post_type'] ?? 'post'),
+            'user' => '',
+            'term' => (string) (
+                is_array($importer['settings'] ?? null)
+                    ? ($importer['settings']['taxonomy'] ?? '')
+                    : ''
+            ),
+            default => '',
+        };
+
         // 5th arg is the owner key for _flux_importer_id meta; currently always equals the importer id.
         $result = $this->processor->processChunk(
             $importerId,
@@ -73,8 +85,8 @@ final class ProcessImportEndpoint extends BaseEndpoint
             $resumeOffset,
             $mapping,
             $importerId,
-            'post',                                        // entityType — Task 13 makes this dynamic.
-            (string) ($importer['post_type'] ?? 'post'), // entityHint.
+            $entityType,
+            $entityHint,
             $uniqueFields,
             '' === $legacy ? null : $legacy,
         );
