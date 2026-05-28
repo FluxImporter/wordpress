@@ -25,7 +25,7 @@ final class MigratorTest extends TestCase
 
     public function test_run_creates_three_tables_and_sets_version(): void
     {
-        $migrator = new Migrator(currentVersion: 3);
+        $migrator = new Migrator(currentVersion: 4);
         $migrator->run();
 
         $calls = $GLOBALS['wp_test_calls']['dbDelta'] ?? [];
@@ -40,14 +40,14 @@ final class MigratorTest extends TestCase
         self::assertStringContainsString('wp_fluximporter_logs', $joined);
         self::assertStringContainsString('wp_fluximporter_files', $joined);
 
-        self::assertSame(3, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(4, $GLOBALS['wp_test_options']['flux_importer_db_version']);
     }
 
     public function test_run_is_skipped_when_stored_version_is_current(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 3;
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 4;
 
-        (new Migrator(currentVersion: 3))->run();
+        (new Migrator(currentVersion: 4))->run();
 
         self::assertArrayNotHasKey('dbDelta', $GLOBALS['wp_test_calls']);
     }
@@ -56,9 +56,21 @@ final class MigratorTest extends TestCase
     {
         $GLOBALS['wp_test_options']['flux_importer_db_version'] = 1;
 
-        (new Migrator(currentVersion: 3))->run();
+        (new Migrator(currentVersion: 4))->run();
 
         self::assertArrayHasKey('dbDelta', $GLOBALS['wp_test_calls']);
-        self::assertSame(3, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(4, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+    }
+
+    public function test_importers_table_includes_entity_type_column(): void
+    {
+        (new Migrator(currentVersion: 4))->run();
+
+        $queries = $GLOBALS['wp_test_calls']['dbDelta'][0]['queries'];
+        $joined = implode("\n", $queries);
+        self::assertStringContainsString(
+            "entity_type varchar(20) NOT NULL DEFAULT 'post'",
+            $joined,
+        );
     }
 }

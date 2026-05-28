@@ -60,7 +60,7 @@ final class Plugin
 
     private function registerCoreServices(): void
     {
-        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 3;
+        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 4;
 
         $this->container->set(
             Migrator::class,

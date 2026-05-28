@@ -35,6 +35,7 @@ final class Migrator
             source_config longtext,
             field_mapping longtext,
             post_type varchar(50) DEFAULT 'post',
+            entity_type varchar(20) NOT NULL DEFAULT 'post',
             unique_field varchar(255) DEFAULT NULL,
             status varchar(20) DEFAULT 'draft',
             settings longtext,
