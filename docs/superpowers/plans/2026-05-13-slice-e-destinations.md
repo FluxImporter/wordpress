@@ -586,6 +586,11 @@ final class DestinationPayloadTest extends TestCase
             entityHint: '',
         );
 
+        self::assertSame('', $payload->compositeIdentity);
+        self::assertSame('', $payload->importerId);
+        self::assertSame('', $payload->title);
+        self::assertSame('', $payload->content);
+        self::assertSame('', $payload->entityHint);
         self::assertSame([], $payload->coreFields);
         self::assertSame([], $payload->meta);
         self::assertSame([], $payload->taxAssignments);
@@ -600,7 +605,7 @@ Expected: failure — `DestinationPayload` class not found.
 
 - [ ] **Step 3: Implement `DestinationPayload`**
 
-Create `src/Destination/DestinationPayload.php`:
+Create `src/Destination/DestinationPayload.php`. Note the `phpcs:disable` block — the partial `@param` documentation (only the array fields, since string params don't need PHPStan-style generic annotations) trips three Squiz/Slevomat sniffs unless we disable them. This matches the existing pattern used in `src/Importer/ChunkResult.php`, `src/Importer/PostDestination.php`, and `src/Importer/ImportEngine.php` from slice D.
 
 ```php
 <?php
@@ -609,12 +614,15 @@ declare(strict_types=1);
 
 namespace FluxImporter\Destination;
 
+// Array params carry PHPStan-style generics; Squiz/Slevomat conflict on promoted @param list.
+// phpcs:disable Squiz.Commenting.FunctionComment.ParamNameNoMatch,Squiz.Commenting.FunctionComment.SpacingAfterParamType,SlevomatCodingStandard.TypeHints.ParameterTypeHint.UselessAnnotation
+
 final class DestinationPayload
 {
     /**
-     * @param array<string, mixed>         $coreFields
-     * @param array<string, mixed>         $meta
-     * @param array<string, list<mixed>>   $taxAssignments
+     * @param array<string, mixed>       $coreFields
+     * @param array<string, mixed>       $meta
+     * @param array<string, list<mixed>> $taxAssignments
      */
     public function __construct(
         public readonly string $compositeIdentity,
@@ -628,12 +636,14 @@ final class DestinationPayload
     ) {
     }
 }
+
+// phpcs:enable
 ```
 
 - [ ] **Step 4: Verify tests pass**
 
 Run: `vendor/bin/phpunit tests/Unit/Destination/DestinationPayloadTest.php 2>&1 | tail -5`
-Expected: `OK (2 tests, 11 assertions)`.
+Expected: `OK (2 tests, 16 assertions)`.
 
 - [ ] **Step 5: Verify static checks**
 
