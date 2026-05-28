@@ -8,7 +8,7 @@ use FluxImporter\Destination\DestinationInterface;
 use FluxImporter\Destination\DestinationPayload;
 use FluxImporter\Importer\ImportResult;
 
-final class DestinationStub implements DestinationInterface
+class DestinationStub implements DestinationInterface
 {
     /** @var list<DestinationPayload> */
     public array $upserts = [];
