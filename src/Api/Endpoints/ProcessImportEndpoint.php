@@ -73,7 +73,8 @@ final class ProcessImportEndpoint extends BaseEndpoint
             $resumeOffset,
             $mapping,
             $importerId,
-            (string) ($importer['post_type'] ?? 'post'),
+            'post',                                        // entityType — Task 13 makes this dynamic.
+            (string) ($importer['post_type'] ?? 'post'), // entityHint.
             $uniqueFields,
             '' === $legacy ? null : $legacy,
         );
