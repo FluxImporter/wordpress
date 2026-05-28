@@ -1416,6 +1416,7 @@ final class UserDestination implements DestinationInterface
     {
         $query = new WP_User_Query([
             'number'     => 1,
+            // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded identity lookup (two indexed meta keys)
             'meta_query' => [
                 'relation' => 'AND',
                 ['key' => PostDestination::META_IMPORTER_ID, 'value' => $importerId, 'compare' => '='],
@@ -1726,6 +1727,7 @@ final class TermDestination implements DestinationInterface
             'taxonomy'   => $taxonomy,
             'number'     => 1,
             'hide_empty' => false,
+            // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded identity lookup (two indexed meta keys)
             'meta_query' => [
                 'relation' => 'AND',
                 ['key' => PostDestination::META_IMPORTER_ID, 'value' => $importerId, 'compare' => '='],
