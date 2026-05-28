@@ -1736,7 +1736,13 @@ final class TermDestination implements DestinationInterface
         ]);
 
         $ids = $query->get_terms();
-        return [] === $ids ? null : (int) $ids[0];
+        // WP's WP_Term_Query::get_terms() returns WP_Term[]|int[]|string[]|string per the
+        // official stubs, so we can't blindly cast to int — handle each element type.
+        if ([] === $ids || ! is_array($ids)) {
+            return null;
+        }
+        $first = $ids[0];
+        return $first instanceof \WP_Term ? $first->term_id : (int) $first;
     }
 
     /**
