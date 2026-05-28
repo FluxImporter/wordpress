@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Api\Endpoints;
 
 use FluxImporter\Api\Endpoints\ProcessImportEndpoint;
+use FluxImporter\Destination\DestinationFactory;
+use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Destination\PostDestination;
 use FluxImporter\Queue\TransientChunkQueue;
 use FluxImporter\Storage\Repositories\ImporterRepository;
 use FluxImporter\Storage\Repositories\LogRepository;
@@ -37,6 +38,7 @@ final class ProcessImportEndpointTest extends TestCase
         $GLOBALS['wp_test_postmeta'] = [];
         $GLOBALS['wp_test_terms'] = [];
         $GLOBALS['wp_test_post_id_seq'] = 0;
+        DestinationRegistry::reset();
 
         $this->wpdb = new wpdb();
         $this->importers = new ImporterRepository($this->wpdb);
@@ -45,7 +47,7 @@ final class ProcessImportEndpointTest extends TestCase
 
         $processor = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             new ImportBudget(memoryLimitBytes: 1024 * 1024 * 1024),
         );
         $this->endpoint = new ProcessImportEndpoint(
@@ -176,7 +178,7 @@ final class ProcessImportEndpointTest extends TestCase
         [$importerId, $logId] = $this->setupRun('imp-pause');
         $exhausted = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             new ImportBudget(
                 now: static function (): float {
                     static $t = 1000.0;

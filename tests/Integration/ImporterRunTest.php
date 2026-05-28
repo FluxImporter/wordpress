@@ -12,9 +12,10 @@ use FluxImporter\Core\SourceFactory;
 use FluxImporter\Core\SourceRegistry;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
+use FluxImporter\Destination\DestinationFactory;
+use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Destination\PostDestination;
 use FluxImporter\Importer\ReconciliationService;
 use FluxImporter\Queue\TransientChunkQueue;
 use FluxImporter\Storage\FileResolver;
@@ -50,6 +51,7 @@ final class ImporterRunTest extends TestCase
         $GLOBALS['wp_test_update_override'] = null;
         $GLOBALS['wp_test_set_terms_override'] = null;
         SourceRegistry::reset();
+        DestinationRegistry::reset();
 
         $this->wpdb = new wpdb();
         $this->importers = new ImporterRepository($this->wpdb);
@@ -64,7 +66,7 @@ final class ImporterRunTest extends TestCase
         $filter = new RecordFilter();
         $processor = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             new ImportBudget(memoryLimitBytes: 1024 * 1024 * 1024),
         );
 

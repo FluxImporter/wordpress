@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace FluxImporter\Importer;
 
+use FluxImporter\Destination\DestinationFactory;
 use FluxImporter\Destination\DestinationPayload;
-use FluxImporter\Destination\PostDestination;
 
-// Full @param list for import(); Squiz order vs Slevomat useless scalar @param.
 // phpcs:disable Squiz.Commenting.FunctionComment.ParamNameNoMatch,Squiz.Commenting.FunctionComment.SpacingAfterParamType,SlevomatCodingStandard.TypeHints.ParameterTypeHint.UselessAnnotation
 
 final class ImportEngine
@@ -23,25 +22,30 @@ final class ImportEngine
         'importer_id',
     ];
 
+    /** @var array<string, array<string, string>> */
+    private const PREFIXES = [
+        'post' => ['core' => 'post_', 'meta' => 'meta_', 'tax' => 'tax_'],
+        'user' => ['core' => 'user_', 'meta' => 'meta_'],
+        'term' => ['core' => 'term_', 'meta' => 'meta_'],
+    ];
+
     public function __construct(
         private readonly MappingTransforms $transforms,
-        private readonly PostDestination $destination
+        private readonly DestinationFactory $destinations
     ) {
     }
 
     /**
-     * @param array<string, mixed> $record
-     * @param array<string, mixed> $mapping
-     * @param string                 $importerId
-     * @param string                 $postType
-     * @param list<string>|null      $uniqueFields
-     * @param string|null            $legacyUniqueField
+     * @param  array<string, mixed> $record
+     * @param  array<string, mixed> $mapping
+     * @param  list<string>|null    $uniqueFields
      */
     public function import(
         array $record,
         array $mapping,
         string $importerId,
-        string $postType = 'post',
+        string $entityType = 'post',
+        string $entityHint = 'post',
         ?array $uniqueFields = null,
         ?string $legacyUniqueField = null
     ): ImportResult {
@@ -52,7 +56,7 @@ final class ImportEngine
 
         $content = $this->resolveContent($record, $mapping);
 
-        $buckets = $this->walkRules($record, $mapping);
+        $buckets = $this->walkRules($record, $mapping, $entityType);
 
         $identityFields = $this->resolveIdentityFields($mapping, $uniqueFields, $legacyUniqueField);
         if ([] === $identityFields) {
@@ -63,7 +67,8 @@ final class ImportEngine
             return ImportResult::failed('identity_unresolved', $buckets['warnings']);
         }
 
-        $result = $this->destination->upsert(new DestinationPayload(
+        $destination = $this->destinations->create($entityType);
+        $result = $destination->upsert(new DestinationPayload(
             compositeIdentity: $identity,
             importerId: $importerId,
             title: $title,
@@ -71,7 +76,7 @@ final class ImportEngine
             coreFields: $buckets['core'],
             meta: $buckets['meta'],
             taxAssignments: $buckets['tax'],
-            entityHint: $postType,
+            entityHint: $entityHint,
         ));
 
         if ([] === $buckets['warnings']) {
@@ -143,8 +148,8 @@ final class ImportEngine
     }
 
     /**
-     * @param array<string, mixed> $record
-     * @param array<string, mixed> $mapping
+     * @param  array<string, mixed> $record
+     * @param  array<string, mixed> $mapping
      * @return array{
      *   core: array<string, mixed>,
      *   meta: array<string, mixed>,
@@ -152,8 +157,13 @@ final class ImportEngine
      *   warnings: list<string>
      * }
      */
-    private function walkRules(array $record, array $mapping): array
+    private function walkRules(array $record, array $mapping, string $entityType): array
     {
+        $prefixes = self::PREFIXES[$entityType] ?? self::PREFIXES['post'];
+        $corePrefix = $prefixes['core'];
+        $metaPrefix = $prefixes['meta'];
+        $taxPrefix  = $prefixes['tax'] ?? null;
+
         $core = [];
         $meta = [];
         $tax = [];
@@ -179,16 +189,16 @@ final class ImportEngine
                 }
             }
 
-            if (str_starts_with($dest, 'post_')) {
+            if (str_starts_with($dest, $corePrefix)) {
                 $core[$dest] = $value;
                 continue;
             }
-            if (str_starts_with($dest, 'meta_')) {
-                $meta[substr($dest, 5)] = $value;
+            if (str_starts_with($dest, $metaPrefix)) {
+                $meta[substr($dest, strlen($metaPrefix))] = $value;
                 continue;
             }
-            if (str_starts_with($dest, 'tax_')) {
-                $taxonomy = substr($dest, 4);
+            if (null !== $taxPrefix && str_starts_with($dest, $taxPrefix)) {
+                $taxonomy = substr($dest, strlen($taxPrefix));
                 $tax[$taxonomy] = is_array($value) ? array_values($value) : [$value];
                 continue;
             }
@@ -219,8 +229,8 @@ final class ImportEngine
     }
 
     /**
-     * @param list<string>         $fields
-     * @param array<string, mixed> $meta
+     * @param  list<string>         $fields
+     * @param  array<string, mixed> $meta
      */
     private function composeIdentity(array $fields, array $meta): ?string
     {
@@ -257,4 +267,3 @@ final class ImportEngine
 }
 
 // phpcs:enable
-

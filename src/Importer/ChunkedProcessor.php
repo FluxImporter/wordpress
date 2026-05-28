@@ -51,6 +51,7 @@ final class ChunkedProcessor
                 $mapping,
                 $importerIdentifier,
                 $postType,
+                $postType,
                 $uniqueFields,
                 $legacyUniqueField,
             );

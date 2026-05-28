@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Importer;
 
+use FluxImporter\Destination\DestinationFactory;
+use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Destination\PostDestination;
 use FluxImporter\Queue\TransientChunkQueue;
 use PHPUnit\Framework\TestCase;
 
@@ -27,11 +28,12 @@ final class ChunkedProcessorTest extends TestCase
         $GLOBALS['wp_test_transients'] = [];
         $GLOBALS['wp_test_filters'] = [];
         $GLOBALS['wp_test_cache_flushes'] = 0;
+        DestinationRegistry::reset();
 
         $this->queue = new TransientChunkQueue();
         $this->processor = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             $this->budget(),
         );
     }
@@ -102,7 +104,7 @@ final class ChunkedProcessorTest extends TestCase
 
         $processor = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             $this->budget(exhausted: true),
         );
         $result = $processor->processChunk(

@@ -250,11 +250,23 @@ final class Plugin
                 new \FluxImporter\Destination\PostDestination(),
         );
         $this->container->set(
+            \FluxImporter\Destination\DestinationRegistry::class,
+            static fn (): \FluxImporter\Destination\DestinationRegistry =>
+                \FluxImporter\Destination\DestinationRegistry::getInstance(),
+        );
+        $this->container->set(
+            \FluxImporter\Destination\DestinationFactory::class,
+            static fn (Container $c): \FluxImporter\Destination\DestinationFactory =>
+                new \FluxImporter\Destination\DestinationFactory(
+                    $c->get(\FluxImporter\Destination\DestinationRegistry::class),
+                ),
+        );
+        $this->container->set(
             \FluxImporter\Importer\ImportEngine::class,
             static fn (Container $c): \FluxImporter\Importer\ImportEngine =>
                 new \FluxImporter\Importer\ImportEngine(
                     $c->get(\FluxImporter\Importer\MappingTransforms::class),
-                    $c->get(\FluxImporter\Destination\PostDestination::class),
+                    $c->get(\FluxImporter\Destination\DestinationFactory::class),
                 ),
         );
         $this->container->set(
