@@ -2105,9 +2105,10 @@ final class DestinationFactoryTest extends TestCase
 
     public function test_class_swap_filter_replaces_built_in(): void
     {
-        add_filter('flux_importer/destination_class', static function (string $class, string $entityType): string {
+        // Project's add_filter stub only records calls; wire the hook handler directly.
+        $GLOBALS['wp_test_filters']['flux_importer/destination_class'] = static function (string $class, string $entityType): string {
             return 'post' === $entityType ? DestinationStub::class : $class;
-        }, 10, 2);
+        };
 
         self::assertInstanceOf(DestinationStub::class, $this->factory->create('post'));
         self::assertInstanceOf(UserDestination::class, $this->factory->create('user'));
@@ -2115,9 +2116,9 @@ final class DestinationFactoryTest extends TestCase
 
     public function test_filter_returns_non_implementer_throws(): void
     {
-        add_filter('flux_importer/destination_class', static function (): string {
+        $GLOBALS['wp_test_filters']['flux_importer/destination_class'] = static function (): string {
             return \stdClass::class;
-        });
+        };
 
         $this->expectException(DestinationFactoryException::class);
         $this->expectExceptionMessageMatches('/does not implement DestinationInterface/');
