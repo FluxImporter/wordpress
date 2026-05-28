@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Importer;
 
+use FluxImporter\Destination\PostDestination;
 use WP_Query;
 
 // reconcile() documents full parameter contract; scalar @param conflicts with Slevomat/Squiz.

@@ -8,7 +8,7 @@ use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Importer\PostDestination;
+use FluxImporter\Destination\PostDestination;
 use FluxImporter\Queue\TransientChunkQueue;
 use PHPUnit\Framework\TestCase;
 

@@ -6,7 +6,7 @@ namespace FluxImporter\Tests\Unit\Importer;
 
 use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Importer\PostDestination;
+use FluxImporter\Destination\PostDestination;
 use PHPUnit\Framework\TestCase;
 
 final class ImportEngineTest extends TestCase

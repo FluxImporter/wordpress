@@ -2,49 +2,52 @@
 
 declare(strict_types=1);
 
-namespace FluxImporter\Importer;
+namespace FluxImporter\Destination;
 
+use FluxImporter\Importer\ImportResult;
 use WP_Error;
 use WP_Query;
 
 // Squiz requires @param order vs Slevomat marks scalar @param useless; full contract documented here.
 // phpcs:disable Squiz.Commenting.FunctionComment.ParamNameNoMatch,Squiz.Commenting.FunctionComment.SpacingAfterParamType,SlevomatCodingStandard.TypeHints.ParameterTypeHint.UselessAnnotation
 
-final class PostDestination
+final class PostDestination implements DestinationInterface
 {
     public const META_IMPORTER_ID = '_flux_importer_id';
 
     public const META_UNIQUE_VALUE = '_flux_unique_value';
 
-    /**
-     * @param string                       $compositeIdentity
-     * @param string                       $importerId
-     * @param string                       $title
-     * @param string                       $content
-     * @param array<string, mixed>         $coreFields
-     * @param array<string, mixed>         $meta
-     * @param array<string, list<mixed>>   $taxAssignments
-     * @param string                       $postType
-     */
-    public function upsert(
-        string $compositeIdentity,
-        string $importerId,
-        string $title,
-        string $content,
-        array $coreFields,
-        array $meta,
-        array $taxAssignments,
-        string $postType
-    ): ImportResult {
-        $existingId = $this->findExistingPost($importerId, $compositeIdentity, $postType);
+    public function getId(): string
+    {
+        return 'post';
+    }
+
+    public function getLabel(): string
+    {
+        return 'Post';
+    }
+
+    public function getEntityType(): string
+    {
+        return 'post';
+    }
+
+    public function getPriority(): int
+    {
+        return 100;
+    }
+
+    public function upsert(DestinationPayload $payload): ImportResult
+    {
+        $existingId = $this->findExistingPost($payload->importerId, $payload->compositeIdentity, $payload->entityHint);
 
         $postArgs = array_merge(
             ['post_status' => 'publish'],
-            $coreFields,
+            $payload->coreFields,
             [
-                'post_title'   => $title,
-                'post_content' => $content,
-                'post_type'    => $postType,
+                'post_title'   => $payload->title,
+                'post_content' => $payload->content,
+                'post_type'    => $payload->entityHint,
             ],
         );
 
@@ -55,7 +58,13 @@ final class PostDestination
                 return ImportResult::failed($result->get_error_message());
             }
             $postId = (int) $result;
-            $warnings = $this->writeAuxiliaryData($postId, $importerId, $compositeIdentity, $meta, $taxAssignments);
+            $warnings = $this->writeAuxiliaryData(
+                $postId,
+                $payload->importerId,
+                $payload->compositeIdentity,
+                $payload->meta,
+                $payload->taxAssignments,
+            );
 
             return ImportResult::updated($postId, $warnings);
         }
@@ -67,7 +76,13 @@ final class PostDestination
         if (! is_int($result) || $result <= 0) {
             return ImportResult::failed('insert_returned_zero');
         }
-        $warnings = $this->writeAuxiliaryData($result, $importerId, $compositeIdentity, $meta, $taxAssignments);
+        $warnings = $this->writeAuxiliaryData(
+            $result,
+            $payload->importerId,
+            $payload->compositeIdentity,
+            $payload->meta,
+            $payload->taxAssignments,
+        );
 
         return ImportResult::created($result, $warnings);
     }
@@ -131,4 +146,3 @@ final class PostDestination
 }
 
 // phpcs:enable
-

@@ -153,8 +153,8 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Importer\MappingTransforms::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Importer\PostDestination::class,
-            $c->get(\FluxImporter\Importer\PostDestination::class)
+            \FluxImporter\Destination\PostDestination::class,
+            $c->get(\FluxImporter\Destination\PostDestination::class)
         );
         self::assertInstanceOf(
             \FluxImporter\Importer\ImportEngine::class,

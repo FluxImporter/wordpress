@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace FluxImporter\Importer;
 
+use FluxImporter\Destination\DestinationPayload;
+use FluxImporter\Destination\PostDestination;
+
 // Full @param list for import(); Squiz order vs Slevomat useless scalar @param.
 // phpcs:disable Squiz.Commenting.FunctionComment.ParamNameNoMatch,Squiz.Commenting.FunctionComment.SpacingAfterParamType,SlevomatCodingStandard.TypeHints.ParameterTypeHint.UselessAnnotation
 
@@ -60,16 +63,16 @@ final class ImportEngine
             return ImportResult::failed('identity_unresolved', $buckets['warnings']);
         }
 
-        $result = $this->destination->upsert(
-            $identity,
-            $importerId,
-            $title,
-            $content,
-            $buckets['core'],
-            $buckets['meta'],
-            $buckets['tax'],
-            $postType,
-        );
+        $result = $this->destination->upsert(new DestinationPayload(
+            compositeIdentity: $identity,
+            importerId: $importerId,
+            title: $title,
+            content: $content,
+            coreFields: $buckets['core'],
+            meta: $buckets['meta'],
+            taxAssignments: $buckets['tax'],
+            entityHint: $postType,
+        ));
 
         if ([] === $buckets['warnings']) {
             return $result;

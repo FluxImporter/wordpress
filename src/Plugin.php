@@ -245,16 +245,16 @@ final class Plugin
                 new \FluxImporter\Importer\MappingTransforms(),
         );
         $this->container->set(
-            \FluxImporter\Importer\PostDestination::class,
-            static fn (): \FluxImporter\Importer\PostDestination =>
-                new \FluxImporter\Importer\PostDestination(),
+            \FluxImporter\Destination\PostDestination::class,
+            static fn (): \FluxImporter\Destination\PostDestination =>
+                new \FluxImporter\Destination\PostDestination(),
         );
         $this->container->set(
             \FluxImporter\Importer\ImportEngine::class,
             static fn (Container $c): \FluxImporter\Importer\ImportEngine =>
                 new \FluxImporter\Importer\ImportEngine(
                     $c->get(\FluxImporter\Importer\MappingTransforms::class),
-                    $c->get(\FluxImporter\Importer\PostDestination::class),
+                    $c->get(\FluxImporter\Destination\PostDestination::class),
                 ),
         );
         $this->container->set(
