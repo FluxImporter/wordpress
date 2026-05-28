@@ -71,6 +71,11 @@ final class ImporterValidator
             $errors['unique_field'] = 'required';
         }
 
+        $entityType = (string) ($row['entity_type'] ?? 'post');
+        if (! in_array($entityType, ['post', 'user', 'term'], true)) {
+            $errors['entity_type'] = 'unknown';
+        }
+
         return $errors;
     }
 }

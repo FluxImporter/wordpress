@@ -138,4 +138,55 @@ final class ImporterValidatorTest extends TestCase
         ]);
         self::assertArrayNotHasKey('filters', $errors);
     }
+
+    public function test_accepts_entity_type_post(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow(['entity_type' => 'post']));
+        self::assertSame([], $errors);
+    }
+
+    public function test_accepts_entity_type_user(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow(['entity_type' => 'user']));
+        self::assertSame([], $errors);
+    }
+
+    public function test_accepts_entity_type_term(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow([
+            'entity_type' => 'term',
+            'settings'    => ['taxonomy' => 'category'],
+        ]));
+        self::assertSame([], $errors);
+    }
+
+    public function test_rejects_unknown_entity_type(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow(['entity_type' => 'widget']));
+        self::assertSame('unknown', $errors['entity_type']);
+    }
+
+    public function test_missing_entity_type_defaults_to_post(): void
+    {
+        $row = $this->validRow();
+        // No entity_type key set; defaults to 'post' implicitly.
+        $errors = $this->validator->validateForPublish($row);
+        self::assertSame([], $errors);
+    }
+
+    /**
+     * @param array<string, mixed> $overrides
+     * @return array<string, mixed>
+     */
+    private function validRow(array $overrides = []): array
+    {
+        return array_merge([
+            'name'          => 'Products',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/items', 'auth_type' => 'none'],
+            'field_mapping' => ['title' => 'name'],
+            'post_type'     => 'post',
+            'unique_field'  => 'sku',
+        ], $overrides);
+    }
 }
