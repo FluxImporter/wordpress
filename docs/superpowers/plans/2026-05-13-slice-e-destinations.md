@@ -3625,12 +3625,12 @@ final class DestinationEndpointTest extends TestCase
 
     public function test_register_wires_three_routes(): void
     {
-        $GLOBALS['wp_test_rest_routes'] = [];
+        $GLOBALS['wp_test_calls'] = [];
         $this->endpoint->register();
-        $paths = array_column($GLOBALS['wp_test_rest_routes'], 'path');
-        self::assertContains('destinations', $paths);
-        self::assertContains('destinations/post-types', $paths);
-        self::assertContains('destinations/taxonomies', $paths);
+        $routes = array_column($GLOBALS['wp_test_calls']['register_rest_route'] ?? [], 'route');
+        self::assertContains('/destinations', $routes);
+        self::assertContains('/destinations/post-types', $routes);
+        self::assertContains('/destinations/taxonomies', $routes);
     }
 }
 ```
@@ -3681,10 +3681,12 @@ final class DestinationEndpoint extends BaseEndpoint
         $types = get_post_types(['public' => true], 'objects');
         $rows = [];
         foreach ($types as $slug => $obj) {
+            // Properties on WP_Post_Type are non-nullable per the WP stubs; PHPStan
+            // level 8 rejects null-coalescing fallbacks here.
             $rows[] = [
                 'slug'         => (string) $slug,
-                'label'        => (string) ($obj->label ?? $slug),
-                'hierarchical' => (bool) ($obj->hierarchical ?? false),
+                'label'        => (string) $obj->label,
+                'hierarchical' => (bool) $obj->hierarchical,
             ];
         }
         return $this->success($rows);
@@ -3698,9 +3700,9 @@ final class DestinationEndpoint extends BaseEndpoint
         foreach ($taxonomies as $slug => $obj) {
             $rows[] = [
                 'slug'         => (string) $slug,
-                'label'        => (string) ($obj->label ?? $slug),
-                'hierarchical' => (bool) ($obj->hierarchical ?? false),
-                'post_types'   => is_array($obj->object_type ?? null) ? array_values($obj->object_type) : [],
+                'label'        => (string) $obj->label,
+                'hierarchical' => (bool) $obj->hierarchical,
+                'post_types'   => array_values($obj->object_type),
             ];
         }
         return $this->success($rows);
