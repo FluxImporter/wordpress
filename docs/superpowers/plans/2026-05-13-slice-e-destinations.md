@@ -745,7 +745,7 @@ use FluxImporter\Destination\DestinationInterface;
 use FluxImporter\Destination\DestinationPayload;
 use FluxImporter\Importer\ImportResult;
 
-final class DestinationStub implements DestinationInterface
+class DestinationStub implements DestinationInterface
 {
     /** @var list<DestinationPayload> */
     public array $upserts = [];
@@ -1842,10 +1842,13 @@ final class DestinationRegistryTest extends TestCase
 
     public function test_filter_can_register_a_new_entity_type(): void
     {
-        add_filter('flux_importer/destinations', static function (array $defaults): array {
+        // The project's add_filter stub only records calls; it doesn't wire
+        // callbacks into apply_filters. Set the hook handler directly, matching
+        // the established pattern in tests/Unit/Core/SourceRegistryTest.php.
+        $GLOBALS['wp_test_filters']['flux_importer/destinations'] = static function (array $defaults): array {
             $defaults['stub'] = DestinationStub::class;
             return $defaults;
-        });
+        };
 
         $merged = DestinationRegistry::getInstance()->getDestinations();
         self::assertSame(DestinationStub::class, $merged['stub']);
@@ -1862,10 +1865,10 @@ final class DestinationRegistryTest extends TestCase
 
     public function test_describe_returns_sorted_metadata(): void
     {
-        add_filter('flux_importer/destinations', static function (array $defaults): array {
+        $GLOBALS['wp_test_filters']['flux_importer/destinations'] = static function (array $defaults): array {
             $defaults['high'] = HighPriorityStub::class;
             return $defaults;
-        });
+        };
 
         $rows = DestinationRegistry::getInstance()->describe();
 
