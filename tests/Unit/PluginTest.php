@@ -185,4 +185,30 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Api\Endpoints\ImportStatusEndpoint::class)
         );
     }
+
+    public function test_container_resolves_slice_e_services(): void
+    {
+        $container = \FluxImporter\Plugin::getInstance()->container();
+
+        self::assertInstanceOf(
+            \FluxImporter\Destination\DestinationRegistry::class,
+            $container->get(\FluxImporter\Destination\DestinationRegistry::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Destination\DestinationFactory::class,
+            $container->get(\FluxImporter\Destination\DestinationFactory::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Destination\UserDestination::class,
+            $container->get(\FluxImporter\Destination\UserDestination::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Destination\TermDestination::class,
+            $container->get(\FluxImporter\Destination\TermDestination::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
+            $container->get(\FluxImporter\Api\Endpoints\DestinationEndpoint::class),
+        );
+    }
 }
