@@ -3886,15 +3886,18 @@ public function test_user_importer_full_run_creates_users(): void
         'source_config' => ['url' => 'https://api.example/users'],
         'field_mapping' => [
             'title_source' => 'name',
-            'login_meta'   => 'meta_login',
+            'name'         => 'meta_login_meta',
             'login'        => 'user_login',
             'email'        => 'user_email',
-            'unique_field' => 'login_meta',
         ],
         'entity_type'   => 'user',
         'unique_field'  => 'login_meta',
         'status'        => 'published',
     ]);
+
+    // Identity composes from the meta bucket only. Rule `'name' => 'meta_login_meta'`
+    // strips the `meta_` prefix so the value lands at `meta['login_meta']`, which
+    // matches the top-level `unique_field`.
 
     // Prepare.
     $req = new WP_REST_Request('POST', '');
@@ -3940,15 +3943,17 @@ public function test_term_importer_full_run_creates_terms_in_taxonomy(): void
         'source_config' => ['url' => 'https://api.example/genres'],
         'field_mapping' => [
             'title_source' => 'name',
-            'slug_meta'    => 'meta_slug',
+            'name'         => 'meta_slug_meta',
             'slug'         => 'term_slug',
-            'unique_field' => 'slug_meta',
         ],
         'entity_type'   => 'term',
         'settings'      => ['taxonomy' => 'category'],
         'unique_field'  => 'slug_meta',
         'status'        => 'published',
     ]);
+
+    // Identity composes from the meta bucket. `'name' => 'meta_slug_meta'`
+    // lands the value at `meta['slug_meta']`, matching `unique_field`.
 
     // Prepare.
     $req = new WP_REST_Request('POST', '');
