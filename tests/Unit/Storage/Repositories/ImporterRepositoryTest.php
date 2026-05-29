@@ -80,4 +80,18 @@ final class ImporterRepositoryTest extends TestCase
         self::assertTrue($this->repo->delete('u9'));
         self::assertNull($this->repo->find('u9'));
     }
+
+    public function test_create_defaults_entity_type_to_post(): void
+    {
+        $id = $this->repo->create(['id' => 'r-1', 'name' => 'Row 1']);
+        $row = $this->repo->find($id);
+        self::assertSame('post', $row['entity_type']);
+    }
+
+    public function test_create_preserves_explicit_entity_type(): void
+    {
+        $id = $this->repo->create(['id' => 'r-2', 'name' => 'Row 2', 'entity_type' => 'user']);
+        $row = $this->repo->find($id);
+        self::assertSame('user', $row['entity_type']);
+    }
 }

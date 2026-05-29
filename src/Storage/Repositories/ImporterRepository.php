@@ -30,6 +30,7 @@ final class ImporterRepository
                 'source_type'   => '',
                 'source_config' => null,
                 'field_mapping' => null,
+                'entity_type'   => 'post',
                 'post_type'     => 'post',
                 'unique_field'  => null,
                 'status'        => 'draft',

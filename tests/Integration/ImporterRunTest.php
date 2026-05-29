@@ -12,9 +12,10 @@ use FluxImporter\Core\SourceFactory;
 use FluxImporter\Core\SourceRegistry;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
+use FluxImporter\Destination\DestinationFactory;
+use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Importer\PostDestination;
 use FluxImporter\Importer\ReconciliationService;
 use FluxImporter\Queue\TransientChunkQueue;
 use FluxImporter\Storage\FileResolver;
@@ -46,10 +47,17 @@ final class ImporterRunTest extends TestCase
         $GLOBALS['wp_test_postmeta'] = [];
         $GLOBALS['wp_test_terms'] = [];
         $GLOBALS['wp_test_post_id_seq'] = 0;
+        $GLOBALS['wp_test_users'] = [];
+        $GLOBALS['wp_test_usermeta'] = [];
+        $GLOBALS['wp_test_user_id_seq'] = 0;
+        $GLOBALS['wp_test_term_store'] = [];
+        $GLOBALS['wp_test_termmeta'] = [];
+        $GLOBALS['wp_test_term_id_seq'] = 0;
         $GLOBALS['wp_test_insert_override'] = null;
         $GLOBALS['wp_test_update_override'] = null;
         $GLOBALS['wp_test_set_terms_override'] = null;
         SourceRegistry::reset();
+        DestinationRegistry::reset();
 
         $this->wpdb = new wpdb();
         $this->importers = new ImporterRepository($this->wpdb);
@@ -64,7 +72,7 @@ final class ImporterRunTest extends TestCase
         $filter = new RecordFilter();
         $processor = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             new ImportBudget(memoryLimitBytes: 1024 * 1024 * 1024),
         );
 
@@ -211,6 +219,99 @@ final class ImporterRunTest extends TestCase
         $row = $this->logs->find($logId);
         self::assertSame(75, $row['stats']['processed']);
         self::assertCount(75, $GLOBALS['wp_test_posts']);
+    }
+
+    public function test_user_importer_full_run_creates_users(): void
+    {
+        $payload = json_encode([
+            ['name' => 'Alice', 'login' => 'alice', 'email' => 'alice@example.com'],
+            ['name' => 'Bob',   'login' => 'bob',   'email' => 'bob@example.com'],
+        ]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $payload, 'status' => 200]];
+
+        $importerId = $this->importers->create([
+            'id'            => 'imp-users',
+            'name'          => 'Users',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/users'],
+            'field_mapping' => [
+                'title_source' => 'name',
+                'name'         => 'meta_login_meta',
+                'login'        => 'user_login',
+                'email'        => 'user_email',
+            ],
+            'entity_type'   => 'user',
+            'unique_field'  => 'login_meta',
+            'status'        => 'published',
+        ]);
+
+        // Prepare.
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $importerId);
+        $prep = $this->prepare->handle($req);
+        self::assertSame(2, $prep->get_data()['data']['total_records']);
+        self::assertSame(['removed' => 0, 'restored' => 0], $prep->get_data()['data']['reconciliation']);
+
+        // Process — single chunk.
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('importer_id', $importerId);
+        $req->set_param('chunk_index', 0);
+        $req->set_param('resume_offset', 0);
+        $resp = $this->process->handle($req);
+        self::assertSame('completed', $resp->get_data()['data']['status']);
+
+        self::assertCount(2, $GLOBALS['wp_test_users']);
+        $first = reset($GLOBALS['wp_test_users']);
+        self::assertSame('alice', $first['user_login']);
+        self::assertSame('Alice', $first['display_name']);
+        self::assertSame(
+            $importerId,
+            $GLOBALS['wp_test_usermeta'][$first['ID']][\FluxImporter\Destination\PostDestination::META_IMPORTER_ID],
+        );
+    }
+
+    public function test_term_importer_full_run_creates_terms_in_taxonomy(): void
+    {
+        $payload = json_encode([
+            ['name' => 'Fiction',     'slug' => 'fiction'],
+            ['name' => 'Non-Fiction', 'slug' => 'non-fiction'],
+        ]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $payload, 'status' => 200]];
+
+        $importerId = $this->importers->create([
+            'id'            => 'imp-terms',
+            'name'          => 'Genres',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/genres'],
+            'field_mapping' => [
+                'title_source' => 'name',
+                'name'         => 'meta_slug_meta',
+                'slug'         => 'term_slug',
+            ],
+            'entity_type'   => 'term',
+            'settings'      => ['taxonomy' => 'category'],
+            'unique_field'  => 'slug_meta',
+            'status'        => 'published',
+        ]);
+
+        // Prepare.
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $importerId);
+        $prep = $this->prepare->handle($req);
+        self::assertSame(2, $prep->get_data()['data']['total_records']);
+
+        // Process.
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('importer_id', $importerId);
+        $req->set_param('chunk_index', 0);
+        $req->set_param('resume_offset', 0);
+        $resp = $this->process->handle($req);
+        self::assertSame('completed', $resp->get_data()['data']['status']);
+
+        self::assertCount(2, $GLOBALS['wp_test_term_store']);
+        foreach ($GLOBALS['wp_test_term_store'] as $term) {
+            self::assertSame('category', $term['taxonomy']);
+        }
     }
 
     private function runOnce(string $importerId): void

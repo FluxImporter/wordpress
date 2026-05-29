@@ -18,7 +18,7 @@ if (! defined('ABSPATH')) {
 }
 
 define('FLUX_IMPORTER_VERSION', '0.1.0');
-define('FLUX_IMPORTER_DB_VERSION', 3);
+define('FLUX_IMPORTER_DB_VERSION', 4);
 define('FLUX_IMPORTER_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('FLUX_IMPORTER_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('FLUX_IMPORTER_PLUGIN_BASENAME', plugin_basename(__FILE__));

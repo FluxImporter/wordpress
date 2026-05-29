@@ -356,3 +356,131 @@ if (! class_exists('WP_Query')) {
         }
     }
 }
+
+if (! class_exists('WP_User_Query')) {
+    final class WP_User_Query
+    {
+        /** @var list<int> */
+        public array $results = [];
+
+        /** @var array<string, mixed> */
+        private array $args;
+
+        /**
+         * @param array<string, mixed> $args
+         */
+        public function __construct(array $args = [])
+        {
+            $this->args = $args;
+            $this->results = $this->run();
+        }
+
+        /** @return list<int> */
+        public function get_results(): array
+        {
+            return $this->results;
+        }
+
+        /** @return list<int> */
+        private function run(): array
+        {
+            $metaQuery = is_array($this->args['meta_query'] ?? null) ? $this->args['meta_query'] : [];
+            $relation  = strtoupper((string) ($metaQuery['relation'] ?? 'AND'));
+            unset($metaQuery['relation']);
+
+            $matchingIds = [];
+            foreach ($GLOBALS['wp_test_users'] as $user) {
+                $id = (int) ($user['ID'] ?? 0);
+                if ($id <= 0) {
+                    continue;
+                }
+                if ([] === $metaQuery) {
+                    $matchingIds[] = $id;
+                    continue;
+                }
+                $perClauseResults = [];
+                foreach ($metaQuery as $clause) {
+                    $key = (string) ($clause['key'] ?? '');
+                    $value = $clause['value'] ?? null;
+                    $compare = (string) ($clause['compare'] ?? '=');
+                    $stored = $GLOBALS['wp_test_usermeta'][$id][$key] ?? null;
+                    $perClauseResults[] = '=' === $compare ? ($stored === $value) : ($stored !== $value);
+                }
+                $passes = 'OR' === $relation
+                    ? in_array(true, $perClauseResults, true)
+                    : ! in_array(false, $perClauseResults, true);
+                if ($passes) {
+                    $matchingIds[] = $id;
+                }
+            }
+            $limit = (int) ($this->args['number'] ?? 0);
+            return $limit > 0 ? array_slice($matchingIds, 0, $limit) : $matchingIds;
+        }
+    }
+}
+
+if (! class_exists('WP_Term_Query')) {
+    final class WP_Term_Query
+    {
+        /** @var list<int> */
+        public array $terms = [];
+
+        /** @var array<string, mixed> */
+        private array $args;
+
+        /**
+         * @param array<string, mixed> $args
+         */
+        public function __construct(array $args = [])
+        {
+            $this->args = $args;
+            $this->terms = $this->run();
+        }
+
+        /** @return list<int> */
+        public function get_terms(): array
+        {
+            return $this->terms;
+        }
+
+        /** @return list<int> */
+        private function run(): array
+        {
+            $taxonomy = (string) ($this->args['taxonomy'] ?? '');
+            $metaQuery = is_array($this->args['meta_query'] ?? null) ? $this->args['meta_query'] : [];
+            $relation  = strtoupper((string) ($metaQuery['relation'] ?? 'AND'));
+            unset($metaQuery['relation']);
+
+            $matchingIds = [];
+            foreach ($GLOBALS['wp_test_term_store'] as $term) {
+                $id = (int) ($term['term_id'] ?? 0);
+                if ($id <= 0) {
+                    continue;
+                }
+                if ('' !== $taxonomy && ($term['taxonomy'] ?? '') !== $taxonomy) {
+                    continue;
+                }
+                if ([] === $metaQuery) {
+                    $matchingIds[] = $id;
+                    continue;
+                }
+                $perClauseResults = [];
+                foreach ($metaQuery as $clause) {
+                    $key = (string) ($clause['key'] ?? '');
+                    $value = $clause['value'] ?? null;
+                    $compare = (string) ($clause['compare'] ?? '=');
+                    $stored = $GLOBALS['wp_test_termmeta'][$id][$key] ?? null;
+                    $perClauseResults[] = '=' === $compare ? ($stored === $value) : ($stored !== $value);
+                }
+                $passes = 'OR' === $relation
+                    ? in_array(true, $perClauseResults, true)
+                    : ! in_array(false, $perClauseResults, true);
+                if ($passes) {
+                    $matchingIds[] = $id;
+                }
+            }
+            $limit = (int) ($this->args['number'] ?? 0);
+            return $limit > 0 ? array_slice($matchingIds, 0, $limit) : $matchingIds;
+        }
+    }
+}

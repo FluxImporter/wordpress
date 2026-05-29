@@ -37,6 +37,12 @@ final class PrepareImportEndpointTest extends TestCase
         $GLOBALS['wp_test_http_calls'] = [];
         $GLOBALS['wp_test_http_queue'] = [];
         $GLOBALS['wp_test_post_id_seq'] = 0;
+        $GLOBALS['wp_test_users'] = [];
+        $GLOBALS['wp_test_usermeta'] = [];
+        $GLOBALS['wp_test_user_id_seq'] = 0;
+        $GLOBALS['wp_test_term_store'] = [];
+        $GLOBALS['wp_test_termmeta'] = [];
+        $GLOBALS['wp_test_term_id_seq'] = 0;
         SourceRegistry::reset();
 
         $this->wpdb = new wpdb();
@@ -206,5 +212,79 @@ final class PrepareImportEndpointTest extends TestCase
         $req->set_param('id', $id);
         $data = $this->endpoint->handle($req)->get_data()['data'];
         self::assertSame(1, $data['total_records']);
+    }
+
+    public function test_user_importer_skips_reconciliation(): void
+    {
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode([['name' => 'Alice', 'login' => 'alice', 'email' => 'a@example.com']]), 'status' => 200],
+        ];
+
+        $this->importers->create([
+            'id'            => 'imp-u-skip',
+            'name'          => 'Users',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/users'],
+            'field_mapping' => [
+                'title_source' => 'name',
+                'login'        => 'user_login',
+                'login_id'     => 'meta_login_id',
+                'email'        => 'user_email',
+                'unique_field' => 'login_id',
+            ],
+            'entity_type'   => 'user',
+            'unique_field'  => 'login_id',
+            'status'        => 'published',
+        ]);
+
+        // Seed a pre-existing user that would be flagged removed if reconciliation ran.
+        $GLOBALS['wp_test_users'][99] = ['ID' => 99, 'user_login' => 'orphan'];
+        $GLOBALS['wp_test_usermeta'][99] = [
+            \FluxImporter\Destination\PostDestination::META_IMPORTER_ID  => 'imp-u-skip',
+            \FluxImporter\Destination\PostDestination::META_UNIQUE_VALUE => 'login=orphan',
+        ];
+
+        $request = new WP_REST_Request('POST', '');
+        $request->set_param('id', 'imp-u-skip');
+
+        $response = $this->endpoint->handle($request);
+        $data = $response->get_data()['data'];
+
+        self::assertSame(['removed' => 0, 'restored' => 0], $data['reconciliation']);
+        // The orphan user is untouched (no 'removed' marker added).
+        self::assertSame(['ID' => 99, 'user_login' => 'orphan'], $GLOBALS['wp_test_users'][99]);
+    }
+
+    public function test_post_importer_still_runs_reconciliation(): void
+    {
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode([['name' => 'A', 'sku' => 'a1']]), 'status' => 200],
+        ];
+
+        $this->importers->create([
+            'id'            => 'imp-p-recon',
+            'name'          => 'Posts',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/posts'],
+            'field_mapping' => ['title_source' => 'name', 'sku' => 'meta_sku', 'unique_field' => 'sku'],
+            'entity_type'   => 'post',
+            'unique_field'  => 'sku',
+            'status'        => 'published',
+        ]);
+
+        // Pre-existing post (matches the importer's identity prefix; record list omits its sku).
+        $GLOBALS['wp_test_posts'][50] = ['ID' => 50, 'post_status' => 'publish', 'post_type' => 'post'];
+        $GLOBALS['wp_test_postmeta'][50] = [
+            \FluxImporter\Destination\PostDestination::META_IMPORTER_ID  => 'imp-p-recon',
+            \FluxImporter\Destination\PostDestination::META_UNIQUE_VALUE => 'sku=orphan',
+        ];
+
+        $request = new WP_REST_Request('POST', '');
+        $request->set_param('id', 'imp-p-recon');
+
+        $response = $this->endpoint->handle($request);
+        $data = $response->get_data()['data'];
+
+        self::assertSame(1, $data['reconciliation']['removed']);
     }
 }

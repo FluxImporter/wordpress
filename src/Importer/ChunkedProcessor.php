@@ -24,6 +24,9 @@ final class ChunkedProcessor
 
     /**
      * @param array<string, mixed> $mapping
+     * @param string               $ownerKey
+     * @param string               $entityType
+     * @param string               $entityHint
      * @param list<string>|null    $uniqueFields
      */
     public function processChunk(
@@ -31,8 +34,9 @@ final class ChunkedProcessor
         int $chunkIndex,
         int $resumeOffset,
         array $mapping,
-        string $importerIdentifier,
-        string $postType = 'post',
+        string $ownerKey,
+        string $entityType = 'post',
+        string $entityHint = 'post',
         ?array $uniqueFields = null,
         ?string $legacyUniqueField = null
     ): ChunkResult {
@@ -49,8 +53,9 @@ final class ChunkedProcessor
             $result = $this->engine->import(
                 $records[$i],
                 $mapping,
-                $importerIdentifier,
-                $postType,
+                $ownerKey,
+                $entityType,
+                $entityHint,
                 $uniqueFields,
                 $legacyUniqueField,
             );

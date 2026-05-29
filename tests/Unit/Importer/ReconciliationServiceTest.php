@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Importer;
 
-use FluxImporter\Importer\PostDestination;
+use FluxImporter\Destination\PostDestination;
 use FluxImporter\Importer\ReconciliationService;
 use PHPUnit\Framework\TestCase;
 

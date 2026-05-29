@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Importer;
 
+use FluxImporter\Destination\DestinationFactory;
+use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Importer\PostDestination;
 use FluxImporter\Queue\TransientChunkQueue;
 use PHPUnit\Framework\TestCase;
 
@@ -23,15 +24,17 @@ final class ChunkedProcessorTest extends TestCase
         $GLOBALS['wp_test_posts'] = [];
         $GLOBALS['wp_test_postmeta'] = [];
         $GLOBALS['wp_test_terms'] = [];
+        $GLOBALS['wp_test_users'] = [];
         $GLOBALS['wp_test_post_id_seq'] = 0;
         $GLOBALS['wp_test_transients'] = [];
         $GLOBALS['wp_test_filters'] = [];
         $GLOBALS['wp_test_cache_flushes'] = 0;
+        DestinationRegistry::reset();
 
         $this->queue = new TransientChunkQueue();
         $this->processor = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             $this->budget(),
         );
     }
@@ -67,6 +70,7 @@ final class ChunkedProcessorTest extends TestCase
             ['title_source' => 'name', 'sku' => 'meta_sku'],
             'imp-1',
             'post',
+            'post',
             ['sku'],
         );
 
@@ -86,6 +90,7 @@ final class ChunkedProcessorTest extends TestCase
             ['title_source' => 'name', 'sku' => 'meta_sku'],
             'imp-1',
             'post',
+            'post',
             ['sku'],
         );
         self::assertSame('chunk_not_found', $result->status);
@@ -102,7 +107,7 @@ final class ChunkedProcessorTest extends TestCase
 
         $processor = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             $this->budget(exhausted: true),
         );
         $result = $processor->processChunk(
@@ -111,6 +116,7 @@ final class ChunkedProcessorTest extends TestCase
             0,
             ['title_source' => 'name', 'sku' => 'meta_sku'],
             'imp-1',
+            'post',
             'post',
             ['sku'],
         );
@@ -138,6 +144,7 @@ final class ChunkedProcessorTest extends TestCase
             ['title_source' => 'name', 'sku' => 'meta_sku'],
             'imp-1',
             'post',
+            'post',
             ['sku'],
         );
         self::assertSame('completed', $result->status);
@@ -161,6 +168,7 @@ final class ChunkedProcessorTest extends TestCase
             ['title_source' => 'name', 'sku' => 'meta_sku'],
             'imp-1',
             'post',
+            'post',
             ['sku'],
         );
         self::assertSame('completed', $result->status);
@@ -183,8 +191,45 @@ final class ChunkedProcessorTest extends TestCase
             ['title_source' => 'name', 'sku' => 'meta_sku'],
             'imp-1',
             'post',
+            'post',
             ['sku'],
         );
         self::assertSame(2, $GLOBALS['wp_test_cache_flushes']);
+    }
+
+    public function test_processChunk_passes_entity_type_and_hint_to_engine(): void
+    {
+        DestinationRegistry::reset();
+        $factory = new DestinationFactory(DestinationRegistry::getInstance());
+        $engine = new ImportEngine(new MappingTransforms(), $factory);
+        $queue = new TransientChunkQueue();
+        $queue->enqueue('imp-u', 0, [['name' => 'Alice', 'login' => 'alice', 'login_id' => 'alice', 'email' => 'a@example.com']]);
+
+        $processor = new ChunkedProcessor(
+            $queue,
+            $engine,
+            new ImportBudget(memoryLimitBytes: 1024 * 1024 * 1024),
+        );
+
+        $result = $processor->processChunk(
+            importerId: 'imp-u',
+            chunkIndex: 0,
+            resumeOffset: 0,
+            mapping: [
+                'title_source' => 'name',
+                'login'        => 'user_login',
+                'login_id'     => 'meta_login_id',
+                'email'        => 'user_email',
+                'unique_field' => 'login_id',
+            ],
+            ownerKey: 'imp-u',
+            entityType: 'user',
+            entityHint: '',
+            uniqueFields: null,
+            legacyUniqueField: 'login_id',
+        );
+
+        self::assertSame('completed', $result->status);
+        self::assertCount(1, $GLOBALS['wp_test_users']);
     }
 }

@@ -14,6 +14,18 @@ $GLOBALS['wp_test_terms']        ??= [];
 $GLOBALS['wp_test_post_id_seq']  ??= 0;
 $GLOBALS['wp_test_transients']   ??= [];
 $GLOBALS['wp_test_cache_flushes'] ??= 0;
+$GLOBALS['wp_test_users']          ??= [];
+$GLOBALS['wp_test_usermeta']       ??= [];
+$GLOBALS['wp_test_user_id_seq']    ??= 0;
+$GLOBALS['wp_test_term_store']     ??= [];
+$GLOBALS['wp_test_termmeta']       ??= [];
+$GLOBALS['wp_test_term_id_seq']    ??= 0;
+$GLOBALS['wp_test_post_types']     ??= [];
+$GLOBALS['wp_test_taxonomies']     ??= [];
+$GLOBALS['wp_test_insert_user_override'] ??= null;
+$GLOBALS['wp_test_update_user_override'] ??= null;
+$GLOBALS['wp_test_insert_term_override'] ??= null;
+$GLOBALS['wp_test_update_term_override'] ??= null;
 
 if (! function_exists('add_action')) {
     function add_action(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
@@ -489,6 +501,249 @@ if (! function_exists('wp_set_object_terms')) {
             )))
             : array_values($list);
         return array_map('intval', range(1, count($list)));
+    }
+}
+
+if (! function_exists('wp_insert_user')) {
+    /**
+     * @param array<string, mixed> $userdata
+     */
+    function wp_insert_user(array $userdata): int|WP_Error
+    {
+        if (! empty($GLOBALS['wp_test_insert_user_override'])) {
+            return $GLOBALS['wp_test_insert_user_override'];
+        }
+        $login = (string) ($userdata['user_login'] ?? '');
+        if ('' === $login) {
+            return new WP_Error('empty_user_login', 'Cannot create a user with an empty login name.');
+        }
+        $email = (string) ($userdata['user_email'] ?? '');
+        $pass  = (string) ($userdata['user_pass'] ?? '');
+        if ('' === $email && '' === $pass) {
+            return new WP_Error('user_email_or_pass_required', 'A user requires either an email or password.');
+        }
+        $id = ++$GLOBALS['wp_test_user_id_seq'];
+        $GLOBALS['wp_test_users'][$id] = array_merge(
+            ['ID' => $id, 'user_login' => $login, 'user_email' => $email],
+            $userdata,
+            ['ID' => $id],
+        );
+        if (isset($userdata['description'])) {
+            $GLOBALS['wp_test_usermeta'][$id]['description'] = (string) $userdata['description'];
+        }
+        return $id;
+    }
+}
+
+if (! function_exists('wp_update_user')) {
+    /**
+     * @param array<string, mixed> $userdata
+     */
+    function wp_update_user(array $userdata): int|WP_Error
+    {
+        if (! empty($GLOBALS['wp_test_update_user_override'])) {
+            return $GLOBALS['wp_test_update_user_override'];
+        }
+        $id = (int) ($userdata['ID'] ?? 0);
+        if ($id <= 0 || ! isset($GLOBALS['wp_test_users'][$id])) {
+            return new WP_Error('invalid_user_id', 'Invalid user ID.');
+        }
+        $GLOBALS['wp_test_users'][$id] = array_merge($GLOBALS['wp_test_users'][$id], $userdata);
+        if (isset($userdata['description'])) {
+            $GLOBALS['wp_test_usermeta'][$id]['description'] = (string) $userdata['description'];
+        }
+        return $id;
+    }
+}
+
+if (! function_exists('get_user_by')) {
+    function get_user_by(string $field, mixed $value): object|false
+    {
+        foreach ($GLOBALS['wp_test_users'] as $user) {
+            if (($user[$field] ?? null) === $value) {
+                return (object) $user;
+            }
+        }
+        return false;
+    }
+}
+
+if (! function_exists('get_user_meta')) {
+    function get_user_meta(int $userId, string $key = '', bool $single = false): mixed
+    {
+        $bag = $GLOBALS['wp_test_usermeta'][$userId] ?? [];
+        if ('' === $key) {
+            return $bag;
+        }
+        if (! array_key_exists($key, $bag)) {
+            return $single ? '' : [];
+        }
+        $value = $bag[$key];
+        return $single ? $value : [$value];
+    }
+}
+
+if (! function_exists('update_user_meta')) {
+    function update_user_meta(int $userId, string $key, mixed $value, mixed $prev = ''): bool
+    {
+        $GLOBALS['wp_test_usermeta'][$userId][$key] = $value;
+        return true;
+    }
+}
+
+if (! function_exists('wp_insert_term')) {
+    /**
+     * @param array<string, mixed> $args
+     * @return array{term_id:int, term_taxonomy_id:int}|WP_Error
+     */
+    function wp_insert_term(string $name, string $taxonomy, array $args = []): array|WP_Error
+    {
+        if (! empty($GLOBALS['wp_test_insert_term_override'])) {
+            return $GLOBALS['wp_test_insert_term_override'];
+        }
+        if ('' === trim($name)) {
+            return new WP_Error('empty_term_name', 'A name is required to create a term.');
+        }
+        $id = ++$GLOBALS['wp_test_term_id_seq'];
+        $GLOBALS['wp_test_term_store'][$id] = array_merge(
+            [
+                'term_id'     => $id,
+                'name'        => $name,
+                'taxonomy'    => $taxonomy,
+                'slug'        => $args['slug'] ?? sanitize_title_for_query($name),
+                'description' => (string) ($args['description'] ?? ''),
+                'parent'      => (int) ($args['parent'] ?? 0),
+            ],
+            $args,
+            ['term_id' => $id, 'name' => $name, 'taxonomy' => $taxonomy],
+        );
+        return ['term_id' => $id, 'term_taxonomy_id' => $id];
+    }
+}
+
+if (! function_exists('wp_update_term')) {
+    /**
+     * @param array<string, mixed> $args
+     * @return array{term_id:int, term_taxonomy_id:int}|WP_Error
+     */
+    function wp_update_term(int $termId, string $taxonomy, array $args = []): array|WP_Error
+    {
+        if (! empty($GLOBALS['wp_test_update_term_override'])) {
+            return $GLOBALS['wp_test_update_term_override'];
+        }
+        if (! isset($GLOBALS['wp_test_term_store'][$termId])) {
+            return new WP_Error('invalid_term', 'Term does not exist.');
+        }
+        $GLOBALS['wp_test_term_store'][$termId] = array_merge(
+            $GLOBALS['wp_test_term_store'][$termId],
+            $args,
+            ['term_id' => $termId, 'taxonomy' => $taxonomy],
+        );
+        return ['term_id' => $termId, 'term_taxonomy_id' => $termId];
+    }
+}
+
+if (! function_exists('get_term')) {
+    function get_term(int $termId, string $taxonomy = ''): object|null
+    {
+        $term = $GLOBALS['wp_test_term_store'][$termId] ?? null;
+        if (null === $term) {
+            return null;
+        }
+        if ('' !== $taxonomy && ($term['taxonomy'] ?? '') !== $taxonomy) {
+            return null;
+        }
+        return (object) $term;
+    }
+}
+
+if (! function_exists('get_term_meta')) {
+    function get_term_meta(int $termId, string $key = '', bool $single = false): mixed
+    {
+        $bag = $GLOBALS['wp_test_termmeta'][$termId] ?? [];
+        if ('' === $key) {
+            return $bag;
+        }
+        if (! array_key_exists($key, $bag)) {
+            return $single ? '' : [];
+        }
+        $value = $bag[$key];
+        return $single ? $value : [$value];
+    }
+}
+
+if (! function_exists('update_term_meta')) {
+    function update_term_meta(int $termId, string $key, mixed $value, mixed $prev = ''): bool
+    {
+        $GLOBALS['wp_test_termmeta'][$termId][$key] = $value;
+        return true;
+    }
+}
+
+if (! function_exists('term_exists')) {
+    function term_exists(string|int $term, string $taxonomy = ''): array|int|null
+    {
+        foreach ($GLOBALS['wp_test_term_store'] as $row) {
+            if ('' !== $taxonomy && ($row['taxonomy'] ?? '') !== $taxonomy) {
+                continue;
+            }
+            if (is_int($term) ? ($row['term_id'] ?? 0) === $term : ($row['name'] ?? '') === $term) {
+                return ['term_id' => $row['term_id'], 'term_taxonomy_id' => $row['term_id']];
+            }
+        }
+        return null;
+    }
+}
+
+if (! function_exists('sanitize_title_for_query')) {
+    function sanitize_title_for_query(string $value): string
+    {
+        $value = strtolower(trim($value));
+        return (string) preg_replace('/[^a-z0-9]+/', '-', $value);
+    }
+}
+
+if (! function_exists('get_post_types')) {
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    function get_post_types(array $args = [], string $output = 'names'): array
+    {
+        $seeded = $GLOBALS['wp_test_post_types'];
+        if (isset($args['public'])) {
+            $seeded = array_filter($seeded, static fn (array $row): bool => (bool) ($row['public'] ?? false) === (bool) $args['public']);
+        }
+        if ('names' === $output) {
+            return array_combine(array_column($seeded, 'name'), array_column($seeded, 'name'));
+        }
+        $out = [];
+        foreach ($seeded as $row) {
+            $out[(string) $row['name']] = (object) $row;
+        }
+        return $out;
+    }
+}
+
+if (! function_exists('get_taxonomies')) {
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    function get_taxonomies(array $args = [], string $output = 'names'): array
+    {
+        $seeded = $GLOBALS['wp_test_taxonomies'];
+        if (isset($args['public'])) {
+            $seeded = array_filter($seeded, static fn (array $row): bool => (bool) ($row['public'] ?? false) === (bool) $args['public']);
+        }
+        if ('names' === $output) {
+            return array_combine(array_column($seeded, 'name'), array_column($seeded, 'name'));
+        }
+        $out = [];
+        foreach ($seeded as $row) {
+            $out[(string) $row['name']] = (object) $row;
+        }
+        return $out;
     }
 }
 

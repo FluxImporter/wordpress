@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Api\Endpoints;
 
 use FluxImporter\Api\Endpoints\ProcessImportEndpoint;
+use FluxImporter\Destination\DestinationFactory;
+use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Importer\PostDestination;
 use FluxImporter\Queue\TransientChunkQueue;
 use FluxImporter\Storage\Repositories\ImporterRepository;
 use FluxImporter\Storage\Repositories\LogRepository;
@@ -37,6 +38,13 @@ final class ProcessImportEndpointTest extends TestCase
         $GLOBALS['wp_test_postmeta'] = [];
         $GLOBALS['wp_test_terms'] = [];
         $GLOBALS['wp_test_post_id_seq'] = 0;
+        $GLOBALS['wp_test_users'] = [];
+        $GLOBALS['wp_test_usermeta'] = [];
+        $GLOBALS['wp_test_user_id_seq'] = 0;
+        $GLOBALS['wp_test_term_store'] = [];
+        $GLOBALS['wp_test_termmeta'] = [];
+        $GLOBALS['wp_test_term_id_seq'] = 0;
+        DestinationRegistry::reset();
 
         $this->wpdb = new wpdb();
         $this->importers = new ImporterRepository($this->wpdb);
@@ -45,7 +53,7 @@ final class ProcessImportEndpointTest extends TestCase
 
         $processor = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             new ImportBudget(memoryLimitBytes: 1024 * 1024 * 1024),
         );
         $this->endpoint = new ProcessImportEndpoint(
@@ -176,7 +184,7 @@ final class ProcessImportEndpointTest extends TestCase
         [$importerId, $logId] = $this->setupRun('imp-pause');
         $exhausted = new ChunkedProcessor(
             $this->queue,
-            new ImportEngine(new MappingTransforms(), new PostDestination()),
+            new ImportEngine(new MappingTransforms(), new DestinationFactory(DestinationRegistry::getInstance())),
             new ImportBudget(
                 now: static function (): float {
                     static $t = 1000.0;
@@ -198,5 +206,94 @@ final class ProcessImportEndpointTest extends TestCase
         self::assertSame(1, $data['resume_offset']);
         $row = $this->logs->find($logId);
         self::assertSame('paused', $row['status']);
+    }
+
+    public function test_user_importer_routes_to_user_destination(): void
+    {
+        $this->importers->create([
+            'id'            => 'imp-user',
+            'name'          => 'Users',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/users'],
+            'field_mapping' => [
+                'title_source' => 'name',
+                'login'        => 'user_login',
+                'login_id'     => 'meta_login_id',
+                'email'        => 'user_email',
+                'unique_field' => 'login_id',
+            ],
+            'post_type'     => 'post',
+            'entity_type'   => 'user',
+            'unique_field'  => 'login_id',
+            'status'        => 'published',
+        ]);
+        $this->logs->create(['importer_id' => 'imp-user', 'total_records' => 1, 'total_chunks' => 1, 'status' => 'pending']);
+        $this->queue->enqueue('imp-user', 0, [['name' => 'Alice', 'login' => 'alice', 'login_id' => 'alice', 'email' => 'a@example.com']]);
+
+        $request = new WP_REST_Request('POST', '');
+        $request->set_param('importer_id', 'imp-user');
+        $request->set_param('chunk_index', 0);
+        $request->set_param('resume_offset', 0);
+
+        $response = $this->endpoint->handle($request);
+
+        self::assertSame('completed', $response->get_data()['data']['status']);
+        self::assertCount(1, $GLOBALS['wp_test_users']);
+    }
+
+    public function test_term_importer_routes_to_term_destination_with_settings_taxonomy(): void
+    {
+        $this->importers->create([
+            'id'            => 'imp-term',
+            'name'          => 'Genres',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/genres'],
+            'field_mapping' => [
+                'title_source' => 'name',
+                'slug_id'      => 'meta_slug_id',
+                'unique_field' => 'slug_id',
+            ],
+            'entity_type'   => 'term',
+            'settings'      => ['taxonomy' => 'category'],
+            'status'        => 'published',
+        ]);
+        $this->logs->create(['importer_id' => 'imp-term', 'total_records' => 1, 'total_chunks' => 1, 'status' => 'pending']);
+        $this->queue->enqueue('imp-term', 0, [['name' => 'Fiction', 'slug_id' => 'fiction']]);
+
+        $request = new WP_REST_Request('POST', '');
+        $request->set_param('importer_id', 'imp-term');
+        $request->set_param('chunk_index', 0);
+        $request->set_param('resume_offset', 0);
+
+        $response = $this->endpoint->handle($request);
+
+        self::assertSame('completed', $response->get_data()['data']['status']);
+        self::assertCount(1, $GLOBALS['wp_test_term_store']);
+        self::assertSame('category', $GLOBALS['wp_test_term_store'][1]['taxonomy']);
+    }
+
+    public function test_missing_entity_type_defaults_to_post(): void
+    {
+        $this->importers->create([
+            'id'            => 'imp-legacy',
+            'name'          => 'Legacy',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/legacy'],
+            'field_mapping' => ['title_source' => 'name', 'sku' => 'meta_sku', 'unique_field' => 'sku'],
+            // NO entity_type field.
+            'status'        => 'published',
+        ]);
+        $this->logs->create(['importer_id' => 'imp-legacy', 'total_records' => 1, 'total_chunks' => 1, 'status' => 'pending']);
+        $this->queue->enqueue('imp-legacy', 0, [['name' => 'Hello', 'sku' => 'h1']]);
+
+        $request = new WP_REST_Request('POST', '');
+        $request->set_param('importer_id', 'imp-legacy');
+        $request->set_param('chunk_index', 0);
+        $request->set_param('resume_offset', 0);
+
+        $response = $this->endpoint->handle($request);
+
+        self::assertSame('completed', $response->get_data()['data']['status']);
+        self::assertCount(1, $GLOBALS['wp_test_posts']);
     }
 }

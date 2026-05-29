@@ -60,7 +60,7 @@ final class Plugin
 
     private function registerCoreServices(): void
     {
-        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 3;
+        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 4;
 
         $this->container->set(
             Migrator::class,
@@ -245,16 +245,38 @@ final class Plugin
                 new \FluxImporter\Importer\MappingTransforms(),
         );
         $this->container->set(
-            \FluxImporter\Importer\PostDestination::class,
-            static fn (): \FluxImporter\Importer\PostDestination =>
-                new \FluxImporter\Importer\PostDestination(),
+            \FluxImporter\Destination\PostDestination::class,
+            static fn (): \FluxImporter\Destination\PostDestination =>
+                new \FluxImporter\Destination\PostDestination(),
+        );
+        $this->container->set(
+            \FluxImporter\Destination\UserDestination::class,
+            static fn (): \FluxImporter\Destination\UserDestination =>
+                new \FluxImporter\Destination\UserDestination(),
+        );
+        $this->container->set(
+            \FluxImporter\Destination\TermDestination::class,
+            static fn (): \FluxImporter\Destination\TermDestination =>
+                new \FluxImporter\Destination\TermDestination(),
+        );
+        $this->container->set(
+            \FluxImporter\Destination\DestinationRegistry::class,
+            static fn (): \FluxImporter\Destination\DestinationRegistry =>
+                \FluxImporter\Destination\DestinationRegistry::getInstance(),
+        );
+        $this->container->set(
+            \FluxImporter\Destination\DestinationFactory::class,
+            static fn (Container $c): \FluxImporter\Destination\DestinationFactory =>
+                new \FluxImporter\Destination\DestinationFactory(
+                    $c->get(\FluxImporter\Destination\DestinationRegistry::class),
+                ),
         );
         $this->container->set(
             \FluxImporter\Importer\ImportEngine::class,
             static fn (Container $c): \FluxImporter\Importer\ImportEngine =>
                 new \FluxImporter\Importer\ImportEngine(
                     $c->get(\FluxImporter\Importer\MappingTransforms::class),
-                    $c->get(\FluxImporter\Importer\PostDestination::class),
+                    $c->get(\FluxImporter\Destination\DestinationFactory::class),
                 ),
         );
         $this->container->set(
@@ -310,6 +332,13 @@ final class Plugin
                     $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
                 ),
         );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\DestinationEndpoint =>
+                new \FluxImporter\Api\Endpoints\DestinationEndpoint(
+                    $c->get(\FluxImporter\Destination\DestinationRegistry::class),
+                ),
+        );
 
         $endpoints = [
             \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
@@ -322,6 +351,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
             \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,
             \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
+            \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
         ];
         $this->container->set(
             RestController::class,
