@@ -1612,6 +1612,8 @@ Expected: missing module.
 
 - [ ] **Step 3: Implement `formatters.js`**
 
+Add `"@wordpress/i18n": "^5.0.0"` to `package.json` `devDependencies` (same pattern as Task 8's `@wordpress/element`) and re-run `nvm use 20 && npm install 2>&1 | tail -5`. `DependencyExtractionWebpackPlugin` externalizes `@wordpress/i18n` to `wp.i18n` at build time, but Jest needs a local copy to resolve the import.
+
 `assets/admin/js/shared/formatters.js`:
 
 ```js
