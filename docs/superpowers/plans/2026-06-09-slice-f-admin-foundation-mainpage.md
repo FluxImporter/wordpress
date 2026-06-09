@@ -738,7 +738,7 @@ final class AssetEnqueuer
 
     public function __construct(
         private readonly string $buildDir,
-        private readonly string $buildUrl,
+        private readonly string $buildUrl
     ) {
     }
 
