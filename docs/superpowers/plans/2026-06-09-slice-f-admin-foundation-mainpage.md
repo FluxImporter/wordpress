@@ -1801,13 +1801,19 @@ export function PageHeader() {
 ```jsx
 import { __, sprintf } from '@wordpress/i18n';
 
+// eslint-disable-next-line no-unused-vars
 export function ImporterList({ importers, isLoading, error, onDelete, onRetry }) {
+  // `onDelete` is plumbed through here but not consumed until Task 12 wires it
+  // into the populated branch. The eslint-disable above keeps lint:js silent
+  // for this transient state.
+
   if (isLoading) {
     return <p>{__('Loading importers…', 'flux-importer')}</p>;
   }
   if (error) {
     return (
       <div role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-red-700">
+        {/* translators: %s: error message returned by the REST API. */}
         <p>{sprintf(__('Could not load importers: %s', 'flux-importer'), error.message)}</p>
         <button type="button" onClick={onRetry} className="mt-2 underline">
           {__('Retry', 'flux-importer')}
@@ -1828,12 +1834,12 @@ export function ImporterList({ importers, isLoading, error, onDelete, onRetry })
 }
 ```
 
-Update `assets/admin/js/main/index.js`:
+Update `assets/admin/js/main/index.js` (note: `'../../css/main.css'`, two levels up — `assets/admin/js/main/index.js` → `assets/admin/css/main.css`):
 
 ```js
 import { createRoot } from '@wordpress/element';
 import { MainPage } from './MainPage.jsx';
-import '../css/main.css';
+import '../../css/main.css';
 
 const root = document.getElementById('flux-importer-main');
 if (root) {
@@ -1841,7 +1847,40 @@ if (root) {
 }
 ```
 
-(Tailwind CSS is referenced via the CSS imports, not the JS, but `@wordpress/scripts` bundles CSS imported from a JS entry into `build/<name>.css`. The `import '../css/main.css'` line ensures `build/main.css` gets produced.)
+(Tailwind CSS is referenced via the CSS imports, not the JS, but `@wordpress/scripts` bundles CSS imported from a JS entry into `build/<name>.css`. The `import '../../css/main.css'` line ensures `build/main.css` gets produced.)
+
+**Also (one-time test infrastructure):** the four `MainPage.test.jsx` assertions use `.toBeInTheDocument()` which lives in `@testing-library/jest-dom`. wp-scripts' Jest preset doesn't include it by default, so add it now:
+
+1. Install: add `"@testing-library/jest-dom": "^6.9.0"` to `package.json` `devDependencies` and re-run `nvm use 20 && npm install 2>&1 | tail -5`.
+2. Create `jest.config.js` at repo root:
+
+```js
+const path = require( 'path' );
+const wpPreset = require( '@wordpress/jest-preset-default/jest-preset.js' );
+
+module.exports = {
+    ...wpPreset,
+    setupFilesAfterEnv: [
+        ...( wpPreset.setupFilesAfterEnv || [] ),
+        '<rootDir>/jest.setup.js',
+    ],
+    transform: {
+        '\\.[jt]sx?$': path.join(
+            path.dirname( require.resolve( '@wordpress/scripts/package.json' ) ),
+            'config',
+            'babel-transform.js'
+        ),
+    },
+};
+```
+
+3. Create `jest.setup.js` at repo root:
+
+```js
+require( '@testing-library/jest-dom' );
+```
+
+The `transform` block preserves wp-scripts' babel transform so `.jsx` files still compile under Jest. Without this config, the wp-scripts default doesn't load the setup file and `.toBeInTheDocument()` throws `TypeError: not a function`.
 
 - [ ] **Step 4: Run to verify the four assertions pass**
 
