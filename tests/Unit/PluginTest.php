@@ -240,4 +240,13 @@ final class PluginTest extends TestCase
         self::assertContains('admin_menu', $actions);
         self::assertContains('admin_enqueue_scripts', $actions);
     }
+
+    public function test_container_resolves_create_import_page_controller(): void
+    {
+        $container = \FluxImporter\Plugin::getInstance()->container();
+        self::assertInstanceOf(
+            \FluxImporter\Admin\CreateImportPageController::class,
+            $container->get(\FluxImporter\Admin\CreateImportPageController::class),
+        );
+    }
 }
