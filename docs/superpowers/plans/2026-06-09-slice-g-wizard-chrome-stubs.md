@@ -675,7 +675,7 @@ module.exports = {
 
 ```js
 import '../../css/create-import.css';
-// Wizard entry — populated in Task 12.
+// Wizard entry — populated in Task 10.
 ```
 
 - [ ] **Step 4: Verify the build emits the new bundle**
@@ -698,7 +698,7 @@ Write `/tmp/flux-commit-msg.txt`:
 build(slice-g): add create-import webpack entry + Tailwind input
 
 Third webpack entry produces build/create-import.{js,css,asset.php}
-alongside Slice F's main and shared. The wizard JS lands in Task 12;
+alongside Slice F's main and shared. The wizard JS lands in Task 10;
 this commit reserves the entry path so PHP gates can verify the
 AssetEnqueuer screen mapping works end-to-end.
 ```
