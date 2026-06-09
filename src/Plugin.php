@@ -39,6 +39,8 @@ final class Plugin
     {
         add_action('init', [$this, 'registerRemovedPostStatus'], 20);
         add_action('rest_api_init', [$this, 'registerRestRoutes']);
+        add_action('admin_menu', [$this, 'registerAdminMenu']);
+        add_action('admin_enqueue_scripts', [$this, 'enqueueAdminAssets']);
     }
 
     public function registerRemovedPostStatus(): void
@@ -56,6 +58,16 @@ final class Plugin
     public function registerRestRoutes(): void
     {
         $this->container->get(RestController::class)->registerEndpoints();
+    }
+
+    public function registerAdminMenu(): void
+    {
+        $this->container->get(\FluxImporter\Admin\MenuRegistrar::class)->register();
+    }
+
+    public function enqueueAdminAssets(string $hookSuffix): void
+    {
+        $this->container->get(\FluxImporter\Admin\AssetEnqueuer::class)->enqueue($hookSuffix);
     }
 
     private function registerCoreServices(): void
@@ -356,6 +368,23 @@ final class Plugin
         $this->container->set(
             RestController::class,
             static fn (Container $c): RestController => new RestController($c, $endpoints),
+        );
+
+        $this->container->set(
+            \FluxImporter\Admin\MainPageController::class,
+            static fn (): \FluxImporter\Admin\MainPageController => new \FluxImporter\Admin\MainPageController(),
+        );
+        $this->container->set(
+            \FluxImporter\Admin\MenuRegistrar::class,
+            static fn (Container $c): \FluxImporter\Admin\MenuRegistrar =>
+                new \FluxImporter\Admin\MenuRegistrar($c->get(\FluxImporter\Admin\MainPageController::class)),
+        );
+        $this->container->set(
+            \FluxImporter\Admin\AssetEnqueuer::class,
+            static fn (): \FluxImporter\Admin\AssetEnqueuer => new \FluxImporter\Admin\AssetEnqueuer(
+                buildDir: defined('FLUX_IMPORTER_BUILD_DIR') ? FLUX_IMPORTER_BUILD_DIR : __DIR__ . '/../build/',
+                buildUrl: defined('FLUX_IMPORTER_BUILD_URL') ? FLUX_IMPORTER_BUILD_URL : '',
+            ),
         );
     }
 }
