@@ -26,6 +26,7 @@ $GLOBALS['wp_test_insert_user_override'] ??= null;
 $GLOBALS['wp_test_update_user_override'] ??= null;
 $GLOBALS['wp_test_insert_term_override'] ??= null;
 $GLOBALS['wp_test_update_term_override'] ??= null;
+$GLOBALS['wp_test_current_screen'] = null;
 
 if (! function_exists('add_action')) {
     function add_action(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
@@ -744,6 +745,153 @@ if (! function_exists('get_taxonomies')) {
             $out[(string) $row['name']] = (object) $row;
         }
         return $out;
+    }
+}
+
+if (! function_exists('add_menu_page')) {
+    function add_menu_page(
+        string $page_title,
+        string $menu_title,
+        string $capability,
+        string $menu_slug,
+        callable|string $callback = '',
+        string $icon_url = '',
+        int|null|float $position = null
+    ): string {
+        $GLOBALS['wp_test_calls']['add_menu_page'][] = compact(
+            'page_title',
+            'menu_title',
+            'capability',
+            'menu_slug',
+            'callback',
+            'icon_url',
+            'position',
+        );
+        return 'toplevel_page_' . $menu_slug;
+    }
+}
+
+if (! function_exists('add_submenu_page')) {
+    function add_submenu_page(
+        ?string $parent_slug,
+        string $page_title,
+        string $menu_title,
+        string $capability,
+        string $menu_slug,
+        callable|string $callback = '',
+        int|null|float $position = null
+    ): string|false {
+        $GLOBALS['wp_test_calls']['add_submenu_page'][] = compact(
+            'parent_slug',
+            'page_title',
+            'menu_title',
+            'capability',
+            'menu_slug',
+            'callback',
+            'position',
+        );
+        return null === $parent_slug ? 'admin_page_' . $menu_slug : $parent_slug . '_page_' . $menu_slug;
+    }
+}
+
+if (! function_exists('wp_enqueue_script')) {
+    /**
+     * @param array<int, string> $deps
+     */
+    function wp_enqueue_script(
+        string $handle,
+        string $src = '',
+        array $deps = [],
+        string|bool|null $ver = false,
+        bool|array $in_footer = false
+    ): bool {
+        $GLOBALS['wp_test_calls']['wp_enqueue_script'][] = compact('handle', 'src', 'deps', 'ver', 'in_footer');
+        return true;
+    }
+}
+
+if (! function_exists('wp_register_script')) {
+    /**
+     * @param array<int, string> $deps
+     */
+    function wp_register_script(
+        string $handle,
+        string $src,
+        array $deps = [],
+        string|bool|null $ver = false,
+        bool|array $in_footer = false
+    ): bool {
+        $GLOBALS['wp_test_calls']['wp_register_script'][] = compact('handle', 'src', 'deps', 'ver', 'in_footer');
+        return true;
+    }
+}
+
+if (! function_exists('wp_enqueue_style')) {
+    /**
+     * @param array<int, string> $deps
+     */
+    function wp_enqueue_style(
+        string $handle,
+        string $src = '',
+        array $deps = [],
+        string|bool|null $ver = false,
+        string $media = 'all'
+    ): bool {
+        $GLOBALS['wp_test_calls']['wp_enqueue_style'][] = compact('handle', 'src', 'deps', 'ver', 'media');
+        return true;
+    }
+}
+
+if (! function_exists('wp_register_style')) {
+    /**
+     * @param array<int, string> $deps
+     */
+    function wp_register_style(
+        string $handle,
+        string $src,
+        array $deps = [],
+        string|bool|null $ver = false,
+        string $media = 'all'
+    ): bool {
+        $GLOBALS['wp_test_calls']['wp_register_style'][] = compact('handle', 'src', 'deps', 'ver', 'media');
+        return true;
+    }
+}
+
+if (! function_exists('wp_localize_script')) {
+    function wp_localize_script(string $handle, string $object_name, mixed $data): bool
+    {
+        $GLOBALS['wp_test_calls']['wp_localize_script'][] = compact('handle', 'object_name', 'data');
+        return true;
+    }
+}
+
+if (! function_exists('wp_set_script_translations')) {
+    function wp_set_script_translations(string $handle, string $domain = 'default', string $path = ''): bool
+    {
+        $GLOBALS['wp_test_calls']['wp_set_script_translations'][] = compact('handle', 'domain', 'path');
+        return true;
+    }
+}
+
+if (! function_exists('rest_url')) {
+    function rest_url(string $path = '', string $scheme = 'rest'): string
+    {
+        return 'https://example.test/wp-json/' . ltrim($path, '/');
+    }
+}
+
+if (! function_exists('wp_create_nonce')) {
+    function wp_create_nonce(string $action = '-1'): string
+    {
+        return 'test-nonce-' . $action;
+    }
+}
+
+if (! function_exists('get_current_screen')) {
+    function get_current_screen(): ?object
+    {
+        return $GLOBALS['wp_test_current_screen'] ?? null;
     }
 }
 
