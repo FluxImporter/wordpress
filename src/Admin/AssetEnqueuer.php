@@ -10,10 +10,18 @@ namespace FluxImporter\Admin;
 
 final class AssetEnqueuer
 {
-    private const SCREEN_ID         = 'toplevel_page_flux-importer';
-    private const SHARED_HANDLE     = 'flux-importer-shared';
-    private const MAIN_HANDLE       = 'flux-importer-main';
-    private const LOCALIZE_VAR      = 'fluxImporterMain';
+    private const SHARED_HANDLE = 'flux-importer-shared';
+    private const LOCALIZE_VAR  = 'fluxImporterMain';
+
+    /**
+     * Map of WordPress admin screen hook suffix to webpack entry name.
+     *
+     * @var array<string, string>
+     */
+    private const SCREENS = [
+        'toplevel_page_flux-importer'            => 'main',
+        'flux-importer_page_flux-importer-create' => 'create-import',
+    ];
 
     public function __construct(
         private readonly string $buildDir,
@@ -23,13 +31,14 @@ final class AssetEnqueuer
 
     public function enqueue(string $hookSuffix): void
     {
-        if (self::SCREEN_ID !== $hookSuffix) {
+        $entryName = self::SCREENS[$hookSuffix] ?? null;
+        if (null === $entryName) {
             return;
         }
 
         $shared = $this->readAsset('shared');
-        $main   = $this->readAsset('main');
-        if (null === $shared || null === $main) {
+        $entry  = $this->readAsset($entryName);
+        if (null === $shared || null === $entry) {
             return;
         }
 
@@ -47,21 +56,23 @@ final class AssetEnqueuer
             $shared['version'],
         );
 
+        $entryHandle = 'flux-importer-' . $entryName;
+
         wp_enqueue_script(
-            self::MAIN_HANDLE,
-            $this->buildUrl . 'main.js',
-            array_values(array_unique(array_merge($main['dependencies'], [self::SHARED_HANDLE]))),
-            $main['version'],
+            $entryHandle,
+            $this->buildUrl . $entryName . '.js',
+            array_values(array_unique(array_merge($entry['dependencies'], [self::SHARED_HANDLE]))),
+            $entry['version'],
             true,
         );
         wp_enqueue_style(
-            self::MAIN_HANDLE,
-            $this->buildUrl . 'main.css',
+            $entryHandle,
+            $this->buildUrl . $entryName . '.css',
             [self::SHARED_HANDLE],
-            $main['version'],
+            $entry['version'],
         );
 
-        wp_localize_script(self::MAIN_HANDLE, self::LOCALIZE_VAR, [
+        wp_localize_script($entryHandle, self::LOCALIZE_VAR, [
             'restUrl'   => rest_url('wp/v2/fluximporter/'),
             'restNonce' => wp_create_nonce('wp_rest'),
             'isDev'     => defined('WP_DEBUG') && WP_DEBUG,
