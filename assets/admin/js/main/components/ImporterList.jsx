@@ -1,11 +1,11 @@
 import { __, sprintf } from '@wordpress/i18n';
 import { EmptyState } from './EmptyState.jsx';
+import { ImporterTable } from './ImporterTable.jsx';
 
 export function ImporterList( {
 	importers,
 	isLoading,
 	error,
-	// eslint-disable-next-line no-unused-vars
 	onDelete,
 	onRetry,
 } ) {
@@ -38,11 +38,5 @@ export function ImporterList( {
 	if ( importers.length === 0 ) {
 		return <EmptyState />;
 	}
-	return (
-		<ul>
-			{ importers.map( ( importer ) => (
-				<li key={ importer.id }>{ importer.name }</li>
-			) ) }
-		</ul>
-	);
+	return <ImporterTable importers={ importers } onDelete={ onDelete } />;
 }
