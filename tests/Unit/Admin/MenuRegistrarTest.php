@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Admin;
 
+use FluxImporter\Admin\CreateImportPageController;
 use FluxImporter\Admin\MainPageController;
 use FluxImporter\Admin\MenuRegistrar;
 use PHPUnit\Framework\TestCase;
@@ -17,8 +18,9 @@ final class MenuRegistrarTest extends TestCase
 
     public function test_register_invokes_add_menu_page_with_expected_args(): void
     {
-        $controller = new MainPageController();
-        $registrar  = new MenuRegistrar($controller);
+        $main   = new MainPageController();
+        $create = new CreateImportPageController();
+        $registrar = new MenuRegistrar($main, $create);
 
         $registrar->register();
 
@@ -31,17 +33,25 @@ final class MenuRegistrarTest extends TestCase
         self::assertSame('flux-importer', $call['menu_slug']);
         self::assertSame('dashicons-download', $call['icon_url']);
         self::assertSame(25, $call['position']);
-        self::assertIsCallable($call['callback']);
+        self::assertSame([$main, 'render'], $call['callback']);
     }
 
-    public function test_register_uses_controller_render_as_callback(): void
+    public function test_register_invokes_add_submenu_page_for_wizard(): void
     {
-        $controller = new MainPageController();
-        $registrar  = new MenuRegistrar($controller);
+        $main   = new MainPageController();
+        $create = new CreateImportPageController();
+        $registrar = new MenuRegistrar($main, $create);
 
         $registrar->register();
 
-        $call = $GLOBALS['wp_test_calls']['add_menu_page'][0];
-        self::assertSame([$controller, 'render'], $call['callback']);
+        self::assertArrayHasKey('add_submenu_page', $GLOBALS['wp_test_calls']);
+        $submenu = $GLOBALS['wp_test_calls']['add_submenu_page'][0];
+
+        self::assertSame('flux-importer', $submenu['parent_slug']);
+        self::assertSame('Create Import', $submenu['page_title']);
+        self::assertSame('Create Import', $submenu['menu_title']);
+        self::assertSame('manage_options', $submenu['capability']);
+        self::assertSame('flux-importer-create', $submenu['menu_slug']);
+        self::assertSame([$create, 'render'], $submenu['callback']);
     }
 }
