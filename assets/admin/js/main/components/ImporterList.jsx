@@ -1,4 +1,5 @@
 import { __, sprintf } from '@wordpress/i18n';
+import { EmptyState } from './EmptyState.jsx';
 
 export function ImporterList( {
 	importers,
@@ -35,14 +36,7 @@ export function ImporterList( {
 		);
 	}
 	if ( importers.length === 0 ) {
-		return (
-			<p>
-				{ __(
-					'No importers yet — create your first one.',
-					'flux-importer'
-				) }
-			</p>
-		);
+		return <EmptyState />;
 	}
 	return (
 		<ul>
