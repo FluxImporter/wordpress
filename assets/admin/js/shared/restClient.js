@@ -1,0 +1,63 @@
+import apiFetch from '@wordpress/api-fetch';
+
+let initialized = false;
+
+function initialize() {
+	if ( initialized ) {
+		return;
+	}
+	const config = window.fluxImporterMain || {};
+	if ( config.restNonce ) {
+		apiFetch.use( apiFetch.createNonceMiddleware( config.restNonce ) );
+	}
+	if ( config.restUrl ) {
+		// restUrl already includes the plugin namespace; trim it down to the wp-json root
+		// so per-call paths (which include the namespace) resolve correctly.
+		const root = config.restUrl.replace( /wp\/v2\/fluximporter\/$/, '' );
+		apiFetch.use( apiFetch.createRootURLMiddleware( root ) );
+	}
+	initialized = true;
+}
+
+function normalizeError( error ) {
+	if ( error && typeof error === 'object' && error.code ) {
+		return {
+			code: String( error.code ),
+			message: String( error.message || 'Request failed' ),
+			status: Number( error.data?.status || 0 ),
+		};
+	}
+	return {
+		code: 'network_error',
+		message:
+			error && error.message ? String( error.message ) : 'Network error',
+		status: 0,
+	};
+}
+
+async function request( path, method, body ) {
+	initialize();
+	const options = {
+		path: `/wp/v2/fluximporter/${ path }`.replace( /\/{2,}/g, '/' ),
+		method,
+	};
+	if ( body !== undefined ) {
+		options.data = body;
+	}
+	try {
+		return await apiFetch( options );
+	} catch ( error ) {
+		throw normalizeError( error );
+	}
+}
+
+export const restClient = {
+	get: ( path ) => request( path, 'GET' ),
+	post: ( path, body ) => request( path, 'POST', body ),
+	put: ( path, body ) => request( path, 'PUT', body ),
+	delete: ( path ) => request( path, 'DELETE' ),
+};
+
+export function __resetForTests() {
+	initialized = false;
+}
