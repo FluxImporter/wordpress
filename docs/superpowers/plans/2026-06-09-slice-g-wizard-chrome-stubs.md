@@ -1101,7 +1101,7 @@ import { __ } from '@wordpress/i18n';
 
 export function StepNavigation( { currentStep, lastStep, onPrev, onNext } ) {
 	const isFirst = currentStep <= 0;
-	const isLast  = currentStep >= lastStep;
+	const isLast = currentStep >= lastStep;
 	return (
 		<div className="mt-6 flex items-center justify-between border-t border-gray-200 pt-4">
 			<button
