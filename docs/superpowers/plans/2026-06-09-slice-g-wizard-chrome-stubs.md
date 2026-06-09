@@ -190,7 +190,7 @@ Constructor now takes both controllers. `register()` keeps the top-level `add_me
 
 - [ ] **Step 1: Extend the existing test class with a failing test**
 
-Update `tests/Unit/Admin/MenuRegistrarTest.php` — the existing two tests stay, but the constructor calls need a second arg (`CreateImportPageController`). Add a new test method and update the two existing methods to pass both controllers:
+Replace `tests/Unit/Admin/MenuRegistrarTest.php` with the version below. Slice F's two tests collapse into one (the callback-identity assertion folds into `test_register_invokes_add_menu_page_with_expected_args` via `self::assertSame([$main, 'render'], $call['callback'])`), and a brand-new `test_register_invokes_add_submenu_page_for_wizard` is added — two tests total:
 
 ```php
 <?php
@@ -305,7 +305,7 @@ Note: no trailing comma after `$createController` in the constructor signature (
 - [ ] **Step 4: Run to verify all three tests pass**
 
 Run: `vendor/bin/phpunit tests/Unit/Admin/MenuRegistrarTest.php 2>&1 | tail -10`
-Expected: `OK (3 tests, ...)`.
+Expected: `OK (2 tests, ...)`.
 
 - [ ] **Step 5: Gates**
 
