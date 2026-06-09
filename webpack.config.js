@@ -1,15 +1,15 @@
 /** @type {import('webpack').Configuration} */
-const defaultConfig = require('@wordpress/scripts/config/webpack.config');
-const path = require('path');
+const defaultConfig = require( '@wordpress/scripts/config/webpack.config' );
+const path = require( 'path' );
 
 module.exports = {
 	...defaultConfig,
 	entry: {
-		shared: path.resolve(__dirname, 'assets/admin/js/shared/index.js'),
-		main: path.resolve(__dirname, 'assets/admin/js/main/index.js'),
+		shared: path.resolve( __dirname, 'assets/admin/js/shared/index.js' ),
+		main: path.resolve( __dirname, 'assets/admin/js/main/index.js' ),
 	},
 	output: {
 		...defaultConfig.output,
-		path: path.resolve(__dirname, 'build'),
+		path: path.resolve( __dirname, 'build' ),
 	},
 };

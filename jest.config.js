@@ -9,7 +9,9 @@ module.exports = {
 	],
 	transform: {
 		'\\.[jt]sx?$': path.join(
-			path.dirname( require.resolve( '@wordpress/scripts/package.json' ) ),
+			path.dirname(
+				require.resolve( '@wordpress/scripts/package.json' )
+			),
 			'config',
 			'babel-transform.js'
 		),
