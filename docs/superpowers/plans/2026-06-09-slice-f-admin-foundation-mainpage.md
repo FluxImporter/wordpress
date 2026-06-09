@@ -1052,8 +1052,16 @@ module.exports = {
   rules: {
     'no-console': 'error',
   },
+  overrides: [
+    {
+      files: ['**/__tests__/**/*.js', '**/__tests__/**/*.jsx', '**/*.test.js', '**/*.test.jsx'],
+      env: { jest: true },
+    },
+  ],
 };
 ```
+
+(The `overrides` block prevents `describe`/`it`/`expect`/`jest` from being flagged as `no-undef` in test files; without it the sanity Jest spec in Step 4 and every later Jest spec will fail `npm run lint:js`.)
 
 `.stylelintrc.json`:
 
@@ -1088,23 +1096,24 @@ module.exports = {
 `assets/admin/js/shared/index.js`:
 
 ```js
+import '../../css/shared.css';
 // Shared bundle entry — populated in Tasks 7–9.
 ```
 
 `assets/admin/js/main/index.js`:
 
 ```js
+import '../../css/main.css';
 // Main bundle entry — populated in Task 10.
 ```
 
-- [ ] **Step 3: Update `.gitignore`**
+(The CSS import is required: `@wordpress/scripts`' MiniCssExtractPlugin only emits `build/<entry>.css` for CSS that an entry actually imports. Without these imports the build emits zero-byte CSS files and Tailwind utilities never reach the page.)
 
-Append:
+- [ ] **Step 3: Verify `.gitignore` covers `build/` and `node_modules/`**
 
-```
-build/
-node_modules/
-```
+Run: `git check-ignore -v build/ node_modules/`
+
+Expected: both already ignored by the existing `.gitignore` (rules at lines 2–3 in the fluximporter repo). If they're not, append both as top-level patterns. No commit needed if already covered.
 
 - [ ] **Step 4: Create sanity Jest test**
 
