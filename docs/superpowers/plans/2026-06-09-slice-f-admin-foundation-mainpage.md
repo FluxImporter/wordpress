@@ -2292,7 +2292,13 @@ describe('DeleteConfirmDialog', () => {
 });
 ```
 
-Append to `assets/admin/js/__tests__/MainPage.test.jsx` (inside the existing `describe('MainPage', ...)` block):
+First, extend the top-of-file imports of `MainPage.test.jsx` to include `fireEvent` and `within` (you'll need `within` to scope the second Delete-button query to the dialog, since the row's Delete button is also visible at that point):
+
+```js
+import { render, screen, fireEvent, within } from '@testing-library/react';
+```
+
+Then append to `assets/admin/js/__tests__/MainPage.test.jsx` (inside the existing `describe('MainPage', ...)` block):
 
 ```js
 it('opens the delete dialog when a row Delete button is clicked, and calls deleteImporter on confirm', async () => {
@@ -2305,19 +2311,21 @@ it('opens the delete dialog when a row Delete button is clicked, and calls delet
     refetch: jest.fn(),
   });
 
-  const { fireEvent, findByRole } = await import('@testing-library/react');
-  const { render, screen } = await import('@testing-library/react');
   render(<MainPage />);
 
+  // Open the dialog via the row's Delete button.
   fireEvent.click(screen.getByRole('button', { name: /delete/i }));
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Products' } });
-  fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+
+  // Scope the textbox + Confirm-button queries to the dialog: the row's
+  // Delete button is still in the tree and would otherwise match the same
+  // /^delete$/i regex, producing an ambiguous-match error.
+  const dialog = screen.getByRole('dialog');
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Products' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^delete$/i }));
 
   expect(deleteImporter).toHaveBeenCalledWith('imp-1');
 });
 ```
-
-(Top-level imports in `MainPage.test.jsx` already include `render`, `screen`; if needed, expand the imports rather than the dynamic `await import` form. The dynamic form is shown for brevity but the static import is fine.)
 
 - [ ] **Step 2: Run to verify failure**
 
@@ -2434,7 +2442,14 @@ export function MainPage() {
 }
 ```
 
-The `useDispatch` import requires `@wordpress/data` to be on the asset.php dep list — webpack picks it up automatically because we imported it.
+The `useDispatch` import requires `@wordpress/data` to be on the asset.php dep list — webpack picks it up automatically because we imported it. Add both packages to `package.json` `devDependencies` (same pattern as Task 8/9's `@wordpress/element`/`@wordpress/i18n`) so Jest can resolve the mocked specifiers without relying on transitive resolution:
+
+```
+"@wordpress/data": "^9.28.0",
+"@wordpress/notices": "^4.26.0"
+```
+
+Then run `nvm use 20 && npm install 2>&1 | tail -5`. At build time `DependencyExtractionWebpackPlugin` externalizes both packages to `wp.data` and `wp.notices`; the devDep status keeps the production bundle slim.
 
 The MainPage test file should also mock `@wordpress/data` and `@wordpress/notices` to keep the test isolated. Update the top of `assets/admin/js/__tests__/MainPage.test.jsx`:
 
