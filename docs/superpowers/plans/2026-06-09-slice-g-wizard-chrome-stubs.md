@@ -730,7 +730,7 @@ jest.mock( '../shared/restClient.js', () => ( {
 	},
 } ) );
 
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { restClient } from '../shared/restClient.js';
 import { useCreateImport } from '../create-import/hooks/useCreateImport.js';
 
