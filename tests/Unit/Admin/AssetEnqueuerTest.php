@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Admin;
+
+use FluxImporter\Admin\AssetEnqueuer;
+use PHPUnit\Framework\TestCase;
+
+final class AssetEnqueuerTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        $GLOBALS['wp_test_calls'] = [];
+    }
+
+    public function test_enqueue_is_noop_on_other_screens(): void
+    {
+        $enqueuer = new AssetEnqueuer(buildDir: '/tmp/flux/build/', buildUrl: 'https://example.test/build/');
+
+        $enqueuer->enqueue('edit.php');
+        $enqueuer->enqueue('plugins.php');
+
+        self::assertArrayNotHasKey('wp_enqueue_script', $GLOBALS['wp_test_calls']);
+        self::assertArrayNotHasKey('wp_enqueue_style', $GLOBALS['wp_test_calls']);
+    }
+
+    public function test_enqueue_loads_shared_then_main_on_our_screen(): void
+    {
+        $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
+        mkdir($buildDir);
+        file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => ['wp-element'], 'version' => 'shared-v1'];");
+        file_put_contents($buildDir . 'main.asset.php',   "<?php return ['dependencies' => ['wp-element', 'wp-api-fetch', 'wp-i18n', 'flux-importer-shared'], 'version' => 'main-v1'];");
+
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer->enqueue('toplevel_page_flux-importer');
+
+        $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
+        self::assertCount(2, $scripts);
+        self::assertSame('flux-importer-shared', $scripts[0]['handle']);
+        self::assertSame('https://example.test/build/shared.js', $scripts[0]['src']);
+        self::assertSame(['wp-element'], $scripts[0]['deps']);
+        self::assertSame('shared-v1', $scripts[0]['ver']);
+        self::assertTrue($scripts[0]['in_footer']);
+
+        self::assertSame('flux-importer-main', $scripts[1]['handle']);
+        self::assertSame('https://example.test/build/main.js', $scripts[1]['src']);
+        self::assertContains('flux-importer-shared', $scripts[1]['deps']);
+
+        $styles = $GLOBALS['wp_test_calls']['wp_enqueue_style'];
+        self::assertCount(2, $styles);
+        self::assertSame('flux-importer-shared', $styles[0]['handle']);
+        self::assertSame('https://example.test/build/shared.css', $styles[0]['src']);
+        self::assertSame('flux-importer-main', $styles[1]['handle']);
+
+        unlink($buildDir . 'shared.asset.php');
+        unlink($buildDir . 'main.asset.php');
+        rmdir($buildDir);
+    }
+
+    public function test_enqueue_localizes_flux_importer_main_with_expected_keys(): void
+    {
+        $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
+        mkdir($buildDir);
+        file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
+        file_put_contents($buildDir . 'main.asset.php',   "<?php return ['dependencies' => [], 'version' => '1'];");
+
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer->enqueue('toplevel_page_flux-importer');
+
+        $localize = $GLOBALS['wp_test_calls']['wp_localize_script'];
+        self::assertCount(1, $localize);
+        self::assertSame('flux-importer-main', $localize[0]['handle']);
+        self::assertSame('fluxImporterMain', $localize[0]['object_name']);
+
+        $data = $localize[0]['data'];
+        self::assertSame('https://example.test/wp-json/wp/v2/fluximporter/', $data['restUrl']);
+        self::assertSame('test-nonce-wp_rest', $data['restNonce']);
+        self::assertIsBool($data['isDev']);
+
+        unlink($buildDir . 'shared.asset.php');
+        unlink($buildDir . 'main.asset.php');
+        rmdir($buildDir);
+    }
+
+    public function test_enqueue_skips_silently_if_build_files_missing(): void
+    {
+        $enqueuer = new AssetEnqueuer(buildDir: '/tmp/nonexistent-flux-build/', buildUrl: 'https://example.test/build/');
+        $enqueuer->enqueue('toplevel_page_flux-importer');
+
+        self::assertArrayNotHasKey('wp_enqueue_script', $GLOBALS['wp_test_calls']);
+    }
+}
