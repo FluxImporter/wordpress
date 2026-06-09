@@ -581,7 +581,8 @@ Add this binding before the `MenuRegistrar` one:
 ```php
 $this->container->set(
     \FluxImporter\Admin\CreateImportPageController::class,
-    static fn (): \FluxImporter\Admin\CreateImportPageController => new \FluxImporter\Admin\CreateImportPageController(),
+    static fn (): \FluxImporter\Admin\CreateImportPageController =>
+        new \FluxImporter\Admin\CreateImportPageController(),
 );
 ```
 
