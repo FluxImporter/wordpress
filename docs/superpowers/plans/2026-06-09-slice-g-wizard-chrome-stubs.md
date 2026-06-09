@@ -975,12 +975,7 @@ export function StepIndicator( { steps, currentStep, onGoToStep } ) {
 	return (
 		<nav aria-label="Wizard steps" className="flex flex-col gap-2">
 			{ steps.map( ( step, index ) => {
-				const state =
-					index === currentStep
-						? 'current'
-						: index < currentStep
-						? 'completed'
-						: 'upcoming';
+				const state = stepState( index, currentStep );
 				return (
 					<button
 						key={ step.id }
@@ -997,6 +992,16 @@ export function StepIndicator( { steps, currentStep, onGoToStep } ) {
 			} ) }
 		</nav>
 	);
+}
+
+function stepState( index, currentStep ) {
+	if ( index === currentStep ) {
+		return 'current';
+	}
+	if ( index < currentStep ) {
+		return 'completed';
+	}
+	return 'upcoming';
 }
 
 function buttonClasses( state ) {
