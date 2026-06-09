@@ -1393,19 +1393,37 @@ function mockHook( overrides = {} ) {
 }
 
 describe( 'CreateImportPage', () => {
+	// JSDOM throws "Not implemented: navigation" when code assigns to
+	// window.location.href, and @wordpress/jest-console upgrades that warning
+	// to a test failure. Swap a writable stub in for tests that exercise the
+	// Save-as-Draft redirect.
+	let originalLocation;
 	beforeEach( () => {
 		useCreateImport.mockReset();
+		originalLocation = window.location;
+		delete window.location;
+		window.location = { href: '' };
+	} );
+	afterEach( () => {
+		window.location = originalLocation;
 	} );
 
 	it( 'renders the header, all five step labels, and the navigation', () => {
 		mockHook();
 		render( <CreateImportPage /> );
 		expect( screen.getByRole( 'textbox', { name: /importer name/i } ) ).toBeInTheDocument();
-		expect( screen.getByText( /choose data source/i ) ).toBeInTheDocument();
-		expect( screen.getByText( /configure source/i ) ).toBeInTheDocument();
-		expect( screen.getByText( /filters/i ) ).toBeInTheDocument();
-		expect( screen.getByText( /set destination/i ) ).toBeInTheDocument();
-		expect( screen.getByText( /map fields/i ) ).toBeInTheDocument();
+
+		// Scope label assertions to the indicator nav — otherwise the active
+		// step body's heading collides with the indicator entry of the same
+		// name (e.g. "Choose data source" appears in BOTH the rail and the
+		// step body when currentStep is 0).
+		const indicator = within( screen.getByRole( 'navigation', { name: /wizard steps/i } ) );
+		expect( indicator.getByText( /choose data source/i ) ).toBeInTheDocument();
+		expect( indicator.getByText( /configure source/i ) ).toBeInTheDocument();
+		expect( indicator.getByText( /filters/i ) ).toBeInTheDocument();
+		expect( indicator.getByText( /set destination/i ) ).toBeInTheDocument();
+		expect( indicator.getByText( /map fields/i ) ).toBeInTheDocument();
+
 		expect( screen.getByRole( 'button', { name: /previous/i } ) ).toBeInTheDocument();
 		expect( screen.getByRole( 'button', { name: /next/i } ) ).toBeInTheDocument();
 	} );
