@@ -423,7 +423,7 @@ final class MainPageController
 {
     public function render(): void
     {
-        // Real body lands in Task 4.
+        // Real body lands in Task 3.
     }
 }
 ```
