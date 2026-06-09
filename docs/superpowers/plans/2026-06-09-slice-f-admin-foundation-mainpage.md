@@ -2063,29 +2063,36 @@ const SAMPLE = {
   status: 'published',
 };
 
+// React's validateDOMNesting warns when a <tr> mounts outside a <table>, and
+// @wordpress/jest-console upgrades that warning to a test failure. Wrap each
+// row render in <table><tbody> so jsdom is happy.
+function renderRow(ui) {
+  return render(<table><tbody>{ui}</tbody></table>);
+}
+
 describe('ImporterRow', () => {
   it('renders the name and description', () => {
-    render(<ImporterRow importer={SAMPLE} onDelete={jest.fn()} />);
+    renderRow(<ImporterRow importer={SAMPLE} onDelete={jest.fn()} />);
     expect(screen.getByText('Products')).toBeInTheDocument();
     expect(screen.getByText(/legacy api/i)).toBeInTheDocument();
   });
 
   it('renders source / entity / status chips with formatted labels', () => {
-    render(<ImporterRow importer={SAMPLE} onDelete={jest.fn()} />);
+    renderRow(<ImporterRow importer={SAMPLE} onDelete={jest.fn()} />);
     expect(screen.getByText('API')).toBeInTheDocument();
     expect(screen.getByText('Post')).toBeInTheDocument();
     expect(screen.getByText(/published/i)).toBeInTheDocument();
   });
 
   it('renders Run and Edit links targeting the respective stub slugs', () => {
-    render(<ImporterRow importer={SAMPLE} onDelete={jest.fn()} />);
+    renderRow(<ImporterRow importer={SAMPLE} onDelete={jest.fn()} />);
     expect(screen.getByRole('link', { name: /run/i })).toHaveAttribute('href', 'admin.php?page=flux-importer-run&importer_id=imp-1');
     expect(screen.getByRole('link', { name: /edit/i })).toHaveAttribute('href', 'admin.php?page=flux-importer-edit&importer_id=imp-1');
   });
 
-  it('invokes onDelete with the importer id when Delete is clicked', () => {
+  it('invokes onDelete with the full importer record when Delete is clicked', () => {
     const onDelete = jest.fn();
-    render(<ImporterRow importer={SAMPLE} onDelete={onDelete} />);
+    renderRow(<ImporterRow importer={SAMPLE} onDelete={onDelete} />);
     fireEvent.click(screen.getByRole('button', { name: /delete/i }));
     expect(onDelete).toHaveBeenCalledWith(SAMPLE);
   });
