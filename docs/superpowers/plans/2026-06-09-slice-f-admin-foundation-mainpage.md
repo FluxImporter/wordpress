@@ -1459,7 +1459,12 @@ describe('useImporters', () => {
 });
 ```
 
-Note: if `@testing-library/react` isn't already a dep, add it to `package.json` devDependencies (`"@testing-library/react": "^14.0.0"`) and re-run `npm install`. The wp-scripts Jest preset already includes jsdom.
+Note: this is the first task that needs runtime test dependencies. Add BOTH to `package.json` `devDependencies` and re-run `npm install`:
+
+- `"@testing-library/react": "^14.0.0"` — `renderHook` / `act` / `waitFor` live here in v14+ (the older `@testing-library/react-hooks` is unmaintained).
+- `"@wordpress/element": "^5.0.0"` — `useImporters` imports `useCallback/useEffect/useState` from this package. At build time `DependencyExtractionWebpackPlugin` externalizes it to `wp.element` (it lands in `build/shared.asset.php` as `wp-element`), but Jest needs a local copy to resolve the import. devDep, not dep — production never bundles it.
+
+The wp-scripts Jest preset already includes jsdom.
 
 - [ ] **Step 2: Run to verify failure**
 
