@@ -900,11 +900,25 @@ $this->container->set(
 );
 ```
 
-In `boot()` add two new `add_action` lines (after the existing two):
+In `boot()` add two new `add_action` lines (after the existing two), pointing at thin wrapper methods on `Plugin` itself. PHPStan level 8 rejects `[$this->container->get(X::class), 'method']` because `Container::get()` returns `mixed` — the resulting `[mixed, string]` is not a `callable`. The repo's PHPStan policy forbids `@var` / `assert` / `@phpstan-ignore`, so the existing `registerRestRoutes()` wrapper-method pattern (see `src/Plugin.php`) is the canonical fix:
 
 ```php
-add_action('admin_menu', [$this->container->get(\FluxImporter\Admin\MenuRegistrar::class), 'register']);
-add_action('admin_enqueue_scripts', [$this->container->get(\FluxImporter\Admin\AssetEnqueuer::class), 'enqueue']);
+add_action('admin_menu', [$this, 'registerAdminMenu']);
+add_action('admin_enqueue_scripts', [$this, 'enqueueAdminAssets']);
+```
+
+Then add the two wrapper methods alongside `registerRestRoutes()`:
+
+```php
+public function registerAdminMenu(): void
+{
+    $this->container->get(\FluxImporter\Admin\MenuRegistrar::class)->register();
+}
+
+public function enqueueAdminAssets(string $hookSuffix): void
+{
+    $this->container->get(\FluxImporter\Admin\AssetEnqueuer::class)->enqueue($hookSuffix);
+}
 ```
 
 - [ ] **Step 4: Run to verify the tests pass**
