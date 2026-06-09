@@ -6,7 +6,12 @@ module.exports = {
 	},
 	overrides: [
 		{
-			files: ['**/__tests__/**/*.js', '**/*.test.js'],
+			files: [
+				'**/__tests__/**/*.js',
+				'**/__tests__/**/*.jsx',
+				'**/*.test.js',
+				'**/*.test.jsx',
+			],
 			env: { jest: true },
 		},
 	],
