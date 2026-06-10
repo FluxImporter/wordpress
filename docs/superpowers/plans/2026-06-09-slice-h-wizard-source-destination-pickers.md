@@ -102,7 +102,7 @@ it( 'returns response unchanged when success is not strictly true', async () => 
 - [ ] **Step 2: Run to verify failure**
 
 Run: `nvm use 20 && npm test -- restClient 2>&1 | tail -15`
-Expected: 3 new tests fail because `restClient.get` currently returns the raw apiFetch result unchanged.
+Expected: 1 of the 3 new tests fails (the unwrap-envelope assertion). The other two (raw passthrough, non-strict-success passthrough) already pass against the unmodified code — they're regression guards locking in the `=== true` strictness and the non-object fallback after the fix lands.
 
 - [ ] **Step 3: Implement the unwrap in `assets/admin/js/shared/restClient.js`**
 
