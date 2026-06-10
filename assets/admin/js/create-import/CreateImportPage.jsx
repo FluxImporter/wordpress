@@ -40,9 +40,30 @@ const STEPS = [
 
 const LAST_STEP = STEPS.length - 1;
 
+function propsForStep( index, wizard ) {
+	if ( 0 === index ) {
+		return {
+			sourceConfig: wizard.sourceConfig,
+			onSelect: wizard.setSourceType,
+		};
+	}
+	if ( 3 === index ) {
+		return {
+			destinationType: wizard.destinationType,
+			postType: wizard.postType,
+			taxonomy: wizard.taxonomy,
+			onDestinationTypeChange: wizard.setDestinationType,
+			onPostTypeChange: wizard.setPostType,
+			onTaxonomyChange: wizard.setTaxonomy,
+		};
+	}
+	return {};
+}
+
 export function CreateImportPage() {
 	const wizard = useCreateImport();
 	const ActiveStep = STEPS[ wizard.currentStep ].component;
+	const stepProps = propsForStep( wizard.currentStep, wizard );
 
 	const handleSaveDraft = async () => {
 		try {
@@ -78,7 +99,7 @@ export function CreateImportPage() {
 				}
 				content={
 					<>
-						<ActiveStep />
+						<ActiveStep { ...stepProps } />
 						<StepNavigation
 							currentStep={ wizard.currentStep }
 							lastStep={ LAST_STEP }
