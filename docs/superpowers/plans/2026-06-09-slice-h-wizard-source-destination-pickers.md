@@ -1195,9 +1195,13 @@ function makeProps( overrides = {} ) {
 describe( 'DestinationStep', () => {
 	it( 'renders three destination-type cards', () => {
 		render( <DestinationStep { ...makeProps() } /> );
-		expect( screen.getByText( /post/i ) ).toBeInTheDocument();
-		expect( screen.getByText( /user/i ) ).toBeInTheDocument();
-		expect( screen.getByText( /term/i ) ).toBeInTheDocument();
+		// Anchor each regex with ^...$ so it matches only the title <span>,
+		// not the description spans which also contain "Posts" / "user
+		// accounts" / "terms" and would trigger getByText's
+		// multiple-matches error.
+		expect( screen.getByText( /^post$/i ) ).toBeInTheDocument();
+		expect( screen.getByText( /^user$/i ) ).toBeInTheDocument();
+		expect( screen.getByText( /^term$/i ) ).toBeInTheDocument();
 	} );
 
 	it( 'fires onDestinationTypeChange when a card is clicked', () => {
@@ -1314,7 +1318,7 @@ Expected: `Tests: 5 passed`.
 
 - [ ] **Step 5: Full suite + lint**
 
-Run: `nvm use 20 && npm test 2>&1 | tail -10` → **expected intermediate red continues**: 77 passed + 5 failed (= 82 total). Same 5 failures still in `CreateImportPage.test.jsx`. Task 10 fixes them. Confirm no NEW failures introduced by this task.
+Run: `nvm use 20 && npm test 2>&1 | tail -10` → **expected intermediate red grows by 1**: 76 passed + 6 failed (= 82 total). The 5 prop-threading failures from Task 7 persist, AND one additional `CreateImportPage.test.jsx` assertion (`renders the current step body based on hook state` at `currentStep: 3`) now fails because it asserted on the old DestinationStep stub text "post, user, or term" which Task 8 just removed. Task 10 rewrites that assertion as part of the prop-threading update.
 
 Run: `nvm use 20 && npm run lint:js 2>&1 | tail -5` → silent.
 
@@ -1551,7 +1555,7 @@ Expected: 14 passed (6 prior + 8 new).
 
 - [ ] **Step 5: Full suite + lint**
 
-Run: `nvm use 20 && npm test 2>&1 | tail -10` → **expected intermediate red still present**: 85 passed + 5 failed (= 90 total). The 5 `CreateImportPage.test.jsx` failures persist because the page still doesn't thread props. Task 10 (the very next task) fixes them. Confirm no NEW failures introduced.
+Run: `nvm use 20 && npm test 2>&1 | tail -10` → **expected intermediate red still present**: 84 passed + 6 failed (= 90 total). The 6 `CreateImportPage.test.jsx` failures persist (5 from Task 7's propless step components + 1 from Task 8's removed stub text). Task 10 (the very next task) fixes all 6. Confirm no NEW failures introduced.
 
 Run: `nvm use 20 && npm run lint:js 2>&1 | tail -5` → silent.
 
