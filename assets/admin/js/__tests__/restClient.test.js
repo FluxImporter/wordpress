@@ -63,4 +63,31 @@ describe( 'restClient', () => {
 			status: 0,
 		} );
 	} );
+
+	it( 'unwraps {success: true, data: X} envelopes', async () => {
+		apiFetch.mockResolvedValue( { success: true, data: [ { id: 'a' } ] } );
+		await expect( restClient.get( 'importers' ) ).resolves.toEqual( [
+			{ id: 'a' },
+		] );
+	} );
+
+	it( 'returns raw response when not envelope-shaped', async () => {
+		apiFetch.mockResolvedValue( [ { id: 'a' } ] );
+		await expect( restClient.get( 'importers' ) ).resolves.toEqual( [
+			{ id: 'a' },
+		] );
+	} );
+
+	it( 'returns response unchanged when success is not strictly true', async () => {
+		apiFetch.mockResolvedValue( {
+			success: 'partial',
+			data: { partial: true },
+			warnings: [ 'x' ],
+		} );
+		await expect( restClient.get( 'importers' ) ).resolves.toEqual( {
+			success: 'partial',
+			data: { partial: true },
+			warnings: [ 'x' ],
+		} );
+	} );
 } );
