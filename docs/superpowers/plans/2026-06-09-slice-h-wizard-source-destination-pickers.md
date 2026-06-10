@@ -719,8 +719,8 @@ export function PostTypeSelector( { value, onChange } ) {
 	const selectId = useId();
 
 	if ( error ) {
-		// translators: %s: error message returned by the REST API.
 		const message = sprintf(
+			// translators: %s: error message returned by the REST API.
 			__( 'Could not load post types: %s', 'flux-importer' ),
 			error.message
 		);
@@ -919,8 +919,8 @@ export function TaxonomySelector( { value, onChange } ) {
 	const selectId = useId();
 
 	if ( error ) {
-		// translators: %s: error message returned by the REST API.
 		const message = sprintf(
+			// translators: %s: error message returned by the REST API.
 			__( 'Could not load taxonomies: %s', 'flux-importer' ),
 			error.message
 		);
