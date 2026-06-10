@@ -211,4 +211,33 @@ final class PluginTest extends TestCase
             $container->get(\FluxImporter\Api\Endpoints\DestinationEndpoint::class),
         );
     }
+
+    public function test_container_resolves_slice_f_admin_services(): void
+    {
+        $container = \FluxImporter\Plugin::getInstance()->container();
+
+        self::assertInstanceOf(
+            \FluxImporter\Admin\MenuRegistrar::class,
+            $container->get(\FluxImporter\Admin\MenuRegistrar::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Admin\AssetEnqueuer::class,
+            $container->get(\FluxImporter\Admin\AssetEnqueuer::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Admin\MainPageController::class,
+            $container->get(\FluxImporter\Admin\MainPageController::class),
+        );
+    }
+
+    public function test_boot_wires_admin_menu_and_admin_enqueue_scripts(): void
+    {
+        $GLOBALS['wp_test_calls'] = [];
+
+        Plugin::getInstance()->boot();
+
+        $actions = array_column($GLOBALS['wp_test_calls']['add_action'] ?? [], 'hook');
+        self::assertContains('admin_menu', $actions);
+        self::assertContains('admin_enqueue_scripts', $actions);
+    }
 }

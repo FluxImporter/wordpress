@@ -1,0 +1,66 @@
+jest.mock( '@wordpress/api-fetch', () => {
+	const fn = jest.fn();
+	fn.use = jest.fn();
+	fn.createNonceMiddleware = jest.fn( () => 'nonce-mw' );
+	fn.createRootURLMiddleware = jest.fn( () => 'root-mw' );
+	return { __esModule: true, default: fn };
+} );
+
+import apiFetch from '@wordpress/api-fetch';
+import { restClient, __resetForTests } from '../shared/restClient.js';
+
+describe( 'restClient', () => {
+	beforeEach( () => {
+		apiFetch.mockReset();
+		apiFetch.use.mockReset();
+		global.window.fluxImporterMain = {
+			restUrl: 'https://example.test/wp-json/wp/v2/fluximporter/',
+			restNonce: 'abc123',
+			isDev: false,
+		};
+		__resetForTests();
+	} );
+
+	it( 'installs nonce + root URL middleware on first use', async () => {
+		apiFetch.mockResolvedValue( [] );
+		await restClient.get( 'importers' );
+		expect( apiFetch.createNonceMiddleware ).toHaveBeenCalledWith(
+			'abc123'
+		);
+		expect( apiFetch.use ).toHaveBeenCalledWith( 'nonce-mw' );
+		expect( apiFetch.use ).toHaveBeenCalledWith( 'root-mw' );
+	} );
+
+	it( 'prepends the plugin REST path to requests', async () => {
+		apiFetch.mockResolvedValue( { ok: true } );
+		await restClient.get( 'importers' );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/wp/v2/fluximporter/importers',
+			method: 'GET',
+		} );
+	} );
+
+	it( 'normalizes errors to { code, message, status }', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'rest_not_found',
+			message: 'Not found',
+			data: { status: 404 },
+		} );
+		await expect(
+			restClient.delete( 'importers/missing' )
+		).rejects.toEqual( {
+			code: 'rest_not_found',
+			message: 'Not found',
+			status: 404,
+		} );
+	} );
+
+	it( 'falls back to generic error shape on opaque failures', async () => {
+		apiFetch.mockRejectedValue( new TypeError( 'network down' ) );
+		await expect( restClient.get( 'importers' ) ).rejects.toEqual( {
+			code: 'network_error',
+			message: 'network down',
+			status: 0,
+		} );
+	} );
+} );
