@@ -1131,7 +1131,8 @@ Expected: `Tests: 3 passed`.
 
 - [ ] **Step 5: Full suite + lint**
 
-Run: `nvm use 20 && npm test 2>&1 | tail -5` → 77 passed.
+Run: `nvm use 20 && npm test 2>&1 | tail -10` → **expected intermediate red**: 72 passed + 5 failed (= 77 total). All five failures are in `CreateImportPage.test.jsx` — the page renders `<ChooseSourceStep />` with no `sourceConfig` prop, so the new component throws `TypeError: Cannot read properties of undefined (reading 'type')`. Task 10 (prop threading) fixes this. Verify the failures are ONLY in `CreateImportPage.test.jsx`; any other regression is a real problem.
+
 Run: `nvm use 20 && npm run lint:js 2>&1 | tail -5` → silent.
 
 - [ ] **Step 6: Commit**
@@ -1313,7 +1314,8 @@ Expected: `Tests: 5 passed`.
 
 - [ ] **Step 5: Full suite + lint**
 
-Run: `nvm use 20 && npm test 2>&1 | tail -5` → 82 passed.
+Run: `nvm use 20 && npm test 2>&1 | tail -10` → **expected intermediate red continues**: 77 passed + 5 failed (= 82 total). Same 5 failures still in `CreateImportPage.test.jsx`. Task 10 fixes them. Confirm no NEW failures introduced by this task.
+
 Run: `nvm use 20 && npm run lint:js 2>&1 | tail -5` → silent.
 
 - [ ] **Step 6: Commit**
@@ -1549,7 +1551,8 @@ Expected: 14 passed (6 prior + 8 new).
 
 - [ ] **Step 5: Full suite + lint**
 
-Run: `nvm use 20 && npm test 2>&1 | tail -5` → 90 passed.
+Run: `nvm use 20 && npm test 2>&1 | tail -10` → **expected intermediate red still present**: 85 passed + 5 failed (= 90 total). The 5 `CreateImportPage.test.jsx` failures persist because the page still doesn't thread props. Task 10 (the very next task) fixes them. Confirm no NEW failures introduced.
+
 Run: `nvm use 20 && npm run lint:js 2>&1 | tail -5` → silent.
 
 - [ ] **Step 6: Commit**
