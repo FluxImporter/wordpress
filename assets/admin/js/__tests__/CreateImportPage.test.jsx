@@ -3,6 +3,16 @@ jest.mock( '../create-import/hooks/useCreateImport.js', () => ( {
 	useCreateImport: jest.fn(),
 } ) );
 
+jest.mock( '../shared/usePostTypes.js', () => ( {
+	__esModule: true,
+	usePostTypes: () => ( { postTypes: [], isLoading: false, error: null } ),
+} ) );
+
+jest.mock( '../shared/useTaxonomies.js', () => ( {
+	__esModule: true,
+	useTaxonomies: () => ( { taxonomies: [], isLoading: false, error: null } ),
+} ) );
+
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { useCreateImport } from '../create-import/hooks/useCreateImport.js';
 import { CreateImportPage } from '../create-import/CreateImportPage.jsx';
@@ -15,9 +25,17 @@ function mockHook( overrides = {} ) {
 		status: 'draft',
 		isSaving: false,
 		error: null,
+		sourceConfig: { type: '' },
+		destinationType: '',
+		postType: '',
+		taxonomy: '',
 		setName: jest.fn(),
 		setDescription: jest.fn(),
 		goToStep: jest.fn(),
+		setSourceType: jest.fn(),
+		setDestinationType: jest.fn(),
+		setPostType: jest.fn(),
+		setTaxonomy: jest.fn(),
 		saveAsDraft: jest.fn().mockResolvedValue( 'imp-new' ),
 		...overrides,
 	} );
@@ -76,10 +94,11 @@ describe( 'CreateImportPage', () => {
 	it( 'renders the current step body based on hook state', () => {
 		mockHook( { currentStep: 3 } );
 		render( <CreateImportPage /> );
-		// Step 3 (zero-indexed) is DestinationStep — its body mentions "post, user, or term".
+		// Step 3 (zero-indexed) is DestinationStep.
 		expect(
-			screen.getByText( /post, user, or term/i )
+			screen.getByRole( 'heading', { name: /set destination/i } )
 		).toBeInTheDocument();
+		expect( screen.getByText( /^post$/i ) ).toBeInTheDocument();
 	} );
 
 	it( 'Save-as-Draft is disabled when name is empty', () => {
@@ -119,5 +138,18 @@ describe( 'CreateImportPage', () => {
 			'title',
 			expect.stringMatching( /complete all steps/i )
 		);
+	} );
+
+	it( 'Step 1 renders the source picker with the wizard sourceConfig', () => {
+		mockHook( { currentStep: 0, sourceConfig: { type: 'api' } } );
+		render( <CreateImportPage /> );
+		const apiCard = screen.getByText( 'API' ).closest( 'button' );
+		expect( apiCard ).toHaveAttribute( 'data-selected', 'true' );
+	} );
+
+	it( 'Step 4 renders the destination picker with PostTypeSelector for post', () => {
+		mockHook( { currentStep: 3, destinationType: 'post' } );
+		render( <CreateImportPage /> );
+		expect( screen.getByLabelText( /post type/i ) ).toBeInTheDocument();
 	} );
 } );

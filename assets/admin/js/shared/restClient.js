@@ -45,7 +45,16 @@ async function request( path, method, body ) {
 		options.data = body;
 	}
 	try {
-		return await apiFetch( options );
+		const response = await apiFetch( options );
+		if (
+			response &&
+			typeof response === 'object' &&
+			response.success === true &&
+			'data' in response
+		) {
+			return response.data;
+		}
+		return response;
 	} catch ( error ) {
 		throw normalizeError( error );
 	}

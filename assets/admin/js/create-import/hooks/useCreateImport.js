@@ -11,6 +11,10 @@ export function useCreateImport() {
 	const [ status ] = useState( 'draft' );
 	const [ isSaving, setIsSaving ] = useState( false );
 	const [ error, setError ] = useState( null );
+	const [ sourceConfig, setSourceConfig ] = useState( { type: '' } );
+	const [ destinationType, setDestinationType ] = useState( '' );
+	const [ postType, setPostType ] = useState( '' );
+	const [ taxonomy, setTaxonomy ] = useState( '' );
 
 	const goToStep = useCallback( ( target ) => {
 		const clamped = Math.min(
@@ -20,16 +24,25 @@ export function useCreateImport() {
 		setCurrentStep( clamped );
 	}, [] );
 
+	const setSourceType = useCallback( ( type ) => {
+		setSourceConfig( ( prev ) => ( { ...prev, type } ) );
+	}, [] );
+
 	const saveAsDraft = useCallback( async () => {
 		setIsSaving( true );
 		setError( null );
 		try {
-			const created = await restClient.post( 'importers', {
+			const entityType = destinationType || 'post';
+			const payload = {
 				name,
 				description,
 				status: 'draft',
-				entity_type: 'post',
-			} );
+				source_type: sourceConfig.type || '',
+				entity_type: entityType,
+				post_type: 'post' === entityType ? postType || '' : '',
+				settings: 'term' === entityType && taxonomy ? { taxonomy } : {},
+			};
+			const created = await restClient.post( 'importers', payload );
 			return created?.id ?? null;
 		} catch ( err ) {
 			setError( err );
@@ -37,7 +50,14 @@ export function useCreateImport() {
 		} finally {
 			setIsSaving( false );
 		}
-	}, [ name, description ] );
+	}, [
+		name,
+		description,
+		sourceConfig,
+		destinationType,
+		postType,
+		taxonomy,
+	] );
 
 	return {
 		name,
@@ -46,9 +66,17 @@ export function useCreateImport() {
 		status,
 		isSaving,
 		error,
+		sourceConfig,
+		destinationType,
+		postType,
+		taxonomy,
 		setName,
 		setDescription,
 		goToStep,
+		setSourceType,
+		setDestinationType,
+		setPostType,
+		setTaxonomy,
 		saveAsDraft,
 	};
 }

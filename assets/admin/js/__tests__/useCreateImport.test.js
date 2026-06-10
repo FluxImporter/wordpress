@@ -66,7 +66,10 @@ describe( 'useCreateImport', () => {
 			name: 'Products',
 			description: 'Legacy API products',
 			status: 'draft',
+			source_type: '',
 			entity_type: 'post',
+			post_type: '',
+			settings: {},
 		} );
 		expect( savedId ).toBe( 'imp-new' );
 		expect( result.current.error ).toBeNull();
@@ -96,5 +99,106 @@ describe( 'useCreateImport', () => {
 			status: 400,
 		} );
 		expect( result.current.isSaving ).toBe( false );
+	} );
+
+	it( 'initializes new step state with empty values', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		expect( result.current.sourceConfig ).toEqual( { type: '' } );
+		expect( result.current.destinationType ).toBe( '' );
+		expect( result.current.postType ).toBe( '' );
+		expect( result.current.taxonomy ).toBe( '' );
+	} );
+
+	it( 'setSourceType updates sourceConfig.type', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		act( () => result.current.setSourceType( 'api' ) );
+		expect( result.current.sourceConfig ).toEqual( { type: 'api' } );
+	} );
+
+	it( 'setDestinationType updates destinationType', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		act( () => result.current.setDestinationType( 'user' ) );
+		expect( result.current.destinationType ).toBe( 'user' );
+	} );
+
+	it( 'setPostType updates postType', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		act( () => result.current.setPostType( 'page' ) );
+		expect( result.current.postType ).toBe( 'page' );
+	} );
+
+	it( 'setTaxonomy updates taxonomy', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		act( () => result.current.setTaxonomy( 'category' ) );
+		expect( result.current.taxonomy ).toBe( 'category' );
+	} );
+
+	it( 'saveAsDraft sends source_type + entity_type + post_type for post destinations', async () => {
+		restClient.post.mockResolvedValue( { id: 'imp-new' } );
+		const { result } = renderHook( () => useCreateImport() );
+
+		act( () => result.current.setName( 'Products' ) );
+		act( () => result.current.setSourceType( 'api' ) );
+		act( () => result.current.setDestinationType( 'post' ) );
+		act( () => result.current.setPostType( 'page' ) );
+
+		await act( async () => {
+			await result.current.saveAsDraft();
+		} );
+
+		expect( restClient.post ).toHaveBeenCalledWith( 'importers', {
+			name: 'Products',
+			description: '',
+			status: 'draft',
+			source_type: 'api',
+			entity_type: 'post',
+			post_type: 'page',
+			settings: {},
+		} );
+	} );
+
+	it( 'saveAsDraft sends settings.taxonomy for term destinations', async () => {
+		restClient.post.mockResolvedValue( { id: 'imp-new' } );
+		const { result } = renderHook( () => useCreateImport() );
+
+		act( () => result.current.setName( 'Genres' ) );
+		act( () => result.current.setSourceType( 'api' ) );
+		act( () => result.current.setDestinationType( 'term' ) );
+		act( () => result.current.setTaxonomy( 'category' ) );
+
+		await act( async () => {
+			await result.current.saveAsDraft();
+		} );
+
+		expect( restClient.post ).toHaveBeenCalledWith( 'importers', {
+			name: 'Genres',
+			description: '',
+			status: 'draft',
+			source_type: 'api',
+			entity_type: 'term',
+			post_type: '',
+			settings: { taxonomy: 'category' },
+		} );
+	} );
+
+	it( 'saveAsDraft defaults entity_type to "post" when destinationType is empty', async () => {
+		restClient.post.mockResolvedValue( { id: 'imp-new' } );
+		const { result } = renderHook( () => useCreateImport() );
+
+		act( () => result.current.setName( 'X' ) );
+
+		await act( async () => {
+			await result.current.saveAsDraft();
+		} );
+
+		expect( restClient.post ).toHaveBeenCalledWith( 'importers', {
+			name: 'X',
+			description: '',
+			status: 'draft',
+			source_type: '',
+			entity_type: 'post',
+			post_type: '',
+			settings: {},
+		} );
 	} );
 } );
