@@ -1353,7 +1353,21 @@ Add 4 new state keys (`sourceConfig`, `destinationType`, `postType`, `taxonomy`)
 
 - [ ] **Step 1: Add failing assertions to `useCreateImport.test.js`**
 
-Inside the existing `describe( 'useCreateImport', ... )` block, append:
+First, update the pre-existing `saveAsDraft POSTs to importers and resolves with the new id` test (from Task 6, around line 65 of the test file) to expect the EXTENDED payload. Without this update, the existing test fails Task 9's Step 4 because `toHaveBeenCalledWith` is a strict deep-equality check and the new code emits four additional payload keys. Replace its assertion block with:
+
+```js
+expect( restClient.post ).toHaveBeenCalledWith( 'importers', {
+	name: 'Products',
+	description: 'Legacy API products',
+	status: 'draft',
+	source_type: '',
+	entity_type: 'post',
+	post_type: '',
+	settings: {},
+} );
+```
+
+Then, inside the existing `describe( 'useCreateImport', ... )` block, append:
 
 ```js
 it( 'initializes new step state with empty values', () => {
