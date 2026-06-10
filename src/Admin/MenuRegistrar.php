@@ -6,8 +6,10 @@ namespace FluxImporter\Admin;
 
 final class MenuRegistrar
 {
-    public function __construct(private readonly MainPageController $controller)
-    {
+    public function __construct(
+        private readonly MainPageController $mainController,
+        private readonly CreateImportPageController $createController
+    ) {
     }
 
     public function register(): void
@@ -17,9 +19,18 @@ final class MenuRegistrar
             __('Flux Importer', 'flux-importer'),
             'manage_options',
             'flux-importer',
-            [$this->controller, 'render'],
+            [$this->mainController, 'render'],
             'dashicons-download',
             25,
+        );
+
+        add_submenu_page(
+            'flux-importer',
+            __('Create Import', 'flux-importer'),
+            __('Create Import', 'flux-importer'),
+            'manage_options',
+            'flux-importer-create',
+            [$this->createController, 'render'],
         );
     }
 }

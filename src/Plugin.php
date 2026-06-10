@@ -375,9 +375,17 @@ final class Plugin
             static fn (): \FluxImporter\Admin\MainPageController => new \FluxImporter\Admin\MainPageController(),
         );
         $this->container->set(
+            \FluxImporter\Admin\CreateImportPageController::class,
+            static fn (): \FluxImporter\Admin\CreateImportPageController
+                => new \FluxImporter\Admin\CreateImportPageController(),
+        );
+        $this->container->set(
             \FluxImporter\Admin\MenuRegistrar::class,
             static fn (Container $c): \FluxImporter\Admin\MenuRegistrar =>
-                new \FluxImporter\Admin\MenuRegistrar($c->get(\FluxImporter\Admin\MainPageController::class)),
+                new \FluxImporter\Admin\MenuRegistrar(
+                    $c->get(\FluxImporter\Admin\MainPageController::class),
+                    $c->get(\FluxImporter\Admin\CreateImportPageController::class),
+                ),
         );
         $this->container->set(
             \FluxImporter\Admin\AssetEnqueuer::class,
