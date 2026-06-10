@@ -67,6 +67,7 @@ describe( 'useCreateImport', () => {
 			description: 'Legacy API products',
 			status: 'draft',
 			source_type: '',
+			source_config: { type: '' },
 			entity_type: 'post',
 			post_type: '',
 			settings: {},
@@ -151,6 +152,7 @@ describe( 'useCreateImport', () => {
 			description: '',
 			status: 'draft',
 			source_type: 'api',
+			source_config: { type: 'api' },
 			entity_type: 'post',
 			post_type: 'page',
 			settings: {},
@@ -175,6 +177,7 @@ describe( 'useCreateImport', () => {
 			description: '',
 			status: 'draft',
 			source_type: 'api',
+			source_config: { type: 'api' },
 			entity_type: 'term',
 			post_type: '',
 			settings: { taxonomy: 'category' },
@@ -196,6 +199,96 @@ describe( 'useCreateImport', () => {
 			description: '',
 			status: 'draft',
 			source_type: '',
+			source_config: { type: '' },
+			entity_type: 'post',
+			post_type: '',
+			settings: {},
+		} );
+	} );
+
+	it( 'updateSourceConfig merges partials into sourceConfig', () => {
+		const { result } = renderHook( () => useCreateImport() );
+
+		act( () => result.current.setSourceType( 'api' ) );
+		act( () =>
+			result.current.updateSourceConfig( {
+				url: 'https://example.com',
+				method: 'GET',
+			} )
+		);
+
+		expect( result.current.sourceConfig ).toEqual( {
+			type: 'api',
+			url: 'https://example.com',
+			method: 'GET',
+		} );
+
+		act( () =>
+			result.current.updateSourceConfig( { method: 'POST', body: '{}' } )
+		);
+
+		expect( result.current.sourceConfig ).toEqual( {
+			type: 'api',
+			url: 'https://example.com',
+			method: 'POST',
+			body: '{}',
+		} );
+	} );
+
+	it( 'setSourceType resets sibling sourceConfig fields', () => {
+		const { result } = renderHook( () => useCreateImport() );
+
+		act( () => result.current.setSourceType( 'api' ) );
+		act( () =>
+			result.current.updateSourceConfig( {
+				url: 'https://x',
+				body: '{}',
+			} )
+		);
+
+		expect( result.current.sourceConfig ).toEqual( {
+			type: 'api',
+			url: 'https://x',
+			body: '{}',
+		} );
+
+		act( () => result.current.setSourceType( 'file' ) );
+
+		expect( result.current.sourceConfig ).toEqual( { type: 'file' } );
+	} );
+
+	it( 'saveAsDraft includes source_config in the payload', async () => {
+		restClient.post.mockResolvedValue( { id: 'imp-new' } );
+		const { result } = renderHook( () => useCreateImport() );
+
+		act( () => result.current.setName( 'P' ) );
+		act( () => result.current.setSourceType( 'api' ) );
+		act( () =>
+			result.current.updateSourceConfig( {
+				url: 'https://x',
+				method: 'GET',
+				headers: { Authorization: 'Bearer abc' },
+				body: '',
+			} )
+		);
+		act( () => result.current.setDestinationType( 'post' ) );
+
+		await act( async () => {
+			await result.current.saveAsDraft();
+		} );
+
+		expect( restClient.post ).toHaveBeenCalledWith( 'importers', {
+			name: 'P',
+			description: '',
+			status: 'draft',
+			source_type: 'api',
+			source_config: {
+				type: 'api',
+				url: 'https://x',
+				method: 'GET',
+				headers: { Authorization: 'Bearer abc' },
+				body: '',
+			},
 			entity_type: 'post',
 			post_type: '',
 			settings: {},

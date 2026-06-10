@@ -13,8 +13,14 @@ jest.mock( '../shared/useTaxonomies.js', () => ( {
 	useTaxonomies: () => ( { taxonomies: [], isLoading: false, error: null } ),
 } ) );
 
+jest.mock( '../create-import/steps/ConfigureSourceStep.jsx', () => ( {
+	__esModule: true,
+	ConfigureSourceStep: jest.fn( () => <div>configure-source-stub</div> ),
+} ) );
+
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { useCreateImport } from '../create-import/hooks/useCreateImport.js';
+import { ConfigureSourceStep } from '../create-import/steps/ConfigureSourceStep.jsx';
 import { CreateImportPage } from '../create-import/CreateImportPage.jsx';
 
 function mockHook( overrides = {} ) {
@@ -33,6 +39,7 @@ function mockHook( overrides = {} ) {
 		setDescription: jest.fn(),
 		goToStep: jest.fn(),
 		setSourceType: jest.fn(),
+		updateSourceConfig: jest.fn(),
 		setDestinationType: jest.fn(),
 		setPostType: jest.fn(),
 		setTaxonomy: jest.fn(),
@@ -46,6 +53,7 @@ describe( 'CreateImportPage', () => {
 
 	beforeEach( () => {
 		useCreateImport.mockReset();
+		ConfigureSourceStep.mockClear();
 		// JSDOM throws "Not implemented: navigation" when assigning window.location.href.
 		// Replace the location object so the redirect in handleSaveDraft is a no-op.
 		originalLocation = window.location;
@@ -151,5 +159,18 @@ describe( 'CreateImportPage', () => {
 		mockHook( { currentStep: 3, destinationType: 'post' } );
 		render( <CreateImportPage /> );
 		expect( screen.getByLabelText( /post type/i ) ).toBeInTheDocument();
+	} );
+
+	it( 'Step 2 receives sourceConfig + updateSourceConfig', () => {
+		mockHook( { currentStep: 1 } );
+		render( <CreateImportPage /> );
+
+		expect( ConfigureSourceStep ).toHaveBeenCalled();
+		const lastProps =
+			ConfigureSourceStep.mock.calls[
+				ConfigureSourceStep.mock.calls.length - 1
+			][ 0 ];
+		expect( lastProps.sourceConfig ).toBeDefined();
+		expect( typeof lastProps.updateSourceConfig ).toBe( 'function' );
 	} );
 } );

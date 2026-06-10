@@ -90,4 +90,48 @@ describe( 'restClient', () => {
 			warnings: [ 'x' ],
 		} );
 	} );
+
+	it( 'postMultipart sends FormData without setting Content-Type', async () => {
+		apiFetch.mockResolvedValue( { success: true, data: { id: 42 } } );
+		const fd = new FormData();
+		fd.append( 'file', new Blob( [ 'x' ] ), 'sample.json' );
+
+		await restClient.postMultipart( 'files', fd );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/wp/v2/fluximporter/files',
+			method: 'POST',
+			body: fd,
+		} );
+	} );
+
+	it( 'postMultipart unwraps the envelope like other helpers', async () => {
+		apiFetch.mockResolvedValue( {
+			success: true,
+			data: { id: 7, name: 'a.json' },
+		} );
+		const fd = new FormData();
+		await expect(
+			restClient.postMultipart( 'files', fd )
+		).resolves.toEqual( {
+			id: 7,
+			name: 'a.json',
+		} );
+	} );
+
+	it( 'postMultipart normalizes errors like other helpers', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'invalid_type',
+			message: 'bad',
+			data: { status: 400 },
+		} );
+		const fd = new FormData();
+		await expect( restClient.postMultipart( 'files', fd ) ).rejects.toEqual(
+			{
+				code: 'invalid_type',
+				message: 'bad',
+				status: 400,
+			}
+		);
+	} );
 } );

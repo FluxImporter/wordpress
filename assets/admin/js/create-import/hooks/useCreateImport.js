@@ -25,7 +25,11 @@ export function useCreateImport() {
 	}, [] );
 
 	const setSourceType = useCallback( ( type ) => {
-		setSourceConfig( ( prev ) => ( { ...prev, type } ) );
+		setSourceConfig( { type } );
+	}, [] );
+
+	const updateSourceConfig = useCallback( ( partial ) => {
+		setSourceConfig( ( prev ) => ( { ...prev, ...partial } ) );
 	}, [] );
 
 	const saveAsDraft = useCallback( async () => {
@@ -38,6 +42,7 @@ export function useCreateImport() {
 				description,
 				status: 'draft',
 				source_type: sourceConfig.type || '',
+				source_config: sourceConfig,
 				entity_type: entityType,
 				post_type: 'post' === entityType ? postType || '' : '',
 				settings: 'term' === entityType && taxonomy ? { taxonomy } : {},
@@ -74,6 +79,7 @@ export function useCreateImport() {
 		setDescription,
 		goToStep,
 		setSourceType,
+		updateSourceConfig,
 		setDestinationType,
 		setPostType,
 		setTaxonomy,

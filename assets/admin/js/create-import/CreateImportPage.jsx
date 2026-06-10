@@ -47,6 +47,12 @@ function propsForStep( index, wizard ) {
 			onSelect: wizard.setSourceType,
 		};
 	}
+	if ( 1 === index ) {
+		return {
+			sourceConfig: wizard.sourceConfig,
+			updateSourceConfig: wizard.updateSourceConfig,
+		};
+	}
 	if ( 3 === index ) {
 		return {
 			destinationType: wizard.destinationType,

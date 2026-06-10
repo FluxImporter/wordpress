@@ -35,15 +35,7 @@ function normalizeError( error ) {
 	};
 }
 
-async function request( path, method, body ) {
-	initialize();
-	const options = {
-		path: `/wp/v2/fluximporter/${ path }`.replace( /\/{2,}/g, '/' ),
-		method,
-	};
-	if ( body !== undefined ) {
-		options.data = body;
-	}
+async function execute( options ) {
 	try {
 		const response = await apiFetch( options );
 		if (
@@ -60,11 +52,38 @@ async function request( path, method, body ) {
 	}
 }
 
+function buildPath( path ) {
+	return `/wp/v2/fluximporter/${ path }`.replace( /\/{2,}/g, '/' );
+}
+
+function request( path, method, body ) {
+	initialize();
+	const options = {
+		path: buildPath( path ),
+		method,
+	};
+	if ( body !== undefined ) {
+		options.data = body;
+	}
+	return execute( options );
+}
+
+function requestMultipart( path, formData ) {
+	initialize();
+	const options = {
+		path: buildPath( path ),
+		method: 'POST',
+		body: formData,
+	};
+	return execute( options );
+}
+
 export const restClient = {
 	get: ( path ) => request( path, 'GET' ),
 	post: ( path, body ) => request( path, 'POST', body ),
 	put: ( path, body ) => request( path, 'PUT', body ),
 	delete: ( path ) => request( path, 'DELETE' ),
+	postMultipart: ( path, formData ) => requestMultipart( path, formData ),
 };
 
 export function __resetForTests() {
