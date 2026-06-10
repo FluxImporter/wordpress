@@ -710,33 +710,40 @@ Expected: `Cannot find module`.
 - [ ] **Step 3: Implement `assets/admin/js/create-import/components/PostTypeSelector.jsx`**
 
 ```jsx
+import { useId } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { usePostTypes } from '../../shared/usePostTypes.js';
 
 export function PostTypeSelector( { value, onChange } ) {
 	const { postTypes, isLoading, error } = usePostTypes();
+	const selectId = useId();
 
 	if ( error ) {
+		// translators: %s: error message returned by the REST API.
+		const message = sprintf(
+			__( 'Could not load post types: %s', 'flux-importer' ),
+			error.message
+		);
 		return (
 			<div
 				role="alert"
 				className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700"
 			>
-				{ /* translators: %s: error message returned by the REST API. */ }
-				{ sprintf(
-					__( 'Could not load post types: %s', 'flux-importer' ),
-					error.message
-				) }
+				{ message }
 			</div>
 		);
 	}
 
 	return (
-		<label className="mt-4 block">
-			<span className="mb-1 block text-sm font-medium text-gray-700">
+		<div className="mt-4">
+			<label
+				htmlFor={ selectId }
+				className="mb-1 block text-sm font-medium text-gray-700"
+			>
 				{ __( 'Post type', 'flux-importer' ) }
-			</span>
+			</label>
 			<select
+				id={ selectId }
 				value={ value }
 				onChange={ ( e ) => onChange( e.target.value ) }
 				disabled={ isLoading }
@@ -757,10 +764,15 @@ export function PostTypeSelector( { value, onChange } ) {
 					</>
 				) }
 			</select>
-		</label>
+		</div>
 	);
 }
 ```
+
+Two lint-rule notes embedded above:
+
+1. **`useId()` + sibling `<label htmlFor>` / `<select id>`**: the wrapping `<label>` form fails `jsx-a11y/label-has-associated-control` under the WP ESLint preset. The sibling form with `useId()` creates a real DOM association so the future `getByLabelText(/post type/i)` query in DestinationStep resolves correctly.
+2. **Real JS `// translators:` comment immediately above `sprintf`**: the WP preset's `@wordpress/i18n-translator-comments` rule rejects JSX-expression comments (`{ /* translators: ... */ }`); only line/block JS comments adjacent to the `__()`/`sprintf()` call qualify. Hoisting the message into a `const` keeps the JSX flat.
 
 - [ ] **Step 4: Run to verify passes**
 
@@ -898,33 +910,40 @@ Expected: `Cannot find module`.
 - [ ] **Step 3: Implement `assets/admin/js/create-import/components/TaxonomySelector.jsx`**
 
 ```jsx
+import { useId } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { useTaxonomies } from '../../shared/useTaxonomies.js';
 
 export function TaxonomySelector( { value, onChange } ) {
 	const { taxonomies, isLoading, error } = useTaxonomies();
+	const selectId = useId();
 
 	if ( error ) {
+		// translators: %s: error message returned by the REST API.
+		const message = sprintf(
+			__( 'Could not load taxonomies: %s', 'flux-importer' ),
+			error.message
+		);
 		return (
 			<div
 				role="alert"
 				className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700"
 			>
-				{ /* translators: %s: error message returned by the REST API. */ }
-				{ sprintf(
-					__( 'Could not load taxonomies: %s', 'flux-importer' ),
-					error.message
-				) }
+				{ message }
 			</div>
 		);
 	}
 
 	return (
-		<label className="mt-4 block">
-			<span className="mb-1 block text-sm font-medium text-gray-700">
+		<div className="mt-4">
+			<label
+				htmlFor={ selectId }
+				className="mb-1 block text-sm font-medium text-gray-700"
+			>
 				{ __( 'Taxonomy', 'flux-importer' ) }
-			</span>
+			</label>
 			<select
+				id={ selectId }
 				value={ value }
 				onChange={ ( e ) => onChange( e.target.value ) }
 				disabled={ isLoading }
@@ -945,10 +964,12 @@ export function TaxonomySelector( { value, onChange } ) {
 					</>
 				) }
 			</select>
-		</label>
+		</div>
 	);
 }
 ```
+
+Same two lint-rule notes apply as PostTypeSelector (Task 5): `useId()` + sibling `<label htmlFor>` for `jsx-a11y/label-has-associated-control`; real JS `// translators:` comment for `@wordpress/i18n-translator-comments`.
 
 - [ ] **Step 4: Run to verify passes**
 
