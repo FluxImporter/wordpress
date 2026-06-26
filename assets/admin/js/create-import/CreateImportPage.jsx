@@ -53,6 +53,15 @@ function propsForStep( index, wizard ) {
 			updateSourceConfig: wizard.updateSourceConfig,
 		};
 	}
+	if ( 2 === index ) {
+		return {
+			sourceConfig: wizard.sourceConfig,
+			filters: wizard.filters,
+			filterLogic: wizard.filterLogic,
+			updateFilters: wizard.updateFilters,
+			setFilterLogic: wizard.setFilterLogic,
+		};
+	}
 	if ( 3 === index ) {
 		return {
 			destinationType: wizard.destinationType,

@@ -18,9 +18,15 @@ jest.mock( '../create-import/steps/ConfigureSourceStep.jsx', () => ( {
 	ConfigureSourceStep: jest.fn( () => <div>configure-source-stub</div> ),
 } ) );
 
+jest.mock( '../create-import/steps/FiltersStep.jsx', () => ( {
+	__esModule: true,
+	FiltersStep: jest.fn( () => <div>filters-stub</div> ),
+} ) );
+
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { useCreateImport } from '../create-import/hooks/useCreateImport.js';
 import { ConfigureSourceStep } from '../create-import/steps/ConfigureSourceStep.jsx';
+import { FiltersStep } from '../create-import/steps/FiltersStep.jsx';
 import { CreateImportPage } from '../create-import/CreateImportPage.jsx';
 
 function mockHook( overrides = {} ) {
@@ -32,6 +38,8 @@ function mockHook( overrides = {} ) {
 		isSaving: false,
 		error: null,
 		sourceConfig: { type: '' },
+		filters: [],
+		filterLogic: 'AND',
 		destinationType: '',
 		postType: '',
 		taxonomy: '',
@@ -40,6 +48,8 @@ function mockHook( overrides = {} ) {
 		goToStep: jest.fn(),
 		setSourceType: jest.fn(),
 		updateSourceConfig: jest.fn(),
+		updateFilters: jest.fn(),
+		setFilterLogic: jest.fn(),
 		setDestinationType: jest.fn(),
 		setPostType: jest.fn(),
 		setTaxonomy: jest.fn(),
@@ -54,6 +64,7 @@ describe( 'CreateImportPage', () => {
 	beforeEach( () => {
 		useCreateImport.mockReset();
 		ConfigureSourceStep.mockClear();
+		FiltersStep.mockClear();
 		// JSDOM throws "Not implemented: navigation" when assigning window.location.href.
 		// Replace the location object so the redirect in handleSaveDraft is a no-op.
 		originalLocation = window.location;
@@ -172,5 +183,31 @@ describe( 'CreateImportPage', () => {
 			][ 0 ];
 		expect( lastProps.sourceConfig ).toBeDefined();
 		expect( typeof lastProps.updateSourceConfig ).toBe( 'function' );
+	} );
+
+	it( 'Step 3 receives sourceConfig + filters + filterLogic + setters', () => {
+		mockHook( {
+			currentStep: 2,
+			sourceConfig: { type: 'api', url: 'https://x' },
+			filters: [
+				{ field: 'status', operator: 'equals', value: 'published' },
+			],
+			filterLogic: 'AND',
+		} );
+		render( <CreateImportPage /> );
+
+		expect( FiltersStep ).toHaveBeenCalled();
+		const lastProps =
+			FiltersStep.mock.calls[ FiltersStep.mock.calls.length - 1 ][ 0 ];
+		expect( lastProps.sourceConfig ).toEqual( {
+			type: 'api',
+			url: 'https://x',
+		} );
+		expect( lastProps.filters ).toEqual( [
+			{ field: 'status', operator: 'equals', value: 'published' },
+		] );
+		expect( lastProps.filterLogic ).toBe( 'AND' );
+		expect( typeof lastProps.updateFilters ).toBe( 'function' );
+		expect( typeof lastProps.setFilterLogic ).toBe( 'function' );
 	} );
 } );

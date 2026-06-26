@@ -15,6 +15,8 @@ export function useCreateImport() {
 	const [ destinationType, setDestinationType ] = useState( '' );
 	const [ postType, setPostType ] = useState( '' );
 	const [ taxonomy, setTaxonomy ] = useState( '' );
+	const [ filters, setFilters ] = useState( [] );
+	const [ filterLogic, setFilterLogic ] = useState( 'AND' );
 
 	const goToStep = useCallback( ( target ) => {
 		const clamped = Math.min(
@@ -32,6 +34,10 @@ export function useCreateImport() {
 		setSourceConfig( ( prev ) => ( { ...prev, ...partial } ) );
 	}, [] );
 
+	const updateFilters = useCallback( ( next ) => {
+		setFilters( Array.isArray( next ) ? next : [] );
+	}, [] );
+
 	const saveAsDraft = useCallback( async () => {
 		setIsSaving( true );
 		setError( null );
@@ -43,6 +49,8 @@ export function useCreateImport() {
 				status: 'draft',
 				source_type: sourceConfig.type || '',
 				source_config: sourceConfig,
+				filters,
+				filter_logic: filterLogic,
 				entity_type: entityType,
 				post_type: 'post' === entityType ? postType || '' : '',
 				settings: 'term' === entityType && taxonomy ? { taxonomy } : {},
@@ -59,6 +67,8 @@ export function useCreateImport() {
 		name,
 		description,
 		sourceConfig,
+		filters,
+		filterLogic,
 		destinationType,
 		postType,
 		taxonomy,
@@ -72,6 +82,8 @@ export function useCreateImport() {
 		isSaving,
 		error,
 		sourceConfig,
+		filters,
+		filterLogic,
 		destinationType,
 		postType,
 		taxonomy,
@@ -80,6 +92,8 @@ export function useCreateImport() {
 		goToStep,
 		setSourceType,
 		updateSourceConfig,
+		updateFilters,
+		setFilterLogic,
 		setDestinationType,
 		setPostType,
 		setTaxonomy,

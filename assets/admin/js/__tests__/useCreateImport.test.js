@@ -68,6 +68,8 @@ describe( 'useCreateImport', () => {
 			status: 'draft',
 			source_type: '',
 			source_config: { type: '' },
+			filters: [],
+			filter_logic: 'AND',
 			entity_type: 'post',
 			post_type: '',
 			settings: {},
@@ -153,6 +155,8 @@ describe( 'useCreateImport', () => {
 			status: 'draft',
 			source_type: 'api',
 			source_config: { type: 'api' },
+			filters: [],
+			filter_logic: 'AND',
 			entity_type: 'post',
 			post_type: 'page',
 			settings: {},
@@ -178,6 +182,8 @@ describe( 'useCreateImport', () => {
 			status: 'draft',
 			source_type: 'api',
 			source_config: { type: 'api' },
+			filters: [],
+			filter_logic: 'AND',
 			entity_type: 'term',
 			post_type: '',
 			settings: { taxonomy: 'category' },
@@ -200,6 +206,8 @@ describe( 'useCreateImport', () => {
 			status: 'draft',
 			source_type: '',
 			source_config: { type: '' },
+			filters: [],
+			filter_logic: 'AND',
 			entity_type: 'post',
 			post_type: '',
 			settings: {},
@@ -289,6 +297,62 @@ describe( 'useCreateImport', () => {
 				headers: { Authorization: 'Bearer abc' },
 				body: '',
 			},
+			filters: [],
+			filter_logic: 'AND',
+			entity_type: 'post',
+			post_type: '',
+			settings: {},
+		} );
+	} );
+
+	it( 'initializes filters as empty array and filterLogic as AND', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		expect( result.current.filters ).toEqual( [] );
+		expect( result.current.filterLogic ).toBe( 'AND' );
+	} );
+
+	it( 'updateFilters replaces the filters array', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		const next = [
+			{ field: 'status', operator: 'equals', value: 'published' },
+		];
+		act( () => result.current.updateFilters( next ) );
+		expect( result.current.filters ).toEqual( next );
+	} );
+
+	it( 'setFilterLogic updates the logic', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		act( () => result.current.setFilterLogic( 'OR' ) );
+		expect( result.current.filterLogic ).toBe( 'OR' );
+	} );
+
+	it( 'saveAsDraft includes filters and filter_logic in the payload', async () => {
+		restClient.post.mockResolvedValue( { id: 'imp-new' } );
+		const { result } = renderHook( () => useCreateImport() );
+
+		act( () => result.current.setName( 'P' ) );
+		act( () => result.current.setSourceType( 'api' ) );
+		act( () =>
+			result.current.updateFilters( [
+				{ field: 'status', operator: 'equals', value: 'published' },
+			] )
+		);
+		act( () => result.current.setFilterLogic( 'OR' ) );
+
+		await act( async () => {
+			await result.current.saveAsDraft();
+		} );
+
+		expect( restClient.post ).toHaveBeenCalledWith( 'importers', {
+			name: 'P',
+			description: '',
+			status: 'draft',
+			source_type: 'api',
+			source_config: { type: 'api' },
+			filters: [
+				{ field: 'status', operator: 'equals', value: 'published' },
+			],
+			filter_logic: 'OR',
 			entity_type: 'post',
 			post_type: '',
 			settings: {},
