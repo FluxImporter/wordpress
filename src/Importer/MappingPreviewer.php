@@ -1,0 +1,201 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Importer;
+
+// phpcs:disable Squiz.Commenting.FunctionComment.ParamNameNoMatch,Squiz.Commenting.FunctionComment.SpacingAfterParamType,SlevomatCodingStandard.TypeHints.ParameterTypeHint.UselessAnnotation
+
+final class MappingPreviewer
+{
+    public const RESERVED_KEYS = [
+        'post_type',
+        'unique_fields',
+        'unique_field',
+        'content_template',
+        'title_source',
+        'filters',
+        'filter_logic',
+        'importer_id',
+    ];
+
+    /** @var array<string, array<string, string>> */
+    public const PREFIXES = [
+        'post' => ['core' => 'post_', 'meta' => 'meta_', 'tax' => 'tax_'],
+        'user' => ['core' => 'user_', 'meta' => 'meta_'],
+        'term' => ['core' => 'term_', 'meta' => 'meta_'],
+    ];
+
+    public function __construct(private readonly MappingTransforms $transforms)
+    {
+    }
+
+    /**
+     * @param  array<string, mixed> $record
+     * @param  array<string, mixed> $mapping
+     * @return array{
+     *   core: array<string, mixed>,
+     *   meta: array<string, mixed>,
+     *   tax:  array<string, list<mixed>>,
+     *   title: ?string,
+     *   content: string,
+     *   warnings: list<string>
+     * }
+     */
+    public function preview(array $record, array $mapping, string $entityType): array
+    {
+        $buckets = $this->walkRules($record, $mapping, $entityType);
+
+        return [
+            'core'     => $buckets['core'],
+            'meta'     => $buckets['meta'],
+            'tax'      => $buckets['tax'],
+            'title'    => $this->resolveTitle($record, $mapping),
+            'content'  => $this->resolveContent($record, $mapping),
+            'warnings' => $buckets['warnings'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @param array<string, mixed> $mapping
+     */
+    public function resolveTitle(array $record, array $mapping): ?string
+    {
+        foreach ($mapping as $sourceField => $rule) {
+            if (in_array($sourceField, self::RESERVED_KEYS, true)) {
+                continue;
+            }
+            $dest = is_array($rule) ? (string) ($rule['field'] ?? '') : (string) $rule;
+            if ('post_title' === $dest) {
+                $value = $this->getValue($record, (string) $sourceField);
+
+                return null === $value ? null : (string) $value;
+            }
+        }
+        $titleSource = $mapping['title_source'] ?? null;
+        if (is_string($titleSource) && '' !== $titleSource) {
+            $value = $this->getValue($record, $titleSource);
+
+            return null === $value ? null : (string) $value;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @param array<string, mixed> $mapping
+     */
+    public function resolveContent(array $record, array $mapping): string
+    {
+        $template = $mapping['content_template'] ?? null;
+        if (is_string($template) && '' !== $template) {
+            return (string) preg_replace_callback(
+                '/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/',
+                function (array $m) use ($record): string {
+                    $value = $this->getValue($record, $m[1]);
+
+                    return null === $value ? '' : (string) $value;
+                },
+                $template,
+            );
+        }
+        foreach ($mapping as $sourceField => $rule) {
+            if (in_array($sourceField, self::RESERVED_KEYS, true)) {
+                continue;
+            }
+            $dest = is_array($rule) ? (string) ($rule['field'] ?? '') : (string) $rule;
+            if ('post_content' === $dest) {
+                $value = $this->getValue($record, (string) $sourceField);
+
+                return null === $value ? '' : (string) $value;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * @param  array<string, mixed> $record
+     * @param  array<string, mixed> $mapping
+     * @return array{
+     *   core: array<string, mixed>,
+     *   meta: array<string, mixed>,
+     *   tax: array<string, list<mixed>>,
+     *   warnings: list<string>
+     * }
+     */
+    public function walkRules(array $record, array $mapping, string $entityType): array
+    {
+        $prefixes = self::PREFIXES[$entityType] ?? self::PREFIXES['post'];
+        $corePrefix = $prefixes['core'];
+        $metaPrefix = $prefixes['meta'];
+        $taxPrefix  = $prefixes['tax'] ?? null;
+
+        $core = [];
+        $meta = [];
+        $tax  = [];
+        $warnings = [];
+
+        foreach ($mapping as $sourceField => $rule) {
+            if (in_array($sourceField, self::RESERVED_KEYS, true)) {
+                continue;
+            }
+            $dest = is_array($rule) ? (string) ($rule['field'] ?? '') : (string) $rule;
+            $transformName = is_array($rule) ? (string) ($rule['transform'] ?? '') : '';
+
+            if ('' === $dest) {
+                continue;
+            }
+
+            $value = $this->getValue($record, (string) $sourceField);
+            if ('' !== $transformName) {
+                if (! $this->transforms->has($transformName)) {
+                    $warnings[] = 'unknown_transform:' . $transformName;
+                } else {
+                    $value = $this->transforms->apply($transformName, $value);
+                }
+            }
+
+            if (str_starts_with($dest, $corePrefix)) {
+                $core[$dest] = $value;
+                continue;
+            }
+            if (str_starts_with($dest, $metaPrefix)) {
+                $meta[substr($dest, strlen($metaPrefix))] = $value;
+                continue;
+            }
+            if (null !== $taxPrefix && str_starts_with($dest, $taxPrefix)) {
+                $taxonomy = substr($dest, strlen($taxPrefix));
+                $tax[$taxonomy] = is_array($value) ? array_values($value) : [$value];
+                continue;
+            }
+
+            $warnings[] = 'unknown_destination:' . $dest;
+        }
+
+        return ['core' => $core, 'meta' => $meta, 'tax' => $tax, 'warnings' => $warnings];
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     */
+    private function getValue(array $record, string $path): mixed
+    {
+        if ('' === $path) {
+            return null;
+        }
+        $node = $record;
+        foreach (explode('.', $path) as $segment) {
+            if (! is_array($node) || ! array_key_exists($segment, $node)) {
+                return null;
+            }
+            $node = $node[$segment];
+        }
+
+        return $node;
+    }
+}
+
+// phpcs:enable

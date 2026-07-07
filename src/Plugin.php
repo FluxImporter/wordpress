@@ -235,6 +235,25 @@ final class Plugin
                     $c->get(\FluxImporter\Api\Services\RecordFilter::class),
                 ),
         );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\TransformsEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\TransformsEndpoint =>
+                new \FluxImporter\Api\Endpoints\TransformsEndpoint(
+                    $c->get(\FluxImporter\Importer\MappingTransforms::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\PreviewMappingEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\PreviewMappingEndpoint =>
+                new \FluxImporter\Api\Endpoints\PreviewMappingEndpoint(
+                    $c->get(SourceFactory::class),
+                    $c->get(\FluxImporter\Storage\FileResolver::class),
+                    $c->get(\FluxImporter\Api\Services\RecordFilter::class),
+                    new \FluxImporter\Importer\MappingPreviewer(
+                        $c->get(\FluxImporter\Importer\MappingTransforms::class),
+                    ),
+                ),
+        );
 
         $this->container->set(
             \FluxImporter\Queue\ChunkQueueFactory::class,
@@ -359,6 +378,8 @@ final class Plugin
             \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
             \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
             \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
+            \FluxImporter\Api\Endpoints\TransformsEndpoint::class,
+            \FluxImporter\Api\Endpoints\PreviewMappingEndpoint::class,
             \FluxImporter\Api\Endpoints\PrepareImportEndpoint::class,
             \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
             \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,

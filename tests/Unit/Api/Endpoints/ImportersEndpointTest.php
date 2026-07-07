@@ -138,4 +138,15 @@ final class ImportersEndpointTest extends TestCase
         $resp = $this->endpoint->publish($req);
         self::assertSame('published', $resp->get_data()['data']['status']);
     }
+
+    public function test_create_persists_entity_type_when_provided(): void
+    {
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('name', 'Genres');
+        $req->set_param('entity_type', 'term');
+        $resp = $this->endpoint->create($req);
+        self::assertInstanceOf(WP_REST_Response::class, $resp);
+        $data = $resp->get_data()['data'];
+        self::assertSame('term', $data['entity_type']);
+    }
 }

@@ -72,6 +72,18 @@ function propsForStep( index, wizard ) {
 			onTaxonomyChange: wizard.setTaxonomy,
 		};
 	}
+	if ( 4 === index ) {
+		return {
+			sourceConfig: wizard.sourceConfig,
+			filters: wizard.filters,
+			filterLogic: wizard.filterLogic,
+			destinationType: wizard.destinationType,
+			postType: wizard.postType,
+			taxonomy: wizard.taxonomy,
+			mapping: wizard.mapping,
+			updateMapping: wizard.updateMapping,
+		};
+	}
 	return {};
 }
 

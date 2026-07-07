@@ -39,4 +39,12 @@ final class MappingTransforms
     {
         return isset($this->registry[$name]);
     }
+
+    /**
+     * @return list<string>
+     */
+    public function names(): array
+    {
+        return array_keys($this->registry);
+    }
 }

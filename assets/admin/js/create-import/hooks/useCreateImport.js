@@ -17,6 +17,7 @@ export function useCreateImport() {
 	const [ taxonomy, setTaxonomy ] = useState( '' );
 	const [ filters, setFilters ] = useState( [] );
 	const [ filterLogic, setFilterLogic ] = useState( 'AND' );
+	const [ mapping, setMapping ] = useState( {} );
 
 	const goToStep = useCallback( ( target ) => {
 		const clamped = Math.min(
@@ -38,21 +39,36 @@ export function useCreateImport() {
 		setFilters( Array.isArray( next ) ? next : [] );
 	}, [] );
 
+	const updateMapping = useCallback( ( next ) => {
+		setMapping(
+			next !== null && typeof next === 'object' && ! Array.isArray( next )
+				? next
+				: {}
+		);
+	}, [] );
+
 	const saveAsDraft = useCallback( async () => {
 		setIsSaving( true );
 		setError( null );
 		try {
 			const entityType = destinationType || 'post';
+			const fieldMapping = {
+				...( mapping !== null && typeof mapping === 'object'
+					? mapping
+					: {} ),
+				filters,
+				filter_logic: filterLogic,
+			};
 			const payload = {
 				name,
 				description,
 				status: 'draft',
 				source_type: sourceConfig.type || '',
 				source_config: sourceConfig,
-				filters,
-				filter_logic: filterLogic,
 				entity_type: entityType,
 				post_type: 'post' === entityType ? postType || '' : '',
+				unique_field: '',
+				field_mapping: fieldMapping,
 				settings: 'term' === entityType && taxonomy ? { taxonomy } : {},
 			};
 			const created = await restClient.post( 'importers', payload );
@@ -69,6 +85,7 @@ export function useCreateImport() {
 		sourceConfig,
 		filters,
 		filterLogic,
+		mapping,
 		destinationType,
 		postType,
 		taxonomy,
@@ -84,6 +101,7 @@ export function useCreateImport() {
 		sourceConfig,
 		filters,
 		filterLogic,
+		mapping,
 		destinationType,
 		postType,
 		taxonomy,
@@ -94,6 +112,7 @@ export function useCreateImport() {
 		updateSourceConfig,
 		updateFilters,
 		setFilterLogic,
+		updateMapping,
 		setDestinationType,
 		setPostType,
 		setTaxonomy,

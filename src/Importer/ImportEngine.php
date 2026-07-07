@@ -11,28 +11,13 @@ use FluxImporter\Destination\DestinationPayload;
 
 final class ImportEngine
 {
-    private const RESERVED_KEYS = [
-        'post_type',
-        'unique_fields',
-        'unique_field',
-        'content_template',
-        'title_source',
-        'filters',
-        'filter_logic',
-        'importer_id',
-    ];
-
-    /** @var array<string, array<string, string>> */
-    private const PREFIXES = [
-        'post' => ['core' => 'post_', 'meta' => 'meta_', 'tax' => 'tax_'],
-        'user' => ['core' => 'user_', 'meta' => 'meta_'],
-        'term' => ['core' => 'term_', 'meta' => 'meta_'],
-    ];
+    private readonly MappingPreviewer $previewer;
 
     public function __construct(
-        private readonly MappingTransforms $transforms,
+        MappingTransforms $transforms,
         private readonly DestinationFactory $destinations
     ) {
+        $this->previewer = new MappingPreviewer($transforms);
     }
 
     /**
@@ -93,25 +78,7 @@ final class ImportEngine
      */
     private function resolveTitle(array $record, array $mapping): ?string
     {
-        foreach ($mapping as $sourceField => $rule) {
-            if (in_array($sourceField, self::RESERVED_KEYS, true)) {
-                continue;
-            }
-            $dest = is_array($rule) ? (string) ($rule['field'] ?? '') : (string) $rule;
-            if ('post_title' === $dest) {
-                $value = $this->getValue($record, (string) $sourceField);
-
-                return null === $value ? null : (string) $value;
-            }
-        }
-        $titleSource = $mapping['title_source'] ?? null;
-        if (is_string($titleSource) && '' !== $titleSource) {
-            $value = $this->getValue($record, $titleSource);
-
-            return null === $value ? null : (string) $value;
-        }
-
-        return null;
+        return $this->previewer->resolveTitle($record, $mapping);
     }
 
     /**
@@ -120,31 +87,7 @@ final class ImportEngine
      */
     private function resolveContent(array $record, array $mapping): string
     {
-        $template = $mapping['content_template'] ?? null;
-        if (is_string($template) && '' !== $template) {
-            return (string) preg_replace_callback(
-                '/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/',
-                function (array $m) use ($record): string {
-                    $value = $this->getValue($record, $m[1]);
-
-                    return null === $value ? '' : (string) $value;
-                },
-                $template,
-            );
-        }
-        foreach ($mapping as $sourceField => $rule) {
-            if (in_array($sourceField, self::RESERVED_KEYS, true)) {
-                continue;
-            }
-            $dest = is_array($rule) ? (string) ($rule['field'] ?? '') : (string) $rule;
-            if ('post_content' === $dest) {
-                $value = $this->getValue($record, (string) $sourceField);
-
-                return null === $value ? '' : (string) $value;
-            }
-        }
-
-        return '';
+        return $this->previewer->resolveContent($record, $mapping);
     }
 
     /**
@@ -159,54 +102,7 @@ final class ImportEngine
      */
     private function walkRules(array $record, array $mapping, string $entityType): array
     {
-        $prefixes = self::PREFIXES[$entityType] ?? self::PREFIXES['post'];
-        $corePrefix = $prefixes['core'];
-        $metaPrefix = $prefixes['meta'];
-        $taxPrefix  = $prefixes['tax'] ?? null;
-
-        $core = [];
-        $meta = [];
-        $tax = [];
-        $warnings = [];
-
-        foreach ($mapping as $sourceField => $rule) {
-            if (in_array($sourceField, self::RESERVED_KEYS, true)) {
-                continue;
-            }
-            $dest = is_array($rule) ? (string) ($rule['field'] ?? '') : (string) $rule;
-            $transformName = is_array($rule) ? (string) ($rule['transform'] ?? '') : '';
-
-            if ('' === $dest || 'post_title' === $dest || 'post_content' === $dest) {
-                continue;
-            }
-
-            $value = $this->getValue($record, (string) $sourceField);
-            if ('' !== $transformName) {
-                if (! $this->transforms->has($transformName)) {
-                    $warnings[] = 'unknown_transform:' . $transformName;
-                } else {
-                    $value = $this->transforms->apply($transformName, $value);
-                }
-            }
-
-            if (str_starts_with($dest, $corePrefix)) {
-                $core[$dest] = $value;
-                continue;
-            }
-            if (str_starts_with($dest, $metaPrefix)) {
-                $meta[substr($dest, strlen($metaPrefix))] = $value;
-                continue;
-            }
-            if (null !== $taxPrefix && str_starts_with($dest, $taxPrefix)) {
-                $taxonomy = substr($dest, strlen($taxPrefix));
-                $tax[$taxonomy] = is_array($value) ? array_values($value) : [$value];
-                continue;
-            }
-
-            $warnings[] = 'unknown_destination:' . $dest;
-        }
-
-        return ['core' => $core, 'meta' => $meta, 'tax' => $tax, 'warnings' => $warnings];
+        return $this->previewer->walkRules($record, $mapping, $entityType);
     }
 
     /**
@@ -244,25 +140,6 @@ final class ImportEngine
         }
 
         return implode("\x1f", $parts);
-    }
-
-    /**
-     * @param array<string, mixed> $record
-     */
-    private function getValue(array $record, string $path): mixed
-    {
-        if ('' === $path) {
-            return null;
-        }
-        $node = $record;
-        foreach (explode('.', $path) as $segment) {
-            if (! is_array($node) || ! array_key_exists($segment, $node)) {
-                return null;
-            }
-            $node = $node[$segment];
-        }
-
-        return $node;
     }
 }
 

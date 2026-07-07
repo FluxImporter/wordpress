@@ -23,10 +23,16 @@ jest.mock( '../create-import/steps/FiltersStep.jsx', () => ( {
 	FiltersStep: jest.fn( () => <div>filters-stub</div> ),
 } ) );
 
+jest.mock( '../create-import/steps/MappingStep.jsx', () => ( {
+	__esModule: true,
+	MappingStep: jest.fn( () => <div>mapping-stub</div> ),
+} ) );
+
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { useCreateImport } from '../create-import/hooks/useCreateImport.js';
 import { ConfigureSourceStep } from '../create-import/steps/ConfigureSourceStep.jsx';
 import { FiltersStep } from '../create-import/steps/FiltersStep.jsx';
+import { MappingStep } from '../create-import/steps/MappingStep.jsx';
 import { CreateImportPage } from '../create-import/CreateImportPage.jsx';
 
 function mockHook( overrides = {} ) {
@@ -40,6 +46,7 @@ function mockHook( overrides = {} ) {
 		sourceConfig: { type: '' },
 		filters: [],
 		filterLogic: 'AND',
+		mapping: {},
 		destinationType: '',
 		postType: '',
 		taxonomy: '',
@@ -50,6 +57,7 @@ function mockHook( overrides = {} ) {
 		updateSourceConfig: jest.fn(),
 		updateFilters: jest.fn(),
 		setFilterLogic: jest.fn(),
+		updateMapping: jest.fn(),
 		setDestinationType: jest.fn(),
 		setPostType: jest.fn(),
 		setTaxonomy: jest.fn(),
@@ -65,6 +73,7 @@ describe( 'CreateImportPage', () => {
 		useCreateImport.mockReset();
 		ConfigureSourceStep.mockClear();
 		FiltersStep.mockClear();
+		MappingStep.mockClear();
 		// JSDOM throws "Not implemented: navigation" when assigning window.location.href.
 		// Replace the location object so the redirect in handleSaveDraft is a no-op.
 		originalLocation = window.location;
@@ -209,5 +218,39 @@ describe( 'CreateImportPage', () => {
 		expect( lastProps.filterLogic ).toBe( 'AND' );
 		expect( typeof lastProps.updateFilters ).toBe( 'function' );
 		expect( typeof lastProps.setFilterLogic ).toBe( 'function' );
+	} );
+
+	it( 'Step 5 receives sourceConfig + filters + destination + mapping + updateMapping', () => {
+		mockHook( {
+			currentStep: 4,
+			sourceConfig: { type: 'api', url: 'https://x' },
+			filters: [ { field: 'status', operator: 'equals', value: 'x' } ],
+			filterLogic: 'OR',
+			destinationType: 'post',
+			postType: 'post',
+			taxonomy: '',
+			mapping: { title_source: 'name', name: 'post_title' },
+		} );
+		render( <CreateImportPage /> );
+
+		expect( MappingStep ).toHaveBeenCalled();
+		const lastProps =
+			MappingStep.mock.calls[ MappingStep.mock.calls.length - 1 ][ 0 ];
+		expect( lastProps.sourceConfig ).toEqual( {
+			type: 'api',
+			url: 'https://x',
+		} );
+		expect( lastProps.filters ).toEqual( [
+			{ field: 'status', operator: 'equals', value: 'x' },
+		] );
+		expect( lastProps.filterLogic ).toBe( 'OR' );
+		expect( lastProps.destinationType ).toBe( 'post' );
+		expect( lastProps.postType ).toBe( 'post' );
+		expect( lastProps.taxonomy ).toBe( '' );
+		expect( lastProps.mapping ).toEqual( {
+			title_source: 'name',
+			name: 'post_title',
+		} );
+		expect( typeof lastProps.updateMapping ).toBe( 'function' );
 	} );
 } );

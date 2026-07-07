@@ -68,10 +68,13 @@ describe( 'useCreateImport', () => {
 			status: 'draft',
 			source_type: '',
 			source_config: { type: '' },
-			filters: [],
-			filter_logic: 'AND',
 			entity_type: 'post',
 			post_type: '',
+			unique_field: '',
+			field_mapping: {
+				filters: [],
+				filter_logic: 'AND',
+			},
 			settings: {},
 		} );
 		expect( savedId ).toBe( 'imp-new' );
@@ -155,10 +158,13 @@ describe( 'useCreateImport', () => {
 			status: 'draft',
 			source_type: 'api',
 			source_config: { type: 'api' },
-			filters: [],
-			filter_logic: 'AND',
 			entity_type: 'post',
 			post_type: 'page',
+			unique_field: '',
+			field_mapping: {
+				filters: [],
+				filter_logic: 'AND',
+			},
 			settings: {},
 		} );
 	} );
@@ -182,10 +188,13 @@ describe( 'useCreateImport', () => {
 			status: 'draft',
 			source_type: 'api',
 			source_config: { type: 'api' },
-			filters: [],
-			filter_logic: 'AND',
 			entity_type: 'term',
 			post_type: '',
+			unique_field: '',
+			field_mapping: {
+				filters: [],
+				filter_logic: 'AND',
+			},
 			settings: { taxonomy: 'category' },
 		} );
 	} );
@@ -206,10 +215,13 @@ describe( 'useCreateImport', () => {
 			status: 'draft',
 			source_type: '',
 			source_config: { type: '' },
-			filters: [],
-			filter_logic: 'AND',
 			entity_type: 'post',
 			post_type: '',
+			unique_field: '',
+			field_mapping: {
+				filters: [],
+				filter_logic: 'AND',
+			},
 			settings: {},
 		} );
 	} );
@@ -297,10 +309,13 @@ describe( 'useCreateImport', () => {
 				headers: { Authorization: 'Bearer abc' },
 				body: '',
 			},
-			filters: [],
-			filter_logic: 'AND',
 			entity_type: 'post',
 			post_type: '',
+			unique_field: '',
+			field_mapping: {
+				filters: [],
+				filter_logic: 'AND',
+			},
 			settings: {},
 		} );
 	} );
@@ -326,35 +341,67 @@ describe( 'useCreateImport', () => {
 		expect( result.current.filterLogic ).toBe( 'OR' );
 	} );
 
-	it( 'saveAsDraft includes filters and filter_logic in the payload', async () => {
-		restClient.post.mockResolvedValue( { id: 'imp-new' } );
+	it( 'initializes mapping as empty object', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		expect( result.current.mapping ).toEqual( {} );
+	} );
+
+	it( 'updateMapping replaces the mapping object', () => {
+		const { result } = renderHook( () => useCreateImport() );
+		act( () =>
+			result.current.updateMapping( {
+				title_source: 'name',
+				name: 'post_title',
+			} )
+		);
+		expect( result.current.mapping ).toEqual( {
+			title_source: 'name',
+			name: 'post_title',
+		} );
+	} );
+
+	it( 'saveAsDraft sends field_mapping with filters + filter_logic nested and entity_type top-level', async () => {
+		restClient.post.mockResolvedValue( { id: 'imp-k' } );
 		const { result } = renderHook( () => useCreateImport() );
 
-		act( () => result.current.setName( 'P' ) );
+		act( () => result.current.setName( 'K' ) );
 		act( () => result.current.setSourceType( 'api' ) );
+		act( () => result.current.setDestinationType( 'post' ) );
+		act( () => result.current.setPostType( 'post' ) );
 		act( () =>
 			result.current.updateFilters( [
 				{ field: 'status', operator: 'equals', value: 'published' },
 			] )
 		);
 		act( () => result.current.setFilterLogic( 'OR' ) );
+		act( () =>
+			result.current.updateMapping( {
+				title_source: 'name',
+				name: 'post_title',
+			} )
+		);
 
 		await act( async () => {
 			await result.current.saveAsDraft();
 		} );
 
 		expect( restClient.post ).toHaveBeenCalledWith( 'importers', {
-			name: 'P',
+			name: 'K',
 			description: '',
 			status: 'draft',
 			source_type: 'api',
 			source_config: { type: 'api' },
-			filters: [
-				{ field: 'status', operator: 'equals', value: 'published' },
-			],
-			filter_logic: 'OR',
 			entity_type: 'post',
-			post_type: '',
+			post_type: 'post',
+			unique_field: '',
+			field_mapping: {
+				title_source: 'name',
+				name: 'post_title',
+				filters: [
+					{ field: 'status', operator: 'equals', value: 'published' },
+				],
+				filter_logic: 'OR',
+			},
 			settings: {},
 		} );
 	} );
