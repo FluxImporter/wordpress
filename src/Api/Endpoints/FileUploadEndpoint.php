@@ -22,6 +22,27 @@ final class FileUploadEndpoint extends BaseEndpoint
 
     private const ALLOWED_EXTS = ['json', 'xml', 'csv'];
 
+    /** Extension => mime we register for the duration of an import upload. */
+    private const IMPORT_MIMES = [
+        'json' => 'application/json',
+        'xml'  => 'text/xml',
+        'csv'  => 'text/csv',
+    ];
+
+    /**
+     * Sniffed types we accept for those extensions. finfo reports a short XML document
+     * as text/plain and a CSV as text/plain too, so plain text has to be allowed; an
+     * image or executable renamed to .json still gets turned away.
+     */
+    private const TRUSTED_REAL_MIMES = [
+        'application/json',
+        'application/xml',
+        'text/xml',
+        'text/csv',
+        'text/plain',
+        'text/html',
+    ];
+
     public function __construct(private readonly FileRepository $files)
     {
     }
@@ -39,6 +60,63 @@ final class FileUploadEndpoint extends BaseEndpoint
             return $this->error('file_missing', 'No file uploaded', 400);
         }
 
+        $release = $this->allowImportMimes();
+        try {
+            return $this->store($file);
+        } finally {
+            $release();
+        }
+    }
+
+    /**
+     * WordPress allows neither .json nor .xml uploads out of the box — get_allowed_mime_types()
+     * carries csv and nothing else this plugin needs — and wp_check_filetype_and_ext() makes a
+     * final pass against that same list, so widening it is the only thing that works. Both
+     * filters are registered for the length of one upload and removed again, leaving the rest
+     * of the media library on core's rules.
+     *
+     * @return callable(): void Removes the filters again.
+     */
+    private function allowImportMimes(): callable
+    {
+        $addMimes = static fn (array $allowed): array => array_merge($allowed, self::IMPORT_MIMES);
+
+        $trustExtension = static function (
+            array $checked,
+            string $file,
+            string $filename,
+            ?array $mimes = null,
+            string|false|null $realMime = null
+        ): array {
+            $ext = strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
+            if (! isset(self::IMPORT_MIMES[$ext])) {
+                return $checked;
+            }
+            if (is_string($realMime) && ! in_array($realMime, self::TRUSTED_REAL_MIMES, true)) {
+                return $checked;
+            }
+
+            return [
+                'ext'             => $ext,
+                'type'            => self::IMPORT_MIMES[$ext],
+                'proper_filename' => $checked['proper_filename'] ?? false,
+            ];
+        };
+
+        add_filter('upload_mimes', $addMimes);
+        add_filter('wp_check_filetype_and_ext', $trustExtension, 10, 5);
+
+        return static function () use ($addMimes, $trustExtension): void {
+            remove_filter('upload_mimes', $addMimes);
+            remove_filter('wp_check_filetype_and_ext', $trustExtension, 10);
+        };
+    }
+
+    /**
+     * @param  array<string, mixed> $file
+     */
+    private function store(array $file): WP_REST_Response|WP_Error
+    {
         $originalName = (string) $file['name'];
         $fileSize = (int) $file['size'];
 
@@ -55,6 +133,12 @@ final class FileUploadEndpoint extends BaseEndpoint
 
         if ($fileSize > wp_max_upload_size()) {
             return $this->error('file_too_large', 'File exceeds maximum upload size', 413);
+        }
+
+        // wp_handle_upload() lives in wp-admin/includes/file.php, which WordPress does not
+        // load for REST requests — without this the endpoint fatals on every upload.
+        if (! function_exists('wp_handle_upload')) {
+            require_once ABSPATH . 'wp-admin/includes/file.php';
         }
 
         $uploaded = wp_handle_upload($file, ['test_form' => false]);

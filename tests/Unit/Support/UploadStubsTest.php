@@ -38,11 +38,28 @@ final class UploadStubsTest extends TestCase
         self::assertSame(2 * 1024 * 1024, wp_max_upload_size());
     }
 
-    public function test_wp_check_filetype_detects_json(): void
+    public function test_wp_check_filetype_rejects_json_until_upload_mimes_allows_it(): void
     {
-        $info = wp_check_filetype('records.json');
-        self::assertSame('json', $info['ext']);
-        self::assertSame('application/json', $info['type']);
+        // Core ships no json entry, so the bare call has to fail the way a real site does.
+        $before = wp_check_filetype('records.json');
+        self::assertFalse($before['ext']);
+        self::assertFalse($before['type']);
+
+        add_filter('upload_mimes', static function (array $mimes): array {
+            $mimes['json'] = 'application/json';
+            return $mimes;
+        });
+
+        $after = wp_check_filetype('records.json');
+        self::assertSame('json', $after['ext']);
+        self::assertSame('application/json', $after['type']);
+    }
+
+    public function test_wp_check_filetype_detects_csv_out_of_the_box(): void
+    {
+        $info = wp_check_filetype('records.csv');
+        self::assertSame('csv', $info['ext']);
+        self::assertSame('text/csv', $info['type']);
     }
 
     public function test_wp_check_filetype_returns_false_for_unknown(): void

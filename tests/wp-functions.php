@@ -38,7 +38,18 @@ if (! function_exists('add_action')) {
 if (! function_exists('add_filter')) {
     function add_filter(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
         $GLOBALS['wp_test_calls']['add_filter'][] = compact('hook', 'callback', 'priority', 'accepted_args');
+        $GLOBALS['wp_test_filters'][$hook] = $callback;
         return true;
+    }
+}
+
+if (! function_exists('remove_filter')) {
+    function remove_filter(string $hook, callable $callback, int $priority = 10): bool {
+        if (($GLOBALS['wp_test_filters'][$hook] ?? null) === $callback) {
+            unset($GLOBALS['wp_test_filters'][$hook]);
+            return true;
+        }
+        return false;
     }
 }
 
@@ -303,16 +314,17 @@ if (! function_exists('wp_max_upload_size')) {
 }
 
 if (! function_exists('wp_check_filetype')) {
+    /**
+     * Mirrors core: only the extensions in get_allowed_mime_types() resolve. Core allows
+     * csv but NOT json or xml, so a caller that wants those has to add them through the
+     * upload_mimes filter — exactly as it must on a real site.
+     */
     function wp_check_filetype(string $filename, mixed $mimes = null): array
     {
-        $map = [
-            'json' => 'application/json',
-            'xml'  => 'application/xml',
-            'csv'  => 'text/csv',
-        ];
+        $map = is_array($mimes) ? $mimes : apply_filters('upload_mimes', ['csv' => 'text/csv', 'txt' => 'text/plain']);
         $ext = strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
         if (isset($map[$ext])) {
-            return ['ext' => $ext, 'type' => $map[$ext]];
+            return ['ext' => $ext, 'type' => (string) $map[$ext]];
         }
         return ['ext' => false, 'type' => false];
     }
