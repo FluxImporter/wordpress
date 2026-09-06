@@ -86,6 +86,26 @@ final class ImporterValidatorTest extends TestCase
         self::assertSame('required', $errors['unique_field']);
     }
 
+    public function test_mapping_unique_fields_satisfy_the_identity_requirement(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow([
+            'unique_field'  => '',
+            'field_mapping' => ['title' => 'name', 'unique_fields' => ['sku']],
+        ]));
+
+        self::assertSame([], $errors);
+    }
+
+    public function test_identity_requirement_reported_when_neither_form_is_present(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow([
+            'unique_field'  => '',
+            'field_mapping' => ['title' => 'name', 'unique_fields' => []],
+        ]));
+
+        self::assertSame('required', $errors['unique_field']);
+    }
+
     public function test_validate_rejects_malformed_filters(): void
     {
         $errors = $this->validator->validateForPublish([

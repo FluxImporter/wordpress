@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Core;
 
 use FluxImporter\Core\Exceptions\SourceFactoryException;
+use FluxImporter\Importer\UniqueFieldResolver;
 
 final class ImporterValidator
 {
@@ -67,7 +68,11 @@ final class ImporterValidator
             $errors['post_type'] = 'required';
         }
 
-        if ('' === (string) ($row['unique_field'] ?? '')) {
+        // Identity may be carried either by field_mapping.unique_fields (what the wizard
+        // writes) or by the legacy singular column. UniqueFieldResolver is the same
+        // precedence the import engine applies, so the gate agrees with the run.
+        $identityMapping = is_array($row['field_mapping'] ?? null) ? $row['field_mapping'] : [];
+        if ([] === UniqueFieldResolver::resolve($row, $identityMapping)) {
             $errors['unique_field'] = 'required';
         }
 
