@@ -25,6 +25,8 @@ function normalizeError( error ) {
 			code: String( error.code ),
 			message: String( error.message || 'Request failed' ),
 			status: Number( error.data?.status || 0 ),
+			// Carried through so 422 responses keep their data.errors[] detail.
+			data: error.data ?? null,
 		};
 	}
 	return {
@@ -32,6 +34,7 @@ function normalizeError( error ) {
 		message:
 			error && error.message ? String( error.message ) : 'Network error',
 		status: 0,
+		data: null,
 	};
 }
 

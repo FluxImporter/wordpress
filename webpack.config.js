@@ -7,7 +7,14 @@ module.exports = {
 	entry: {
 		shared: path.resolve( __dirname, 'assets/admin/js/shared/index.js' ),
 		main: path.resolve( __dirname, 'assets/admin/js/main/index.js' ),
-		'create-import': path.resolve( __dirname, 'assets/admin/js/create-import/index.js' ),
+		'create-import': path.resolve(
+			__dirname,
+			'assets/admin/js/create-import/index.js'
+		),
+		'run-import': path.resolve(
+			__dirname,
+			'assets/admin/js/run-import/index.js'
+		),
 	},
 	output: {
 		...defaultConfig.output,

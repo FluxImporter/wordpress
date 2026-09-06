@@ -52,6 +52,7 @@ describe( 'restClient', () => {
 			code: 'rest_not_found',
 			message: 'Not found',
 			status: 404,
+			data: { status: 404 },
 		} );
 	} );
 
@@ -61,6 +62,7 @@ describe( 'restClient', () => {
 			code: 'network_error',
 			message: 'network down',
 			status: 0,
+			data: null,
 		} );
 	} );
 
@@ -131,7 +133,56 @@ describe( 'restClient', () => {
 				code: 'invalid_type',
 				message: 'bad',
 				status: 400,
+				data: { status: 400 },
 			}
 		);
+	} );
+
+	it( 'carries error data through so validation lists survive', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'validation_failed',
+			message: 'Importer is not valid',
+			data: {
+				status: 422,
+				errors: [ 'mapping_required', 'unique_field_required' ],
+			},
+		} );
+
+		await expect(
+			restClient.post( 'importers/x/publish' )
+		).rejects.toEqual( {
+			code: 'validation_failed',
+			message: 'Importer is not valid',
+			status: 422,
+			data: {
+				status: 422,
+				errors: [ 'mapping_required', 'unique_field_required' ],
+			},
+		} );
+	} );
+
+	it( 'normalizes data to null when the error carries none', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'importer_not_found',
+			message: 'Importer not found',
+		} );
+
+		await expect( restClient.get( 'importers/x' ) ).rejects.toEqual( {
+			code: 'importer_not_found',
+			message: 'Importer not found',
+			status: 0,
+			data: null,
+		} );
+	} );
+
+	it( 'still normalizes a thrown non-REST error', async () => {
+		apiFetch.mockRejectedValue( new Error( 'offline' ) );
+
+		await expect( restClient.get( 'importers' ) ).rejects.toEqual( {
+			code: 'network_error',
+			message: 'offline',
+			status: 0,
+			data: null,
+		} );
 	} );
 } );

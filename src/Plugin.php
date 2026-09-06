@@ -364,6 +364,14 @@ final class Plugin
                 ),
         );
         $this->container->set(
+            \FluxImporter\Api\Endpoints\ActiveRunEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\ActiveRunEndpoint =>
+                new \FluxImporter\Api\Endpoints\ActiveRunEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
+                ),
+        );
+        $this->container->set(
             \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\DestinationEndpoint =>
                 new \FluxImporter\Api\Endpoints\DestinationEndpoint(
@@ -384,6 +392,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
             \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,
             \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
+            \FluxImporter\Api\Endpoints\ActiveRunEndpoint::class,
             \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
         ];
         $this->container->set(
@@ -401,11 +410,17 @@ final class Plugin
                 => new \FluxImporter\Admin\CreateImportPageController(),
         );
         $this->container->set(
+            \FluxImporter\Admin\RunImportPageController::class,
+            static fn (): \FluxImporter\Admin\RunImportPageController
+                => new \FluxImporter\Admin\RunImportPageController(),
+        );
+        $this->container->set(
             \FluxImporter\Admin\MenuRegistrar::class,
             static fn (Container $c): \FluxImporter\Admin\MenuRegistrar =>
                 new \FluxImporter\Admin\MenuRegistrar(
                     $c->get(\FluxImporter\Admin\MainPageController::class),
                     $c->get(\FluxImporter\Admin\CreateImportPageController::class),
+                    $c->get(\FluxImporter\Admin\RunImportPageController::class),
                 ),
         );
         $this->container->set(

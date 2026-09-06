@@ -102,17 +102,44 @@ final class ProcessImportEndpoint extends BaseEndpoint
             $accumulated[$counter] = (int) ($priorStats[$counter] ?? 0)
                 + (int) ($result->stats[$counter] ?? 0);
         }
+
+        // deepMerge assigns list entries by index, which positionally clobbers earlier chunks'
+        // issues; concatenate so a multi-chunk run reports every issue it hit. The accumulated
+        // list is always a length-superset of what is stored, so deepMerge rewrites the same
+        // leading entries and appends the rest — do NOT narrow this to only the new entries.
+        foreach (['errors', 'warnings'] as $list) {
+            $prior = is_array($priorStats[$list] ?? null) ? $priorStats[$list] : [];
+            $fresh = is_array($result->stats[$list] ?? null) ? $result->stats[$list] : [];
+            if ([] === $prior && [] === $fresh) {
+                continue;
+            }
+            $accumulated[$list] = array_slice(
+                array_merge($prior, $fresh),
+                0,
+                ChunkedProcessor::MAX_ISSUE_ENTRIES,
+            );
+        }
         $this->logs->mergeStats($logId, $accumulated);
         $this->logs->updateCursor($logId, $result->nextChunkIndex, $result->resumeOffset);
-        $stats = $this->logs->find($logId)['stats'] ?? [];
+
+        // Re-read immediately before any terminal status write below: ImportControlEndpoint
+        // may have cancelled this run (and purged its queue) while this request was already
+        // mid-flight, the normal case since the loop is always mid-request when a user clicks
+        // Cancel. A cancelled run must stay cancelled — its own terminal write below must not
+        // resurrect it as 'paused' or 'completed'. The response body is unaffected either way.
+        $currentLog = $this->logs->find($logId);
+        $stats = $currentLog['stats'] ?? [];
+        $isCancelled = 'cancelled' === (string) ($currentLog['status'] ?? '');
 
         $totalChunks = (int) ($log['total_chunks'] ?? 0);
 
         if ('chunk_not_found' === $result->status) {
-            $this->logs->update($logId, [
-                'status'       => 'completed',
-                'completed_at' => gmdate('Y-m-d H:i:s'),
-            ]);
+            if (! $isCancelled) {
+                $this->logs->update($logId, [
+                    'status'       => 'completed',
+                    'completed_at' => gmdate('Y-m-d H:i:s'),
+                ]);
+            }
             return $this->success([
                 'status' => 'completed',
                 'stats'  => $stats,
@@ -120,7 +147,9 @@ final class ProcessImportEndpoint extends BaseEndpoint
         }
 
         if ('paused' === $result->status) {
-            $this->logs->update($logId, ['status' => 'paused']);
+            if (! $isCancelled) {
+                $this->logs->update($logId, ['status' => 'paused']);
+            }
             return $this->success([
                 'status'        => 'paused',
                 'reason'        => $result->reason,
@@ -131,10 +160,12 @@ final class ProcessImportEndpoint extends BaseEndpoint
         }
 
         if ($result->nextChunkIndex >= $totalChunks) {
-            $this->logs->update($logId, [
-                'status'       => 'completed',
-                'completed_at' => gmdate('Y-m-d H:i:s'),
-            ]);
+            if (! $isCancelled) {
+                $this->logs->update($logId, [
+                    'status'       => 'completed',
+                    'completed_at' => gmdate('Y-m-d H:i:s'),
+                ]);
+            }
             return $this->success([
                 'status' => 'completed',
                 'stats'  => $stats,

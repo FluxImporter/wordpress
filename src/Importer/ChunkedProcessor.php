@@ -15,6 +15,9 @@ final class ChunkedProcessor
 
     public const CACHE_CLEAR_INTERVAL = 10;
 
+    /** Maximum error/warning strings retained per run before further issues are dropped. */
+    public const MAX_ISSUE_ENTRIES = 100;
+
     public function __construct(
         private readonly ChunkQueueInterface $queue,
         private readonly ImportEngine $engine,
@@ -112,7 +115,7 @@ final class ChunkedProcessor
         if ('failed' === $result->status && null !== $result->error) {
             /** @var list<string> $errors */
             $errors = $stats['errors'];
-            if (count($errors) < 100) {
+            if (count($errors) < self::MAX_ISSUE_ENTRIES) {
                 $errors[] = $result->error;
                 $stats['errors'] = $errors;
             }
@@ -121,7 +124,7 @@ final class ChunkedProcessor
             /** @var list<string> $warnings */
             $warnings = $stats['warnings'];
             foreach ($result->warnings as $warning) {
-                if (count($warnings) < 100) {
+                if (count($warnings) < self::MAX_ISSUE_ENTRIES) {
                     $warnings[] = $warning;
                 }
             }

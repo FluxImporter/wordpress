@@ -19,8 +19,9 @@ final class AssetEnqueuer
      * @var array<string, string>
      */
     private const SCREENS = [
-        'toplevel_page_flux-importer'            => 'main',
+        'toplevel_page_flux-importer'             => 'main',
         'flux-importer_page_flux-importer-create' => 'create-import',
+        'flux-importer_page_flux-importer-run'    => 'run-import',
     ];
 
     public function __construct(
