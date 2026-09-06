@@ -202,4 +202,43 @@ describe( 'MappingStep', () => {
 			expect.objectContaining( { title_source: 'title' } )
 		);
 	} );
+
+	it( 'keeps every reserved key when a mapping rule changes', () => {
+		useSourceFields.mockReturnValue( {
+			fields: [ 'sku' ],
+			isLoading: false,
+			error: null,
+		} );
+		const updateMapping = jest.fn();
+		const mapping = {
+			title_source: 'name',
+			content_template: '{{body}}',
+			unique_fields: [ 'sku' ],
+			filters: [
+				{ field: 'category', operator: 'is', value: 'Lighting' },
+			],
+			filter_logic: 'AND',
+			post_type: 'post',
+			unique_field: 'sku',
+			importer_id: 'imp-1',
+			sku: { field: 'meta:sku' },
+		};
+
+		renderIt( { mapping, updateMapping } );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: /^add mapping$/i } )
+		);
+
+		expect( updateMapping ).toHaveBeenCalled();
+		const next = updateMapping.mock.calls.at( -1 )[ 0 ];
+		expect( next.filters ).toEqual( mapping.filters );
+		expect( next.filter_logic ).toBe( 'AND' );
+		expect( next.post_type ).toBe( 'post' );
+		expect( next.unique_field ).toBe( 'sku' );
+		expect( next.importer_id ).toBe( 'imp-1' );
+		expect( next.title_source ).toBe( 'name' );
+		expect( next.content_template ).toBe( '{{body}}' );
+		expect( next.unique_fields ).toEqual( [ 'sku' ] );
+	} );
 } );

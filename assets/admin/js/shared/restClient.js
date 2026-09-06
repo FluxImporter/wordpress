@@ -85,6 +85,7 @@ export const restClient = {
 	get: ( path ) => request( path, 'GET' ),
 	post: ( path, body ) => request( path, 'POST', body ),
 	put: ( path, body ) => request( path, 'PUT', body ),
+	patch: ( path, body ) => request( path, 'PATCH', body ),
 	delete: ( path ) => request( path, 'DELETE' ),
 	postMultipart: ( path, formData ) => requestMultipart( path, formData ),
 };

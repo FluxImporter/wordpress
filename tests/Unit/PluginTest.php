@@ -249,4 +249,14 @@ final class PluginTest extends TestCase
             $container->get(\FluxImporter\Admin\CreateImportPageController::class),
         );
     }
+
+    public function test_container_provides_the_edit_page_controller(): void
+    {
+        $c = Plugin::getInstance()->container();
+
+        self::assertInstanceOf(
+            \FluxImporter\Admin\EditImportPageController::class,
+            $c->get(\FluxImporter\Admin\EditImportPageController::class),
+        );
+    }
 }

@@ -415,12 +415,18 @@ final class Plugin
                 => new \FluxImporter\Admin\RunImportPageController(),
         );
         $this->container->set(
+            \FluxImporter\Admin\EditImportPageController::class,
+            static fn (): \FluxImporter\Admin\EditImportPageController
+                => new \FluxImporter\Admin\EditImportPageController(),
+        );
+        $this->container->set(
             \FluxImporter\Admin\MenuRegistrar::class,
             static fn (Container $c): \FluxImporter\Admin\MenuRegistrar =>
                 new \FluxImporter\Admin\MenuRegistrar(
                     $c->get(\FluxImporter\Admin\MainPageController::class),
                     $c->get(\FluxImporter\Admin\CreateImportPageController::class),
                     $c->get(\FluxImporter\Admin\RunImportPageController::class),
+                    $c->get(\FluxImporter\Admin\EditImportPageController::class),
                 ),
         );
         $this->container->set(

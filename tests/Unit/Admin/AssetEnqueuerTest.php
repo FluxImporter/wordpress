@@ -165,4 +165,31 @@ final class AssetEnqueuerTest extends TestCase
         unlink($buildDir . 'run-import.asset.php');
         rmdir($buildDir);
     }
+
+    public function test_edit_screen_serves_the_create_import_bundle(): void
+    {
+        $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
+        mkdir($buildDir);
+        file_put_contents(
+            $buildDir . 'shared.asset.php',
+            "<?php return ['dependencies' => ['wp-element'], 'version' => 'shared-v1'];",
+        );
+        file_put_contents(
+            $buildDir . 'create-import.asset.php',
+            "<?php return ['dependencies' => ['wp-element', 'flux-importer-shared'], 'version' => 'ci-v1'];",
+        );
+
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer->enqueue('flux-importer_page_flux-importer-edit');
+
+        $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
+        self::assertCount(2, $scripts);
+        self::assertSame('flux-importer-shared', $scripts[0]['handle']);
+        self::assertSame('flux-importer-create-import', $scripts[1]['handle']);
+        self::assertSame('https://example.test/build/create-import.js', $scripts[1]['src']);
+
+        unlink($buildDir . 'shared.asset.php');
+        unlink($buildDir . 'create-import.asset.php');
+        rmdir($buildDir);
+    }
 }

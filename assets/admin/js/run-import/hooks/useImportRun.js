@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { restClient } from '../../shared/restClient.js';
+import { toValidationList } from '../../shared/toValidationList.js';
 import { decideNext, RUN_ACTIONS } from '../runDecision.js';
+
+// Re-exported so the existing importers of this module keep working now that the
+// edit flow needs the same normaliser.
+export { toValidationList };
 
 export const RUN_PHASES = {
 	LOADING: 'loading',
@@ -29,29 +34,6 @@ const ABORT_MESSAGES = {
 		'flux-importer'
 	),
 };
-
-/**
- * Normalize a 422's `data.errors` into displayable strings.
- *
- * The server sends a field-keyed map (`{field_mapping: 'required'}`) from
- * ImporterValidator::validateForPublish, which arrives as a JSON object rather than a
- * list. Both halves carry meaning, so they are joined rather than discarded, and the
- * array form is still accepted in case a future endpoint sends a flat list.
- *
- * @param {Object|Array} errors Raw `data.errors` payload.
- * @return {string[]} Displayable reasons, empty when there are none.
- */
-export function toValidationList( errors ) {
-	if ( Array.isArray( errors ) ) {
-		return errors.map( ( reason ) => String( reason ) );
-	}
-	if ( errors && 'object' === typeof errors ) {
-		return Object.entries( errors ).map(
-			( [ field, reason ] ) => `${ field }: ${ reason }`
-		);
-	}
-	return [];
-}
 
 /**
  * Drives a chunked import run for one importer.

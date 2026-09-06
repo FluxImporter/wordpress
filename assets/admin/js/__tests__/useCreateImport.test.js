@@ -2,6 +2,7 @@ jest.mock( '../shared/restClient.js', () => ( {
 	__esModule: true,
 	restClient: {
 		post: jest.fn(),
+		patch: jest.fn(),
 	},
 } ) );
 
@@ -12,6 +13,7 @@ import { useCreateImport } from '../create-import/hooks/useCreateImport.js';
 describe( 'useCreateImport', () => {
 	beforeEach( () => {
 		restClient.post.mockReset();
+		restClient.patch.mockReset();
 	} );
 
 	it( 'initializes with empty state on step 0', () => {
@@ -404,5 +406,125 @@ describe( 'useCreateImport', () => {
 			},
 			settings: {},
 		} );
+	} );
+
+	it( 'starts from a seed when one is given', () => {
+		const { result } = renderHook( () =>
+			useCreateImport( {
+				name: 'Products',
+				status: 'published',
+				sourceConfig: { type: 'api', url: 'https://api.test/x' },
+				filters: [ { field: 'a', operator: 'is', value: 'b' } ],
+				filterLogic: 'OR',
+				mapping: { sku: { field: 'meta:sku' } },
+				destinationType: 'post',
+				postType: 'post',
+				taxonomy: '',
+				description: '',
+			} )
+		);
+
+		expect( result.current.name ).toBe( 'Products' );
+		expect( result.current.status ).toBe( 'published' );
+		expect( result.current.sourceConfig.type ).toBe( 'api' );
+		expect( result.current.filterLogic ).toBe( 'OR' );
+		expect( result.current.filters ).toEqual( [
+			{ field: 'a', operator: 'is', value: 'b' },
+		] );
+		expect( result.current.mapping ).toEqual( {
+			sku: { field: 'meta:sku' },
+		} );
+		expect( result.current.destinationType ).toBe( 'post' );
+		expect( result.current.postType ).toBe( 'post' );
+		expect( result.current.currentStep ).toBe( 0 );
+	} );
+
+	it( 'saveChanges PATCHes the importer and leaves status alone', async () => {
+		restClient.patch.mockResolvedValue( { id: 'imp-1' } );
+		const { result } = renderHook( () =>
+			useCreateImport(
+				{ name: 'Products', status: 'published' },
+				'imp-1'
+			)
+		);
+
+		await act( async () => {
+			await result.current.saveChanges();
+		} );
+
+		expect( restClient.patch ).toHaveBeenCalledTimes( 1 );
+		const [ path, payload ] = restClient.patch.mock.calls[ 0 ];
+		expect( path ).toBe( 'importers/imp-1' );
+		expect( payload ).not.toHaveProperty( 'status' );
+		expect( payload.name ).toBe( 'Products' );
+		expect( restClient.post ).not.toHaveBeenCalled();
+		expect( result.current.isSaving ).toBe( false );
+	} );
+
+	it( 'surfaces a 422 from saveChanges as validation errors', async () => {
+		restClient.patch.mockRejectedValue( {
+			code: 'validation_failed',
+			status: 422,
+			data: { errors: { unique_field: 'required' } },
+		} );
+		const { result } = renderHook( () =>
+			useCreateImport( { name: 'Products' }, 'imp-1' )
+		);
+
+		await act( async () => {
+			await expect( result.current.saveChanges() ).rejects.toBeDefined();
+		} );
+
+		expect( result.current.validationErrors ).toEqual( [
+			'unique_field: required',
+		] );
+		expect( result.current.isSaving ).toBe( false );
+	} );
+
+	it( 'saveChanges does nothing without an importer id', async () => {
+		const { result } = renderHook( () => useCreateImport() );
+
+		let saved;
+		await act( async () => {
+			saved = await result.current.saveChanges();
+		} );
+
+		expect( saved ).toBeNull();
+		expect( restClient.patch ).not.toHaveBeenCalled();
+	} );
+
+	it( 'saveAsDraft still POSTs when no seed or id is given', async () => {
+		restClient.post.mockResolvedValue( { id: 'imp-new' } );
+		const { result } = renderHook( () => useCreateImport() );
+
+		act( () => result.current.setName( 'Products' ) );
+
+		await act( async () => {
+			await result.current.saveAsDraft();
+		} );
+
+		expect( restClient.patch ).not.toHaveBeenCalled();
+		expect( restClient.post ).toHaveBeenCalledWith(
+			'importers',
+			expect.objectContaining( { status: 'draft', unique_field: '' } )
+		);
+		expect( result.current.validationErrors ).toEqual( [] );
+	} );
+
+	it( 'saveAsDraft surfaces a 422 as validation errors too', async () => {
+		restClient.post.mockRejectedValue( {
+			code: 'validation_failed',
+			status: 422,
+			data: { errors: { name: 'required' } },
+		} );
+		const { result } = renderHook( () => useCreateImport() );
+
+		await act( async () => {
+			await expect( result.current.saveAsDraft() ).rejects.toBeDefined();
+		} );
+
+		expect( result.current.validationErrors ).toEqual( [
+			'name: required',
+		] );
 	} );
 } );

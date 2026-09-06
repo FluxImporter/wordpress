@@ -9,6 +9,7 @@ import { PublishGate } from './components/PublishGate.jsx';
 import { RunControls } from './components/RunControls.jsx';
 import { RunHeader } from './components/RunHeader.jsx';
 import { RUN_PHASES, useImportRun } from './hooks/useImportRun.js';
+import { readImporterId } from '../shared/readImporterId.js';
 
 const TERMINAL_PHASES = [
 	RUN_PHASES.COMPLETED,
@@ -23,17 +24,6 @@ const PROGRESS_PHASES = [
 	RUN_PHASES.RECOVERED,
 	RUN_PHASES.ERROR,
 ];
-
-/**
- * Read the importer id from the admin URL — the same param the importer list links with.
- *
- * @return {string} Importer id, or an empty string.
- */
-function readImporterId() {
-	return (
-		new URLSearchParams( window.location.search ).get( 'importer_id' ) || ''
-	);
-}
 
 export function RunImportPage() {
 	const [ importerId ] = useState( readImporterId );

@@ -93,6 +93,35 @@ describe( 'restClient', () => {
 		} );
 	} );
 
+	it( 'patch sends the body with the PATCH verb', async () => {
+		apiFetch.mockResolvedValue( { id: 'imp-1' } );
+
+		await restClient.patch( 'importers/imp-1', { name: 'Products' } );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/wp/v2/fluximporter/importers/imp-1',
+			method: 'PATCH',
+			data: { name: 'Products' },
+		} );
+	} );
+
+	it( 'patch normalizes errors like other helpers', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'validation_failed',
+			message: 'Importer is not valid',
+			data: { status: 422, errors: { unique_field: 'required' } },
+		} );
+
+		await expect(
+			restClient.patch( 'importers/imp-1', { name: '' } )
+		).rejects.toEqual( {
+			code: 'validation_failed',
+			message: 'Importer is not valid',
+			status: 422,
+			data: { status: 422, errors: { unique_field: 'required' } },
+		} );
+	} );
+
 	it( 'postMultipart sends FormData without setting Content-Type', async () => {
 		apiFetch.mockResolvedValue( { success: true, data: { id: 42 } } );
 		const fd = new FormData();

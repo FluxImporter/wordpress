@@ -17,3 +17,5 @@ Thumbs.db
 .env.local
 languages/*.mo
 !languages/*.pot
+tests/e2e/shots/
+tests/e2e/report.json

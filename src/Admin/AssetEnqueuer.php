@@ -22,6 +22,8 @@ final class AssetEnqueuer
         'toplevel_page_flux-importer'             => 'main',
         'flux-importer_page_flux-importer-create' => 'create-import',
         'flux-importer_page_flux-importer-run'    => 'run-import',
+        // Edit reuses the wizard bundle; CreateImportPage switches on the mount point.
+        'flux-importer_page_flux-importer-edit'   => 'create-import',
     ];
 
     public function __construct(

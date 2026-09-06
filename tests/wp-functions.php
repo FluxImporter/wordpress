@@ -806,6 +806,14 @@ if (! function_exists('add_submenu_page')) {
     }
 }
 
+if (! function_exists('remove_submenu_page')) {
+    function remove_submenu_page(string $menu_slug, string $submenu_slug): bool
+    {
+        $GLOBALS['wp_test_calls']['remove_submenu_page'][] = compact('menu_slug', 'submenu_slug');
+        return true;
+    }
+}
+
 if (! function_exists('wp_enqueue_script')) {
     /**
      * @param array<int, string> $deps

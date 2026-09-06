@@ -86,20 +86,26 @@ function rulesToMapping( rules, reserved ) {
 	return out;
 }
 
+/**
+ * Pulls the reserved keys out of a mapping so rulesToMapping() can put them back.
+ *
+ * Driven by RESERVED_KEYS rather than a hand-written list: mappingToRules() skips
+ * every reserved key, so anything this misses is silently dropped the next time a
+ * rule changes — which in the edit flow means losing the user's filters.
+ *
+ * @param {Object} mapping Stored field mapping.
+ * @return {Object} Just the reserved entries that are present.
+ */
 function pickReservedFromMapping( mapping ) {
 	const out = {};
 	if ( ! mapping || typeof mapping !== 'object' ) {
 		return out;
 	}
-	if ( typeof mapping.title_source === 'string' ) {
-		out.title_source = mapping.title_source;
-	}
-	if ( typeof mapping.content_template === 'string' ) {
-		out.content_template = mapping.content_template;
-	}
-	if ( Array.isArray( mapping.unique_fields ) ) {
-		out.unique_fields = mapping.unique_fields;
-	}
+	RESERVED_KEYS.forEach( ( key ) => {
+		if ( undefined !== mapping[ key ] ) {
+			out[ key ] = mapping[ key ];
+		}
+	} );
 	return out;
 }
 

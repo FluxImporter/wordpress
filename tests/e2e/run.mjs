@@ -1,0 +1,420 @@
+// End-to-end walk of the FluxImporter admin against the local WordPress at test.test.
+// Every locator is scoped to the plugin's React root so WordPress admin chrome
+// (sidebar "Posts", "Editor", ...) can never be matched by accident.
+
+import { createRequire } from 'node:module';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname( fileURLToPath( import.meta.url ) );
+const require = createRequire( import.meta.url );
+const { chromium } = require( 'playwright' );
+
+// Overridable so this is not tied to one machine. CHROME_PATH is needed because the
+// bundled browser build may not match the installed playwright version.
+const CHROME_PATH = process.env.CHROME_PATH || undefined;
+const SHOTS = `${ HERE }/shots`;
+mkdirSync( SHOTS, { recursive: true } );
+
+const BASE = process.env.WP_BASE || 'https://test.test';
+const ADMIN = `${ BASE }/wp-admin`;
+const USER = process.env.WP_USER || 'e2ebot';
+const PASS = process.env.WP_PASS || 'E2eBot!Pass123';
+const FIXTURE = `${ HERE }/fixture-products.json`;
+const NAME = `E2E Products ${ Date.now() }`;
+
+const consoleErrors = [];
+const pageErrors = [];
+const failedRequests = [];
+const steps = [];
+let shotN = 0;
+
+const log = ( m ) => console.log( m ); // eslint-disable-line no-console
+
+async function shot( page, name ) {
+	shotN += 1;
+	const file = `${ SHOTS }/${ String( shotN ).padStart( 2, '0' ) }-${ name }.png`;
+	await page.screenshot( { path: file, fullPage: true } );
+	return file;
+}
+
+async function step( page, name, fn ) {
+	log( `\n== ${ name }` );
+	try {
+		const detail = await fn();
+		steps.push( { name, ok: true, detail: detail ?? '' } );
+		log( `   PASS ${ detail ? '- ' + detail : '' }` );
+		return detail;
+	} catch ( err ) {
+		steps.push( { name, ok: false, detail: err.message.split( '\n' )[ 0 ] } );
+		log( `   FAIL - ${ err.message.split( '\n' )[ 0 ] }` );
+		await shot( page, `FAIL-${ name }` ).catch( () => {} );
+		return null;
+	}
+}
+
+const browser = await chromium.launch( {
+	headless: true,
+	...( CHROME_PATH ? { executablePath: CHROME_PATH } : {} ),
+	args: [ `--host-resolver-rules=MAP ${ new URL( BASE ).hostname } 127.0.0.1` ],
+} );
+const context = await browser.newContext( {
+	ignoreHTTPSErrors: true,
+	viewport: { width: 1500, height: 1100 },
+} );
+const page = await context.newPage();
+
+page.on( 'console', ( m ) => m.type() === 'error' && consoleErrors.push( m.text() ) );
+page.on( 'pageerror', ( e ) => pageErrors.push( e.message ) );
+page.on( 'response', async ( r ) => {
+	if ( r.status() >= 400 && r.url().includes( '/wp-json/' ) ) {
+		let body = '';
+		try {
+			body = ( await r.text() ).slice( 0, 400 );
+		} catch {}
+		failedRequests.push( `${ r.status() } ${ r.request().method() } ${ r.url() }\n      ${ body }` );
+	}
+} );
+
+const wiz = () => page.locator( '#flux-importer-create' );
+const mainApp = () => page.locator( '#flux-importer-main' );
+const runApp = () => page.locator( '#flux-importer-run' );
+
+const card = ( root, description ) =>
+	root.locator( 'button[data-selected]' ).filter( { hasText: description } );
+
+async function next( root ) {
+	await root.getByRole( 'button', { name: 'Next', exact: true } ).click();
+	await page.waitForTimeout( 900 );
+}
+
+// ---------------------------------------------------------------- login
+await step( page, 'login', async () => {
+	await page.goto( `${ BASE }/wp-login.php`, { waitUntil: 'domcontentloaded' } );
+	await page.fill( '#user_login', USER );
+	await page.fill( '#user_pass', PASS );
+	await Promise.all( [
+		page.waitForURL( /wp-admin/, { timeout: 30000 } ),
+		page.click( '#wp-submit' ),
+	] );
+	return 'logged in';
+} );
+
+// ---------------------------------------------------------- main listing
+await step( page, 'main-page-renders', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+	await mainApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'main-list' );
+	return `${ await mainApp().locator( 'tbody tr' ).count() } importer row(s)`;
+} );
+
+// -------------------------------------------------------- wizard step 1
+await step( page, 'step1-choose-source', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, { waitUntil: 'networkidle' } );
+	await wiz().waitFor( { timeout: 20000 } );
+	await wiz().getByLabel( 'Importer name' ).fill( NAME );
+	const cards = await wiz().locator( 'button[data-selected]' ).count();
+	await shot( page, 'wizard-1-choose-source' );
+	await card( wiz(), 'Upload a JSON, CSV, or XML file' ).click();
+	await page.waitForTimeout( 500 );
+	return `${ cards } source cards; selected File`;
+} );
+
+await step( page, 'step2-upload-file', async () => {
+	await next( wiz() );
+	await wiz().getByText( 'Configure file source' ).waitFor( { timeout: 15000 } );
+	await wiz().locator( 'input[type="file"]' ).setInputFiles( FIXTURE );
+	await page.waitForTimeout( 6000 );
+	await shot( page, 'wizard-2-configure-source' );
+	const t = await wiz().innerText();
+	if ( /Upload failed|Drag a file here/i.test( t ) && ! /fixture-products\.json/.test( t ) ) {
+		throw new Error( 'upload did not attach: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 200 ) );
+	}
+	return t.replace( /\n+/g, ' | ' ).slice( 0, 260 );
+} );
+
+await step( page, 'step3-add-a-filter', async () => {
+	await next( wiz() );
+	await page.waitForTimeout( 2500 );
+	// A real filter rule, so the edit round trip has something to lose.
+	await wiz().getByRole( 'button', { name: 'Add rule' } ).click();
+	await page.waitForTimeout( 600 );
+	await wiz().getByLabel( 'Field' ).last().fill( 'category' );
+	await wiz().getByLabel( 'Operator' ).last().selectOption( { label: 'contains' } );
+	await wiz().getByLabel( 'Value' ).last().fill( 'a' );
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'wizard-3-filters' );
+	return ( await wiz().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 240 );
+} );
+
+await step( page, 'step4-destination', async () => {
+	await next( wiz() );
+	await wiz().getByText( 'Set destination' ).first().waitFor( { timeout: 15000 } );
+	await page.waitForTimeout( 800 );
+	const postCard = wiz()
+		.locator( 'button[data-selected]' )
+		.filter( { has: page.locator( 'span', { hasText: /^Post$/ } ) } );
+	if ( await postCard.count() ) {
+		await postCard.first().click();
+	} else {
+		await wiz().locator( 'button[data-selected]' ).first().click();
+	}
+	await page.waitForTimeout( 1800 );
+	const sel = wiz().locator( 'select' ).first();
+	if ( await sel.count() ) {
+		await sel.selectOption( { label: 'Posts' } ).catch( async () => {
+			await sel.selectOption( { index: 1 } ).catch( () => {} );
+		} );
+	}
+	await page.waitForTimeout( 1200 );
+	await shot( page, 'wizard-4-destination' );
+	return ( await wiz().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 260 );
+} );
+
+await step( page, 'step5-mapping', async () => {
+	await next( wiz() );
+	await wiz().getByText( 'Map fields' ).first().waitFor( { timeout: 15000 } );
+	await page.waitForTimeout( 4000 );
+	// Map the post title to the record's "name" field, otherwise every record fails
+	// validation with title_required.
+	await wiz().getByLabel( 'Title source' ).selectOption( 'name' );
+	await page.waitForTimeout( 2500 );
+	await shot( page, 'wizard-5-mapping' );
+	return ( await wiz().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 400 );
+} );
+
+await step( page, 'step5-map-sku-to-meta', async () => {
+	await wiz().getByRole( 'button', { name: 'Add mapping' } ).click();
+	await page.waitForTimeout( 800 );
+	const row = wiz().locator( 'select' );
+	// Source field select is the one offering the record's keys.
+	await wiz().getByLabel( 'Source field' ).last().selectOption( 'sku' );
+	await page.waitForTimeout( 400 );
+	await wiz().getByLabel( 'Kind' ).last().selectOption( 'meta' );
+	await page.waitForTimeout( 400 );
+	await wiz().getByLabel( 'Meta key' ).last().fill( 'sku' );
+	await page.waitForTimeout( 1200 );
+	await shot( page, 'wizard-5-mapping-rule' );
+	return `${ await row.count() } selects in mapping step`;
+} );
+
+await step( page, 'step5-pick-unique-field', async () => {
+	const sku = wiz().getByRole( 'checkbox', { name: 'sku' } );
+	if ( await sku.count() ) {
+		await sku.first().check();
+	} else {
+		const boxes = wiz().locator( 'input[type="checkbox"]' );
+		if ( ( await boxes.count() ) === 0 ) {
+			throw new Error( 'no unique-field checkboxes in the mapping step' );
+		}
+		await boxes.first().check();
+	}
+	await page.waitForTimeout( 1000 );
+	await shot( page, 'wizard-5-unique-picked' );
+	return 'unique field = sku';
+} );
+
+await step( page, 'save-as-draft', async () => {
+	await wiz().getByRole( 'button', { name: 'Save as draft' } ).click();
+	await page.waitForTimeout( 4000 );
+	await shot( page, 'wizard-saved' );
+	return 'saved';
+} );
+
+// --------------------------------------------------- back to the listing
+const runHref = await step( page, 'listing-shows-new-importer', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+	await mainApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 2000 );
+	await shot( page, 'main-list-after-create' );
+	const row = mainApp().locator( 'tr' ).filter( { hasText: NAME } );
+	if ( ( await row.count() ) === 0 ) {
+		throw new Error( `"${ NAME }" not in the list` );
+	}
+	return await row.getByRole( 'link', { name: 'Run' } ).first().getAttribute( 'href' );
+} );
+
+// ------------------------------------------------------------- run page
+await step( page, 'run-page-publish-gate', async () => {
+	if ( ! runHref ) throw new Error( 'no Run href from the listing' );
+	await page.goto( `${ ADMIN }/${ runHref.replace( /^\.?\//, '' ) }`, { waitUntil: 'networkidle' } );
+	await runApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 3000 );
+	await shot( page, 'run-publish-gate' );
+	return ( await runApp().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 300 );
+} );
+
+await step( page, 'publish', async () => {
+	const btn = runApp().getByRole( 'button', { name: 'Publish', exact: true } );
+	if ( ( await btn.count() ) === 0 ) {
+		throw new Error( 'no Publish button — gate not offering publish' );
+	}
+	await btn.click();
+	await page.waitForTimeout( 3500 );
+	await shot( page, 'run-after-publish' );
+	const text = await runApp().innerText();
+	if ( /Could not publish/i.test( text ) ) {
+		throw new Error( ( text.match( /Could not publish[^\n]*/i ) || [ '' ] )[ 0 ] );
+	}
+	return text.replace( /\n+/g, ' | ' ).slice( 0, 300 );
+} );
+
+await step( page, 'run-import', async () => {
+	const btn = runApp().getByRole( 'button', { name: 'Run import' } );
+	if ( ( await btn.count() ) === 0 ) {
+		throw new Error( 'no "Run import" button' );
+	}
+	await btn.click();
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'run-in-progress' );
+	for ( let i = 0; i < 40; i++ ) {
+		const t = await runApp().innerText();
+		if ( /complete|finished|Imported|created/i.test( t ) ) break;
+		await page.waitForTimeout( 1000 );
+	}
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'run-completion' );
+	return ( await runApp().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 400 );
+} );
+
+// ------------------------------------------------ the edit round trip
+const EDITED = NAME + ' (edited)';
+
+await step( page, 'edit-link-opens-the-editor', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+	await mainApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 1500 );
+	const row = mainApp().locator( 'tr' ).filter( { hasText: NAME } );
+	await row.getByRole( 'link', { name: 'Edit' } ).first().click();
+	await page.waitForTimeout( 3500 );
+	await shot( page, 'edit-loaded' );
+	const body = await page.locator( 'body' ).innerText();
+	if ( /not allowed to access this page/i.test( body ) ) {
+		throw new Error( 'edit page still dead-ends' );
+	}
+	return 'editor opened';
+} );
+
+const edit = () => page.locator( '#flux-importer-edit' );
+
+await step( page, 'edit-is-seeded-from-the-stored-row', async () => {
+	await edit().waitFor( { timeout: 20000 } );
+	const nameInput = edit().getByLabel( 'Importer name' );
+	const value = await nameInput.inputValue();
+	if ( value !== NAME ) {
+		throw new Error( `name not seeded: got "${ value }"` );
+	}
+	// Step 1 must show the stored source type selected, not a blank picker.
+	const selected = await edit()
+		.locator( 'button[data-selected="true"]' )
+		.count();
+	if ( selected === 0 ) {
+		throw new Error( 'no source card selected — source_type was not merged back' );
+	}
+	return `name seeded; ${ selected } card(s) preselected`;
+} );
+
+await step( page, 'edit-shows-the-saved-filter', async () => {
+	// Step 3 holds the filters that were stored inside field_mapping.
+	await edit().getByRole( 'button', { name: 'Filters' } ).click();
+	await page.waitForTimeout( 2500 );
+	await shot( page, 'edit-filters-seeded' );
+	return ( await edit().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 260 );
+} );
+
+await step( page, 'edit-rename-and-save', async () => {
+	await edit().getByLabel( 'Importer name' ).fill( EDITED );
+	await page.waitForTimeout( 400 );
+	const save = edit().getByRole( 'button', { name: 'Save changes' } );
+	if ( ( await save.count() ) === 0 ) {
+		throw new Error( 'no "Save changes" button in edit mode' );
+	}
+	await save.click();
+	await page.waitForTimeout( 3500 );
+	await shot( page, 'edit-saved' );
+	const t = await edit().innerText();
+	if ( /Fix these before saving/i.test( t ) ) {
+		throw new Error( 'save rejected: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 200 ) );
+	}
+	return 'saved';
+} );
+
+await step( page, 'edit-persists-after-reload', async () => {
+	await page.reload( { waitUntil: 'networkidle' } );
+	await edit().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 3500 );
+	await shot( page, 'edit-after-reload' );
+
+	const value = await edit().getByLabel( 'Importer name' ).inputValue();
+	if ( value !== EDITED ) {
+		throw new Error( `rename did not persist: got "${ value }"` );
+	}
+
+	// The reserved-key regression: the filter stored in field_mapping must survive
+	// a save that also rewrote the mapping rules.
+	await edit().getByRole( 'button', { name: 'Filters' } ).click();
+	await page.waitForTimeout( 2500 );
+	await shot( page, 'edit-filters-after-reload' );
+	const t = await edit().innerText();
+	if ( ! /category/i.test( t ) ) {
+		throw new Error( 'the saved filter was lost across save+reload: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+	}
+	return 'rename and filter both survived';
+} );
+
+await step( page, 'stale-id-does-not-dead-end', async () => {
+	await page.goto(
+		`${ ADMIN }/admin.php?page=flux-importer-edit&importer_id=does-not-exist`,
+		{ waitUntil: 'networkidle' }
+	);
+	await page.waitForTimeout( 3000 );
+	await shot( page, 'edit-stale-id' );
+	const body = await page.locator( 'body' ).innerText();
+	if ( /not allowed to access this page/i.test( body ) ) {
+		throw new Error( 'stale id hits the wp_die page' );
+	}
+	if ( ! /no longer exists/i.test( body ) ) {
+		throw new Error( 'no explanation shown: ' + body.replace( /\n+/g, ' | ' ).slice( 0, 200 ) );
+	}
+	return 'explained with a way back';
+} );
+
+// ------------------------------------------------------- verify imported
+await step( page, 'verify-posts-created', async () => {
+	// The filter (category contains "a") admits only the Garden record, so this is
+	// the one row the run should have created.
+	await page.goto( `${ ADMIN }/edit.php?post_type=post&s=Terracotta+Planter`, {
+		waitUntil: 'networkidle',
+	} );
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'posts-list' );
+	// Assert on the table rows, not the page text — the search heading echoes the term.
+	const rows = page.locator( '#the-list tr' ).filter( { hasText: 'Terracotta Planter' } );
+	const n = await rows.count();
+	if ( n === 0 ) {
+		throw new Error( 'no post row titled "Terracotta Planter"' );
+	}
+	return `${ n } imported post row(s)`;
+} );
+
+await browser.close();
+
+const report = {
+	importerName: NAME,
+	steps,
+	consoleErrors: [ ...new Set( consoleErrors ) ],
+	pageErrors: [ ...new Set( pageErrors ) ],
+	failedRequests: [ ...new Set( failedRequests ) ],
+};
+writeFileSync( `${ HERE }/report.json`, JSON.stringify( report, null, 2 ) );
+
+log( '\n================ SUMMARY ================' );
+steps.forEach( ( s ) => log( `${ s.ok ? 'PASS' : 'FAIL' }  ${ s.name }  :: ${ s.detail }` ) );
+log( `\nconsole errors : ${ report.consoleErrors.length }` );
+report.consoleErrors.slice( 0, 10 ).forEach( ( e ) => log( `  - ${ e.slice( 0, 200 ) }` ) );
+log( `page errors    : ${ report.pageErrors.length }` );
+report.pageErrors.slice( 0, 10 ).forEach( ( e ) => log( `  - ${ e.slice( 0, 200 ) }` ) );
+log( `failed wp-json : ${ report.failedRequests.length }` );
+report.failedRequests.slice( 0, 10 ).forEach( ( e ) => log( `  - ${ e.slice( 0, 200 ) }` ) );

@@ -1,0 +1,7 @@
+[
+  { "sku": "SKU-001", "name": "Aurora Desk Lamp", "body": "A warm bedside lamp with a brass finish.", "price": "89.00", "category": "Lighting" },
+  { "sku": "SKU-002", "name": "Cobalt Wall Clock", "body": "Silent sweep movement, 30cm dial.", "price": "45.50", "category": "Decor" },
+  { "sku": "SKU-003", "name": "Linen Throw Blanket", "body": "Stonewashed linen, 130x170cm.", "price": "120.00", "category": "Textiles" },
+  { "sku": "SKU-004", "name": "Oak Serving Board", "body": "Hand-finished European oak.", "price": "62.00", "category": "Kitchen" },
+  { "sku": "SKU-005", "name": "Terracotta Planter", "body": "Unglazed, 18cm diameter.", "price": "28.00", "category": "Garden" }
+]

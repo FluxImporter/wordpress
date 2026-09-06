@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Admin;
 
 use FluxImporter\Admin\CreateImportPageController;
+use FluxImporter\Admin\EditImportPageController;
 use FluxImporter\Admin\MainPageController;
 use FluxImporter\Admin\MenuRegistrar;
 use FluxImporter\Admin\RunImportPageController;
@@ -22,7 +23,8 @@ final class MenuRegistrarTest extends TestCase
         $main   = new MainPageController();
         $create = new CreateImportPageController();
         $run    = new RunImportPageController();
-        $registrar = new MenuRegistrar($main, $create, $run);
+        $edit   = new EditImportPageController();
+        $registrar = new MenuRegistrar($main, $create, $run, $edit);
 
         $registrar->register();
 
@@ -43,7 +45,8 @@ final class MenuRegistrarTest extends TestCase
         $main   = new MainPageController();
         $create = new CreateImportPageController();
         $run    = new RunImportPageController();
-        $registrar = new MenuRegistrar($main, $create, $run);
+        $edit   = new EditImportPageController();
+        $registrar = new MenuRegistrar($main, $create, $run, $edit);
 
         $registrar->register();
 
@@ -63,7 +66,8 @@ final class MenuRegistrarTest extends TestCase
         $main   = new MainPageController();
         $create = new CreateImportPageController();
         $run    = new RunImportPageController();
-        $registrar = new MenuRegistrar($main, $create, $run);
+        $edit   = new EditImportPageController();
+        $registrar = new MenuRegistrar($main, $create, $run, $edit);
 
         $registrar->register();
 
@@ -75,5 +79,94 @@ final class MenuRegistrarTest extends TestCase
         self::assertSame('manage_options', $submenu['capability']);
         self::assertSame('flux-importer-run', $submenu['menu_slug']);
         self::assertSame([$run, 'render'], $submenu['callback']);
+    }
+
+    public function test_register_adds_the_edit_page(): void
+    {
+        $main   = new MainPageController();
+        $create = new CreateImportPageController();
+        $run    = new RunImportPageController();
+        $edit   = new EditImportPageController();
+        (new MenuRegistrar($main, $create, $run, $edit))->register();
+
+        $slugs = array_column($GLOBALS['wp_test_calls']['add_submenu_page'], 'menu_slug');
+        self::assertContains('flux-importer-edit', $slugs);
+
+        $call = array_values(array_filter(
+            $GLOBALS['wp_test_calls']['add_submenu_page'],
+            static fn (array $c): bool => 'flux-importer-edit' === $c['menu_slug'],
+        ))[0];
+        self::assertSame('flux-importer', $call['parent_slug']);
+        self::assertSame('manage_options', $call['capability']);
+        self::assertSame([$edit, 'render'], $call['callback']);
+    }
+
+    public function test_register_does_not_remove_the_edit_page_yet(): void
+    {
+        // remove_submenu_page() during admin_menu does not merely hide the page: it
+        // empties $submenu, and user_can_access_admin_page() derives the hookname it
+        // looks up in $_registered_pages from $submenu. Removing this early makes the
+        // page answer 403. Verified in a browser against a real install.
+        (new MenuRegistrar(
+            new MainPageController(),
+            new CreateImportPageController(),
+            new RunImportPageController(),
+            new EditImportPageController(),
+        ))->register();
+
+        self::assertArrayNotHasKey('remove_submenu_page', $GLOBALS['wp_test_calls']);
+    }
+
+    public function test_register_defers_hiding_the_edit_page_to_admin_head(): void
+    {
+        $registrar = new MenuRegistrar(
+            new MainPageController(),
+            new CreateImportPageController(),
+            new RunImportPageController(),
+            new EditImportPageController(),
+        );
+        $registrar->register();
+
+        $hooks = array_column($GLOBALS['wp_test_calls']['add_action'], 'hook');
+        self::assertContains('admin_head', $hooks);
+
+        $call = array_values(array_filter(
+            $GLOBALS['wp_test_calls']['add_action'],
+            static fn (array $c): bool => 'admin_head' === $c['hook'],
+        ))[0];
+        self::assertSame([$registrar, 'hideEditFromMenu'], $call['callback']);
+    }
+
+    public function test_hide_edit_from_menu_removes_only_the_edit_page(): void
+    {
+        $registrar = new MenuRegistrar(
+            new MainPageController(),
+            new CreateImportPageController(),
+            new RunImportPageController(),
+            new EditImportPageController(),
+        );
+
+        $registrar->hideEditFromMenu();
+
+        self::assertSame(
+            [['menu_slug' => 'flux-importer', 'submenu_slug' => 'flux-importer-edit']],
+            $GLOBALS['wp_test_calls']['remove_submenu_page'],
+        );
+    }
+
+    public function test_create_and_run_pages_stay_visible(): void
+    {
+        $registrar = new MenuRegistrar(
+            new MainPageController(),
+            new CreateImportPageController(),
+            new RunImportPageController(),
+            new EditImportPageController(),
+        );
+        $registrar->register();
+        $registrar->hideEditFromMenu();
+
+        $removed = array_column($GLOBALS['wp_test_calls']['remove_submenu_page'], 'submenu_slug');
+        self::assertNotContains('flux-importer-create', $removed);
+        self::assertNotContains('flux-importer-run', $removed);
     }
 }
