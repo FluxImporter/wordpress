@@ -10,6 +10,10 @@
     failOnRisky="true"
     beStrictAboutOutputDuringTests="true"
 >
+    <extensions>
+        <bootstrap class="FluxImporter\Tests\GlobalStateExtension"/>
+    </extensions>
+
     <testsuites>
         <testsuite name="unit">
             <directory>tests/Unit</directory>
