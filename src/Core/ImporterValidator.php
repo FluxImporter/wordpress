@@ -64,8 +64,22 @@ final class ImporterValidator
             }
         }
 
-        if ('' === (string) ($row['post_type'] ?? '')) {
+        $entityType = (string) ($row['entity_type'] ?? 'post');
+        if (! in_array($entityType, ['post', 'user', 'term'], true)) {
+            $errors['entity_type'] = 'unknown';
+        }
+
+        // Each destination has one thing it cannot run without. The Destination step only
+        // renders a post-type selector for posts and a taxonomy selector for terms, so
+        // demanding post_type of a user or term importer names a field the user never saw.
+        if ('post' === $entityType && '' === (string) ($row['post_type'] ?? '')) {
             $errors['post_type'] = 'required';
+        }
+        if ('term' === $entityType) {
+            $settings = is_array($row['settings'] ?? null) ? $row['settings'] : [];
+            if ('' === (string) ($settings['taxonomy'] ?? '')) {
+                $errors['taxonomy'] = 'required';
+            }
         }
 
         // Identity may be carried either by field_mapping.unique_fields (what the wizard
@@ -74,11 +88,6 @@ final class ImporterValidator
         $identityMapping = is_array($row['field_mapping'] ?? null) ? $row['field_mapping'] : [];
         if ([] === UniqueFieldResolver::resolve($row, $identityMapping)) {
             $errors['unique_field'] = 'required';
-        }
-
-        $entityType = (string) ($row['entity_type'] ?? 'post');
-        if (! in_array($entityType, ['post', 'user', 'term'], true)) {
-            $errors['entity_type'] = 'unknown';
         }
 
         return $errors;

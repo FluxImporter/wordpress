@@ -194,7 +194,10 @@ await step( page, 'step5-map-sku-to-meta', async () => {
 	await page.waitForTimeout( 400 );
 	await wiz().getByLabel( 'Kind' ).last().selectOption( 'meta' );
 	await page.waitForTimeout( 400 );
-	await wiz().getByLabel( 'Meta key' ).last().fill( 'sku' );
+	// Deliberately NOT the same name as the unique field below. composeIdentity()
+	// used to look the unique field up in the meta bucket only, so this mismatch
+	// failed every record with identity_unresolved.
+	await wiz().getByLabel( 'Meta key' ).last().fill( 'product_sku' );
 	await page.waitForTimeout( 1200 );
 	await shot( page, 'wizard-5-mapping-rule' );
 	return `${ await row.count() } selects in mapping step`;
@@ -277,6 +280,102 @@ await step( page, 'run-import', async () => {
 	await page.waitForTimeout( 1500 );
 	await shot( page, 'run-completion' );
 	return ( await runApp().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 400 );
+} );
+
+// ------------------------------------------------------ a term importer
+// Two of three destination types were unpublishable: validateForPublish()
+// demanded post_type before reading entity_type, and the Destination step only
+// renders a post-type selector for posts. This walk publishes AND runs a term
+// importer, with its unique field left unmapped.
+const TERM_NAME = `E2E Terms ${ Date.now() }`;
+
+await step( page, 'term-create-and-upload', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, { waitUntil: 'networkidle' } );
+	await wiz().waitFor( { timeout: 20000 } );
+	await wiz().getByLabel( 'Importer name' ).fill( TERM_NAME );
+	await card( wiz(), 'Upload a JSON, CSV, or XML file' ).click();
+	await next( wiz() );
+	await wiz().getByText( 'Configure file source' ).waitFor( { timeout: 15000 } );
+	await wiz().locator( 'input[type="file"]' ).setInputFiles( FIXTURE );
+	await page.waitForTimeout( 6000 );
+	return 'uploaded';
+} );
+
+await step( page, 'term-destination', async () => {
+	await next( wiz() ); // filters: none
+	await page.waitForTimeout( 1500 );
+	await next( wiz() );
+	await wiz().getByText( 'Set destination' ).first().waitFor( { timeout: 15000 } );
+	await card( wiz(), 'Create or update taxonomy terms' ).click();
+	await page.waitForTimeout( 1800 );
+	await wiz().getByLabel( 'Taxonomy' ).selectOption( 'category' );
+	await page.waitForTimeout( 1000 );
+	await shot( page, 'term-destination' );
+	return 'Term / category';
+} );
+
+await step( page, 'term-mapping-unmapped-unique-field', async () => {
+	await next( wiz() );
+	await wiz().getByText( 'Map fields' ).first().waitFor( { timeout: 15000 } );
+	await page.waitForTimeout( 4000 );
+	await wiz().getByLabel( 'Title source' ).selectOption( 'name' );
+	await page.waitForTimeout( 1500 );
+	// No mapping rule for sku at all — identity must come from the record.
+	await wiz().getByRole( 'checkbox', { name: 'sku' } ).first().check();
+	await page.waitForTimeout( 800 );
+	await shot( page, 'term-mapping' );
+	await wiz().getByRole( 'button', { name: 'Save as draft' } ).click();
+	await page.waitForTimeout( 4000 );
+	return 'saved';
+} );
+
+await step( page, 'term-publish', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+	await mainApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 2000 );
+	const row = mainApp().locator( 'tr' ).filter( { hasText: TERM_NAME } );
+	const href = await row.getByRole( 'link', { name: 'Run' } ).first().getAttribute( 'href' );
+	await page.goto( `${ ADMIN }/${ href.replace( /^\.?\//, '' ) }`, { waitUntil: 'networkidle' } );
+	await runApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 3000 );
+	await runApp().getByRole( 'button', { name: 'Publish', exact: true } ).click();
+	await page.waitForTimeout( 3500 );
+	await shot( page, 'term-after-publish' );
+	const t = await runApp().innerText();
+	if ( /Could not publish|Fix these before publishing/i.test( t ) ) {
+		throw new Error( 'term publish rejected: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+	}
+	return 'published';
+} );
+
+await step( page, 'term-run', async () => {
+	await runApp().getByRole( 'button', { name: 'Run import' } ).click();
+	for ( let i = 0; i < 40; i++ ) {
+		if ( /complete|finished/i.test( await runApp().innerText() ) ) break;
+		await page.waitForTimeout( 1000 );
+	}
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'term-completion' );
+	const t = ( await runApp().innerText() ).replace( /\n+/g, ' | ' );
+	const failed = ( t.match( /FAILED \| (\d+)/ ) || [] )[ 1 ];
+	const created = ( t.match( /CREATED \| (\d+)/ ) || [] )[ 1 ];
+	if ( failed !== '0' || ! created || created === '0' ) {
+		throw new Error( `term run: CREATED ${ created } FAILED ${ failed } :: ${ t.slice( 0, 300 ) }` );
+	}
+	return `CREATED ${ created } FAILED ${ failed }`;
+} );
+
+await step( page, 'term-verify-terms-exist', async () => {
+	await page.goto( `${ ADMIN }/edit-tags.php?taxonomy=category&s=Terracotta+Planter`, {
+		waitUntil: 'networkidle',
+	} );
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'term-list' );
+	const n = await page.locator( '#the-list tr' ).filter( { hasText: 'Terracotta Planter' } ).count();
+	if ( n === 0 ) {
+		throw new Error( 'no category row titled "Terracotta Planter"' );
+	}
+	return `${ n } term row(s)`;
 } );
 
 // ------------------------------------------------ the edit round trip

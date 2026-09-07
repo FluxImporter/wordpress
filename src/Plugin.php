@@ -37,10 +37,24 @@ final class Plugin
 
     public function boot(): void
     {
+        add_action('plugins_loaded', [$this, 'upgradeSchema']);
         add_action('init', [$this, 'registerRemovedPostStatus'], 20);
         add_action('rest_api_init', [$this, 'registerRestRoutes']);
         add_action('admin_menu', [$this, 'registerAdminMenu']);
         add_action('admin_enqueue_scripts', [$this, 'enqueueAdminAssets']);
+    }
+
+    /**
+     * Brings the schema up to date on an in-place plugin update.
+     *
+     * WordPress fires the activation hook on activate, not on update, so a site that
+     * updated from an older release would otherwise keep the old tables while the
+     * repository writes to columns added since. Migrator::run() is a no-op once the
+     * stored version matches, so this costs one option read per request.
+     */
+    public function upgradeSchema(): void
+    {
+        $this->container->get(Migrator::class)->run();
     }
 
     public function registerRemovedPostStatus(): void
@@ -72,7 +86,7 @@ final class Plugin
 
     private function registerCoreServices(): void
     {
-        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 4;
+        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 5;
 
         $this->container->set(
             Migrator::class,

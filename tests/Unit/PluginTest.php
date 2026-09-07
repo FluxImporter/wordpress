@@ -259,4 +259,40 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Admin\EditImportPageController::class),
         );
     }
+
+    public function test_boot_upgrades_the_schema_on_plugins_loaded(): void
+    {
+        // Activation hooks do not fire on an in-place plugin update, so a site left at
+        // an older schema would INSERT into columns that do not exist yet.
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 4;
+        Plugin::getInstance()->boot();
+
+        $callback = null;
+        foreach ($GLOBALS['wp_test_calls']['add_action'] as $call) {
+            if ('plugins_loaded' === $call['hook']) {
+                $callback = $call['callback'];
+                break;
+            }
+        }
+        self::assertNotNull($callback, 'boot() must hook plugins_loaded');
+
+        ($callback)();
+
+        self::assertArrayHasKey('dbDelta', $GLOBALS['wp_test_calls']);
+        self::assertSame(5, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+    }
+
+    public function test_schema_upgrade_is_a_noop_when_already_current(): void
+    {
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 5;
+        Plugin::getInstance()->boot();
+
+        foreach ($GLOBALS['wp_test_calls']['add_action'] as $call) {
+            if ('plugins_loaded' === $call['hook']) {
+                ($call['callback'])();
+            }
+        }
+
+        self::assertArrayNotHasKey('dbDelta', $GLOBALS['wp_test_calls']);
+    }
 }

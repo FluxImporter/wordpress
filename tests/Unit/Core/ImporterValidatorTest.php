@@ -194,6 +194,49 @@ final class ImporterValidatorTest extends TestCase
         self::assertSame([], $errors);
     }
 
+    public function test_user_importer_does_not_need_a_post_type(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow([
+            'entity_type' => 'user',
+            'post_type'   => '',
+        ]));
+
+        self::assertSame([], $errors);
+    }
+
+    public function test_term_importer_does_not_need_a_post_type(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow([
+            'entity_type' => 'term',
+            'post_type'   => '',
+            'settings'    => ['taxonomy' => 'category'],
+        ]));
+
+        self::assertSame([], $errors);
+    }
+
+    public function test_term_importer_needs_a_taxonomy(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow([
+            'entity_type' => 'term',
+            'post_type'   => '',
+            'settings'    => [],
+        ]));
+
+        self::assertSame('required', $errors['taxonomy']);
+        self::assertArrayNotHasKey('post_type', $errors);
+    }
+
+    public function test_post_importer_still_needs_a_post_type(): void
+    {
+        $errors = $this->validator->validateForPublish($this->validRow([
+            'entity_type' => 'post',
+            'post_type'   => '',
+        ]));
+
+        self::assertSame('required', $errors['post_type']);
+    }
+
     /**
      * @param array<string, mixed> $overrides
      * @return array<string, mixed>

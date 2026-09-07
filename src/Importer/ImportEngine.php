@@ -47,7 +47,7 @@ final class ImportEngine
         if ([] === $identityFields) {
             return ImportResult::failed('identity_unresolved', $buckets['warnings']);
         }
-        $identity = $this->composeIdentity($identityFields, $buckets['meta']);
+        $identity = $this->composeIdentity($identityFields, $buckets['meta'], $record);
         if (null === $identity) {
             return ImportResult::failed('identity_unresolved', $buckets['warnings']);
         }
@@ -127,13 +127,20 @@ final class ImportEngine
     /**
      * @param  list<string>         $fields
      * @param  array<string, mixed> $meta
+     * @param  array<string, mixed> $record
      */
-    private function composeIdentity(array $fields, array $meta): ?string
+    private function composeIdentity(array $fields, array $meta, array $record): ?string
     {
         $parts = [];
         foreach ($fields as $field) {
-            $value = $meta[$field] ?? null;
-            if (null === $value || '' === $value) {
+            // The picker offers source fields, but the meta bucket is keyed by destination
+            // meta key, so the two only coincide when a rule maps sku to meta_sku. Meta stays
+            // first: a rule may transform the value, and importers keyed on the transformed
+            // value must keep resolving to the same identity.
+            $value = $meta[$field] ?? $this->previewer->valueAt($record, $field);
+            // A list or object cannot be an identity: cast, it is the literal "Array",
+            // so every record would share one key and silently update the first.
+            if (null === $value || '' === $value || ! is_scalar($value)) {
                 return null;
             }
             $parts[] = $field . '=' . (string) $value;

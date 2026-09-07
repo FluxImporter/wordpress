@@ -18,7 +18,7 @@ final class ImportersEndpoint extends BaseEndpoint
 {
     /** @var list<string> Fields that may be set on create/update (everything except server-managed cols). */
     private const WRITABLE = [
-        'name', 'source_type', 'source_config', 'field_mapping',
+        'name', 'description', 'source_type', 'source_config', 'field_mapping',
         'entity_type', 'post_type', 'unique_field', 'status', 'settings',
     ];
 

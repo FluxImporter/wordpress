@@ -27,6 +27,7 @@ final class ImporterRepository
             [
                 'id'            => '',
                 'name'          => '',
+                'description'   => '',
                 'source_type'   => '',
                 'source_config' => null,
                 'field_mapping' => null,

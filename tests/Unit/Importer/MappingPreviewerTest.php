@@ -189,4 +189,21 @@ final class MappingPreviewerTest extends TestCase
 
         self::assertNull($result['title']);
     }
+
+    public function test_value_at_resolves_a_top_level_key(): void
+    {
+        self::assertSame('SKU-1', $this->previewer()->valueAt(['sku' => 'SKU-1'], 'sku'));
+    }
+
+    public function test_value_at_resolves_a_dotted_path(): void
+    {
+        $record = ['ids' => ['sku' => 'SKU-2']];
+        self::assertSame('SKU-2', $this->previewer()->valueAt($record, 'ids.sku'));
+    }
+
+    public function test_value_at_returns_null_when_missing(): void
+    {
+        self::assertNull($this->previewer()->valueAt(['sku' => 'SKU-1'], 'missing'));
+        self::assertNull($this->previewer()->valueAt(['sku' => 'SKU-1'], ''));
+    }
 }

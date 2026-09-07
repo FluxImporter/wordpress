@@ -31,6 +31,7 @@ final class Migrator
         $importers = "CREATE TABLE {$prefix}fluximporter_importers (
             id varchar(36) NOT NULL,
             name varchar(255) NOT NULL,
+            description text,
             source_type varchar(50) NOT NULL,
             source_config longtext,
             field_mapping longtext,

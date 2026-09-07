@@ -68,14 +68,14 @@ final class MappingPreviewer
             }
             $dest = is_array($rule) ? (string) ($rule['field'] ?? '') : (string) $rule;
             if ('post_title' === $dest) {
-                $value = $this->getValue($record, (string) $sourceField);
+                $value = $this->valueAt($record, (string) $sourceField);
 
                 return null === $value ? null : (string) $value;
             }
         }
         $titleSource = $mapping['title_source'] ?? null;
         if (is_string($titleSource) && '' !== $titleSource) {
-            $value = $this->getValue($record, $titleSource);
+            $value = $this->valueAt($record, $titleSource);
 
             return null === $value ? null : (string) $value;
         }
@@ -94,7 +94,7 @@ final class MappingPreviewer
             return (string) preg_replace_callback(
                 '/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/',
                 function (array $m) use ($record): string {
-                    $value = $this->getValue($record, $m[1]);
+                    $value = $this->valueAt($record, $m[1]);
 
                     return null === $value ? '' : (string) $value;
                 },
@@ -107,7 +107,7 @@ final class MappingPreviewer
             }
             $dest = is_array($rule) ? (string) ($rule['field'] ?? '') : (string) $rule;
             if ('post_content' === $dest) {
-                $value = $this->getValue($record, (string) $sourceField);
+                $value = $this->valueAt($record, (string) $sourceField);
 
                 return null === $value ? '' : (string) $value;
             }
@@ -149,7 +149,7 @@ final class MappingPreviewer
                 continue;
             }
 
-            $value = $this->getValue($record, (string) $sourceField);
+            $value = $this->valueAt($record, (string) $sourceField);
             if ('' !== $transformName) {
                 if (! $this->transforms->has($transformName)) {
                     $warnings[] = 'unknown_transform:' . $transformName;
@@ -179,9 +179,13 @@ final class MappingPreviewer
     }
 
     /**
+     * Resolves a dotted path against a source record. Returns null when any segment is
+     * missing. Public so ImportEngine can compose identity from the record the same way
+     * mapping rules read it.
+     *
      * @param array<string, mixed> $record
      */
-    private function getValue(array $record, string $path): mixed
+    public function valueAt(array $record, string $path): mixed
     {
         if ('' === $path) {
             return null;

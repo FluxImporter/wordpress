@@ -432,4 +432,96 @@ final class ImportEngineTest extends TestCase
         // instance per call — but the test verifies the user route was taken without errors.
         self::assertTrue(true);
     }
+
+    public function test_identity_resolves_from_the_record_when_the_field_is_not_mapped(): void
+    {
+        // The unique-field picker offers source fields; this one has no mapping rule.
+        $result = $this->engine->import(
+            ['name' => 'hi', 'sku' => 'SKU-9'],
+            ['title_source' => 'name'],
+            'imp-1',
+            'post',
+            'post',
+            ['sku'],
+        );
+
+        self::assertSame('created', $result->status);
+        self::assertSame('sku=SKU-9', $GLOBALS['wp_test_postmeta'][$result->postId]['_flux_unique_value']);
+    }
+
+    public function test_identity_prefers_the_mapped_meta_value_over_the_record(): void
+    {
+        // A rule may transform the value; existing importers keyed on the transformed
+        // value must keep resolving to the same identity.
+        $result = $this->engine->import(
+            ['name' => 'hi', 'sku' => '  sku-9  '],
+            ['title_source' => 'name', 'sku' => ['field' => 'meta_sku', 'transform' => 'trim']],
+            'imp-1',
+            'post',
+            'post',
+            ['sku'],
+        );
+
+        self::assertSame('sku=sku-9', $GLOBALS['wp_test_postmeta'][$result->postId]['_flux_unique_value']);
+    }
+
+    public function test_identity_resolves_a_dotted_record_path(): void
+    {
+        $result = $this->engine->import(
+            ['name' => 'hi', 'ids' => ['sku' => 'SKU-7']],
+            ['title_source' => 'name'],
+            'imp-1',
+            'post',
+            'post',
+            ['ids.sku'],
+        );
+
+        self::assertSame('ids.sku=SKU-7', $GLOBALS['wp_test_postmeta'][$result->postId]['_flux_unique_value']);
+    }
+
+    public function test_identity_rejects_a_non_scalar_record_value(): void
+    {
+        // The picker offers a scalar array such as tags: [] as the single path "tags".
+        // Cast to string that is the literal "Array", so every record would share one
+        // identity and silently update the first. Must fail loudly instead.
+        $first = $this->engine->import(
+            ['name' => 'one', 'tags' => ['a', 'b']],
+            ['title_source' => 'name'],
+            'imp-1',
+            'post',
+            'post',
+            ['tags'],
+        );
+        $second = $this->engine->import(
+            ['name' => 'two', 'tags' => ['c']],
+            ['title_source' => 'name'],
+            'imp-1',
+            'post',
+            'post',
+            ['tags'],
+        );
+
+        self::assertSame('failed', $first->status);
+        self::assertSame('identity_unresolved', $first->error);
+        self::assertSame('failed', $second->status);
+        self::assertSame([], $GLOBALS['wp_test_posts']);
+    }
+
+    public function test_identity_does_not_fall_through_when_a_rule_empties_the_value(): void
+    {
+        // A mapped value that a transform reduces to '' is a deliberate empty, not an
+        // absent one: falling back to the raw record would mint an identity from a
+        // value the rule chose to discard.
+        $result = $this->engine->import(
+            ['name' => 'hi', 'sku' => '   '],
+            ['title_source' => 'name', 'sku' => ['field' => 'meta_sku', 'transform' => 'trim']],
+            'imp-1',
+            'post',
+            'post',
+            ['sku'],
+        );
+
+        self::assertSame('failed', $result->status);
+        self::assertSame('identity_unresolved', $result->error);
+    }
 }

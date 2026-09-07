@@ -149,4 +149,37 @@ final class ImportersEndpointTest extends TestCase
         $data = $resp->get_data()['data'];
         self::assertSame('term', $data['entity_type']);
     }
+
+    public function test_create_persists_description(): void
+    {
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('name', 'Products');
+        $req->set_param('description', 'Pulls products from the legacy API');
+        $resp = $this->endpoint->create($req);
+
+        self::assertSame(
+            'Pulls products from the legacy API',
+            $resp->get_data()['data']['description'],
+        );
+    }
+
+    public function test_update_persists_description(): void
+    {
+        $this->repo->create(['id' => 'u9', 'name' => 'X']);
+        $req = new WP_REST_Request('PATCH', '');
+        $req->set_param('id', 'u9');
+        $req->set_param('description', 'now with a note');
+        $resp = $this->endpoint->update($req);
+
+        self::assertSame('now with a note', $resp->get_data()['data']['description']);
+    }
+
+    public function test_description_defaults_to_empty_string(): void
+    {
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('name', 'Products');
+        $resp = $this->endpoint->create($req);
+
+        self::assertSame('', $resp->get_data()['data']['description']);
+    }
 }
