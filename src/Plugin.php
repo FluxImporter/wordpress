@@ -271,8 +271,8 @@ final class Plugin
 
         $this->container->set(
             \FluxImporter\Queue\ChunkQueueFactory::class,
-            static fn (): \FluxImporter\Queue\ChunkQueueFactory =>
-                new \FluxImporter\Queue\ChunkQueueFactory(),
+            static fn (Container $c): \FluxImporter\Queue\ChunkQueueFactory =>
+                new \FluxImporter\Queue\ChunkQueueFactory($c->get(\FluxImporter\Settings\SettingsStore::class)),
         );
         $this->container->set(
             \FluxImporter\Queue\ChunkQueueInterface::class,
@@ -351,6 +351,7 @@ final class Plugin
                     $c->get(\FluxImporter\Api\Services\RecordFilter::class),
                     $c->get(\FluxImporter\Importer\ReconciliationService::class),
                     $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
+                    $c->get(\FluxImporter\Settings\SettingsStore::class),
                 ),
         );
         $this->container->set(
@@ -393,6 +394,33 @@ final class Plugin
                 ),
         );
 
+        $this->container->set(
+            \FluxImporter\Settings\SettingsSchema::class,
+            static fn (): \FluxImporter\Settings\SettingsSchema => new \FluxImporter\Settings\SettingsSchema(),
+        );
+        $this->container->set(
+            \FluxImporter\Settings\SettingsStore::class,
+            static fn (Container $c): \FluxImporter\Settings\SettingsStore =>
+                new \FluxImporter\Settings\SettingsStore($c->get(\FluxImporter\Settings\SettingsSchema::class)),
+        );
+        $this->container->set(
+            \FluxImporter\Settings\SettingsValidator::class,
+            static fn (Container $c): \FluxImporter\Settings\SettingsValidator =>
+                new \FluxImporter\Settings\SettingsValidator(
+                    $c->get(\FluxImporter\Settings\SettingsSchema::class),
+                    $c->get(\FluxImporter\Settings\SettingsStore::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\SettingsEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\SettingsEndpoint =>
+                new \FluxImporter\Api\Endpoints\SettingsEndpoint(
+                    $c->get(\FluxImporter\Settings\SettingsSchema::class),
+                    $c->get(\FluxImporter\Settings\SettingsStore::class),
+                    $c->get(\FluxImporter\Settings\SettingsValidator::class),
+                ),
+        );
+
         $endpoints = [
             \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
@@ -408,6 +436,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
             \FluxImporter\Api\Endpoints\ActiveRunEndpoint::class,
             \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
+            \FluxImporter\Api\Endpoints\SettingsEndpoint::class,
         ];
         $this->container->set(
             RestController::class,
@@ -434,6 +463,11 @@ final class Plugin
                 => new \FluxImporter\Admin\EditImportPageController(),
         );
         $this->container->set(
+            \FluxImporter\Admin\SettingsPageController::class,
+            static fn (): \FluxImporter\Admin\SettingsPageController =>
+                new \FluxImporter\Admin\SettingsPageController(),
+        );
+        $this->container->set(
             \FluxImporter\Admin\MenuRegistrar::class,
             static fn (Container $c): \FluxImporter\Admin\MenuRegistrar =>
                 new \FluxImporter\Admin\MenuRegistrar(
@@ -441,6 +475,7 @@ final class Plugin
                     $c->get(\FluxImporter\Admin\CreateImportPageController::class),
                     $c->get(\FluxImporter\Admin\RunImportPageController::class),
                     $c->get(\FluxImporter\Admin\EditImportPageController::class),
+                    $c->get(\FluxImporter\Admin\SettingsPageController::class),
                 ),
         );
         $this->container->set(

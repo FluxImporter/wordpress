@@ -1,0 +1,29 @@
+.flux-importer-settings {
+	max-width: 760px;
+}
+
+.flux-importer-settings .components-panel {
+	margin-top: 16px;
+}
+
+.flux-importer-settings .components-notice {
+	margin: 12px 0 0;
+}
+
+.flux-importer-settings__loading {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+.flux-importer-settings__actions {
+	margin-top: 16px;
+}
+
+.flux-importer-settings__dialog-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 16px;
+}

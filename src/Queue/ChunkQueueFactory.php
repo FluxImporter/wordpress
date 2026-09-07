@@ -4,33 +4,36 @@ declare(strict_types=1);
 
 namespace FluxImporter\Queue;
 
+use FluxImporter\Settings\SettingsStore;
+
 final class ChunkQueueFactory
 {
     /**
-     * @param string|null               $envHost        When null, `FLUXIMPORTER_REDIS_HOST` is read at runtime.
-     * @param (callable(): object)|null $redisFactory Injected for tests; when null, ext-redis is used if present.
+     * @param SettingsStore $settings     Source of the Redis host, port and password; wp-config
+     *                                    constants are already applied by the store.
+     * @param mixed         $redisFactory `callable(array{host: string, port: int, password: string}): object`,
+     *                                    injected for tests; when null, ext-redis is used if present.
      */
     public function __construct(
-        private readonly ?string $envHost = null,
+        private readonly SettingsStore $settings,
         private readonly mixed $redisFactory = null
     ) {
     }
 
     public function create(): ChunkQueueInterface
     {
-        $host = $this->envHost
-            ?? (defined('FLUXIMPORTER_REDIS_HOST') ? (string) constant('FLUXIMPORTER_REDIS_HOST') : null);
-        if (null === $host || '' === $host) {
+        $config = $this->settings->redis();
+        if ('' === $config['host']) {
             return new TransientChunkQueue();
         }
 
         try {
-            /** @var (callable(): object)|null $redisFactory */
-            $redisFactory = $this->redisFactory ?? $this->defaultRedisFactory($host);
+            /** @var (callable(array{host: string, port: int, password: string}): object)|null $redisFactory */
+            $redisFactory = $this->redisFactory ?? $this->defaultRedisFactory();
             if (null === $redisFactory) {
                 return new TransientChunkQueue();
             }
-            $redis = $redisFactory();
+            $redis = $redisFactory($config);
             // @phpstan-ignore-next-line method.notFound
             if (true !== $redis->ping()) {
                 return new TransientChunkQueue();
@@ -46,17 +49,21 @@ final class ChunkQueueFactory
     }
 
     /**
-     * @return (callable(): object)|null
+     * @return (callable(array{host: string, port: int, password: string}): object)|null
      */
-    private function defaultRedisFactory(string $host): ?callable
+    private function defaultRedisFactory(): ?callable
     {
         if (! class_exists(\Redis::class)) {
             return null;
         }
 
-        return static function () use ($host): object {
+        /** @param array{host: string, port: int, password: string} $config */
+        return static function (array $config): object {
             $client = new \Redis();
-            $client->connect($host, 6379, 1.0);
+            $client->connect($config['host'], $config['port'], 1.0);
+            if ('' !== $config['password']) {
+                $client->auth($config['password']);
+            }
 
             return $client;
         };

@@ -80,6 +80,7 @@ page.on( 'response', async ( r ) => {
 const wiz = () => page.locator( '#flux-importer-create' );
 const mainApp = () => page.locator( '#flux-importer-main' );
 const runApp = () => page.locator( '#flux-importer-run' );
+const settingsApp = () => page.locator( '#flux-importer-settings' );
 
 const card = ( root, description ) =>
 	root.locator( 'button[data-selected]' ).filter( { hasText: description } );
@@ -289,6 +290,71 @@ await step( page, 'run-import', async () => {
 // importer, with its unique field left unmapped.
 const TERM_NAME = `E2E Terms ${ Date.now() }`;
 
+// ------------------------------------------------------------------ settings
+// Chunk size drops to 2 here so the five-product term run below has to split
+// into three chunks; that is the proof the setting reaches the engine.
+await step( page, 'settings-page-renders', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
+		waitUntil: 'networkidle',
+	} );
+	await settingsApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 2000 );
+	await shot( page, 'settings-general' );
+	const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
+	// Scoped to the app: "Settings" appears all over wp-admin, so matching the whole
+	// body would pass on a page where the app never mounted.
+	const generalTab = settingsApp().getByRole( 'tab', { name: 'General' } );
+	if ( ( await generalTab.count() ) === 0 ) {
+		throw new Error( 'no General tab' );
+	}
+	return `chunk size shows ${ value }`;
+} );
+
+await step( page, 'settings-rejects-out-of-range', async () => {
+	await settingsApp().getByLabel( 'Chunk size' ).fill( '0' );
+	await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+	await page.waitForTimeout( 2500 );
+	await shot( page, 'settings-range-error' );
+	const t = await settingsApp().innerText();
+	if ( ! /out of range/i.test( t ) ) {
+		throw new Error( 'no inline range error: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+	}
+	return 'inline error shown';
+} );
+
+await step( page, 'settings-save-chunk-size-2', async () => {
+	await settingsApp().getByLabel( 'Chunk size' ).fill( '2' );
+	await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+	await page.waitForTimeout( 2500 );
+	await shot( page, 'settings-saved' );
+	const t = await settingsApp().innerText();
+	if ( ! /Settings saved/i.test( t ) ) {
+		throw new Error( 'no success notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+	}
+	if ( /out of range/i.test( t ) ) {
+		throw new Error( 'the range error did not clear after a good save' );
+	}
+	return 'saved';
+} );
+
+await step( page, 'settings-persist-after-reload', async () => {
+	await page.reload( { waitUntil: 'networkidle' } );
+	await settingsApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 2000 );
+	const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
+	if ( value !== '2' ) {
+		throw new Error( `chunk size did not persist: got "${ value }"` );
+	}
+	await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
+	await page.waitForTimeout( 800 );
+	await shot( page, 'settings-advanced' );
+	const t = await settingsApp().innerText();
+	if ( ! /Redis host/i.test( t ) || ! /No password saved/i.test( t ) ) {
+		throw new Error( 'advanced tab incomplete: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+	}
+	return 'chunk size 2 persisted; Advanced tab renders';
+} );
+
 await step( page, 'term-create-and-upload', async () => {
 	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, { waitUntil: 'networkidle' } );
 	await wiz().waitFor( { timeout: 20000 } );
@@ -349,7 +415,14 @@ await step( page, 'term-publish', async () => {
 } );
 
 await step( page, 'term-run', async () => {
+	// The prepare response is the authoritative chunk count: with chunk size 2 the
+	// five fixture products must split into three.
+	const prepared = page.waitForResponse(
+		( r ) => r.url().includes( '/import/prepare/' ) && r.request().method() === 'POST'
+	);
 	await runApp().getByRole( 'button', { name: 'Run import' } ).click();
+	const prepareBody = await ( await prepared ).json();
+	const totalChunks = prepareBody?.data?.total_chunks;
 	for ( let i = 0; i < 40; i++ ) {
 		if ( /complete|finished/i.test( await runApp().innerText() ) ) break;
 		await page.waitForTimeout( 1000 );
@@ -362,7 +435,10 @@ await step( page, 'term-run', async () => {
 	if ( failed !== '0' || ! created || created === '0' ) {
 		throw new Error( `term run: CREATED ${ created } FAILED ${ failed } :: ${ t.slice( 0, 300 ) }` );
 	}
-	return `CREATED ${ created } FAILED ${ failed }`;
+	if ( totalChunks !== 3 ) {
+		throw new Error( `expected 3 chunks at chunk size 2, prepare reported ${ totalChunks }` );
+	}
+	return `CREATED ${ created } FAILED ${ failed } in ${ totalChunks } chunks`;
 } );
 
 await step( page, 'term-verify-terms-exist', async () => {
@@ -478,6 +554,40 @@ await step( page, 'stale-id-does-not-dead-end', async () => {
 		throw new Error( 'no explanation shown: ' + body.replace( /\n+/g, ' | ' ).slice( 0, 200 ) );
 	}
 	return 'explained with a way back';
+} );
+
+// ------------------------------------------------------------ settings reset
+await step( page, 'settings-reset-to-defaults', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
+		waitUntil: 'networkidle',
+	} );
+	await settingsApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 2000 );
+	await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
+	await page.waitForTimeout( 800 );
+	await settingsApp().getByRole( 'button', { name: 'Reset to defaults' } ).click();
+	const dialog = page.getByRole( 'dialog', { name: 'Reset settings?' } );
+	await dialog.waitFor( { timeout: 5000 } );
+	// The Modal fades in, so waiting for it to attach is not waiting for it to be
+	// visible; without this the screenshot catches it mid-fade.
+	await page.waitForTimeout( 500 );
+	await shot( page, 'settings-reset-dialog' );
+	await dialog.getByRole( 'button', { name: 'Reset to defaults' } ).click();
+	await page.waitForTimeout( 2500 );
+	// Match the notice, not the "Reset to defaults" button that is still on screen.
+	const t = await settingsApp().innerText();
+	if ( ! /Settings reset to defaults/.test( t ) ) {
+		throw new Error( 'no reset notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+	}
+	await page.reload( { waitUntil: 'networkidle' } );
+	await settingsApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 2000 );
+	await shot( page, 'settings-after-reset' );
+	const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
+	if ( value !== '50' ) {
+		throw new Error( `chunk size after reset: got "${ value }", expected 50` );
+	}
+	return 'defaults restored';
 } );
 
 // ------------------------------------------------------- verify imported

@@ -295,4 +295,51 @@ final class PluginTest extends TestCase
 
         self::assertArrayNotHasKey('dbDelta', $GLOBALS['wp_test_calls']);
     }
+
+    public function test_container_resolves_slice_o_settings_services(): void
+    {
+        $c = Plugin::getInstance()->container();
+
+        self::assertInstanceOf(
+            \FluxImporter\Settings\SettingsSchema::class,
+            $c->get(\FluxImporter\Settings\SettingsSchema::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Settings\SettingsStore::class,
+            $c->get(\FluxImporter\Settings\SettingsStore::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Settings\SettingsValidator::class,
+            $c->get(\FluxImporter\Settings\SettingsValidator::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\SettingsEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\SettingsEndpoint::class),
+        );
+    }
+
+    public function test_rest_controller_registers_the_settings_routes(): void
+    {
+        $GLOBALS['wp_test_calls'] = [];
+
+        Plugin::getInstance()->container()->get(RestController::class)->registerEndpoints();
+
+        $routes = array_column($GLOBALS['wp_test_calls']['register_rest_route'] ?? [], 'route');
+        self::assertContains('/settings', $routes);
+        self::assertContains('/settings/reset', $routes);
+    }
+
+    public function test_container_provides_the_settings_page_controller(): void
+    {
+        $c = Plugin::getInstance()->container();
+
+        self::assertInstanceOf(
+            \FluxImporter\Admin\SettingsPageController::class,
+            $c->get(\FluxImporter\Admin\SettingsPageController::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Admin\MenuRegistrar::class,
+            $c->get(\FluxImporter\Admin\MenuRegistrar::class),
+        );
+    }
 }

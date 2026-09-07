@@ -13,7 +13,7 @@ import { __ } from '@wordpress/i18n';
  * @param {Function} props.onNameChange        Called with the new name.
  * @param {Function} props.onDescriptionChange Called with the new description.
  * @param {Function} props.onSave              Called when the save button is pressed.
- * @param            props.saveError
+ * @param {string}   props.saveError           Error message if save failed.
  * @return {JSX.Element} The header.
  */
 export function PageHeader( {

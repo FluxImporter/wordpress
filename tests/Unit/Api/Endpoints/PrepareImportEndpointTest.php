@@ -11,6 +11,8 @@ use FluxImporter\Core\SourceFactory;
 use FluxImporter\Core\SourceRegistry;
 use FluxImporter\Importer\ReconciliationService;
 use FluxImporter\Queue\TransientChunkQueue;
+use FluxImporter\Settings\SettingsSchema;
+use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Storage\FileResolver;
 use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Storage\Repositories\ImporterRepository;
@@ -31,6 +33,7 @@ final class PrepareImportEndpointTest extends TestCase
     protected function setUp(): void
     {
         $GLOBALS['wp_test_calls'] = [];
+        $GLOBALS['wp_test_options'] = [];
         $GLOBALS['wp_test_transients'] = [];
         $GLOBALS['wp_test_posts'] = [];
         $GLOBALS['wp_test_postmeta'] = [];
@@ -60,6 +63,7 @@ final class PrepareImportEndpointTest extends TestCase
             new RecordFilter(),
             new ReconciliationService(),
             $this->queue,
+            new SettingsStore(new SettingsSchema()),
         );
     }
 
@@ -286,5 +290,63 @@ final class PrepareImportEndpointTest extends TestCase
         $data = $response->get_data()['data'];
 
         self::assertSame(1, $data['reconciliation']['removed']);
+    }
+
+    public function test_chunk_size_comes_from_settings(): void
+    {
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['general' => ['chunk_size' => 2]];
+        $payload = json_encode([
+            ['name' => 'A', 'sku' => 'a1'],
+            ['name' => 'B', 'sku' => 'b1'],
+            ['name' => 'C', 'sku' => 'c1'],
+            ['name' => 'D', 'sku' => 'd1'],
+            ['name' => 'E', 'sku' => 'e1'],
+        ]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $payload, 'status' => 200]];
+        $id = $this->publishedApiImporter('https://api.example/data');
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+
+        $data = $this->endpoint->handle($req)->get_data()['data'];
+
+        self::assertSame(5, $data['total_records']);
+        self::assertSame(3, $data['total_chunks']);
+        self::assertCount(2, $this->queue->dequeue($id, 0));
+        self::assertCount(1, $this->queue->dequeue($id, 2));
+    }
+
+    public function test_reconciliation_off_skips_the_service_for_post_importers(): void
+    {
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['reconciliation' => ['enabled' => false]];
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode([['name' => 'A', 'sku' => 'a1']]), 'status' => 200],
+        ];
+
+        $this->importers->create([
+            'id'            => 'imp-p-off',
+            'name'          => 'Posts',
+            'source_type'   => 'api',
+            'source_config' => ['url' => 'https://api.example/posts'],
+            'field_mapping' => ['title_source' => 'name', 'sku' => 'meta_sku', 'unique_field' => 'sku'],
+            'entity_type'   => 'post',
+            'unique_field'  => 'sku',
+            'status'        => 'published',
+        ]);
+
+        // A post this importer created earlier whose sku is absent from the feed. With
+        // reconciliation on it would be marked removed; off, it must be untouched.
+        $GLOBALS['wp_test_posts'][50] = ['ID' => 50, 'post_status' => 'publish', 'post_type' => 'post'];
+        $GLOBALS['wp_test_postmeta'][50] = [
+            \FluxImporter\Destination\PostDestination::META_IMPORTER_ID  => 'imp-p-off',
+            \FluxImporter\Destination\PostDestination::META_UNIQUE_VALUE => 'sku=orphan',
+        ];
+
+        $request = new WP_REST_Request('POST', '');
+        $request->set_param('id', 'imp-p-off');
+
+        $data = $this->endpoint->handle($request)->get_data()['data'];
+
+        self::assertSame(['removed' => 0, 'restored' => 0], $data['reconciliation']);
+        self::assertSame('publish', $GLOBALS['wp_test_posts'][50]['post_status']);
     }
 }

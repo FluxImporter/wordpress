@@ -15,6 +15,7 @@ module.exports = {
 			__dirname,
 			'assets/admin/js/run-import/index.js'
 		),
+		settings: path.resolve( __dirname, 'assets/admin/js/settings/index.js' ),
 	},
 	output: {
 		...defaultConfig.output,

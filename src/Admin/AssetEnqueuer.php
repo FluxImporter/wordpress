@@ -19,12 +19,25 @@ final class AssetEnqueuer
      * @var array<string, string>
      */
     private const SCREENS = [
-        'toplevel_page_flux-importer'             => 'main',
-        'flux-importer_page_flux-importer-create' => 'create-import',
-        'flux-importer_page_flux-importer-run'    => 'run-import',
+        'toplevel_page_flux-importer'               => 'main',
+        'flux-importer_page_flux-importer-create'   => 'create-import',
+        'flux-importer_page_flux-importer-run'      => 'run-import',
         // Edit reuses the wizard bundle; CreateImportPage switches on the mount point.
-        'flux-importer_page_flux-importer-edit'   => 'create-import',
+        'flux-importer_page_flux-importer-edit'     => 'create-import',
+        'flux-importer_page_flux-importer-settings' => 'settings',
     ];
+
+    /**
+     * Entries built from native WordPress components. They do not load the shared
+     * bundle: its stylesheet carries Tailwind's preflight, which is global and resets
+     * the element styles the native controls rely on. They depend on core's
+     * component styles instead.
+     *
+     * @var list<string>
+     */
+    private const NATIVE_ENTRIES = ['settings'];
+
+    private const WP_COMPONENTS_STYLE = 'wp-components';
 
     public function __construct(
         private readonly string $buildDir,
@@ -39,39 +52,51 @@ final class AssetEnqueuer
             return;
         }
 
-        $shared = $this->readAsset('shared');
-        $entry  = $this->readAsset($entryName);
-        if (null === $shared || null === $entry) {
+        $entry = $this->readAsset($entryName);
+        if (null === $entry) {
             return;
         }
 
-        wp_enqueue_script(
-            self::SHARED_HANDLE,
-            $this->buildUrl . 'shared.js',
-            $shared['dependencies'],
-            $shared['version'],
-            true,
-        );
-        wp_enqueue_style(
-            self::SHARED_HANDLE,
-            $this->buildUrl . 'shared.css',
-            [],
-            $shared['version'],
-        );
+        $scriptDeps = $entry['dependencies'];
+        $styleDeps  = [self::WP_COMPONENTS_STYLE];
+
+        if (! in_array($entryName, self::NATIVE_ENTRIES, true)) {
+            $shared = $this->readAsset('shared');
+            if (null === $shared) {
+                return;
+            }
+
+            wp_enqueue_script(
+                self::SHARED_HANDLE,
+                $this->buildUrl . 'shared.js',
+                $shared['dependencies'],
+                $shared['version'],
+                true,
+            );
+            wp_enqueue_style(
+                self::SHARED_HANDLE,
+                $this->buildUrl . 'shared.css',
+                [],
+                $shared['version'],
+            );
+
+            $scriptDeps = array_merge($scriptDeps, [self::SHARED_HANDLE]);
+            $styleDeps  = [self::SHARED_HANDLE];
+        }
 
         $entryHandle = 'flux-importer-' . $entryName;
 
         wp_enqueue_script(
             $entryHandle,
             $this->buildUrl . $entryName . '.js',
-            array_values(array_unique(array_merge($entry['dependencies'], [self::SHARED_HANDLE]))),
+            array_values(array_unique($scriptDeps)),
             $entry['version'],
             true,
         );
         wp_enqueue_style(
             $entryHandle,
             $this->buildUrl . $entryName . '.css',
-            [self::SHARED_HANDLE],
+            $styleDeps,
             $entry['version'],
         );
 

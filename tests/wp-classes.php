@@ -90,6 +90,18 @@ if (! class_exists('WP_REST_Request')) {
         }
 
         /**
+         * The stub keeps one parameter bag, so the JSON body is whatever set_param() stored.
+         * WordPress answers null when the body is empty or is not JSON, and a request with
+         * no parameters set is the stub's stand-in for that.
+         *
+         * @return array<string, mixed>|null
+         */
+        public function get_json_params(): ?array
+        {
+            return [] === $this->params ? null : $this->params;
+        }
+
+        /**
          * @return array<string, array{name:string,tmp_name:string,error:int,size:int,type:string}>
          */
         public function get_file_params(): array
@@ -124,6 +136,16 @@ if (! class_exists('wpdb')) {
         public function get_charset_collate(): string
         {
             return '';
+        }
+
+        /**
+         * Records the SQL and claims success. The stub parses nothing here, so a caller
+         * asserts on what was asked for rather than on any effect it had.
+         */
+        public function query(string $query): bool
+        {
+            $GLOBALS['wp_test_calls']['wpdb_query'][] = $query;
+            return true;
         }
 
         public function prepare(string $query, mixed ...$args): string

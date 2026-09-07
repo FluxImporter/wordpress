@@ -18,6 +18,8 @@ use FluxImporter\Importer\ImportEngine;
 use FluxImporter\Importer\MappingTransforms;
 use FluxImporter\Importer\ReconciliationService;
 use FluxImporter\Queue\TransientChunkQueue;
+use FluxImporter\Settings\SettingsSchema;
+use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Storage\FileResolver;
 use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Storage\Repositories\ImporterRepository;
@@ -85,6 +87,7 @@ final class ImporterRunTest extends TestCase
             $filter,
             $reconciliation,
             $this->queue,
+            new SettingsStore(new SettingsSchema()),
         );
         $this->process = new ProcessImportEndpoint($this->importers, $this->logs, $processor);
     }

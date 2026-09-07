@@ -10,7 +10,8 @@ final class MenuRegistrar
         private readonly MainPageController $mainController,
         private readonly CreateImportPageController $createController,
         private readonly RunImportPageController $runController,
-        private readonly EditImportPageController $editController
+        private readonly EditImportPageController $editController,
+        private readonly SettingsPageController $settingsController
     ) {
     }
 
@@ -42,6 +43,15 @@ final class MenuRegistrar
             'manage_options',
             'flux-importer-run',
             [$this->runController, 'render'],
+        );
+
+        add_submenu_page(
+            'flux-importer',
+            __('Settings', 'flux-importer'),
+            __('Settings', 'flux-importer'),
+            'manage_options',
+            'flux-importer-settings',
+            [$this->settingsController, 'render'],
         );
 
         // Edit is reached from a row in the list, so it is registered for its screen and

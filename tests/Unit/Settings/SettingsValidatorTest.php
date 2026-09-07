@@ -1,0 +1,154 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Settings;
+
+use FluxImporter\Settings\SettingsSchema;
+use FluxImporter\Settings\SettingsStore;
+use FluxImporter\Settings\SettingsValidator;
+use PHPUnit\Framework\TestCase;
+
+final class SettingsValidatorTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        $GLOBALS['wp_test_options'] = [];
+    }
+
+    /**
+     * @param array<string, mixed>|null $constants
+     */
+    private function validator(?array $constants = null): SettingsValidator
+    {
+        $schema = new SettingsSchema();
+        return new SettingsValidator($schema, new SettingsStore($schema, $constants));
+    }
+
+    public function test_a_valid_patch_has_no_errors(): void
+    {
+        self::assertSame([], $this->validator()->validate([
+            'general'        => ['chunk_size' => 25],
+            'reconciliation' => ['enabled' => false],
+            'queue'          => ['redis_host' => 'redis.local', 'redis_port' => 6380, 'redis_password' => 'pw'],
+        ]));
+    }
+
+    public function test_an_empty_patch_is_valid(): void
+    {
+        self::assertSame([], $this->validator()->validate([]));
+    }
+
+    public function test_unknown_key_and_unknown_section(): void
+    {
+        self::assertSame(
+            ['general.nope' => 'unknown', 'ai.provider' => 'unknown'],
+            $this->validator()->validate(['general' => ['nope' => 1], 'ai' => ['provider' => 'x']]),
+        );
+    }
+
+    public function test_a_section_that_is_not_an_array_is_invalid(): void
+    {
+        self::assertSame(['general' => 'invalid'], $this->validator()->validate(['general' => 5]));
+    }
+
+    public function test_a_locked_key_is_refused(): void
+    {
+        $validator = $this->validator(['FLUXIMPORTER_REDIS_HOST' => 'wpconfig.local']);
+
+        self::assertSame(
+            ['queue.redis_host' => 'locked'],
+            $validator->validate(['queue' => ['redis_host' => 'other', 'redis_port' => 6379]]),
+        );
+    }
+
+    public function test_int_accepts_digit_strings_and_rejects_the_rest(): void
+    {
+        $validator = $this->validator();
+
+        self::assertSame([], $validator->validate(['general' => ['chunk_size' => '25']]));
+        self::assertSame(['general.chunk_size' => 'invalid'], $validator->validate(['general' => ['chunk_size' => '2.5']]));
+        self::assertSame(['general.chunk_size' => 'invalid'], $validator->validate(['general' => ['chunk_size' => '-5']]));
+        self::assertSame(['general.chunk_size' => 'invalid'], $validator->validate(['general' => ['chunk_size' => 2.5]]));
+        self::assertSame(['general.chunk_size' => 'invalid'], $validator->validate(['general' => ['chunk_size' => '']]));
+        self::assertSame(['general.chunk_size' => 'invalid'], $validator->validate(['general' => ['chunk_size' => null]]));
+        self::assertSame(['general.chunk_size' => 'invalid'], $validator->validate(['general' => ['chunk_size' => true]]));
+    }
+
+    public function test_int_range(): void
+    {
+        $validator = $this->validator();
+
+        self::assertSame(['general.chunk_size' => 'range'], $validator->validate(['general' => ['chunk_size' => 0]]));
+        self::assertSame(['general.chunk_size' => 'range'], $validator->validate(['general' => ['chunk_size' => 1001]]));
+        self::assertSame(['queue.redis_port' => 'range'], $validator->validate(['queue' => ['redis_port' => 70000]]));
+        self::assertSame([], $validator->validate(['general' => ['chunk_size' => 1000]]));
+        self::assertSame([], $validator->validate(['general' => ['chunk_size' => '1']]));
+    }
+
+    public function test_bool_must_be_a_real_bool(): void
+    {
+        $validator = $this->validator();
+
+        self::assertSame(['reconciliation.enabled' => 'invalid'], $validator->validate(['reconciliation' => ['enabled' => 'true']]));
+        self::assertSame(['reconciliation.enabled' => 'invalid'], $validator->validate(['reconciliation' => ['enabled' => 1]]));
+        self::assertSame([], $validator->validate(['reconciliation' => ['enabled' => true]]));
+        self::assertSame([], $validator->validate(['reconciliation' => ['enabled' => false]]));
+    }
+
+    public function test_string_type_and_length(): void
+    {
+        $validator = $this->validator();
+
+        self::assertSame(['queue.redis_host' => 'invalid'], $validator->validate(['queue' => ['redis_host' => 123]]));
+        self::assertSame(['queue.redis_host' => 'range'], $validator->validate(['queue' => ['redis_host' => str_repeat('h', 256)]]));
+        self::assertSame([], $validator->validate(['queue' => ['redis_host' => str_repeat('h', 255)]]));
+        self::assertSame([], $validator->validate(['queue' => ['redis_host' => '']]));
+
+        // The option is autoloaded, so a secret is capped like every other string.
+        self::assertSame(
+            ['queue.redis_password' => 'range'],
+            $validator->validate(['queue' => ['redis_password' => str_repeat('p', 256)]]),
+        );
+        self::assertSame([], $validator->validate(['queue' => ['redis_password' => str_repeat('p', 255)]]));
+    }
+
+    public function test_every_problem_is_reported_at_once(): void
+    {
+        self::assertSame(
+            ['general.chunk_size' => 'range', 'queue.redis_port' => 'invalid', 'queue.nope' => 'unknown'],
+            $this->validator()->validate([
+                'general' => ['chunk_size' => 0],
+                'queue'   => ['redis_port' => 'abc', 'nope' => 1],
+            ]),
+        );
+    }
+
+    public function test_coerce_casts_and_sanitises_but_leaves_secrets_alone(): void
+    {
+        self::assertSame(
+            [
+                'general'        => ['chunk_size' => 25],
+                'reconciliation' => ['enabled' => true],
+                'queue'          => ['redis_host' => 'redis.local', 'redis_port' => 6380, 'redis_password' => ' <b>raw</b> '],
+            ],
+            $this->validator()->coerce([
+                'general'        => ['chunk_size' => '25'],
+                'reconciliation' => ['enabled' => true],
+                'queue'          => [
+                    'redis_host'     => ' <b>redis.local</b> ',
+                    'redis_port'     => '6380',
+                    'redis_password' => ' <b>raw</b> ',
+                ],
+            ]),
+        );
+    }
+
+    public function test_coerce_drops_unknown_keys_and_non_array_sections(): void
+    {
+        self::assertSame(
+            ['general' => ['chunk_size' => 2]],
+            $this->validator()->coerce(['general' => ['chunk_size' => 2, 'nope' => 1], 'ai' => 'x']),
+        );
+    }
+}

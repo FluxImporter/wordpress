@@ -9,6 +9,7 @@ use FluxImporter\Admin\EditImportPageController;
 use FluxImporter\Admin\MainPageController;
 use FluxImporter\Admin\MenuRegistrar;
 use FluxImporter\Admin\RunImportPageController;
+use FluxImporter\Admin\SettingsPageController;
 use PHPUnit\Framework\TestCase;
 
 final class MenuRegistrarTest extends TestCase
@@ -24,7 +25,8 @@ final class MenuRegistrarTest extends TestCase
         $create = new CreateImportPageController();
         $run    = new RunImportPageController();
         $edit   = new EditImportPageController();
-        $registrar = new MenuRegistrar($main, $create, $run, $edit);
+        $settings = new SettingsPageController();
+        $registrar = new MenuRegistrar($main, $create, $run, $edit, $settings);
 
         $registrar->register();
 
@@ -46,7 +48,8 @@ final class MenuRegistrarTest extends TestCase
         $create = new CreateImportPageController();
         $run    = new RunImportPageController();
         $edit   = new EditImportPageController();
-        $registrar = new MenuRegistrar($main, $create, $run, $edit);
+        $settings = new SettingsPageController();
+        $registrar = new MenuRegistrar($main, $create, $run, $edit, $settings);
 
         $registrar->register();
 
@@ -67,7 +70,8 @@ final class MenuRegistrarTest extends TestCase
         $create = new CreateImportPageController();
         $run    = new RunImportPageController();
         $edit   = new EditImportPageController();
-        $registrar = new MenuRegistrar($main, $create, $run, $edit);
+        $settings = new SettingsPageController();
+        $registrar = new MenuRegistrar($main, $create, $run, $edit, $settings);
 
         $registrar->register();
 
@@ -87,7 +91,8 @@ final class MenuRegistrarTest extends TestCase
         $create = new CreateImportPageController();
         $run    = new RunImportPageController();
         $edit   = new EditImportPageController();
-        (new MenuRegistrar($main, $create, $run, $edit))->register();
+        $settings = new SettingsPageController();
+        (new MenuRegistrar($main, $create, $run, $edit, $settings))->register();
 
         $slugs = array_column($GLOBALS['wp_test_calls']['add_submenu_page'], 'menu_slug');
         self::assertContains('flux-importer-edit', $slugs);
@@ -112,6 +117,7 @@ final class MenuRegistrarTest extends TestCase
             new CreateImportPageController(),
             new RunImportPageController(),
             new EditImportPageController(),
+            new SettingsPageController(),
         ))->register();
 
         self::assertArrayNotHasKey('remove_submenu_page', $GLOBALS['wp_test_calls']);
@@ -124,6 +130,7 @@ final class MenuRegistrarTest extends TestCase
             new CreateImportPageController(),
             new RunImportPageController(),
             new EditImportPageController(),
+            new SettingsPageController(),
         );
         $registrar->register();
 
@@ -144,6 +151,7 @@ final class MenuRegistrarTest extends TestCase
             new CreateImportPageController(),
             new RunImportPageController(),
             new EditImportPageController(),
+            new SettingsPageController(),
         );
 
         $registrar->hideEditFromMenu();
@@ -161,6 +169,7 @@ final class MenuRegistrarTest extends TestCase
             new CreateImportPageController(),
             new RunImportPageController(),
             new EditImportPageController(),
+            new SettingsPageController(),
         );
         $registrar->register();
         $registrar->hideEditFromMenu();
@@ -168,5 +177,42 @@ final class MenuRegistrarTest extends TestCase
         $removed = array_column($GLOBALS['wp_test_calls']['remove_submenu_page'], 'submenu_slug');
         self::assertNotContains('flux-importer-create', $removed);
         self::assertNotContains('flux-importer-run', $removed);
+    }
+
+    public function test_register_adds_settings_after_run_import(): void
+    {
+        $settings = new SettingsPageController();
+        (new MenuRegistrar(
+            new MainPageController(),
+            new CreateImportPageController(),
+            new RunImportPageController(),
+            new EditImportPageController(),
+            $settings,
+        ))->register();
+
+        $submenu = $GLOBALS['wp_test_calls']['add_submenu_page'][2];
+
+        self::assertSame('flux-importer', $submenu['parent_slug']);
+        self::assertSame('Settings', $submenu['page_title']);
+        self::assertSame('Settings', $submenu['menu_title']);
+        self::assertSame('manage_options', $submenu['capability']);
+        self::assertSame('flux-importer-settings', $submenu['menu_slug']);
+        self::assertSame([$settings, 'render'], $submenu['callback']);
+    }
+
+    public function test_settings_stays_visible_when_edit_is_hidden(): void
+    {
+        $registrar = new MenuRegistrar(
+            new MainPageController(),
+            new CreateImportPageController(),
+            new RunImportPageController(),
+            new EditImportPageController(),
+            new SettingsPageController(),
+        );
+        $registrar->register();
+        $registrar->hideEditFromMenu();
+
+        $removed = array_column($GLOBALS['wp_test_calls']['remove_submenu_page'], 'submenu_slug');
+        self::assertNotContains('flux-importer-settings', $removed);
     }
 }

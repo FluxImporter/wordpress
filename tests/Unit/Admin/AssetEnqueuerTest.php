@@ -192,4 +192,81 @@ final class AssetEnqueuerTest extends TestCase
         unlink($buildDir . 'create-import.asset.php');
         rmdir($buildDir);
     }
+
+    public function test_settings_screen_loads_only_the_native_bundle(): void
+    {
+        $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
+        mkdir($buildDir);
+        file_put_contents(
+            $buildDir . 'shared.asset.php',
+            "<?php return ['dependencies' => ['wp-element'], 'version' => 'shared-v1'];",
+        );
+        file_put_contents(
+            $buildDir . 'settings.asset.php',
+            "<?php return ['dependencies' => ['wp-components', 'wp-element', 'wp-i18n'], 'version' => 'set-v1'];",
+        );
+
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer->enqueue('flux-importer_page_flux-importer-settings');
+
+        $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
+        self::assertCount(1, $scripts);
+        self::assertSame('flux-importer-settings', $scripts[0]['handle']);
+        self::assertSame('https://example.test/build/settings.js', $scripts[0]['src']);
+        self::assertContains('wp-components', $scripts[0]['deps']);
+        self::assertNotContains('flux-importer-shared', $scripts[0]['deps']);
+        self::assertSame('set-v1', $scripts[0]['ver']);
+
+        $styles = $GLOBALS['wp_test_calls']['wp_enqueue_style'];
+        self::assertCount(1, $styles);
+        self::assertSame('flux-importer-settings', $styles[0]['handle']);
+        self::assertSame('https://example.test/build/settings.css', $styles[0]['src']);
+        // Core's component styles, and not the Tailwind stylesheet, back the native controls.
+        self::assertSame(['wp-components'], $styles[0]['deps']);
+
+        $localize = $GLOBALS['wp_test_calls']['wp_localize_script'];
+        self::assertCount(1, $localize);
+        self::assertSame('flux-importer-settings', $localize[0]['handle']);
+        self::assertSame('fluxImporterMain', $localize[0]['object_name']);
+
+        unlink($buildDir . 'shared.asset.php');
+        unlink($buildDir . 'settings.asset.php');
+        rmdir($buildDir);
+    }
+
+    public function test_settings_screen_skips_when_its_build_file_is_missing(): void
+    {
+        $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
+        mkdir($buildDir);
+        file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
+
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer->enqueue('flux-importer_page_flux-importer-settings');
+
+        self::assertArrayNotHasKey('wp_enqueue_script', $GLOBALS['wp_test_calls']);
+        self::assertArrayNotHasKey('wp_enqueue_style', $GLOBALS['wp_test_calls']);
+
+        unlink($buildDir . 'shared.asset.php');
+        rmdir($buildDir);
+    }
+
+    public function test_main_screen_does_not_load_the_settings_bundle(): void
+    {
+        $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
+        mkdir($buildDir);
+        file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
+        file_put_contents($buildDir . 'main.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
+        file_put_contents($buildDir . 'settings.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
+
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer->enqueue('toplevel_page_flux-importer');
+
+        $handles = array_column($GLOBALS['wp_test_calls']['wp_enqueue_script'], 'handle');
+        self::assertSame(['flux-importer-shared', 'flux-importer-main'], $handles);
+
+        unlink($buildDir . 'shared.asset.php');
+        unlink($buildDir . 'main.asset.php');
+        unlink($buildDir . 'settings.asset.php');
+        rmdir($buildDir);
+    }
 }
