@@ -198,6 +198,7 @@ export function RunImportPage() {
 						'flux-importer'
 					) }
 					confirmLabel={ __( 'Cancel run', 'flux-importer' ) }
+					cancelLabel={ __( 'Keep running', 'flux-importer' ) }
 					onConfirm={ handleConfirmCancel }
 					onCancel={ () => setIsConfirmingCancel( false ) }
 				/>

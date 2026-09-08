@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { ConfirmDialog } from '../run-import/components/ConfirmDialog.jsx';
+import { ConfirmDialog } from '../shared/ConfirmDialog.jsx';
 
 describe( 'ConfirmDialog', () => {
 	it( 'renders as a modal dialog with its copy', () => {
@@ -41,6 +41,7 @@ describe( 'ConfirmDialog', () => {
 				title="Cancel this run?"
 				body="Progress so far is kept."
 				confirmLabel="Cancel run"
+				cancelLabel="Keep running"
 				onConfirm={ jest.fn() }
 				onCancel={ onCancel }
 			/>
@@ -49,5 +50,20 @@ describe( 'ConfirmDialog', () => {
 			screen.getByRole( 'button', { name: /^keep running$/i } )
 		);
 		expect( onCancel ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'defaults the dismiss label to Cancel', () => {
+		render(
+			<ConfirmDialog
+				title="Cancel this run?"
+				body="Progress so far is kept."
+				confirmLabel="Cancel run"
+				onConfirm={ jest.fn() }
+				onCancel={ jest.fn() }
+			/>
+		);
+		expect(
+			screen.getByRole( 'button', { name: /^cancel$/i } )
+		).toBeInTheDocument();
 	} );
 } );

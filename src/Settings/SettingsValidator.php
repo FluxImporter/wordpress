@@ -90,8 +90,21 @@ final class SettingsValidator
         return match ($field['type'] ?? 'string') {
             'int'   => $this->checkInt($field, $value),
             'bool'  => is_bool($value) ? null : self::ERROR_INVALID,
+            'enum'  => $this->checkEnum($field, $value),
             default => $this->checkString($field, $value),
         };
+    }
+
+    /**
+     * @param array<string, mixed> $field
+     */
+    private function checkEnum(array $field, mixed $value): ?string
+    {
+        $values = $field['values'] ?? [];
+        if (! is_string($value) || ! is_array($values) || ! in_array($value, $values, true)) {
+            return self::ERROR_INVALID;
+        }
+        return null;
     }
 
     /**
@@ -131,7 +144,8 @@ final class SettingsValidator
 
     /**
      * Secrets are stored verbatim: sanitize_text_field() strips and trims, which would
-     * silently change a password, and the value is never rendered as HTML.
+     * silently change a password, and the value is never rendered as HTML. Multi-line
+     * text keeps its newlines through sanitize_textarea_field().
      *
      * @param array<string, mixed> $field
      */
@@ -140,6 +154,7 @@ final class SettingsValidator
         return match ($field['type'] ?? 'string') {
             'int'   => (int) $value,
             'bool'  => (bool) $value,
+            'text'  => sanitize_textarea_field((string) $value),
             default => true === ($field['secret'] ?? false)
                 ? (string) $value
                 : sanitize_text_field((string) $value),

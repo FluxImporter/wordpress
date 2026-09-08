@@ -19,7 +19,7 @@ export function ResetDialog( { onConfirm, onCancel } ) {
 		>
 			<p>
 				{ __(
-					'Every setting goes back to its default and saved Redis credentials are removed. Importers and logs are not affected.',
+					'Every setting goes back to its default and saved credentials (the Redis password and the AI API key) are removed. Importers and logs are not affected.',
 					'flux-importer'
 				) }
 			</p>

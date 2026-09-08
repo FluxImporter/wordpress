@@ -21,6 +21,28 @@ const BASE = process.env.WP_BASE || 'https://test.test';
 const ADMIN = `${ BASE }/wp-admin`;
 const USER = process.env.WP_USER || 'e2ebot';
 const PASS = process.env.WP_PASS || 'E2eBot!Pass123';
+
+// This walk overwrites the shared flux_importer_settings option: it sets ai.provider
+// to none while probing the AI tab, saves an invalid ai.api_key, and resets the whole
+// option at the end — taking the predecessor plugin's real settings with it unless
+// they were snapshotted first. Refuse to run blind.
+if ( '1' !== process.env.FLUX_E2E_ACK_SETTINGS_RESET ) {
+	// eslint-disable-next-line no-console
+	console.error(
+		[
+			'',
+			'Refusing to run: this walk overwrites the shared flux_importer_settings option',
+			'(ai.provider, ai.api_key, and a full reset at the end), which would discard the',
+			"predecessor plugin's real settings stored under the same option.",
+			'',
+			'Snapshot the option first — see .claude/skills/importer-e2e/SKILL.md (Setup) —',
+			'then rerun with FLUX_E2E_ACK_SETTINGS_RESET=1.',
+			'',
+		].join( '\n' )
+	);
+	process.exit( 2 );
+}
+
 const FIXTURE = `${ HERE }/fixture-products.json`;
 const NAME = `E2E Products ${ Date.now() }`;
 
@@ -111,6 +133,29 @@ await step( page, 'main-page-renders', async () => {
 	return `${ await mainApp().locator( 'tbody tr' ).count() } importer row(s)`;
 } );
 
+// AI must be off for the post walk: the site may carry a real key from the
+// predecessor plugin, and this walk never makes a live provider call.
+await step( page, 'settings-ai-off', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, { waitUntil: 'networkidle' } );
+	await settingsApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 2000 );
+	await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
+	await page.waitForTimeout( 800 );
+	await settingsApp().getByLabel( 'Provider' ).selectOption( '' );
+	await page.waitForTimeout( 500 );
+	const save = settingsApp().getByRole( 'button', { name: 'Save settings' } );
+	if ( await save.isEnabled() ) {
+		await save.click();
+		await page.waitForTimeout( 2500 );
+		const t = await settingsApp().innerText();
+		if ( ! /Settings saved/.test( t ) ) {
+			throw new Error( 'no success notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+	}
+	await shot( page, 'settings-ai-off' );
+	return 'provider set to None';
+} );
+
 // -------------------------------------------------------- wizard step 1
 await step( page, 'step1-choose-source', async () => {
 	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, { waitUntil: 'networkidle' } );
@@ -182,6 +227,13 @@ await step( page, 'step5-mapping', async () => {
 	// validation with title_required.
 	await wiz().getByLabel( 'Title source' ).selectOption( 'name' );
 	await page.waitForTimeout( 2500 );
+	const suggest = wiz().getByRole( 'button', { name: 'Suggest mappings' } );
+	if ( await suggest.isEnabled() ) {
+		throw new Error( 'Suggest mappings is enabled although AI is off' );
+	}
+	if ( ! /Connect a provider under/.test( await wiz().innerText() ) ) {
+		throw new Error( 'no hint about connecting a provider' );
+	}
 	await shot( page, 'wizard-5-mapping' );
 	return ( await wiz().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 400 );
 } );
@@ -355,6 +407,43 @@ await step( page, 'settings-persist-after-reload', async () => {
 	return 'chunk size 2 persisted; Advanced tab renders';
 } );
 
+await step( page, 'settings-ai-bad-key', async () => {
+	await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
+	await page.waitForTimeout( 800 );
+	await settingsApp().getByLabel( 'Provider' ).selectOption( 'anthropic' );
+	await settingsApp().getByLabel( 'API key' ).fill( 'sk-ant-e2e-invalid-key' );
+	await page.waitForTimeout( 500 );
+	await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+	await page.waitForTimeout( 2500 );
+	let t = await settingsApp().innerText();
+	if ( ! /Settings saved/.test( t ) || ! /An API key is saved/.test( t ) ) {
+		throw new Error( 'AI settings did not save: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+	}
+	await settingsApp().getByRole( 'button', { name: 'Test connection' } ).click();
+	for ( let i = 0; i < 75; i++ ) {
+		t = await settingsApp().innerText();
+		if ( /answered|Connected/.test( t ) ) break;
+		await page.waitForTimeout( 1000 );
+	}
+	await shot( page, 'settings-ai-test-connection' );
+	if ( /Connected\./.test( t ) ) {
+		throw new Error( 'an invalid key was accepted' );
+	}
+	if ( ! /The AI provider answered 401/.test( t ) ) {
+		throw new Error( 'no outcome from Test connection: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+	}
+	if ( ! /\*\*\*/.test( t ) ) {
+		throw new Error(
+			'expected the stubbed provider\'s redacted 401 answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? got: '
+				+ t.replace( /\n+/g, ' | ' ).slice( 0, 240 )
+		);
+	}
+	if ( /sk-ant-e2e-invalid-key/.test( t ) ) {
+		throw new Error( 'the key appeared in the error message' );
+	}
+	return 'invalid key rejected without leaking it';
+} );
+
 await step( page, 'term-create-and-upload', async () => {
 	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, { waitUntil: 'networkidle' } );
 	await wiz().waitFor( { timeout: 20000 } );
@@ -386,6 +475,34 @@ await step( page, 'term-mapping-unmapped-unique-field', async () => {
 	await page.waitForTimeout( 4000 );
 	await wiz().getByLabel( 'Title source' ).selectOption( 'name' );
 	await page.waitForTimeout( 1500 );
+	// AI is configured with a key the provider will reject: the plumbing must show
+	// the provider's answer inline and leave the step usable.
+	const suggest = wiz().getByRole( 'button', { name: 'Suggest mappings' } );
+	if ( ! ( await suggest.isEnabled() ) ) {
+		throw new Error( 'Suggest mappings is disabled although a provider and key are saved' );
+	}
+	await suggest.click();
+	// A title source is already set, so the confirm gate fires before the request is sent.
+	await wiz().getByText( 'Replace the current mappings?' ).waitFor( { timeout: 5000 } );
+	await wiz().getByRole( 'button', { name: 'Replace' } ).click();
+	for ( let i = 0; i < 75; i++ ) {
+		if ( ( await wiz().locator( '[role="alert"]' ).count() ) > 0 ) break;
+		await page.waitForTimeout( 1000 );
+	}
+	await shot( page, 'term-mapping-suggest-rejected' );
+	const alertText = await wiz().locator( '[role="alert"]' ).first().innerText();
+	if ( ! /The AI provider answered 401/.test( alertText ) ) {
+		throw new Error( 'no provider error shown: ' + alertText.slice( 0, 200 ) );
+	}
+	if ( ! /\*\*\*/.test( alertText ) ) {
+		throw new Error(
+			'expected the stubbed provider\'s redacted 401 answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? got: '
+				+ alertText.slice( 0, 200 )
+		);
+	}
+	if ( /sk-ant-e2e-invalid-key/.test( alertText ) ) {
+		throw new Error( 'the key appeared in the error' );
+	}
 	// No mapping rule for sku at all — identity must come from the record.
 	await wiz().getByRole( 'checkbox', { name: 'sku' } ).first().check();
 	await page.waitForTimeout( 800 );
@@ -419,9 +536,13 @@ await step( page, 'term-run', async () => {
 	// five fixture products must split into three.
 	const prepared = page.waitForResponse(
 		( r ) => r.url().includes( '/import/prepare/' ) && r.request().method() === 'POST'
-	);
+	).catch( () => null );
 	await runApp().getByRole( 'button', { name: 'Run import' } ).click();
-	const prepareBody = await ( await prepared ).json();
+	const prepareResponse = await prepared;
+	if ( ! prepareResponse ) {
+		throw new Error( 'no import/prepare response' );
+	}
+	const prepareBody = await prepareResponse.json();
 	const totalChunks = prepareBody?.data?.total_chunks;
 	for ( let i = 0; i < 40; i++ ) {
 		if ( /complete|finished/i.test( await runApp().innerText() ) ) break;

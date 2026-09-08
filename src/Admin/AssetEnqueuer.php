@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Admin;
 
+use FluxImporter\Settings\SettingsStore;
+
 final class AssetEnqueuer
 {
     private const SHARED_HANDLE = 'flux-importer-shared';
@@ -41,7 +43,8 @@ final class AssetEnqueuer
 
     public function __construct(
         private readonly string $buildDir,
-        private readonly string $buildUrl
+        private readonly string $buildUrl,
+        private readonly SettingsStore $settings
     ) {
     }
 
@@ -104,6 +107,7 @@ final class AssetEnqueuer
             'restUrl'   => rest_url('wp/v2/fluximporter/'),
             'restNonce' => wp_create_nonce('wp_rest'),
             'isDev'     => defined('WP_DEBUG') && WP_DEBUG,
+            'aiConfigured' => $this->settings->aiConfigured(),
         ]);
     }
 

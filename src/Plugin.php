@@ -421,6 +421,42 @@ final class Plugin
                 ),
         );
 
+        $this->container->set(
+            \FluxImporter\Ai\ProviderRegistry::class,
+            static fn (): \FluxImporter\Ai\ProviderRegistry => new \FluxImporter\Ai\ProviderRegistry(),
+        );
+        $this->container->set(
+            \FluxImporter\Destination\DestinationFields::class,
+            static fn (): \FluxImporter\Destination\DestinationFields =>
+                new \FluxImporter\Destination\DestinationFields(),
+        );
+        $this->container->set(
+            \FluxImporter\Ai\AiClientFactory::class,
+            static fn (Container $c): \FluxImporter\Ai\AiClientFactory =>
+                new \FluxImporter\Ai\AiClientFactory(
+                    $c->get(\FluxImporter\Settings\SettingsStore::class),
+                    $c->get(\FluxImporter\Ai\ProviderRegistry::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Ai\FieldMappingSuggester::class,
+            static fn (Container $c): \FluxImporter\Ai\FieldMappingSuggester =>
+                new \FluxImporter\Ai\FieldMappingSuggester(
+                    $c->get(\FluxImporter\Importer\MappingTransforms::class),
+                    $c->get(\FluxImporter\Destination\DestinationFields::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\AiEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\AiEndpoint =>
+                new \FluxImporter\Api\Endpoints\AiEndpoint(
+                    $c->get(\FluxImporter\Ai\ProviderRegistry::class),
+                    $c->get(\FluxImporter\Ai\AiClientFactory::class),
+                    $c->get(\FluxImporter\Ai\FieldMappingSuggester::class),
+                    $c->get(\FluxImporter\Settings\SettingsStore::class),
+                ),
+        );
+
         $endpoints = [
             \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
@@ -437,6 +473,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\ActiveRunEndpoint::class,
             \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
             \FluxImporter\Api\Endpoints\SettingsEndpoint::class,
+            \FluxImporter\Api\Endpoints\AiEndpoint::class,
         ];
         $this->container->set(
             RestController::class,
@@ -480,9 +517,10 @@ final class Plugin
         );
         $this->container->set(
             \FluxImporter\Admin\AssetEnqueuer::class,
-            static fn (): \FluxImporter\Admin\AssetEnqueuer => new \FluxImporter\Admin\AssetEnqueuer(
+            static fn (Container $c): \FluxImporter\Admin\AssetEnqueuer => new \FluxImporter\Admin\AssetEnqueuer(
                 buildDir: defined('FLUX_IMPORTER_BUILD_DIR') ? FLUX_IMPORTER_BUILD_DIR : __DIR__ . '/../build/',
                 buildUrl: defined('FLUX_IMPORTER_BUILD_URL') ? FLUX_IMPORTER_BUILD_URL : '',
+                settings: $c->get(\FluxImporter\Settings\SettingsStore::class),
             ),
         );
     }

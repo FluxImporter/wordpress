@@ -1,13 +1,18 @@
-import { useEffect, useMemo } from '@wordpress/element';
+import { useEffect, useMemo, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { TitleSourcePicker } from '../components/TitleSourcePicker.jsx';
 import { ContentTemplateEditor } from '../components/ContentTemplateEditor.jsx';
 import { UniqueFieldsPicker } from '../components/UniqueFieldsPicker.jsx';
 import { MappingRulesEditor } from '../components/MappingRulesEditor.jsx';
 import { MappingPreview } from '../components/MappingPreview.jsx';
+import { SuggestMappingsButton } from '../components/SuggestMappingsButton.jsx';
+import { SuggestionSummary } from '../components/SuggestionSummary.jsx';
+import { ConfirmDialog } from '../../shared/ConfirmDialog.jsx';
 import { useSourceFields } from '../../shared/useSourceFields.js';
 import { useTransforms } from '../../shared/useTransforms.js';
 import { useMappingPreview } from '../../shared/useMappingPreview.js';
+import { useSuggestMappings } from '../../shared/useSuggestMappings.js';
+import { readAiConfigured } from '../../shared/readAiConfigured.js';
 
 const DEBOUNCE_MS = 300;
 const DEFAULT_TRANSFORMS = [
@@ -115,10 +120,6 @@ export function MappingStep( {
 	filterLogic,
 	destinationType,
 	postType,
-	// Reserved for a future taxonomy-scoped field-discovery pass; not yet
-	// consumed here (DestinationFieldPicker's useTaxonomies() call ignores
-	// it too — see Task 9).
-	// eslint-disable-next-line no-unused-vars
 	taxonomy,
 	mapping,
 	updateMapping,
@@ -132,6 +133,10 @@ export function MappingStep( {
 	);
 	const transformsHook = useTransforms();
 	const previewHook = useMappingPreview();
+	const suggestion = useSuggestMappings();
+	const [ confirmingReplace, setConfirmingReplace ] = useState( false );
+	const [ emptyAnswer, setEmptyAnswer ] = useState( false );
+	const aiConfigured = readAiConfigured();
 
 	const transforms =
 		transformsHook.error || transformsHook.transforms.length === 0
@@ -177,6 +182,69 @@ export function MappingStep( {
 		entityType,
 	] );
 
+	const applySuggestion = ( result ) => {
+		if ( ! result ) {
+			return;
+		}
+		const hasMappings =
+			Array.isArray( result.mappings ) && result.mappings.length > 0;
+		const hasUniqueFields =
+			Array.isArray( result.unique_fields ) &&
+			result.unique_fields.length > 0;
+		const hasAnything =
+			hasMappings ||
+			!! result.title_source ||
+			!! result.content_template ||
+			hasUniqueFields;
+		if ( ! hasAnything ) {
+			setEmptyAnswer( true );
+			return;
+		}
+		const nextRules = ( result.mappings || [] ).map( ( m, index ) => ( {
+			id: `ai-${ index }`,
+			source: m.source,
+			destination: m.destination,
+			transform: m.transform || '',
+		} ) );
+		const nextReserved = { ...reserved };
+		if ( result.title_source ) {
+			nextReserved.title_source = result.title_source;
+		}
+		if ( result.content_template ) {
+			nextReserved.content_template = result.content_template;
+		}
+		if ( hasUniqueFields ) {
+			nextReserved.unique_fields = result.unique_fields;
+		}
+		updateMapping( rulesToMapping( nextRules, nextReserved ) );
+	};
+
+	const runSuggestion = async () => {
+		setConfirmingReplace( false );
+		setEmptyAnswer( false );
+		const result = await suggestion.suggest( {
+			sample_records: sourceFields.records.slice( 0, 10 ),
+			source_fields: sourceFields.fields,
+			entity_type: entityType,
+			post_type: postType || '',
+			taxonomy: taxonomy || '',
+		} );
+		applySuggestion( result );
+	};
+
+	const handleSuggestClick = () => {
+		const hasReservedValues =
+			!! reserved.title_source ||
+			!! reserved.content_template ||
+			( Array.isArray( reserved.unique_fields ) &&
+				reserved.unique_fields.length > 0 );
+		if ( rules.length > 0 || hasReservedValues ) {
+			setConfirmingReplace( true );
+			return;
+		}
+		runSuggestion();
+	};
+
 	if ( ! canWork ) {
 		return (
 			<div>
@@ -220,25 +288,31 @@ export function MappingStep( {
 
 			<TitleSourcePicker
 				value={ reserved.title_source ?? '' }
-				onChange={ ( next ) =>
-					updateMapping( { ...mapping, title_source: next } )
-				}
+				onChange={ ( next ) => {
+					suggestion.reset();
+					setEmptyAnswer( false );
+					updateMapping( { ...mapping, title_source: next } );
+				} }
 				fields={ sourceFields.fields }
 			/>
 
 			<ContentTemplateEditor
 				value={ reserved.content_template ?? '' }
-				onChange={ ( next ) =>
-					updateMapping( { ...mapping, content_template: next } )
-				}
+				onChange={ ( next ) => {
+					suggestion.reset();
+					setEmptyAnswer( false );
+					updateMapping( { ...mapping, content_template: next } );
+				} }
 				fields={ sourceFields.fields }
 			/>
 
 			<UniqueFieldsPicker
 				value={ reserved.unique_fields ?? [] }
-				onChange={ ( next ) =>
-					updateMapping( { ...mapping, unique_fields: next } )
-				}
+				onChange={ ( next ) => {
+					suggestion.reset();
+					setEmptyAnswer( false );
+					updateMapping( { ...mapping, unique_fields: next } );
+				} }
 				fields={ sourceFields.fields }
 			/>
 
@@ -248,10 +322,65 @@ export function MappingStep( {
 				transforms={ transforms }
 				entityType={ entityType }
 				postType={ postType }
-				onChange={ ( nextRules ) =>
-					updateMapping( rulesToMapping( nextRules, reserved ) )
-				}
+				onChange={ ( nextRules ) => {
+					suggestion.reset();
+					setEmptyAnswer( false );
+					updateMapping( rulesToMapping( nextRules, reserved ) );
+				} }
 			/>
+
+			<SuggestMappingsButton
+				aiConfigured={ aiConfigured }
+				isLoading={ suggestion.isLoading }
+				onClick={ handleSuggestClick }
+			/>
+			{ suggestion.error && (
+				<div
+					role="alert"
+					className="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+				>
+					{ suggestion.error.message ||
+						__( 'Could not get a suggestion.', 'flux-importer' ) }
+					{ 409 === suggestion.error.status && (
+						<>
+							{ ' ' }
+							<a
+								href="admin.php?page=flux-importer-settings"
+								className="underline"
+							>
+								{ __( 'Open Settings', 'flux-importer' ) }
+							</a>
+						</>
+					) }
+				</div>
+			) }
+			{ emptyAnswer && (
+				<div
+					role="alert"
+					className="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+				>
+					{ __(
+						'The suggestion had nothing to apply.',
+						'flux-importer'
+					) }
+				</div>
+			) }
+			<SuggestionSummary result={ suggestion.result } />
+			{ confirmingReplace && (
+				<ConfirmDialog
+					title={ __(
+						'Replace the current mappings?',
+						'flux-importer'
+					) }
+					body={ __(
+						'The suggestion replaces every mapping rule, the title source and the unique fields on this step.',
+						'flux-importer'
+					) }
+					confirmLabel={ __( 'Replace', 'flux-importer' ) }
+					onConfirm={ runSuggestion }
+					onCancel={ () => setConfirmingReplace( false ) }
+				/>
+			) }
 
 			<MappingPreview
 				preview={ previewHook.preview }

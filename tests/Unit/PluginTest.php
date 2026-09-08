@@ -342,4 +342,34 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Admin\MenuRegistrar::class),
         );
     }
+
+    public function test_container_resolves_slice_p_ai_services(): void
+    {
+        $c = Plugin::getInstance()->container();
+
+        self::assertInstanceOf(\FluxImporter\Ai\ProviderRegistry::class, $c->get(\FluxImporter\Ai\ProviderRegistry::class));
+        self::assertInstanceOf(\FluxImporter\Ai\AiClientFactory::class, $c->get(\FluxImporter\Ai\AiClientFactory::class));
+        self::assertInstanceOf(
+            \FluxImporter\Ai\FieldMappingSuggester::class,
+            $c->get(\FluxImporter\Ai\FieldMappingSuggester::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Destination\DestinationFields::class,
+            $c->get(\FluxImporter\Destination\DestinationFields::class),
+        );
+        self::assertInstanceOf(\FluxImporter\Api\Endpoints\AiEndpoint::class, $c->get(\FluxImporter\Api\Endpoints\AiEndpoint::class));
+        self::assertInstanceOf(\FluxImporter\Admin\AssetEnqueuer::class, $c->get(\FluxImporter\Admin\AssetEnqueuer::class));
+    }
+
+    public function test_rest_controller_registers_the_ai_routes(): void
+    {
+        $GLOBALS['wp_test_calls'] = [];
+
+        Plugin::getInstance()->container()->get(RestController::class)->registerEndpoints();
+
+        $routes = array_column($GLOBALS['wp_test_calls']['register_rest_route'] ?? [], 'route');
+        self::assertContains('/ai/providers', $routes);
+        self::assertContains('/ai/suggest-mappings', $routes);
+        self::assertContains('/settings/ai/test', $routes);
+    }
 }

@@ -115,6 +115,19 @@ describe( 'useSourceFields', () => {
 		);
 	} );
 
+	it( 'returns the sample records alongside the fields', async () => {
+		restClient.post.mockResolvedValue( [ { sku: 'a' }, { sku: 'b' } ] );
+		const { result } = renderHook( () =>
+			useSourceFields( { type: 'api', url: 'https://x' }, [], 'AND' )
+		);
+		await waitFor( () =>
+			expect( result.current.records ).toEqual( [
+				{ sku: 'a' },
+				{ sku: 'b' },
+			] )
+		);
+	} );
+
 	it( 'exposes error and empty fields on failure', async () => {
 		restClient.post.mockRejectedValue( {
 			code: 'bad',

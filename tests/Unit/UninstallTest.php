@@ -24,9 +24,11 @@ final class UninstallTest extends TestCase
     public function test_it_drops_the_tables_and_removes_only_what_this_plugin_declares(): void
     {
         // The option name is shared with the predecessor plugin, which keeps its API key
-        // there; uninstalling this plugin must not take it.
+        // there; uninstalling this plugin must not take it. The ai section, however, is
+        // declared by this plugin now, so it is removed by design.
         $GLOBALS['wp_test_options']['flux_importer_settings'] = [
             'general' => ['chunk_size' => 10],
+            'legacy'  => ['flag' => 1],
             'ai'      => ['provider' => 'openai', 'api_key' => 'sk-x'],
         ];
         $GLOBALS['wp_test_options']['flux_importer_db_version'] = 5;
@@ -34,7 +36,7 @@ final class UninstallTest extends TestCase
         require_once dirname(__DIR__, 2) . '/uninstall.php';
 
         self::assertSame(
-            ['ai' => ['provider' => 'openai', 'api_key' => 'sk-x']],
+            ['legacy' => ['flag' => 1]],
             $GLOBALS['wp_test_options']['flux_importer_settings'],
         );
         self::assertArrayNotHasKey('flux_importer_db_version', $GLOBALS['wp_test_options']);

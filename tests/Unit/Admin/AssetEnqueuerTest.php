@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Admin;
 
 use FluxImporter\Admin\AssetEnqueuer;
+use FluxImporter\Settings\SettingsSchema;
+use FluxImporter\Settings\SettingsStore;
 use PHPUnit\Framework\TestCase;
 
 final class AssetEnqueuerTest extends TestCase
@@ -12,11 +14,17 @@ final class AssetEnqueuerTest extends TestCase
     protected function setUp(): void
     {
         $GLOBALS['wp_test_calls'] = [];
+        $GLOBALS['wp_test_options'] = [];
+    }
+
+    private function store(): SettingsStore
+    {
+        return new SettingsStore(new SettingsSchema());
     }
 
     public function test_enqueue_is_noop_on_other_screens(): void
     {
-        $enqueuer = new AssetEnqueuer(buildDir: '/tmp/flux/build/', buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: '/tmp/flux/build/', buildUrl: 'https://example.test/build/', settings: $this->store());
 
         $enqueuer->enqueue('edit.php');
         $enqueuer->enqueue('plugins.php');
@@ -32,7 +40,7 @@ final class AssetEnqueuerTest extends TestCase
         file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => ['wp-element'], 'version' => 'shared-v1'];");
         file_put_contents($buildDir . 'main.asset.php',   "<?php return ['dependencies' => ['wp-element', 'wp-api-fetch', 'wp-i18n', 'flux-importer-shared'], 'version' => 'main-v1'];");
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('toplevel_page_flux-importer');
 
         $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
@@ -65,7 +73,7 @@ final class AssetEnqueuerTest extends TestCase
         file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
         file_put_contents($buildDir . 'main.asset.php',   "<?php return ['dependencies' => [], 'version' => '1'];");
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('toplevel_page_flux-importer');
 
         $localize = $GLOBALS['wp_test_calls']['wp_localize_script'];
@@ -85,7 +93,7 @@ final class AssetEnqueuerTest extends TestCase
 
     public function test_enqueue_skips_silently_if_build_files_missing(): void
     {
-        $enqueuer = new AssetEnqueuer(buildDir: '/tmp/nonexistent-flux-build/', buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: '/tmp/nonexistent-flux-build/', buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('toplevel_page_flux-importer');
 
         self::assertArrayNotHasKey('wp_enqueue_script', $GLOBALS['wp_test_calls']);
@@ -98,7 +106,7 @@ final class AssetEnqueuerTest extends TestCase
         file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
         file_put_contents($buildDir . 'create-import.asset.php', "<?php return ['dependencies' => ['wp-element', 'wp-i18n', 'flux-importer-shared'], 'version' => 'wiz-v1'];");
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('flux-importer_page_flux-importer-create');
 
         $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
@@ -131,7 +139,7 @@ final class AssetEnqueuerTest extends TestCase
         file_put_contents($buildDir . 'main.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
         file_put_contents($buildDir . 'create-import.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('toplevel_page_flux-importer');
 
         $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
@@ -152,7 +160,7 @@ final class AssetEnqueuerTest extends TestCase
         file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
         file_put_contents($buildDir . 'run-import.asset.php', "<?php return ['dependencies' => ['wp-element', 'wp-i18n', 'flux-importer-shared'], 'version' => 'run-v1'];");
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('flux-importer_page_flux-importer-run');
 
         $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
@@ -179,7 +187,7 @@ final class AssetEnqueuerTest extends TestCase
             "<?php return ['dependencies' => ['wp-element', 'flux-importer-shared'], 'version' => 'ci-v1'];",
         );
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('flux-importer_page_flux-importer-edit');
 
         $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
@@ -206,7 +214,7 @@ final class AssetEnqueuerTest extends TestCase
             "<?php return ['dependencies' => ['wp-components', 'wp-element', 'wp-i18n'], 'version' => 'set-v1'];",
         );
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('flux-importer_page_flux-importer-settings');
 
         $scripts = $GLOBALS['wp_test_calls']['wp_enqueue_script'];
@@ -240,7 +248,7 @@ final class AssetEnqueuerTest extends TestCase
         mkdir($buildDir);
         file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('flux-importer_page_flux-importer-settings');
 
         self::assertArrayNotHasKey('wp_enqueue_script', $GLOBALS['wp_test_calls']);
@@ -258,7 +266,7 @@ final class AssetEnqueuerTest extends TestCase
         file_put_contents($buildDir . 'main.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
         file_put_contents($buildDir . 'settings.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
 
-        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/');
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
         $enqueuer->enqueue('toplevel_page_flux-importer');
 
         $handles = array_column($GLOBALS['wp_test_calls']['wp_enqueue_script'], 'handle');
@@ -267,6 +275,27 @@ final class AssetEnqueuerTest extends TestCase
         unlink($buildDir . 'shared.asset.php');
         unlink($buildDir . 'main.asset.php');
         unlink($buildDir . 'settings.asset.php');
+        rmdir($buildDir);
+    }
+
+    public function test_localizes_whether_ai_is_configured(): void
+    {
+        $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
+        mkdir($buildDir);
+        file_put_contents($buildDir . 'shared.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
+        file_put_contents($buildDir . 'create-import.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
+
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
+        $enqueuer->enqueue('flux-importer_page_flux-importer-create');
+        self::assertFalse($GLOBALS['wp_test_calls']['wp_localize_script'][0]['data']['aiConfigured']);
+
+        $GLOBALS['wp_test_calls'] = [];
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['ai' => ['provider' => 'openai', 'api_key' => 'sk']];
+        $enqueuer->enqueue('flux-importer_page_flux-importer-create');
+        self::assertTrue($GLOBALS['wp_test_calls']['wp_localize_script'][0]['data']['aiConfigured']);
+
+        unlink($buildDir . 'shared.asset.php');
+        unlink($buildDir . 'create-import.asset.php');
         rmdir($buildDir);
     }
 }

@@ -30,7 +30,7 @@ foreach ($tables as $table) {
 
 delete_option('flux_importer_db_version');
 
-// flux_importer_settings is shared with the predecessor plugin, which keeps its own ai
-// section — API key included — under it. Deleting the option would take that with us, so
-// remove the declared keys and leave whatever else is stored there.
+// flux_importer_settings is shared with the predecessor plugin. Every section this plugin
+// declares is removed — the ai section included, whose key names it shares with the
+// predecessor — and anything else stored under the option is left for whoever owns it.
 (new \FluxImporter\Settings\SettingsStore(new \FluxImporter\Settings\SettingsSchema()))->reset();

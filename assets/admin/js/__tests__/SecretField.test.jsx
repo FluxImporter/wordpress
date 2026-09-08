@@ -72,6 +72,33 @@ describe( 'SecretField', () => {
 		).toBeInTheDocument();
 	} );
 
+	it( 'accepts custom captions and labels', () => {
+		render(
+			<SecretField
+				label="API key"
+				value={ undefined }
+				isSet
+				savedText="An API key is saved."
+				noneText="No API key saved."
+				pendingClearText="The saved API key will be removed when you save."
+				clearLabel="Clear saved API key"
+				placeholder="Enter a new key to replace the saved one"
+				onChange={ () => {} }
+			/>
+		);
+		expect(
+			screen.getByText( 'An API key is saved.' )
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole( 'button', { name: 'Clear saved API key' } )
+		).toBeInTheDocument();
+		expect(
+			screen.getByPlaceholderText(
+				'Enter a new key to replace the saved one'
+			)
+		).toBeInTheDocument();
+	} );
+
 	it( 'is disabled with the locked help when locked', () => {
 		render(
 			<SecretField

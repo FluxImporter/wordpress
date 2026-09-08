@@ -98,7 +98,7 @@ export function AdvancedTab( {
 			<PanelBody title={ __( 'Reset', 'flux-importer' ) } initialOpen>
 				<p className="description">
 					{ __(
-						'Restore every setting on this page to its default. Saved Redis credentials are removed.',
+						'Restore every setting on this page to its default. Saved credentials (the Redis password and the AI API key) are removed.',
 						'flux-importer'
 					) }
 				</p>

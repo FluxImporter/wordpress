@@ -10,6 +10,10 @@ jest.mock( '../shared/useMappingPreview.js', () => ( {
 	__esModule: true,
 	useMappingPreview: jest.fn(),
 } ) );
+jest.mock( '../shared/useSuggestMappings.js', () => ( {
+	__esModule: true,
+	useSuggestMappings: jest.fn(),
+} ) );
 jest.mock( '../shared/useTaxonomies.js', () => ( {
 	__esModule: true,
 	useTaxonomies: () => ( {
@@ -23,15 +27,23 @@ import { render, screen, act, fireEvent } from '@testing-library/react';
 import { useSourceFields } from '../shared/useSourceFields.js';
 import { useTransforms } from '../shared/useTransforms.js';
 import { useMappingPreview } from '../shared/useMappingPreview.js';
+import { useSuggestMappings } from '../shared/useSuggestMappings.js';
 import { MappingStep } from '../create-import/steps/MappingStep.jsx';
 
 describe( 'MappingStep', () => {
 	let runPreviewMock;
+	let suggestMock;
 
 	beforeEach( () => {
 		runPreviewMock = jest.fn();
+		suggestMock = jest.fn();
+		// The real enqueuer sends this through wp_localize_script(), which
+		// casts every scalar to a string — a PHP true arrives as '1', not
+		// the boolean true.
+		window.fluxImporterMain = { aiConfigured: '1' };
 		useSourceFields.mockReturnValue( {
 			fields: [],
+			records: [],
 			isLoading: false,
 			error: null,
 		} );
@@ -45,6 +57,13 @@ describe( 'MappingStep', () => {
 			isLoading: false,
 			error: null,
 			run: runPreviewMock,
+		} );
+		useSuggestMappings.mockReturnValue( {
+			suggest: suggestMock,
+			isLoading: false,
+			result: null,
+			error: null,
+			reset: jest.fn(),
 		} );
 	} );
 
@@ -240,5 +259,258 @@ describe( 'MappingStep', () => {
 		expect( next.title_source ).toBe( 'name' );
 		expect( next.content_template ).toBe( '{{body}}' );
 		expect( next.unique_fields ).toEqual( [ 'sku' ] );
+	} );
+
+	it( 'the suggest button is disabled with the Settings hint when AI is off', () => {
+		window.fluxImporterMain = { aiConfigured: false };
+		renderIt();
+		expect(
+			screen.getByRole( 'button', { name: 'Suggest mappings' } )
+		).toBeDisabled();
+		expect(
+			screen.getByText( /Connect a provider under Settings/ )
+		).toBeInTheDocument();
+	} );
+
+	it( 'the suggest button is enabled for the real wp_localize_script() value', () => {
+		window.fluxImporterMain = { aiConfigured: '1' };
+		renderIt();
+		expect(
+			screen.getByRole( 'button', { name: 'Suggest mappings' } )
+		).not.toBeDisabled();
+		expect(
+			screen.queryByText( /Connect a provider under Settings/ )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'a suggestion fills an empty step', async () => {
+		useSourceFields.mockReturnValue( {
+			fields: [ 'sku' ],
+			records: [ { sku: 'ABC' } ],
+			isLoading: false,
+			error: null,
+		} );
+		suggestMock.mockResolvedValue( {
+			title_source: 'name',
+			content_template: '',
+			mappings: [
+				{ source: 'sku', destination: 'meta_sku', transform: '' },
+			],
+			unique_fields: [ 'sku' ],
+			confidence: 0.9,
+			reasoning: 'r',
+			dropped: [],
+		} );
+		const updateMapping = jest.fn();
+		renderIt( { updateMapping } );
+
+		await act( async () => {
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Suggest mappings' } )
+			);
+		} );
+
+		expect( suggestMock ).toHaveBeenCalledWith( {
+			sample_records: [ { sku: 'ABC' } ],
+			source_fields: [ 'sku' ],
+			entity_type: 'post',
+			post_type: 'post',
+			taxonomy: '',
+		} );
+		expect( updateMapping ).toHaveBeenCalledWith( {
+			title_source: 'name',
+			unique_fields: [ 'sku' ],
+			sku: { field: 'meta_sku' },
+		} );
+	} );
+
+	it( 'asks before replacing existing rules', async () => {
+		useSourceFields.mockReturnValue( {
+			fields: [ 'sku' ],
+			records: [],
+			isLoading: false,
+			error: null,
+		} );
+		suggestMock.mockResolvedValue( {
+			mappings: [],
+			dropped: [],
+			confidence: 0.5,
+			reasoning: '',
+		} );
+		const updateMapping = jest.fn();
+		renderIt( {
+			mapping: { sku: { field: 'meta_sku' } },
+			updateMapping,
+		} );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Suggest mappings' } )
+		);
+		expect(
+			screen.getByText( 'Replace the current mappings?' )
+		).toBeInTheDocument();
+		expect( suggestMock ).not.toHaveBeenCalled();
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Cancel' } ) );
+		expect( suggestMock ).not.toHaveBeenCalled();
+		expect(
+			screen.queryByText( 'Replace the current mappings?' )
+		).not.toBeInTheDocument();
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Suggest mappings' } )
+		);
+		await act( async () => {
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Replace' } )
+			);
+		} );
+		expect( suggestMock ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'asks before replacing a title source even with no rules', async () => {
+		useSourceFields.mockReturnValue( {
+			fields: [ 'sku' ],
+			records: [],
+			isLoading: false,
+			error: null,
+		} );
+		suggestMock.mockResolvedValue( {
+			mappings: [],
+			dropped: [],
+			confidence: 0.5,
+			reasoning: '',
+		} );
+		const updateMapping = jest.fn();
+		renderIt( {
+			mapping: { title_source: 'name' },
+			updateMapping,
+		} );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Suggest mappings' } )
+		);
+		expect(
+			screen.getByText( 'Replace the current mappings?' )
+		).toBeInTheDocument();
+		expect( suggestMock ).not.toHaveBeenCalled();
+
+		await act( async () => {
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Replace' } )
+			);
+		} );
+		expect( suggestMock ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'a 409 shows the message and a link to Settings', () => {
+		useSuggestMappings.mockReturnValue( {
+			suggest: suggestMock,
+			isLoading: false,
+			result: null,
+			error: {
+				status: 409,
+				message: 'Connect an AI provider under Settings → AI first.',
+			},
+			reset: jest.fn(),
+		} );
+		renderIt();
+		expect( screen.getByRole( 'alert' ) ).toHaveTextContent(
+			/Connect an AI provider under Settings/
+		);
+		expect(
+			screen.getByRole( 'link', { name: /Open Settings/ } )
+		).toHaveAttribute(
+			'href',
+			expect.stringContaining( 'page=flux-importer-settings' )
+		);
+	} );
+
+	it( 'the summary renders the confidence chip', () => {
+		useSuggestMappings.mockReturnValue( {
+			suggest: suggestMock,
+			isLoading: false,
+			result: { confidence: 0.82, reasoning: 'r', dropped: [] },
+			error: null,
+			reset: jest.fn(),
+		} );
+		renderIt();
+		expect(
+			screen.getByText( 'High confidence (82%)' )
+		).toBeInTheDocument();
+	} );
+
+	it( 'does not apply an empty successful answer and says so', async () => {
+		suggestMock.mockResolvedValue( {
+			mappings: [],
+			unique_fields: [],
+			title_source: '',
+			content_template: '',
+			confidence: 0.2,
+			reasoning: '',
+			dropped: [],
+		} );
+		const updateMapping = jest.fn();
+		renderIt( {
+			mapping: { sku: { field: 'meta_sku' } },
+			updateMapping,
+		} );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Suggest mappings' } )
+		);
+		await act( async () => {
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Replace' } )
+			);
+		} );
+
+		expect( updateMapping ).not.toHaveBeenCalled();
+		expect(
+			screen.getByText( 'The suggestion had nothing to apply.' )
+		).toBeInTheDocument();
+	} );
+
+	it( 'resets the suggestion summary when a rule is hand-edited', () => {
+		const resetMock = jest.fn();
+		useSuggestMappings.mockReturnValue( {
+			suggest: suggestMock,
+			isLoading: false,
+			result: { confidence: 0.82, reasoning: 'r', dropped: [] },
+			error: null,
+			reset: resetMock,
+		} );
+		renderIt();
+
+		expect(
+			screen.getByText( 'High confidence (82%)' )
+		).toBeInTheDocument();
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: /^add mapping$/i } )
+		);
+
+		expect( resetMock ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'resets a stale suggestion error when a rule is hand-edited', () => {
+		const resetMock = jest.fn();
+		useSuggestMappings.mockReturnValue( {
+			suggest: suggestMock,
+			isLoading: false,
+			result: null,
+			error: {
+				status: 409,
+				message: 'Connect an AI provider under Settings → AI first.',
+			},
+			reset: resetMock,
+		} );
+		renderIt();
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: /^add mapping$/i } )
+		);
+
+		expect( resetMock ).toHaveBeenCalledTimes( 1 );
 	} );
 } );

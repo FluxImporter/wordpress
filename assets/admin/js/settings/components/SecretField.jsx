@@ -8,13 +8,18 @@ import { __ } from '@wordpress/i18n';
  * value is saved. Typing sends the new value, "Clear saved password" sends an
  * empty string, and an untouched field (value undefined) sends nothing.
  *
- * @param {Object}   props            Props.
- * @param {string}   props.label      Field label.
- * @param {string}   props.value      Draft value: undefined until touched.
- * @param {boolean}  props.isSet      Whether the server holds a non-empty value.
- * @param {boolean}  props.disabled   Whether the field is locked by a constant.
- * @param {string}   props.lockedHelp Help text shown instead of the caption when locked.
- * @param {Function} props.onChange   Receives the new draft value.
+ * @param {Object}   props                    Props.
+ * @param {string}   props.label              Field label.
+ * @param {string}   props.value              Draft value: undefined until touched.
+ * @param {boolean}  props.isSet              Whether the server holds a non-empty value.
+ * @param {boolean}  props.disabled           Whether the field is locked by a constant.
+ * @param {string}   props.lockedHelp         Help text shown instead of the caption when locked.
+ * @param {string}   [props.savedText]        Caption when a value is saved.
+ * @param {string}   [props.noneText]         Caption when no value is saved.
+ * @param {string}   [props.pendingClearText] Caption while a clear is pending save.
+ * @param {string}   [props.clearLabel]       Label for the clear button.
+ * @param {string}   [props.placeholder]      Placeholder shown once a value is saved.
+ * @param {Function} props.onChange           Receives the new draft value.
  */
 export function SecretField( {
 	label,
@@ -22,17 +27,25 @@ export function SecretField( {
 	isSet,
 	disabled = false,
 	lockedHelp = '',
+	savedText = __( 'A password is saved.', 'flux-importer' ),
+	noneText = __( 'No password saved.', 'flux-importer' ),
+	pendingClearText = __(
+		'The saved password will be removed when you save.',
+		'flux-importer'
+	),
+	clearLabel = __( 'Clear saved password', 'flux-importer' ),
+	placeholder = __(
+		'Enter a new password to replace the saved one',
+		'flux-importer'
+	),
 	onChange,
 } ) {
 	const pendingClear = isSet && '' === value;
-	let caption = __( 'No password saved.', 'flux-importer' );
+	let caption = noneText;
 	if ( pendingClear ) {
-		caption = __(
-			'The saved password will be removed when you save.',
-			'flux-importer'
-		);
+		caption = pendingClearText;
 	} else if ( isSet ) {
-		caption = __( 'A password is saved.', 'flux-importer' );
+		caption = savedText;
 	}
 
 	return (
@@ -46,12 +59,7 @@ export function SecretField( {
 					disabled={ disabled }
 					help={ disabled ? lockedHelp : caption }
 					placeholder={
-						isSet && ! disabled
-							? __(
-									'Enter a new password to replace the saved one',
-									'flux-importer'
-							  )
-							: undefined
+						isSet && ! disabled ? placeholder : undefined
 					}
 					onChange={ onChange }
 				/>
@@ -63,7 +71,7 @@ export function SecretField( {
 						isDestructive
 						onClick={ () => onChange( '' ) }
 					>
-						{ __( 'Clear saved password', 'flux-importer' ) }
+						{ clearLabel }
 					</Button>
 				</PanelRow>
 			) }

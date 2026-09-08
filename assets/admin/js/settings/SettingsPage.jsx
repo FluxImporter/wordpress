@@ -3,14 +3,37 @@ import { useEffect, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { buildPatch } from './buildPatch.js';
 import { AdvancedTab } from './components/AdvancedTab.jsx';
+import { AiTab } from './components/AiTab.jsx';
 import { GeneralTab } from './components/GeneralTab.jsx';
 import { ResetDialog } from './components/ResetDialog.jsx';
 import { SETTINGS_PHASES, useSettings } from './hooks/useSettings.js';
 
 const TABS = [
 	{ name: 'general', title: __( 'General', 'flux-importer' ) },
+	{ name: 'ai', title: __( 'AI', 'flux-importer' ) },
 	{ name: 'advanced', title: __( 'Advanced', 'flux-importer' ) },
 ];
+
+/**
+ * Picks the tab component for a `TabPanel` tab.
+ *
+ * A function rather than a nested ternary: a third tab would otherwise force
+ * either a chain of ternaries or an early-return component split in two.
+ *
+ * @param {Object} tab      The active tab, from `TABS`.
+ * @param {Object} tabProps Props to forward to whichever tab renders.
+ *
+ * @return {JSX.Element} The tab's content.
+ */
+function renderTab( tab, tabProps ) {
+	if ( 'ai' === tab.name ) {
+		return <AiTab { ...tabProps } />;
+	}
+	if ( 'advanced' === tab.name ) {
+		return <AdvancedTab { ...tabProps } />;
+	}
+	return <GeneralTab { ...tabProps } />;
+}
 
 /**
  * The form, mounted only once the envelope has arrived.
@@ -74,6 +97,16 @@ function SettingsForm( { values, locked, secrets, onSave, onReset } ) {
 		return errors;
 	};
 
+	const tabProps = {
+		draft,
+		locked,
+		secrets,
+		fieldErrors,
+		onChange: setField,
+		onResetRequest: () => setConfirmingReset( true ),
+		resetDisabled: busy,
+	};
+
 	const handleSave = async () => {
 		setBusy( true );
 		setFieldErrors( {} );
@@ -135,25 +168,7 @@ function SettingsForm( { values, locked, secrets, onSave, onReset } ) {
 				</Notice>
 			) }
 			<TabPanel tabs={ TABS }>
-				{ ( tab ) =>
-					'advanced' === tab.name ? (
-						<AdvancedTab
-							draft={ draft }
-							locked={ locked }
-							secrets={ secrets }
-							fieldErrors={ fieldErrors }
-							onChange={ setField }
-							onResetRequest={ () => setConfirmingReset( true ) }
-							resetDisabled={ busy }
-						/>
-					) : (
-						<GeneralTab
-							draft={ draft }
-							fieldErrors={ fieldErrors }
-							onChange={ setField }
-						/>
-					)
-				}
+				{ ( tab ) => renderTab( tab, tabProps ) }
 			</TabPanel>
 			<div className="flux-importer-settings__actions">
 				<Button

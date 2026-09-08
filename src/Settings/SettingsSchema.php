@@ -50,6 +50,28 @@ final class SettingsSchema
             'secret'     => true,
             'constant'   => 'FLUXIMPORTER_REDIS_PASSWORD',
         ],
+        'ai.provider' => [
+            'type'    => 'enum',
+            'default' => '',
+            'values'  => ['', 'openai', 'anthropic'],
+        ],
+        'ai.api_key' => [
+            'type'       => 'string',
+            'default'    => '',
+            'max_length' => 512,
+            'secret'     => true,
+            'constant'   => 'FLUXIMPORTER_AI_API_KEY',
+        ],
+        'ai.model' => [
+            'type'       => 'string',
+            'default'    => '',
+            'max_length' => 128,
+        ],
+        'ai.instructions' => [
+            'type'       => 'text',
+            'default'    => '',
+            'max_length' => 4000,
+        ],
     ];
 
     /**

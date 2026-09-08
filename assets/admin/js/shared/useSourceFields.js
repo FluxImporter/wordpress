@@ -54,6 +54,7 @@ function collectPaths( node, prefix, out ) {
 
 export function useSourceFields( sourceConfig, filters, filterLogic ) {
 	const [ fields, setFields ] = useState( [] );
+	const [ records, setRecords ] = useState( [] );
 	const [ isLoading, setIsLoading ] = useState( false );
 	const [ error, setError ] = useState( null );
 	const cancelledRef = useRef( false );
@@ -84,14 +85,15 @@ export function useSourceFields( sourceConfig, filters, filterLogic ) {
 				if ( cancelledRef.current ) {
 					return;
 				}
-				let records = [];
+				let sampleRecords = [];
 				if ( Array.isArray( response ) ) {
-					records = response;
+					sampleRecords = response;
 				} else if ( Array.isArray( response?.records ) ) {
-					records = response.records;
+					sampleRecords = response.records;
 				}
+				setRecords( sampleRecords );
 				const set = new Set();
-				records.forEach( ( record ) =>
+				sampleRecords.forEach( ( record ) =>
 					collectPaths( record, '', set )
 				);
 				const sorted = Array.from( set )
@@ -104,6 +106,7 @@ export function useSourceFields( sourceConfig, filters, filterLogic ) {
 				}
 				setError( err );
 				setFields( [] );
+				setRecords( [] );
 			} finally {
 				if ( ! cancelledRef.current ) {
 					setIsLoading( false );
@@ -119,5 +122,5 @@ export function useSourceFields( sourceConfig, filters, filterLogic ) {
 		filterLogic,
 	] );
 
-	return { fields, isLoading, error };
+	return { fields, records, isLoading, error };
 }

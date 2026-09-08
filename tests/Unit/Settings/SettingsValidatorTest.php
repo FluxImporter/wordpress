@@ -42,8 +42,8 @@ final class SettingsValidatorTest extends TestCase
     public function test_unknown_key_and_unknown_section(): void
     {
         self::assertSame(
-            ['general.nope' => 'unknown', 'ai.provider' => 'unknown'],
-            $this->validator()->validate(['general' => ['nope' => 1], 'ai' => ['provider' => 'x']]),
+            ['general.nope' => 'unknown', 'legacy.provider' => 'unknown'],
+            $this->validator()->validate(['general' => ['nope' => 1], 'legacy' => ['provider' => 'x']]),
         );
     }
 
@@ -149,6 +149,39 @@ final class SettingsValidatorTest extends TestCase
         self::assertSame(
             ['general' => ['chunk_size' => 2]],
             $this->validator()->coerce(['general' => ['chunk_size' => 2, 'nope' => 1], 'ai' => 'x']),
+        );
+    }
+
+    public function test_enum_accepts_only_its_values(): void
+    {
+        $validator = $this->validator();
+
+        self::assertSame([], $validator->validate(['ai' => ['provider' => 'openai']]));
+        self::assertSame([], $validator->validate(['ai' => ['provider' => '']]));
+        self::assertSame(['ai.provider' => 'invalid'], $validator->validate(['ai' => ['provider' => 'gemini']]));
+        self::assertSame(['ai.provider' => 'invalid'], $validator->validate(['ai' => ['provider' => 1]]));
+    }
+
+    public function test_text_keeps_newlines_and_strips_tags(): void
+    {
+        $validator = $this->validator();
+
+        self::assertSame([], $validator->validate(['ai' => ['instructions' => "Prefer SKU.\nNever map prices."]]));
+        self::assertSame(
+            ['ai' => ['instructions' => "Prefer SKU.\nNever map prices."]],
+            $validator->coerce(['ai' => ['instructions' => " <b>Prefer SKU.</b>\nNever map prices. "]]),
+        );
+        self::assertSame(
+            ['ai.instructions' => 'range'],
+            $validator->validate(['ai' => ['instructions' => str_repeat('x', 4001)]]),
+        );
+    }
+
+    public function test_the_ai_key_is_stored_verbatim(): void
+    {
+        self::assertSame(
+            ['ai' => ['api_key' => ' sk-<x> ']],
+            $this->validator()->coerce(['ai' => ['api_key' => ' sk-<x> ']]),
         );
     }
 }

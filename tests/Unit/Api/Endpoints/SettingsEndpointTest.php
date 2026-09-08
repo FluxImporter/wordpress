@@ -64,8 +64,10 @@ final class SettingsEndpointTest extends TestCase
         self::assertSame(['enabled' => true], $data['values']['reconciliation']);
         self::assertSame(['redis_host' => '', 'redis_port' => 6379], $data['values']['queue']);
         self::assertArrayNotHasKey('redis_password', $data['values']['queue']);
+        self::assertSame(['provider' => '', 'model' => '', 'instructions' => ''], $data['values']['ai']);
+        self::assertArrayNotHasKey('api_key', $data['values']['ai']);
         self::assertSame([], $data['locked']);
-        self::assertSame(['queue.redis_password' => false], $data['secrets']);
+        self::assertSame(['queue.redis_password' => false, 'ai.api_key' => false], $data['secrets']);
     }
 
     public function test_get_never_returns_a_stored_password(): void
@@ -75,7 +77,7 @@ final class SettingsEndpointTest extends TestCase
         $data = $this->endpoint()->get(new WP_REST_Request('GET', ''))->get_data()['data'];
 
         self::assertStringNotContainsString('hunter2', (string) json_encode($data));
-        self::assertSame(['queue.redis_password' => true], $data['secrets']);
+        self::assertSame(['queue.redis_password' => true, 'ai.api_key' => false], $data['secrets']);
     }
 
     public function test_get_reports_locked_keys_with_the_constant_value(): void
@@ -150,7 +152,7 @@ final class SettingsEndpointTest extends TestCase
         $response = $endpoint->update($this->patch(['queue' => ['redis_password' => '']]));
         self::assertInstanceOf(WP_REST_Response::class, $response);
         self::assertSame('', $GLOBALS['wp_test_options']['flux_importer_settings']['queue']['redis_password']);
-        self::assertSame(['queue.redis_password' => false], $response->get_data()['data']['secrets']);
+        self::assertSame(['queue.redis_password' => false, 'ai.api_key' => false], $response->get_data()['data']['secrets']);
     }
 
     public function test_reset_deletes_the_option_and_returns_defaults(): void
@@ -175,42 +177,53 @@ final class SettingsEndpointTest extends TestCase
 
     public function test_get_never_returns_a_section_the_schema_does_not_declare(): void
     {
-        // A site migrating from the predecessor plugin carries its ai section, API key
-        // included, under the same option name.
         $GLOBALS['wp_test_options']['flux_importer_settings'] = [
-            'ai' => ['provider' => 'openai', 'api_key' => 'sk-predecessor'],
+            'legacy' => ['provider' => 'openai', 'api_key' => 'sk-predecessor'],
         ];
 
         $data = $this->endpoint()->get(new WP_REST_Request('GET', ''))->get_data()['data'];
 
-        self::assertArrayNotHasKey('ai', $data['values']);
+        self::assertArrayNotHasKey('legacy', $data['values']);
         self::assertStringNotContainsString('sk-predecessor', (string) json_encode($data));
     }
 
     public function test_patch_preserves_a_section_the_schema_does_not_declare(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['ai' => ['provider' => 'openai']];
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['legacy' => ['provider' => 'openai']];
 
         $response = $this->endpoint()->update($this->patch(['general' => ['chunk_size' => 2]]));
 
         self::assertInstanceOf(WP_REST_Response::class, $response);
         self::assertSame(
-            ['ai' => ['provider' => 'openai'], 'general' => ['chunk_size' => 2]],
+            ['legacy' => ['provider' => 'openai'], 'general' => ['chunk_size' => 2]],
             $GLOBALS['wp_test_options']['flux_importer_settings'],
         );
-        self::assertArrayNotHasKey('ai', $response->get_data()['data']['values']);
+        self::assertArrayNotHasKey('legacy', $response->get_data()['data']['values']);
     }
 
     public function test_reset_keeps_a_section_the_schema_does_not_declare(): void
     {
         $GLOBALS['wp_test_options']['flux_importer_settings'] = [
             'general' => ['chunk_size' => 2],
-            'ai'      => ['provider' => 'openai'],
+            'legacy'  => ['provider' => 'openai'],
         ];
 
         $data = $this->endpoint()->reset(new WP_REST_Request('POST', ''))->get_data()['data'];
 
         self::assertSame(50, $data['values']['general']['chunk_size']);
-        self::assertSame(['ai' => ['provider' => 'openai']], $GLOBALS['wp_test_options']['flux_importer_settings']);
+        self::assertSame(['legacy' => ['provider' => 'openai']], $GLOBALS['wp_test_options']['flux_importer_settings']);
+    }
+
+    public function test_get_never_returns_the_ai_key_but_reports_it_set(): void
+    {
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = [
+            'ai' => ['provider' => 'openai', 'api_key' => 'sk-predecessor-164-chars', 'model' => 'gpt-4o-mini'],
+        ];
+
+        $data = $this->endpoint()->get(new WP_REST_Request('GET', ''))->get_data()['data'];
+
+        self::assertSame(['provider' => 'openai', 'model' => 'gpt-4o-mini', 'instructions' => ''], $data['values']['ai']);
+        self::assertStringNotContainsString('sk-predecessor', (string) json_encode($data));
+        self::assertTrue($data['secrets']['ai.api_key']);
     }
 }

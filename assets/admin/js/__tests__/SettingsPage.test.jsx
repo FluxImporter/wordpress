@@ -7,6 +7,14 @@ jest.mock( '../settings/hooks/useSettings.js', () => {
 		useSettings: jest.fn(),
 	};
 } );
+jest.mock( '../shared/useAiProviders.js', () => ( {
+	__esModule: true,
+	useAiProviders: jest.fn(),
+} ) );
+jest.mock( '../shared/useTestAiConnection.js', () => ( {
+	__esModule: true,
+	useTestAiConnection: jest.fn(),
+} ) );
 
 import {
 	act,
@@ -18,6 +26,8 @@ import {
 } from '@testing-library/react';
 import { SettingsPage } from '../settings/SettingsPage.jsx';
 import { SETTINGS_PHASES, useSettings } from '../settings/hooks/useSettings.js';
+import { useAiProviders } from '../shared/useAiProviders.js';
+import { useTestAiConnection } from '../shared/useTestAiConnection.js';
 
 const VALUES = {
 	general: { chunk_size: 50 },
@@ -59,7 +69,23 @@ async function openAdvanced() {
 }
 
 describe( 'SettingsPage', () => {
-	beforeEach( () => useSettings.mockReset() );
+	beforeEach( () => {
+		useSettings.mockReset();
+		useAiProviders.mockReturnValue( {
+			providers: [],
+			configured: false,
+			provider: '',
+			isLoading: false,
+			error: null,
+		} );
+		useTestAiConnection.mockReturnValue( {
+			test: jest.fn().mockResolvedValue( null ),
+			isTesting: false,
+			result: null,
+			error: null,
+			reset: jest.fn(),
+		} );
+	} );
 
 	it( 'shows a loading state', async () => {
 		mockHook( { phase: SETTINGS_PHASES.LOADING, values: {} } );
@@ -97,6 +123,19 @@ describe( 'SettingsPage', () => {
 			target: { value: '2' },
 		} );
 		expect( save ).not.toBeDisabled();
+	} );
+
+	it( 'shows the AI tab with the provider select', async () => {
+		mockHook();
+		await renderPage();
+
+		expect( screen.getByRole( 'tab', { name: 'AI' } ) ).toBeInTheDocument();
+
+		await act( async () => {
+			fireEvent.click( screen.getByRole( 'tab', { name: 'AI' } ) );
+		} );
+
+		expect( screen.getByLabelText( 'Provider' ) ).toBeInTheDocument();
 	} );
 
 	it( 'saves only what changed and confirms', async () => {

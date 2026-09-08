@@ -152,6 +152,26 @@ final class SettingsStore
     }
 
     /**
+     * @return array{provider: string, api_key: string, model: string, instructions: string}
+     */
+    public function ai(): array
+    {
+        $ai = $this->all()['ai'] ?? [];
+        return [
+            'provider'     => (string) ($ai['provider'] ?? ''),
+            'api_key'      => (string) ($ai['api_key'] ?? ''),
+            'model'        => (string) ($ai['model'] ?? ''),
+            'instructions' => (string) ($ai['instructions'] ?? ''),
+        ];
+    }
+
+    public function aiConfigured(): bool
+    {
+        $ai = $this->ai();
+        return '' !== $ai['provider'] && '' !== $ai['api_key'];
+    }
+
+    /**
      * The option exactly as it is stored, nothing filtered out: a write merges over this,
      * so a section, a key or a scalar sibling another plugin put there survives untouched.
      *

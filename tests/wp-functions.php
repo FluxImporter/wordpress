@@ -138,6 +138,12 @@ if (! function_exists('sanitize_text_field')) {
     }
 }
 
+if (! function_exists('sanitize_textarea_field')) {
+    function sanitize_textarea_field(string $str): string {
+        return trim(strip_tags($str));
+    }
+}
+
 if (! function_exists('wp_strip_all_tags')) {
     function wp_strip_all_tags(string $text, bool $remove_breaks = false): string {
         return $remove_breaks ? preg_replace('/\s+/', ' ', strip_tags($text)) : strip_tags($text);
@@ -757,6 +763,25 @@ if (! function_exists('get_taxonomies')) {
             $out[(string) $row['name']] = (object) $row;
         }
         return $out;
+    }
+}
+
+if (! function_exists('get_object_taxonomies')) {
+    /**
+     * Test stub: taxonomies from $GLOBALS['wp_test_taxonomies'] whose object_type
+     * includes the given post type. 'names' returns a list; 'objects' a name-keyed map.
+     */
+    function get_object_taxonomies(string|object|array $object, string $output = 'names'): array
+    {
+        $type = is_string($object) ? $object : '';
+        $out = [];
+        foreach ($GLOBALS['wp_test_taxonomies'] ?? [] as $row) {
+            if (! in_array($type, (array) ($row['object_type'] ?? []), true)) {
+                continue;
+            }
+            $out[(string) $row['name']] = 'names' === $output ? (string) $row['name'] : (object) $row;
+        }
+        return 'names' === $output ? array_values($out) : $out;
     }
 }
 
