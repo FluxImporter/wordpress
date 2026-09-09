@@ -248,6 +248,9 @@ describe( 'FileSourceConfig', () => {
 			file_type: undefined,
 			data_path: undefined,
 			element_path: undefined,
+			delimiter: undefined,
+			enclosure: undefined,
+			has_header: undefined,
 		} );
 	} );
 
@@ -283,6 +286,72 @@ describe( 'FileSourceConfig', () => {
 			},
 			limit: 3,
 		} );
+	} );
+
+	it( 'shows the CSV options once a CSV file is attached', () => {
+		renderIt( { type: 'file', file_id: 7, file_type: 'csv' } );
+
+		expect( screen.getByLabelText( 'Delimiter' ) ).toBeInTheDocument();
+		expect( screen.getByLabelText( 'Enclosure' ) ).toBeInTheDocument();
+		expect(
+			screen.getByLabelText( 'First row is a header row' )
+		).toBeInTheDocument();
+	} );
+
+	it( 'hides the CSV options for a JSON file', () => {
+		renderIt( { type: 'file', file_id: 7, file_type: 'json' } );
+
+		expect(
+			screen.queryByLabelText( 'Delimiter' )
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByLabelText( 'First row is a header row' )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'shows the CSV defaults CsvSource applies when nothing is stored', () => {
+		renderIt( { type: 'file', file_id: 7, file_type: 'csv' } );
+
+		expect( screen.getByLabelText( 'Delimiter' ) ).toHaveValue( ',' );
+		expect( screen.getByLabelText( 'Enclosure' ) ).toHaveValue( '"' );
+		expect(
+			screen.getByLabelText( 'First row is a header row' )
+		).toBeChecked();
+	} );
+
+	it( 'writes a changed delimiter into the source config', () => {
+		const update = jest.fn();
+		renderIt( { type: 'file', file_id: 7, file_type: 'csv' }, update );
+
+		fireEvent.change( screen.getByLabelText( 'Delimiter' ), {
+			target: { value: ';' },
+		} );
+
+		expect( update ).toHaveBeenCalledWith( { delimiter: ';' } );
+	} );
+
+	it( 'writes has_header false when the header box is unchecked', () => {
+		const update = jest.fn();
+		renderIt( { type: 'file', file_id: 7, file_type: 'csv' }, update );
+
+		fireEvent.click( screen.getByLabelText( 'First row is a header row' ) );
+
+		expect( update ).toHaveBeenCalledWith( { has_header: false } );
+	} );
+
+	it( 'renders a stored has_header false as an unchecked box', () => {
+		renderIt( {
+			type: 'file',
+			file_id: 7,
+			file_type: 'csv',
+			has_header: false,
+			delimiter: ';',
+		} );
+
+		expect(
+			screen.getByLabelText( 'First row is a header row' )
+		).not.toBeChecked();
+		expect( screen.getByLabelText( 'Delimiter' ) ).toHaveValue( ';' );
 	} );
 
 	it( 'shows upload error in alert', () => {

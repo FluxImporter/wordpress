@@ -2,7 +2,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { ChooseSourceStep } from '../create-import/steps/ChooseSourceStep.jsx';
 
 describe( 'ChooseSourceStep', () => {
-	it( 'renders four source-type cards', () => {
+	it( 'renders the two source-type cards', () => {
 		render(
 			<ChooseSourceStep
 				sourceConfig={ { type: '' } }
@@ -11,8 +11,32 @@ describe( 'ChooseSourceStep', () => {
 		);
 		expect( screen.getByText( 'API' ) ).toBeInTheDocument();
 		expect( screen.getByText( 'File' ) ).toBeInTheDocument();
-		expect( screen.getByText( 'XML' ) ).toBeInTheDocument();
-		expect( screen.getByText( 'CSV' ) ).toBeInTheDocument();
+	} );
+
+	it( 'offers no XML or CSV card — they are file formats, not source types', () => {
+		render(
+			<ChooseSourceStep
+				sourceConfig={ { type: '' } }
+				onSelect={ jest.fn() }
+			/>
+		);
+		expect( screen.queryByText( 'XML' ) ).not.toBeInTheDocument();
+		expect( screen.queryByText( 'CSV' ) ).not.toBeInTheDocument();
+		expect(
+			screen.getAllByRole( 'button', { name: /API|File/ } )
+		).toHaveLength( 2 );
+	} );
+
+	it( 'says the File card takes all three formats', () => {
+		render(
+			<ChooseSourceStep
+				sourceConfig={ { type: '' } }
+				onSelect={ jest.fn() }
+			/>
+		);
+		expect(
+			screen.getByText( /JSON, CSV, or XML file/i )
+		).toBeInTheDocument();
 	} );
 
 	it( 'marks the selected card with data-selected="true"', () => {
@@ -41,7 +65,7 @@ describe( 'ChooseSourceStep', () => {
 		fireEvent.click( screen.getByText( 'File' ).closest( 'button' ) );
 		expect( onSelect ).toHaveBeenCalledWith( 'file' );
 
-		fireEvent.click( screen.getByText( 'XML' ).closest( 'button' ) );
-		expect( onSelect ).toHaveBeenCalledWith( 'xml' );
+		fireEvent.click( screen.getByText( 'API' ).closest( 'button' ) );
+		expect( onSelect ).toHaveBeenCalledWith( 'api' );
 	} );
 } );

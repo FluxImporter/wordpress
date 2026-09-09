@@ -28,9 +28,31 @@ final class SourceRegistryTest extends TestCase
 
         self::assertArrayHasKey('api', $sources);
         self::assertArrayHasKey('file', $sources);
-        self::assertArrayHasKey('xml', $sources);
-        self::assertArrayHasKey('csv', $sources);
         self::assertSame('ApiSourceConfig', $sources['api']['component']);
+        self::assertSame('FileSourceConfig', $sources['file']['component']);
+    }
+
+    public function test_xml_and_csv_are_not_source_types(): void
+    {
+        $sources = SourceRegistry::getInstance()->getSources();
+
+        self::assertArrayNotHasKey('xml', $sources);
+        self::assertArrayNotHasKey('csv', $sources);
+        self::assertFalse(SourceRegistry::getInstance()->has('xml'));
+        self::assertFalse(SourceRegistry::getInstance()->has('csv'));
+    }
+
+    public function test_every_default_names_a_component_that_exists_in_the_wizard(): void
+    {
+        $shipped = ['ApiSourceConfig', 'FileSourceConfig'];
+
+        foreach (SourceRegistry::getInstance()->getSources() as $type => $entry) {
+            self::assertContains(
+                (string) $entry['component'],
+                $shipped,
+                "Source type \"{$type}\" names a config component the wizard does not ship",
+            );
+        }
     }
 
     public function test_filter_can_add_source(): void

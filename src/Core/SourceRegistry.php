@@ -17,6 +17,10 @@ final class SourceRegistry
     }
 
     /**
+     * The source types the wizard offers. XML and CSV are file formats, not source
+     * types: FileSource reads all three, so they are reached through 'file'. Every
+     * entry must name a config component the wizard actually ships.
+     *
      * @return array<string, array<string, mixed>>
      */
     public function getSources(): array
@@ -36,22 +40,6 @@ final class SourceRegistry
                 'icon'        => 'upload',
                 'description' => __('Upload a JSON, XML, or CSV file', 'flux-importer'),
                 'component'   => 'FileSourceConfig',
-                'group'       => __('Default Sources', 'flux-importer'),
-            ],
-            'xml' => [
-                'type'        => 'xml',
-                'label'       => __('XML File', 'flux-importer'),
-                'icon'        => 'media-code',
-                'description' => __('XML file with XPath record selection', 'flux-importer'),
-                'component'   => 'XmlSourceConfig',
-                'group'       => __('Default Sources', 'flux-importer'),
-            ],
-            'csv' => [
-                'type'        => 'csv',
-                'label'       => __('CSV File', 'flux-importer'),
-                'icon'        => 'media-spreadsheet',
-                'description' => __('CSV file with optional header row', 'flux-importer'),
-                'component'   => 'CsvSourceConfig',
                 'group'       => __('Default Sources', 'flux-importer'),
             ],
         ];

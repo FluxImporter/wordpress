@@ -60,23 +60,16 @@ describe( 'ConfigureSourceStep', () => {
 		expect( FileSourceConfig ).toHaveBeenCalled();
 	} );
 
-	it( 'renders the "coming soon" placeholder for xml', () => {
+	it( 'tells the user when a source type ships no configuration screen', () => {
 		render(
 			<ConfigureSourceStep
-				sourceConfig={ { type: 'xml' } }
+				sourceConfig={ { type: 'database' } }
 				updateSourceConfig={ jest.fn() }
 			/>
 		);
-		expect( screen.getByText( /coming soon/i ) ).toBeInTheDocument();
-	} );
-
-	it( 'renders the "coming soon" placeholder for csv', () => {
-		render(
-			<ConfigureSourceStep
-				sourceConfig={ { type: 'csv' } }
-				updateSourceConfig={ jest.fn() }
-			/>
-		);
-		expect( screen.getByText( /coming soon/i ) ).toBeInTheDocument();
+		expect(
+			screen.getByText( /no configuration screen/i )
+		).toBeInTheDocument();
+		expect( screen.getByText( /database/ ) ).toBeInTheDocument();
 	} );
 } );

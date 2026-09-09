@@ -23,6 +23,7 @@ function pathKeyFor( fileType ) {
 
 export function FileSourceConfig( { sourceConfig, updateSourceConfig } ) {
 	const inputId = useId();
+	const csvId = useId();
 	const upload = useFileUpload();
 	const preview = usePreviewRecords();
 	const detect = useDetectRecordPath();
@@ -81,6 +82,9 @@ export function FileSourceConfig( { sourceConfig, updateSourceConfig } ) {
 			file_type: undefined,
 			data_path: undefined,
 			element_path: undefined,
+			delimiter: undefined,
+			enclosure: undefined,
+			has_header: undefined,
 		} );
 	};
 
@@ -93,6 +97,11 @@ export function FileSourceConfig( { sourceConfig, updateSourceConfig } ) {
 	};
 
 	const hasFile = !! fileId;
+	const isCsv = fileType === 'csv';
+	// The defaults CsvSource falls back to when the key is absent.
+	const delimiter = sourceConfig.delimiter ?? ',';
+	const enclosure = sourceConfig.enclosure ?? '"';
+	const hasHeader = sourceConfig.has_header ?? true;
 
 	return (
 		<div>
@@ -159,6 +168,84 @@ export function FileSourceConfig( { sourceConfig, updateSourceConfig } ) {
 						{ __( 'Remove', 'flux-importer' ) }
 					</button>
 				</div>
+			) }
+
+			{ hasFile && isCsv && (
+				<fieldset className="mt-4 rounded border border-gray-200 p-3">
+					<legend className="px-1 text-sm font-medium text-gray-700">
+						{ __( 'CSV options', 'flux-importer' ) }
+					</legend>
+					<div className="flex flex-wrap gap-4">
+						<div>
+							<label
+								htmlFor={ `${ csvId }-delimiter` }
+								className="mb-1 block text-sm font-medium text-gray-700"
+							>
+								{ __( 'Delimiter', 'flux-importer' ) }
+							</label>
+							<input
+								id={ `${ csvId }-delimiter` }
+								type="text"
+								maxLength={ 1 }
+								value={ delimiter }
+								onChange={ ( e ) =>
+									updateSourceConfig( {
+										delimiter: e.target.value,
+									} )
+								}
+								className="w-16 rounded border border-gray-300 px-2 py-1 text-sm"
+							/>
+						</div>
+						<div>
+							<label
+								htmlFor={ `${ csvId }-enclosure` }
+								className="mb-1 block text-sm font-medium text-gray-700"
+							>
+								{ __( 'Enclosure', 'flux-importer' ) }
+							</label>
+							<input
+								id={ `${ csvId }-enclosure` }
+								type="text"
+								maxLength={ 1 }
+								value={ enclosure }
+								onChange={ ( e ) =>
+									updateSourceConfig( {
+										enclosure: e.target.value,
+									} )
+								}
+								className="w-16 rounded border border-gray-300 px-2 py-1 text-sm"
+							/>
+						</div>
+						<div className="flex items-end">
+							<input
+								id={ `${ csvId }-header` }
+								type="checkbox"
+								checked={ hasHeader }
+								onChange={ ( e ) =>
+									updateSourceConfig( {
+										has_header: e.target.checked,
+									} )
+								}
+								className="mr-2 h-4 w-4"
+							/>
+							<label
+								htmlFor={ `${ csvId }-header` }
+								className="text-sm text-gray-700"
+							>
+								{ __(
+									'First row is a header row',
+									'flux-importer'
+								) }
+							</label>
+						</div>
+					</div>
+					<p className="mt-2 text-sm text-gray-600">
+						{ __(
+							'Without a header row, fields are named by their column number.',
+							'flux-importer'
+						) }
+					</p>
+				</fieldset>
 			) }
 
 			{ hasFile && (

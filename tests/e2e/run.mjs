@@ -44,6 +44,7 @@ if ( '1' !== process.env.FLUX_E2E_ACK_SETTINGS_RESET ) {
 }
 
 const FIXTURE = `${ HERE }/fixture-products.json`;
+const CSV_FIXTURE = `${ HERE }/fixture-semicolons.csv`;
 const NAME = `E2E Products ${ Date.now() }`;
 
 const consoleErrors = [];
@@ -727,6 +728,64 @@ await step( page, 'verify-posts-created', async () => {
 		throw new Error( 'no post row titled "Terracotta Planter"' );
 	}
 	return `${ n } imported post row(s)`;
+} );
+
+// XML and CSV are not source types: a CSV is uploaded through the File card, and its
+// delimiter is set on that same screen. Proves the option reaches CsvSource on the
+// server — the parse changes shape when only the delimiter changes.
+await step( page, 'csv-delimiter-reaches-the-parser', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, {
+		waitUntil: 'networkidle',
+	} );
+	await wiz().waitFor( { timeout: 20000 } );
+	await card( wiz(), 'Upload a JSON, CSV, or XML file' ).click();
+	await page.waitForTimeout( 500 );
+	await next( wiz() );
+	await wiz()
+		.getByText( 'Configure file source' )
+		.waitFor( { timeout: 15000 } );
+	await wiz().locator( 'input[type="file"]' ).setInputFiles( CSV_FIXTURE );
+	await page.waitForTimeout( 6000 );
+
+	const delimiter = wiz().getByLabel( 'Delimiter' );
+	if ( ( await delimiter.count() ) === 0 ) {
+		throw new Error( 'no CSV options after attaching a .csv file' );
+	}
+	await wiz().getByLabel( 'Enclosure' ).waitFor( { timeout: 5000 } );
+	await wiz()
+		.getByLabel( 'First row is a header row' )
+		.waitFor( { timeout: 5000 } );
+	await shot( page, 'csv-options' );
+
+	// A comma delimiter cannot split this file: the whole header becomes one field.
+	await wiz().getByRole( 'button', { name: 'Preview' } ).click();
+	await page.waitForTimeout( 4000 );
+	const commaText = await wiz().innerText();
+	if ( ! /sku;name;price/.test( commaText ) ) {
+		throw new Error(
+			'expected the comma parse to leave the header unsplit: ' +
+				commaText.replace( /\n+/g, ' | ' ).slice( 0, 240 )
+		);
+	}
+
+	await delimiter.fill( ';' );
+	await page.waitForTimeout( 500 );
+	await wiz().getByRole( 'button', { name: 'Preview' } ).click();
+	await page.waitForTimeout( 4000 );
+	await shot( page, 'csv-semicolon-preview' );
+	const semiText = await wiz().innerText();
+	if ( /sku;name;price/.test( semiText ) ) {
+		throw new Error(
+			'the delimiter never reached the server — still one unsplit field'
+		);
+	}
+	if ( ! /"sku"/.test( semiText ) || ! /CSV-001/.test( semiText ) ) {
+		throw new Error(
+			'semicolon parse did not yield sku/CSV-001: ' +
+				semiText.replace( /\n+/g, ' | ' ).slice( 0, 240 )
+		);
+	}
+	return 'comma left the header unsplit; semicolon parsed sku/name/price';
 } );
 
 await browser.close();

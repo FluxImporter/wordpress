@@ -1,6 +1,7 @@
 import { __ } from '@wordpress/i18n';
 import { SelectableCard } from '../components/SelectableCard.jsx';
 
+// XML and CSV are file formats, not source types: the File card takes all three.
 const SOURCE_TYPES = [
 	{
 		id: 'api',
@@ -15,22 +16,6 @@ const SOURCE_TYPES = [
 		title: __( 'File', 'flux-importer' ),
 		description: __(
 			'Upload a JSON, CSV, or XML file from your computer.',
-			'flux-importer'
-		),
-	},
-	{
-		id: 'xml',
-		title: __( 'XML', 'flux-importer' ),
-		description: __(
-			'Point at an XML feed and pick an XPath for records.',
-			'flux-importer'
-		),
-	},
-	{
-		id: 'csv',
-		title: __( 'CSV', 'flux-importer' ),
-		description: __(
-			'Point at a CSV file and choose its delimiter and header row.',
 			'flux-importer'
 		),
 	},
