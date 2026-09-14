@@ -69,4 +69,91 @@ final class DestinationFieldsTest extends TestCase
         self::assertFalse($fields->isAllowed('', 'post', $taxonomies));
         self::assertFalse($fields->isAllowed('post_title', 'comment', []), 'unknown entity');
     }
+
+    public function test_post_types_returns_public_types_as_rows(): void
+    {
+        $GLOBALS['wp_test_post_types'] = [
+            ['name' => 'post', 'label' => 'Posts', 'public' => true, 'hierarchical' => false],
+            ['name' => 'product', 'label' => 'Products', 'public' => true, 'hierarchical' => false],
+            ['name' => 'secret', 'label' => 'Secrets', 'public' => false, 'hierarchical' => false],
+        ];
+
+        $rows = (new DestinationFields())->postTypes();
+
+        self::assertSame(
+            [
+                ['slug' => 'post', 'label' => 'Posts', 'hierarchical' => false],
+                ['slug' => 'product', 'label' => 'Products', 'hierarchical' => false],
+            ],
+            $rows,
+        );
+    }
+
+    public function test_taxonomies_returns_public_taxonomies_with_their_post_types(): void
+    {
+        $GLOBALS['wp_test_taxonomies'] = [
+            [
+                'name'         => 'category',
+                'label'        => 'Categories',
+                'public'       => true,
+                'hierarchical' => true,
+                'object_type'  => ['post'],
+            ],
+            [
+                'name'         => 'hidden',
+                'label'        => 'Hidden',
+                'public'       => false,
+                'hierarchical' => false,
+                'object_type'  => ['post'],
+            ],
+        ];
+
+        $rows = (new DestinationFields())->taxonomies();
+
+        self::assertSame(
+            [
+                [
+                    'slug'         => 'category',
+                    'label'        => 'Categories',
+                    'hierarchical' => true,
+                    'post_types'   => ['post'],
+                ],
+            ],
+            $rows,
+        );
+    }
+
+    public function test_post_types_falls_back_when_label_and_hierarchical_are_missing(): void
+    {
+        // The 'objects' output casts each seeded row to stdClass; a key the test does
+        // not seed is simply absent from the object, not null.
+        $GLOBALS['wp_test_post_types'] = [
+            ['name' => 'post', 'public' => true],
+        ];
+
+        $rows = (new DestinationFields())->postTypes();
+
+        self::assertSame(
+            [
+                ['slug' => 'post', 'label' => 'post', 'hierarchical' => false],
+            ],
+            $rows,
+        );
+    }
+
+    public function test_taxonomies_falls_back_to_no_post_types_when_object_type_is_missing(): void
+    {
+        $GLOBALS['wp_test_taxonomies'] = [
+            ['name' => 'category', 'label' => 'Categories', 'public' => true, 'hierarchical' => true],
+        ];
+
+        $rows = (new DestinationFields())->taxonomies();
+
+        self::assertSame(
+            [
+                ['slug' => 'category', 'label' => 'Categories', 'hierarchical' => true, 'post_types' => []],
+            ],
+            $rows,
+        );
+    }
 }

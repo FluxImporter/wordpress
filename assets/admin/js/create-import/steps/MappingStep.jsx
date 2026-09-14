@@ -13,6 +13,7 @@ import { useTransforms } from '../../shared/useTransforms.js';
 import { useMappingPreview } from '../../shared/useMappingPreview.js';
 import { useSuggestMappings } from '../../shared/useSuggestMappings.js';
 import { readAiConfigured } from '../../shared/readAiConfigured.js';
+import { isRunnableSource } from '../../shared/isRunnableSource.js';
 
 const DEBOUNCE_MS = 300;
 const DEFAULT_TRANSFORMS = [
@@ -34,17 +35,6 @@ const RESERVED_KEYS = new Set( [
 	'unique_field',
 	'importer_id',
 ] );
-
-function isRunnable( sourceConfig ) {
-	const type = sourceConfig?.type ?? '';
-	if ( type === 'api' ) {
-		return !! sourceConfig.url;
-	}
-	if ( type === 'file' ) {
-		return !! sourceConfig.file_id;
-	}
-	return false;
-}
 
 function mappingToRules( mapping ) {
 	if ( ! mapping || typeof mapping !== 'object' ) {
@@ -124,7 +114,7 @@ export function MappingStep( {
 	mapping,
 	updateMapping,
 } ) {
-	const canWork = isRunnable( sourceConfig ) && !! destinationType;
+	const canWork = isRunnableSource( sourceConfig ) && !! destinationType;
 
 	const sourceFields = useSourceFields(
 		canWork ? sourceConfig : { type: '' },

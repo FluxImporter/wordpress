@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Destination\DestinationFields;
 use FluxImporter\Destination\DestinationRegistry;
 use WP_REST_Request;
 use WP_REST_Response;
 
 final class DestinationEndpoint extends BaseEndpoint
 {
-    public function __construct(private readonly DestinationRegistry $registry)
-    {
+    public function __construct(
+        private readonly DestinationRegistry $registry,
+        private readonly DestinationFields $fields
+    ) {
     }
 
     public function register(): void
@@ -31,31 +34,12 @@ final class DestinationEndpoint extends BaseEndpoint
     public function postTypes(WP_REST_Request $request): WP_REST_Response
     {
         unset($request);
-        $types = get_post_types(['public' => true], 'objects');
-        $rows = [];
-        foreach ($types as $slug => $obj) {
-            $rows[] = [
-                'slug'         => (string) $slug,
-                'label'        => $obj->label,
-                'hierarchical' => $obj->hierarchical,
-            ];
-        }
-        return $this->success($rows);
+        return $this->success($this->fields->postTypes());
     }
 
     public function taxonomies(WP_REST_Request $request): WP_REST_Response
     {
         unset($request);
-        $taxonomies = get_taxonomies(['public' => true], 'objects');
-        $rows = [];
-        foreach ($taxonomies as $slug => $obj) {
-            $rows[] = [
-                'slug'         => (string) $slug,
-                'label'        => $obj->label,
-                'hierarchical' => $obj->hierarchical,
-                'post_types'   => array_values($obj->object_type),
-            ];
-        }
-        return $this->success($rows);
+        return $this->success($this->fields->taxonomies());
     }
 }

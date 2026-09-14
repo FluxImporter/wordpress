@@ -47,4 +47,56 @@ final class FileResolverTest extends TestCase
         $this->expectException(FileResolverException::class);
         $this->resolver->resolve(['file_id' => 9999]);
     }
+
+    public function test_resolve_from_request_refuses_a_client_supplied_path(): void
+    {
+        $this->expectException(FileResolverException::class);
+        $this->resolver->resolveFromRequest(['path' => '/var/www/html/wp-config.php', 'file_type' => 'csv']);
+    }
+
+    public function test_resolve_from_request_never_names_the_path_it_refused(): void
+    {
+        try {
+            $this->resolver->resolveFromRequest(['path' => '/var/www/html/wp-config.php']);
+            self::fail('a client-supplied path must be refused');
+        } catch (FileResolverException $e) {
+            self::assertStringNotContainsString('/var/www/html/wp-config.php', $e->getMessage());
+        }
+    }
+
+    public function test_resolve_from_request_resolves_a_stored_file_id(): void
+    {
+        $id = $this->repo->create(['name' => 'a', 'filename' => 'a', 'path' => '/uploads/a.json', 'type' => 'application/json', 'size' => 1]);
+
+        $out = $this->resolver->resolveFromRequest(['file_id' => $id, 'file_type' => 'json']);
+
+        self::assertSame(['file_type' => 'json', 'path' => '/uploads/a.json'], $out);
+    }
+
+    public function test_resolve_from_request_ignores_a_path_supplied_alongside_a_file_id(): void
+    {
+        $id = $this->repo->create(['name' => 'a', 'filename' => 'a', 'path' => '/uploads/a.json', 'type' => 'application/json', 'size' => 1]);
+
+        $out = $this->resolver->resolveFromRequest([
+            'path'      => '/var/www/html/wp-config.php',
+            'file_id'   => $id,
+            'file_type' => 'json',
+        ]);
+
+        self::assertSame('/uploads/a.json', $out['path'], 'the stored row wins, never the request');
+        self::assertStringNotContainsString('wp-config', (string) json_encode($out));
+    }
+
+    public function test_resolve_from_request_throws_when_file_id_unknown(): void
+    {
+        $this->expectException(FileResolverException::class);
+        $this->resolver->resolveFromRequest(['file_id' => 9999]);
+    }
+
+    public function test_resolve_from_request_passes_a_non_file_config_through(): void
+    {
+        $config = ['url' => 'https://api.example', 'headers' => ['Authorization' => 'Bearer x']];
+
+        self::assertSame($config, $this->resolver->resolveFromRequest($config));
+    }
 }

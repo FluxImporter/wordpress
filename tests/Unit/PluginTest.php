@@ -343,7 +343,7 @@ final class PluginTest extends TestCase
         );
     }
 
-    public function test_container_resolves_slice_p_ai_services(): void
+    public function test_container_resolves_slice_p_and_slice_q_ai_services(): void
     {
         $c = Plugin::getInstance()->container();
 
@@ -356,6 +356,11 @@ final class PluginTest extends TestCase
         self::assertInstanceOf(
             \FluxImporter\Destination\DestinationFields::class,
             $c->get(\FluxImporter\Destination\DestinationFields::class),
+        );
+        self::assertInstanceOf(\FluxImporter\Ai\SetupDetector::class, $c->get(\FluxImporter\Ai\SetupDetector::class));
+        self::assertInstanceOf(
+            \FluxImporter\Importer\SourceFieldPaths::class,
+            $c->get(\FluxImporter\Importer\SourceFieldPaths::class),
         );
         self::assertInstanceOf(\FluxImporter\Api\Endpoints\AiEndpoint::class, $c->get(\FluxImporter\Api\Endpoints\AiEndpoint::class));
         self::assertInstanceOf(\FluxImporter\Admin\AssetEnqueuer::class, $c->get(\FluxImporter\Admin\AssetEnqueuer::class));
@@ -371,5 +376,6 @@ final class PluginTest extends TestCase
         self::assertContains('/ai/providers', $routes);
         self::assertContains('/ai/suggest-mappings', $routes);
         self::assertContains('/settings/ai/test', $routes);
+        self::assertContains('/ai/detect-setup', $routes);
     }
 }

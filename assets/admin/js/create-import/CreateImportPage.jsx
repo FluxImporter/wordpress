@@ -52,6 +52,14 @@ function propsForStep( index, wizard ) {
 		return {
 			sourceConfig: wizard.sourceConfig,
 			updateSourceConfig: wizard.updateSourceConfig,
+			destinationType: wizard.destinationType,
+			postType: wizard.postType,
+			taxonomy: wizard.taxonomy,
+			mapping: wizard.mapping,
+			setDestinationType: wizard.setDestinationType,
+			setPostType: wizard.setPostType,
+			setTaxonomy: wizard.setTaxonomy,
+			updateMapping: wizard.updateMapping,
 		};
 	}
 	if ( 2 === index ) {

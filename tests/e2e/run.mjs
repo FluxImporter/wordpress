@@ -179,6 +179,18 @@ await step( page, 'step2-upload-file', async () => {
 	if ( /Upload failed|Drag a file here/i.test( t ) && ! /fixture-products\.json/.test( t ) ) {
 		throw new Error( 'upload did not attach: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 200 ) );
 	}
+	// AI is off (settings-ai-off, above): the button must exist but stay disabled,
+	// and the hint must point the user at Settings rather than silently doing nothing.
+	const detectBtn = wiz().getByRole( 'button', { name: 'Detect setup' } );
+	if ( ( await detectBtn.count() ) === 0 ) {
+		throw new Error( 'no Detect setup button on Step 2' );
+	}
+	if ( await detectBtn.isEnabled() ) {
+		throw new Error( 'Detect setup is enabled although AI is off' );
+	}
+	if ( ! /Connect a provider under Settings/.test( t ) ) {
+		throw new Error( 'no hint about connecting a provider under Settings' );
+	}
 	return t.replace( /\n+/g, ' | ' ).slice( 0, 260 );
 } );
 
@@ -454,6 +466,32 @@ await step( page, 'term-create-and-upload', async () => {
 	await wiz().getByText( 'Configure file source' ).waitFor( { timeout: 15000 } );
 	await wiz().locator( 'input[type="file"]' ).setInputFiles( FIXTURE );
 	await page.waitForTimeout( 6000 );
+	// AI is configured with a key the provider will reject (settings-ai-bad-key,
+	// above), and the source is ready, so Detect setup must fire the request rather
+	// than staying disabled.
+	const detectBtn = wiz().getByRole( 'button', { name: 'Detect setup' } );
+	if ( ! ( await detectBtn.isEnabled() ) ) {
+		throw new Error( 'Detect setup is disabled although a provider, key and source are ready' );
+	}
+	await detectBtn.click();
+	for ( let i = 0; i < 75; i++ ) {
+		if ( ( await wiz().locator( '[role="alert"]' ).count() ) > 0 ) break;
+		await page.waitForTimeout( 1000 );
+	}
+	await shot( page, 'term-detect-setup-rejected' );
+	const detectAlertText = await wiz().locator( '[role="alert"]' ).first().innerText();
+	if ( ! /The AI provider answered 401/.test( detectAlertText ) ) {
+		throw new Error( 'no provider error shown: ' + detectAlertText.slice( 0, 200 ) );
+	}
+	if ( ! /\*\*\*/.test( detectAlertText ) ) {
+		throw new Error(
+			'expected the stubbed provider\'s redacted 401 answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? got: '
+				+ detectAlertText.slice( 0, 200 )
+		);
+	}
+	if ( /sk-ant-e2e-invalid-key/.test( detectAlertText ) ) {
+		throw new Error( 'the key appeared in the error' );
+	}
 	return 'uploaded';
 } );
 

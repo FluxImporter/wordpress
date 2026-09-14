@@ -391,6 +391,7 @@ final class Plugin
             static fn (Container $c): \FluxImporter\Api\Endpoints\DestinationEndpoint =>
                 new \FluxImporter\Api\Endpoints\DestinationEndpoint(
                     $c->get(\FluxImporter\Destination\DestinationRegistry::class),
+                    $c->get(\FluxImporter\Destination\DestinationFields::class),
                 ),
         );
 
@@ -447,6 +448,15 @@ final class Plugin
                 ),
         );
         $this->container->set(
+            \FluxImporter\Ai\SetupDetector::class,
+            static fn (Container $c): \FluxImporter\Ai\SetupDetector =>
+                new \FluxImporter\Ai\SetupDetector($c->get(\FluxImporter\Destination\DestinationFields::class)),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\SourceFieldPaths::class,
+            static fn (): \FluxImporter\Importer\SourceFieldPaths => new \FluxImporter\Importer\SourceFieldPaths(),
+        );
+        $this->container->set(
             \FluxImporter\Api\Endpoints\AiEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\AiEndpoint =>
                 new \FluxImporter\Api\Endpoints\AiEndpoint(
@@ -454,6 +464,10 @@ final class Plugin
                     $c->get(\FluxImporter\Ai\AiClientFactory::class),
                     $c->get(\FluxImporter\Ai\FieldMappingSuggester::class),
                     $c->get(\FluxImporter\Settings\SettingsStore::class),
+                    $c->get(SourceFactory::class),
+                    $c->get(\FluxImporter\Storage\FileResolver::class),
+                    $c->get(\FluxImporter\Ai\SetupDetector::class),
+                    $c->get(\FluxImporter\Importer\SourceFieldPaths::class),
                 ),
         );
 

@@ -14,7 +14,17 @@ function extensionFor( name ) {
 	return '';
 }
 
-function pathKeyFor( fileType ) {
+/**
+ * The source_config key a record path is stored under, keyed by file type.
+ *
+ * Exported so `ConfigureSourceStep` can write to the same key when applying a
+ * detected setup — a drifted key here writes a config value no source reads,
+ * and does so with no error at all.
+ *
+ * @param {string} fileType One of 'json', 'xml', 'csv', or '' when unknown.
+ * @return {string} 'element_path' for XML, 'data_path' otherwise.
+ */
+export function pathKeyFor( fileType ) {
 	if ( fileType === 'xml' ) {
 		return 'element_path';
 	}
@@ -50,12 +60,16 @@ export function FileSourceConfig( { sourceConfig, updateSourceConfig } ) {
 	}, [ upload.result, updateSourceConfig, detect ] );
 
 	// When detect resolves with a non-empty path, store it under the right key.
+	// Flagged as auto-detected: this write is the component's own doing, not a hand
+	// edit, and ConfigureSourceStep must not treat it as one — see its
+	// handleSourceConfigChange. Consumers that do not care may ignore the argument.
 	useEffect( () => {
 		if ( detect.detected && detect.detected !== lastDetectedRef.current ) {
 			lastDetectedRef.current = detect.detected;
-			updateSourceConfig( {
-				[ pathKeyFor( fileType ) ]: detect.detected,
-			} );
+			updateSourceConfig(
+				{ [ pathKeyFor( fileType ) ]: detect.detected },
+				{ autoDetected: true }
+			);
 		}
 	}, [ detect.detected, fileType, updateSourceConfig ] );
 

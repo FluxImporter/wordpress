@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Api\Endpoints;
 
 use FluxImporter\Api\Endpoints\DestinationEndpoint;
+use FluxImporter\Destination\DestinationFields;
 use FluxImporter\Destination\DestinationRegistry;
 use PHPUnit\Framework\TestCase;
 use WP_REST_Request;
@@ -20,7 +21,7 @@ final class DestinationEndpointTest extends TestCase
         $GLOBALS['wp_test_calls'] = [];
         $GLOBALS['wp_test_post_types'] = [];
         $GLOBALS['wp_test_taxonomies'] = [];
-        $this->endpoint = new DestinationEndpoint(DestinationRegistry::getInstance());
+        $this->endpoint = new DestinationEndpoint(DestinationRegistry::getInstance(), new DestinationFields());
     }
 
     public function test_list_route_returns_three_built_ins_sorted_by_priority_then_id(): void

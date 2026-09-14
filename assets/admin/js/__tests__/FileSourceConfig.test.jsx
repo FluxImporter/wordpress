@@ -157,7 +157,10 @@ describe( 'FileSourceConfig', () => {
 		renderIt( { type: 'file', file_id: 1, file_type: 'xml' }, update );
 
 		await waitFor( () =>
-			expect( update ).toHaveBeenCalledWith( { element_path: 'product' } )
+			expect( update ).toHaveBeenCalledWith(
+				{ element_path: 'product' },
+				{ autoDetected: true }
+			)
 		);
 	} );
 
@@ -185,7 +188,10 @@ describe( 'FileSourceConfig', () => {
 		renderIt( { type: 'file', file_id: 1, file_type: 'json' }, update );
 
 		await waitFor( () =>
-			expect( update ).toHaveBeenCalledWith( { data_path: 'data.items' } )
+			expect( update ).toHaveBeenCalledWith(
+				{ data_path: 'data.items' },
+				{ autoDetected: true }
+			)
 		);
 	} );
 
