@@ -139,6 +139,151 @@ final class ImportersEndpointTest extends TestCase
         self::assertSame('published', $resp->get_data()['data']['status']);
     }
 
+    /**
+     * THE CRITICAL, and the worst of the four: `source_config` is writable, so a `path`
+     * sent here is *persisted*. PrepareImportEndpoint later resolves the stored config,
+     * FileResolver::resolve() short-circuits on the path, and the engine imports the
+     * file's contents as published posts, users or terms. The refusal has to be at the
+     * write, and nothing may reach the table.
+     */
+    public function test_create_refuses_a_source_config_carrying_a_path_and_stores_nothing(): void
+    {
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('name', 'Exfiltrator');
+        $req->set_param('source_type', 'file');
+        $req->set_param('source_config', ['path' => '/etc/SENTINEL-TOPSECRET-9f3a', 'file_type' => 'csv']);
+
+        $resp = $this->endpoint->create($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('validation_failed', $resp->get_error_code());
+        self::assertSame(422, $resp->get_error_data()['status']);
+        self::assertArrayHasKey('source_config', $resp->get_error_data()['errors']);
+        self::assertSame([], $this->repo->all(), 'no row may be written');
+    }
+
+    public function test_update_refuses_a_source_config_carrying_a_path_and_leaves_the_row_alone(): void
+    {
+        $this->repo->create([
+            'id'            => 'p1',
+            'name'          => 'Clean',
+            'source_type'   => 'file',
+            'source_config' => ['file_id' => 7, 'file_type' => 'csv'],
+        ]);
+
+        $req = new WP_REST_Request('PATCH', '');
+        $req->set_param('id', 'p1');
+        $req->set_param('source_config', ['path' => '/etc/SENTINEL-TOPSECRET-9f3a', 'file_type' => 'csv']);
+
+        $resp = $this->endpoint->update($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('validation_failed', $resp->get_error_code());
+        self::assertSame(422, $resp->get_error_data()['status']);
+        self::assertSame(
+            ['file_id' => 7, 'file_type' => 'csv'],
+            $this->repo->find('p1')['source_config'],
+            'the stored config is untouched',
+        );
+    }
+
+    /**
+     * ImporterRepository stores a string source_config verbatim and json_decodes it back
+     * into an array on the way out, so a path smuggled in as a JSON string would reach
+     * the run exactly as an array one would. Both shapes are refused.
+     */
+    public function test_a_source_config_sent_as_a_json_string_cannot_smuggle_a_path_in(): void
+    {
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('name', 'Smuggler');
+        $req->set_param('source_type', 'file');
+        $req->set_param('source_config', '{"path":"/etc/SENTINEL-TOPSECRET-9f3a","file_type":"csv"}');
+
+        $resp = $this->endpoint->create($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('validation_failed', $resp->get_error_code());
+        self::assertSame([], $this->repo->all(), 'no row may be written');
+    }
+
+    /**
+     * Rows written before this fix can still hold a path, and PrepareImportEndpoint keeps
+     * using resolve() on a stored config. Refusing the publish is what stops such a row
+     * ever reaching a run.
+     */
+    public function test_publish_refuses_a_stored_row_that_already_holds_a_path(): void
+    {
+        $this->repo->create([
+            'id'            => 'p2',
+            'name'          => 'Legacy',
+            'source_type'   => 'file',
+            'source_config' => ['path' => '/etc/SENTINEL-TOPSECRET-9f3a', 'file_type' => 'csv'],
+            'field_mapping' => ['title' => 'name'],
+            'post_type'     => 'post',
+            'unique_field'  => 'sku',
+        ]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', 'p2');
+        $resp = $this->endpoint->publish($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('validation_failed', $resp->get_error_code());
+        self::assertSame(422, $resp->get_error_data()['status']);
+        self::assertArrayHasKey('source_config', $resp->get_error_data()['errors']);
+        self::assertSame('draft', $this->repo->find('p2')['status'], 'the row stays unpublishable');
+    }
+
+    public function test_update_to_published_refuses_a_stored_row_that_already_holds_a_path(): void
+    {
+        $this->repo->create([
+            'id'            => 'p3',
+            'name'          => 'Legacy',
+            'source_type'   => 'file',
+            'source_config' => ['path' => '/etc/SENTINEL-TOPSECRET-9f3a', 'file_type' => 'csv'],
+            'field_mapping' => ['title' => 'name'],
+            'post_type'     => 'post',
+            'unique_field'  => 'sku',
+        ]);
+
+        $req = new WP_REST_Request('PATCH', '');
+        $req->set_param('id', 'p3');
+        $req->set_param('status', 'published');
+        $resp = $this->endpoint->update($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('validation_failed', $resp->get_error_code());
+        self::assertSame('draft', $this->repo->find('p3')['status'], 'the row stays unpublishable');
+    }
+
+    public function test_create_and_update_still_accept_a_file_id_source_config(): void
+    {
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('name', 'Normal');
+        $req->set_param('source_type', 'file');
+        $req->set_param('source_config', ['file_id' => 4, 'file_type' => 'csv', 'has_header' => true]);
+
+        $resp = $this->endpoint->create($req);
+        self::assertInstanceOf(WP_REST_Response::class, $resp);
+        $id = $resp->get_data()['data']['id'];
+        self::assertSame(
+            ['file_id' => 4, 'file_type' => 'csv', 'has_header' => true],
+            $resp->get_data()['data']['source_config'],
+        );
+
+        $patch = new WP_REST_Request('PATCH', '');
+        $patch->set_param('id', $id);
+        $patch->set_param('source_config', ['file_id' => 5, 'file_type' => 'json', 'data_path' => 'products']);
+        $updated = $this->endpoint->update($patch);
+
+        self::assertInstanceOf(WP_REST_Response::class, $updated);
+        self::assertSame(
+            ['file_id' => 5, 'file_type' => 'json', 'data_path' => 'products'],
+            $updated->get_data()['data']['source_config'],
+            'a record selector inside the payload is not a filesystem path',
+        );
+    }
+
     public function test_create_persists_entity_type_when_provided(): void
     {
         $req = new WP_REST_Request('POST', '');

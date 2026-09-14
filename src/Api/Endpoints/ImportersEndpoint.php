@@ -62,6 +62,9 @@ final class ImportersEndpoint extends BaseEndpoint
             return $this->error('name_required', 'The "name" field is required', 400);
         }
         $data = $this->pickWritable($request->get_params());
+        if ($this->resolver->namesAFilePath($data['source_config'] ?? null)) {
+            return $this->pathRefused();
+        }
         $data['id'] = Uuid::v4();
         $data['name'] = $name;
         $data['status'] = 'draft';
@@ -78,9 +81,17 @@ final class ImportersEndpoint extends BaseEndpoint
         }
 
         $patch = $this->pickWritable($request->get_params());
+        if ($this->resolver->namesAFilePath($patch['source_config'] ?? null)) {
+            return $this->pathRefused();
+        }
         $merged = array_merge($existing, $patch);
 
         if ('published' === (string) ($merged['status'] ?? '')) {
+            // The patch is clean by now, so a path here came off the stored row — one written
+            // before this rule existed. Refusing keeps it from reaching a run.
+            if ($this->resolver->namesAFilePath($merged['source_config'] ?? null)) {
+                return $this->pathRefused();
+            }
             $errors = $this->validator->validateForPublish($this->resolveForValidation($merged));
             if ([] !== $errors) {
                 return $this->error('validation_failed', 'Importer is not valid', 422, ['errors' => $errors]);
@@ -108,12 +119,35 @@ final class ImportersEndpoint extends BaseEndpoint
         if (null === $row) {
             return $this->error('not_found', 'Importer not found', 404);
         }
+        // A stored path can only come from a row written before this rule existed, and
+        // resolveForValidation() below would not notice one — resolve() returns such a config
+        // untouched, which is the whole vulnerability. This is where such a row stops.
+        if ($this->resolver->namesAFilePath($row['source_config'] ?? null)) {
+            return $this->pathRefused();
+        }
         $errors = $this->validator->validateForPublish($this->resolveForValidation($row));
         if ([] !== $errors) {
             return $this->error('validation_failed', 'Importer is not valid', 422, ['errors' => $errors]);
         }
         $this->importers->update($id, ['status' => 'published']);
         return $this->success($this->importers->find($id));
+    }
+
+    /**
+     * The endpoint's own validation shape, so the wizard renders this beside any other
+     * reason a save was refused, and the caller learns why rather than seeing the key
+     * silently dropped.
+     */
+    private function pathRefused(): WP_Error
+    {
+        return $this->error(
+            'validation_failed',
+            'Importer is not valid',
+            422,
+            ['errors' => [
+                'source_config' => 'A server file path is not accepted here. Upload the file and use its file_id.',
+            ]],
+        );
     }
 
     /**

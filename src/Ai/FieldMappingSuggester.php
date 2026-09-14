@@ -20,6 +20,16 @@ final class FieldMappingSuggester
     public const MAX_VALUE_LENGTH = 200;
     public const MAX_SAMPLE_CHARS = 12000;
 
+    /**
+     * Upper bound on the "Source fields:" listing, so a wide source cannot use up the
+     * whole MAX_SAMPLE_CHARS budget and leave no room for any record data — the model
+     * would then be asked to map fields onto a destination having seen no values at all.
+     * AiEndpoint admits up to 500 fields of 200 characters, which is 100,000 characters
+     * of field list against a 12,000-character message; a third of the budget holds a
+     * few hundred ordinary field paths and still leaves two thirds for the sample.
+     */
+    public const MAX_FIELD_CHARS = 4000;
+
     public function __construct(
         private readonly MappingTransforms $transforms,
         private readonly DestinationFields $destinations
@@ -114,6 +124,29 @@ final class FieldMappingSuggester
     }
 
     /**
+     * Builds the sample the model reasons over. The field list gets its own bound
+     * (MAX_FIELD_CHARS), truncated by whole names only — see fieldsSection() — so a
+     * source with many fields, or one enormous field path, cannot crowd every record
+     * out of the message: MAX_SAMPLE_CHARS used to cap the encoded JSON alone while
+     * this prefix ran unbounded. Whatever is left of MAX_SAMPLE_CHARS after the field
+     * list goes to the JSON, via the record-popping loop below.
+     *
+     * The truncation marker's own length is reserved out of the JSON budget from the
+     * start, not added afterward: if it were appended only after a cut decided against
+     * that smaller budget, the assembled message would overshoot MAX_SAMPLE_CHARS by
+     * exactly the marker's length, and the final mb_strcut below — needed as a backstop
+     * against fieldsSection() ever slipping its own cap — would then silently trim the
+     * marker itself off the end, leaving a truncated sample with no signal that
+     * anything was cut. Reserving the room first means a cut, when one happens, always
+     * fits its marker inside MAX_SAMPLE_CHARS. mb_strcut cuts on a character boundary,
+     * so a multi-byte character at the edge survives whole either way.
+     *
+     * NOTE: this method and fieldsSection() are a second copy of the algorithm in
+     * SetupDetector::userPrompt() and SetupDetector::fieldsSection(), differing only in
+     * the constants and in this class not throwing on an unencodable sample. The two
+     * should be merged into one shared helper; that refactor is deliberately separate
+     * from the fix that introduced this copy.
+     *
      * @param list<array<string, mixed>> $records
      * @param list<string>               $sourceFields
      */
@@ -121,19 +154,78 @@ final class FieldMappingSuggester
     {
         $sample = array_slice($records, 0, self::MAX_RECORDS);
         $sample = array_map(fn (array $record): array => $this->truncate($record), $sample);
+
+        $fields = $this->fieldsSection($sourceFields);
+        $label  = "Sample records (JSON):\n";
+        $marker = "\n…(sample truncated)";
+        $budget = max(strlen($label), self::MAX_SAMPLE_CHARS - strlen($fields) - strlen($marker));
+
         $json   = (string) wp_json_encode($sample);
-        $length = strlen($json);
+        $length = strlen($label . $json);
         $count  = count($sample);
-        while ($length > self::MAX_SAMPLE_CHARS && $count > 1) {
+        while ($length > $budget && $count > 1) {
             array_pop($sample);
             $json   = (string) wp_json_encode($sample);
-            $length = strlen($json);
+            $length = strlen($label . $json);
             $count  = count($sample);
         }
-        if (strlen($json) > self::MAX_SAMPLE_CHARS) {
-            $json = mb_strcut($json, 0, self::MAX_SAMPLE_CHARS) . "\n…(sample truncated)";
+        $body = $label . $json;
+        if (strlen($body) > $budget) {
+            $body = mb_strcut($body, 0, $budget, 'UTF-8') . $marker;
         }
-        return "Source fields:\n- " . implode("\n- ", $sourceFields) . "\n\nSample records (JSON):\n" . $json;
+
+        $full = $fields . $body;
+        if (strlen($full) > self::MAX_SAMPLE_CHARS) {
+            // Backstop only. With the marker's room reserved above, this does not fire from an ordinary
+            // truncation — it would only fire if fieldsSection()'s own cap or the budget above stopped
+            // holding, so a future change to either cannot silently exceed MAX_SAMPLE_CHARS unnoticed.
+            $full = mb_strcut($full, 0, self::MAX_SAMPLE_CHARS, 'UTF-8');
+        }
+        return $full;
+    }
+
+    /**
+     * The "Source fields:" listing, built by including whole names only — never a
+     * partial one — while the running header-plus-names tally stays within
+     * MAX_FIELD_CHARS, with a count of what was left out so the model knows the list
+     * is not exhaustive. The tally checked against MAX_FIELD_CHARS covers only the
+     * header and the included names; the trailing blank line and the
+     * "…(+N more fields)" marker are appended after that check, so the string this
+     * returns can run a little past the constant itself (a few dozen bytes at most).
+     * userPrompt() accounts for that by measuring this return value's real strlen(),
+     * not by assuming MAX_FIELD_CHARS.
+     *
+     * There is no escape hatch that forces the first name in regardless of its size:
+     * the wizard flattens nested keys into dot paths without bounding the result, so an
+     * oversized path can land first. If even the first candidate does not fit, no names
+     * are included at all — only the marker — because a whole-names-or-nothing list is
+     * the only shape that keeps this section, and so the whole message, bounded by
+     * construction.
+     *
+     * @param list<string> $sourceFields
+     */
+    private function fieldsSection(array $sourceFields): string
+    {
+        if ([] === $sourceFields) {
+            return '';
+        }
+        $header   = 'Source fields:';
+        $included = [];
+        $length   = strlen($header);
+        foreach ($sourceFields as $field) {
+            $addition = strlen("\n- " . $field);
+            if ($length + $addition > self::MAX_FIELD_CHARS) {
+                break;
+            }
+            $included[] = $field;
+            $length    += $addition;
+        }
+        $omitted = count($sourceFields) - count($included);
+        $lines   = array_map(static fn (string $field): string => '- ' . $field, $included);
+        if ($omitted > 0) {
+            $lines[] = "…(+{$omitted} more fields)";
+        }
+        return $header . "\n" . implode("\n", $lines) . "\n\n";
     }
 
     /**

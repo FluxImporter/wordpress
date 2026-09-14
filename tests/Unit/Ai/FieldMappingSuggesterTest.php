@@ -234,6 +234,94 @@ final class FieldMappingSuggesterTest extends TestCase
         self::assertStringEndsWith("\n…(sample truncated)", $user);
     }
 
+    /**
+     * MAX_SAMPLE_CHARS used to cap the encoded JSON only, while the "Source fields:"
+     * prefix ran unbounded — and AiEndpoint admits up to 500 fields of 200 characters,
+     * so a wide Step 5 source sent a prompt many times the size the constant implied.
+     */
+    public function test_a_wide_field_list_cannot_push_the_whole_message_past_the_cap(): void
+    {
+        $client = new FakeAiClient();
+        $client->answers = [$this->goodAnswer()];
+        $fields = [];
+        for ($i = 0; $i < 500; $i++) {
+            $fields[] = str_repeat('f', 190) . $i;
+        }
+
+        $this->suggester()->suggest($client, $this->records(), $fields, 'post', 'post', '', '');
+
+        $user = $client->calls[0]['user'];
+        self::assertLessThanOrEqual(FieldMappingSuggester::MAX_SAMPLE_CHARS, strlen($user));
+        self::assertTrue(mb_check_encoding($user, 'UTF-8'));
+    }
+
+    public function test_a_wide_field_list_still_leaves_real_record_data_in_the_prompt(): void
+    {
+        $client = new FakeAiClient();
+        $client->answers = [$this->goodAnswer()];
+        $fields = [];
+        for ($i = 0; $i < 500; $i++) {
+            $fields[] = str_repeat('f', 190) . $i;
+        }
+
+        $this->suggester()->suggest($client, $this->records(), $fields, 'post', 'post', '', '');
+
+        $user = $client->calls[0]['user'];
+        self::assertStringContainsString('Sample records (JSON):', $user, 'the field list must not eat the label');
+        self::assertStringContainsString('SKU-1', $user, 'at least a slice of real data must survive');
+    }
+
+    public function test_a_truncated_field_list_says_how_many_were_left_out(): void
+    {
+        $client = new FakeAiClient();
+        $client->answers = [$this->goodAnswer()];
+        $huge = str_repeat('a', 20000);
+
+        $this->suggester()->suggest($client, $this->records(1), [$huge], 'post', 'post', '', '');
+
+        $user = $client->calls[0]['user'];
+        self::assertStringContainsString('…(+1 more fields)', $user);
+        self::assertStringNotContainsString(substr($huge, 0, 50), $user, 'not even a partial slice of the name');
+        self::assertStringContainsString('SKU-1', $user, 'the sample still has room');
+        self::assertLessThanOrEqual(FieldMappingSuggester::MAX_SAMPLE_CHARS, strlen($user));
+    }
+
+    public function test_an_untruncated_field_list_carries_no_more_fields_marker(): void
+    {
+        $client = new FakeAiClient();
+        $client->answers = [$this->goodAnswer()];
+
+        $this->suggester()->suggest($client, $this->records(), self::FIELDS, 'post', 'post', '', '');
+
+        $user = $client->calls[0]['user'];
+        self::assertStringNotContainsString('more fields', $user);
+        foreach (self::FIELDS as $field) {
+            self::assertStringContainsString($field, $user);
+        }
+    }
+
+    /**
+     * The case a naive port gets wrong: with the marker appended only after a cut
+     * decided against the full budget, the assembled message overshoots by exactly the
+     * marker's length and the final backstop trims the marker itself off the end,
+     * leaving a truncated sample with no sign that anything was cut.
+     */
+    public function test_a_single_record_too_large_to_reduce_still_carries_the_truncation_marker(): void
+    {
+        $client = new FakeAiClient();
+        $client->answers = [$this->goodAnswer()];
+        $record = [];
+        for ($i = 0; $i < 80; $i++) {
+            $record['field_' . $i] = str_repeat('x', 190);
+        }
+
+        $this->suggester()->suggest($client, [$record], self::FIELDS, 'post', 'post', '', '');
+
+        $user = $client->calls[0]['user'];
+        self::assertStringEndsWith("\n…(sample truncated)", $user);
+        self::assertLessThanOrEqual(FieldMappingSuggester::MAX_SAMPLE_CHARS, strlen($user));
+    }
+
     public function test_a_prose_first_answer_is_re_asked_once(): void
     {
         $client = new FakeAiClient();

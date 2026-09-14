@@ -62,6 +62,23 @@ final class PrepareImportEndpoint extends BaseEndpoint
             return $this->error('run_in_progress', 'A run is already pending, running, or paused', 409);
         }
 
+        // resolve() returns a config carrying a `path` untouched — that short-circuit is what
+        // made a client-supplied path dangerous everywhere else — and the status check above is
+        // the only gate this route has. A row published before a path was refused at the write
+        // keeps that status and never passes back through ImportersEndpoint's publish guard, so
+        // without this it would still run and import the named file as site content. The check
+        // is on the raw stored value, before the is_array() narrowing below, so a config held as
+        // a JSON string is caught in that shape too. Nothing legitimate is refused: the wizard
+        // stores `file_id`, and resolve() produces a path at read time and never persists it.
+        if ($this->resolver->namesAFilePath($importer['source_config'] ?? null)) {
+            return $this->error(
+                'source_path_not_allowed',
+                'This importer stores a server file path, which is no longer accepted. Re-upload the file on '
+                . 'the source step and save the importer again.',
+                422,
+            );
+        }
+
         $sourceConfig = is_array($importer['source_config'] ?? null) ? $importer['source_config'] : [];
         try {
             $resolvedConfig = $this->resolver->resolve($sourceConfig);

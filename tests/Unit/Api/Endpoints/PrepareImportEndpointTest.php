@@ -168,6 +168,134 @@ final class PrepareImportEndpointTest extends TestCase
         self::assertSame('importer_not_found', $resp->get_error_code());
     }
 
+    /**
+     * THE CRITICAL. A row published before a server path was refused at the write keeps
+     * its `published` status, so it never passes back through the publish guard — and
+     * this route only checks that status before handing the stored config to resolve(),
+     * which returns a config carrying a `path` untouched. The file's contents would then
+     * be imported as published site content.
+     *
+     * A 422 alone would not prove the fix: the file could have been read before the
+     * failure. So the decoy's sentinel is asserted absent from every byte of the
+     * response, no chunk is queued, and no run is logged.
+     */
+    public function test_prepare_refuses_a_published_row_whose_stored_config_names_a_path(): void
+    {
+        $decoy = tempnam(sys_get_temp_dir(), 'decoy');
+        file_put_contents($decoy, "id,secret\n1,SENTINEL-TOPSECRET-9f3a\n");
+        $id = $this->importers->create([
+            'id'            => 'imp-stored-path',
+            'name'          => 'Legacy',
+            'source_type'   => 'file',
+            'source_config' => ['path' => $decoy, 'file_type' => 'csv', 'has_header' => true],
+            'field_mapping' => ['title_source' => 'secret', 'secret' => 'post_title'],
+            'post_type'     => 'post',
+            'unique_field'  => 'id',
+            'status'        => 'published',
+        ]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+        $rendered = (string) json_encode([
+            $resp->get_error_code(),
+            $resp->get_error_message(),
+            $resp->get_error_data(),
+        ]);
+        unlink($decoy);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('source_path_not_allowed', $resp->get_error_code());
+        self::assertSame(422, $resp->get_error_data()['status']);
+        self::assertStringNotContainsString('SENTINEL-TOPSECRET-9f3a', $rendered, 'no file content in the response');
+        self::assertStringNotContainsString($decoy, $rendered, 'nor the path it was asked to read');
+        self::assertNull($this->queue->dequeue($id, 0), 'no chunk may be queued');
+        self::assertNull($this->logs->findActiveByImporter($id), 'no run may be logged');
+    }
+
+    /**
+     * The same row written in the other shape a pre-fix config could hold. The write
+     * path is where a JSON string genuinely survives as a string — ImporterRepository
+     * stores it verbatim — so this pins the behaviour end to end: whichever shape the
+     * row was written in, the run is refused. (FileResolverTest covers the helper's two
+     * branches directly.)
+     */
+    public function test_prepare_refuses_a_stored_config_that_names_a_path_as_a_json_string(): void
+    {
+        $decoy = tempnam(sys_get_temp_dir(), 'decoy');
+        file_put_contents($decoy, "id,secret\n1,SENTINEL-TOPSECRET-9f3a\n");
+        $id = $this->importers->create([
+            'id'            => 'imp-stored-string',
+            'name'          => 'Legacy',
+            'source_type'   => 'file',
+            'source_config' => (string) json_encode(['path' => $decoy, 'file_type' => 'csv', 'has_header' => true]),
+            'field_mapping' => ['title_source' => 'secret', 'secret' => 'post_title'],
+            'post_type'     => 'post',
+            'unique_field'  => 'id',
+            'status'        => 'published',
+        ]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+        $rendered = (string) json_encode([
+            $resp->get_error_code(),
+            $resp->get_error_message(),
+            $resp->get_error_data(),
+        ]);
+        unlink($decoy);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('source_path_not_allowed', $resp->get_error_code());
+        self::assertStringNotContainsString('SENTINEL-TOPSECRET-9f3a', $rendered, 'no file content in the response');
+        self::assertStringNotContainsString($decoy, $rendered, 'nor the path it was asked to read');
+        self::assertNull($this->queue->dequeue($id, 0), 'no chunk may be queued');
+    }
+
+    /**
+     * The regression risk: `file_id` is how every legitimate importer names its file, and
+     * resolve() turns it into a path at read time. Asserted on the queued records, not
+     * only on the status code, so a guard that refused too much could not pass this.
+     */
+    public function test_prepare_still_runs_a_published_row_with_a_normal_file_id(): void
+    {
+        $csv = tempnam(sys_get_temp_dir(), 'csv');
+        file_put_contents($csv, "id,name\n1,Alice\n2,Bob\n");
+        $fileId = $this->files->create([
+            'name'     => 'x.csv',
+            'filename' => 'x.csv',
+            'path'     => $csv,
+            'type'     => 'text/csv',
+            'size'     => filesize($csv) ?: 0,
+        ]);
+        $id = $this->importers->create([
+            'id'            => 'imp-file-id',
+            'name'          => 'Normal',
+            'source_type'   => 'file',
+            'source_config' => ['file_id' => $fileId, 'file_type' => 'csv', 'has_header' => true],
+            'field_mapping' => ['title_source' => 'name', 'name' => 'post_title'],
+            'post_type'     => 'post',
+            'unique_field'  => 'id',
+            'status'        => 'published',
+        ]);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+        $data = $resp->get_data()['data'];
+        $chunk = $this->queue->dequeue($id, 0);
+        unlink($csv);
+
+        self::assertArrayHasKey('log_id', $data);
+        self::assertSame(2, $data['total_records']);
+        self::assertSame(1, $data['total_chunks']);
+        self::assertSame(
+            [['id' => '1', 'name' => 'Alice'], ['id' => '2', 'name' => 'Bob']],
+            $chunk,
+            'the stored file is what was queued for the run',
+        );
+    }
+
     public function test_records_reconciliation_summary_in_response(): void
     {
         $payload = json_encode([['name' => 'A', 'sku' => 'a1']]);

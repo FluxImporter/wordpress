@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace FluxImporter\Api\Endpoints;
 
+use Error;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Api\Services\RecordFilter;
 use FluxImporter\Core\Exceptions\FileResolverException;
 use FluxImporter\Core\Exceptions\SourceFactoryException;
 use FluxImporter\Core\SourceFactory;
 use FluxImporter\Storage\FileResolver;
+use JsonException;
+use RuntimeException;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -44,18 +47,25 @@ final class PreviewRecordsEndpoint extends BaseEndpoint
         }
 
         try {
-            $config = $this->resolver->resolve($config);
+            // resolveFromRequest(), never resolve(): `path` is a filesystem path and this
+            // config is request data, so honouring one would hand back any file the web
+            // server can read. See FileResolver::resolveFromRequest().
+            $config  = $this->resolver->resolveFromRequest($config);
+            $source  = $this->factory->create($type, $config);
+            $records = $source->fetch();
         } catch (FileResolverException $e) {
             return $this->error('file_resolution_failed', $e->getMessage(), 422);
-        }
-
-        try {
-            $source = $this->factory->create($type, $config);
         } catch (SourceFactoryException $e) {
             return $this->error('unknown_type', $e->getMessage(), 404);
+        } catch (RuntimeException | JsonException | Error $e) {
+            // The two audited exception types above carry safe messages and pass through; everything
+            // reading a source can throw beyond them gets one fixed message instead. RuntimeException
+            // covers FilesystemReader, whose text is "Unable to read file: /absolute/path", and
+            // XmlProcessorException; JsonException covers a malformed JSON file; \Error covers ordinary
+            // input, since a CSV row with more columns than its header makes CsvSource's array_combine()
+            // throw a ValueError. Each was a 500 before, and the first put a server path in the response.
+            return $this->error('source_read_failed', 'That source could not be read.', 422);
         }
-
-        $records = $source->fetch();
 
         $filters = $request->get_param('filters');
         if (is_array($filters) && array_is_list($filters) && [] !== $filters) {

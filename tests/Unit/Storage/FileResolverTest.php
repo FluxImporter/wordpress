@@ -99,4 +99,36 @@ final class FileResolverTest extends TestCase
 
         self::assertSame($config, $this->resolver->resolveFromRequest($config));
     }
+
+    /**
+     * @return list<array{0: mixed, 1: bool, 2: string}>
+     */
+    public static function configShapes(): array
+    {
+        return [
+            [['path' => '/etc/passwd'], true, 'the array shape'],
+            [['path' => '/etc/passwd', 'file_type' => 'csv'], true, 'a path beside other keys'],
+            [['path' => ['/etc/passwd']], true, 'a non-string path still names one'],
+            ['{"path":"/etc/passwd","file_type":"csv"}', true, 'the JSON string shape'],
+            [['file_id' => 7, 'file_type' => 'csv'], false, 'a file_id config'],
+            [['data_path' => 'products'], false, 'a record selector is not a filesystem path'],
+            [['element_path' => '/root/item'], false, 'nor is an element path'],
+            ['{"file_id":7}', false, 'a file_id config as a JSON string'],
+            [['path' => null], false, 'isset() semantics, matching resolve()'],
+            ['not json at all', false, 'an undecodable string names nothing'],
+            [null, false, 'a missing config'],
+            [42, false, 'a scalar config'],
+        ];
+    }
+
+    /**
+     * @dataProvider configShapes
+     */
+    public function test_names_a_file_path_across_every_shape_a_config_can_arrive_in(
+        mixed $config,
+        bool $expected,
+        string $because
+    ): void {
+        self::assertSame($expected, $this->resolver->namesAFilePath($config), $because);
+    }
 }

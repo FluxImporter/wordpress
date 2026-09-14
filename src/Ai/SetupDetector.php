@@ -177,6 +177,12 @@ final class SetupDetector
      * mb_strcut cuts on a character boundary, so a multi-byte character at the edge
      * survives whole either way.
      *
+     * NOTE: this method and fieldsSection() are one of two copies of this algorithm —
+     * FieldMappingSuggester::userPrompt() and FieldMappingSuggester::fieldsSection()
+     * are the other, differing only in the constants and in not throwing on an
+     * unencodable sample. The two should be merged into one shared helper; that
+     * refactor is deliberately separate from the fix that introduced the copy.
+     *
      * @param  list<array<array-key, mixed>> $records
      * @param  list<string>                  $sourceFields
      * @throws AiSampleException When the sample cannot be encoded as JSON.
