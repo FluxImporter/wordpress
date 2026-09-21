@@ -9,8 +9,10 @@ use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\ImportEngine;
+use FluxImporter\Importer\ImportResult;
 use FluxImporter\Importer\MappingTransforms;
 use FluxImporter\Queue\TransientChunkQueue;
+use FluxImporter\Tests\Support\DestinationStub;
 use PHPUnit\Framework\TestCase;
 
 final class ChunkedProcessorTest extends TestCase
@@ -231,5 +233,149 @@ final class ChunkedProcessorTest extends TestCase
 
         self::assertSame('completed', $result->status);
         self::assertCount(1, $GLOBALS['wp_test_users']);
+    }
+
+    // --- Slice R Task 5: the three per-record lifecycle actions ----------------------------
+
+    public function test_record_created_action_fires_once_per_created_record_with_postid_record_and_mapping(): void
+    {
+        $records = [
+            ['name' => 'A', 'sku' => 'a1'],
+            ['name' => 'B', 'sku' => 'b1'],
+        ];
+        $this->queue->enqueue('imp-1', 0, $records);
+
+        $seen = [];
+        add_action(
+            'flux_importer/import/record_created',
+            static function (int $postId, array $record, array $config) use (&$seen): void {
+                $seen[] = [$postId, $record, $config];
+            },
+            10,
+            3,
+        );
+
+        $mapping = ['title_source' => 'name', 'sku' => 'meta_sku'];
+        $result = $this->processor->processChunk('imp-1', 0, 0, $mapping, 'imp-1', 'post', 'post', ['sku']);
+
+        self::assertSame('completed', $result->status);
+        self::assertCount(2, $seen, 'one record_created per created record, not per chunk');
+        self::assertSame($records[0], $seen[0][1]);
+        self::assertSame($mapping, $seen[0][2]);
+        self::assertSame($records[1], $seen[1][1]);
+        self::assertSame($mapping, $seen[1][2]);
+        self::assertSame('A', $GLOBALS['wp_test_posts'][$seen[0][0]]['post_title'], 'postId names the real post created');
+        self::assertSame('B', $GLOBALS['wp_test_posts'][$seen[1][0]]['post_title']);
+    }
+
+    public function test_record_updated_action_fires_once_with_the_existing_postid(): void
+    {
+        $mapping = ['title_source' => 'name', 'sku' => 'meta_sku'];
+        $this->queue->enqueue('imp-1', 0, [['name' => 'A', 'sku' => 'a1']]);
+        $first = $this->processor->processChunk('imp-1', 0, 0, $mapping, 'imp-1', 'post', 'post', ['sku']);
+        self::assertSame(1, $first->stats['created']);
+
+        $seen = [];
+        add_action(
+            'flux_importer/import/record_updated',
+            static function (int $postId, array $record, array $config) use (&$seen): void {
+                $seen[] = [$postId, $record, $config];
+            },
+            10,
+            3,
+        );
+
+        $updatedRecord = ['name' => 'A renamed', 'sku' => 'a1'];
+        $this->queue->enqueue('imp-1', 1, [$updatedRecord]);
+        $second = $this->processor->processChunk('imp-1', 1, 0, $mapping, 'imp-1', 'post', 'post', ['sku']);
+
+        self::assertSame('completed', $second->status);
+        self::assertSame(1, $second->stats['updated']);
+        self::assertCount(1, $seen);
+        self::assertSame($updatedRecord, $seen[0][1]);
+        self::assertSame($mapping, $seen[0][2]);
+        self::assertSame('A renamed', $GLOBALS['wp_test_posts'][$seen[0][0]]['post_title']);
+    }
+
+    public function test_record_skipped_action_fires_once_with_the_wordpress_no_post_sentinel(): void
+    {
+        add_filter('flux_importer/destinations', static function (array $defaults): array {
+            $defaults['post'] = SkippingStub::class;
+            return $defaults;
+        });
+
+        $records = [['name' => 'A', 'sku' => 'a1']];
+        $this->queue->enqueue('imp-1', 0, $records);
+
+        $skipped = [];
+        $created = [];
+        $updated = [];
+        add_action('flux_importer/import/record_skipped', static function (int $postId, array $record, array $config) use (&$skipped): void {
+            $skipped[] = [$postId, $record, $config];
+        }, 10, 3);
+        add_action('flux_importer/import/record_created', static function () use (&$created): void {
+            $created[] = true;
+        }, 10, 3);
+        add_action('flux_importer/import/record_updated', static function () use (&$updated): void {
+            $updated[] = true;
+        }, 10, 3);
+
+        $mapping = ['title_source' => 'name', 'sku' => 'meta_sku'];
+        $result = $this->processor->processChunk('imp-1', 0, 0, $mapping, 'imp-1', 'post', 'post', ['sku']);
+
+        self::assertSame('completed', $result->status);
+        self::assertSame(1, $result->stats['skipped']);
+        self::assertCount(1, $skipped, 'exactly one record_skipped per skipped record');
+        self::assertSame(
+            0,
+            $skipped[0][0],
+            'a skipped record never had a real post; 0 is WordPress\'s own "no such post" id',
+        );
+        self::assertSame($records[0], $skipped[0][1]);
+        self::assertSame($mapping, $skipped[0][2]);
+        self::assertCount(0, $created);
+        self::assertCount(0, $updated);
+    }
+
+    public function test_failed_record_fires_none_of_the_three_lifecycle_actions(): void
+    {
+        $records = [
+            ['name' => 'A', 'sku' => 'a1'],
+            ['name' => 'no-sku'],
+        ];
+        $this->queue->enqueue('imp-1', 0, $records);
+
+        $fired = [];
+        foreach (['record_created', 'record_updated', 'record_skipped'] as $name) {
+            add_action(
+                "flux_importer/import/{$name}",
+                static function () use (&$fired, $name): void {
+                    $fired[] = $name;
+                },
+                10,
+                3,
+            );
+        }
+
+        $mapping = ['title_source' => 'name', 'sku' => 'meta_sku'];
+        $result = $this->processor->processChunk('imp-1', 0, 0, $mapping, 'imp-1', 'post', 'post', ['sku']);
+
+        self::assertSame('completed', $result->status);
+        self::assertSame(1, $result->stats['failed']);
+        self::assertSame(['record_created'], $fired, 'the failed record fires none of the three; the created one still fires its own');
+    }
+}
+
+/**
+ * A destination that always reports its record as skipped, so a test can prove
+ * flux_importer/import/record_skipped fires without a real "skip" code path existing yet
+ * anywhere in the destinations themselves.
+ */
+final class SkippingStub extends DestinationStub
+{
+    public function __construct()
+    {
+        parent::__construct(id: 'skip-stub', entityType: 'post');
+        $this->next = ImportResult::skipped('test_skip');
     }
 }

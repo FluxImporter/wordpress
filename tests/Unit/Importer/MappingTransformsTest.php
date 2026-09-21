@@ -86,4 +86,76 @@ final class MappingTransformsTest extends TestCase
         };
         self::assertSame('[abc]', (new MappingTransforms())->apply('trim', 'abc'));
     }
+
+    public function test_per_name_transform_filter_fires_with_frozen_argument_order_for_known_name(): void
+    {
+        $captured = null;
+        $record   = ['sku' => '  A-1  '];
+        add_filter(
+            'flux_importer/mapping/transform/trim',
+            function (mixed $value, mixed $raw, array $record) use (&$captured): mixed {
+                $captured = [$value, $raw, $record];
+
+                return $value;
+            },
+            10,
+            3,
+        );
+
+        $result = (new MappingTransforms())->apply('trim', '  A-1  ', $record);
+
+        self::assertSame('A-1', $result);
+        self::assertSame(['A-1', '  A-1  ', $record], $captured);
+    }
+
+    public function test_per_name_transform_filter_fires_for_unknown_name_with_value_equal_to_raw(): void
+    {
+        $captured = null;
+        add_filter(
+            'flux_importer/mapping/transform/does_not_exist',
+            function (mixed $value, mixed $raw) use (&$captured): mixed {
+                $captured = [$value, $raw];
+
+                return $value;
+            },
+            10,
+            2,
+        );
+
+        $result = (new MappingTransforms())->apply('does_not_exist', 'x');
+
+        self::assertSame('x', $result);
+        self::assertSame(['x', 'x'], $captured);
+    }
+
+    public function test_per_name_transform_filter_can_change_the_value_for_an_unknown_name(): void
+    {
+        add_filter(
+            'flux_importer/mapping/transform/reverse',
+            static fn (mixed $value): mixed => strrev((string) $value),
+            10,
+            1,
+        );
+
+        self::assertSame('cba', (new MappingTransforms())->apply('reverse', 'abc'));
+    }
+
+    public function test_apply_defaults_record_to_empty_array_for_existing_callers(): void
+    {
+        $captured = 'not-set';
+        add_filter(
+            'flux_importer/mapping/transform/trim',
+            function (mixed $value, mixed $raw, array $record) use (&$captured): mixed {
+                $captured = $record;
+
+                return $value;
+            },
+            10,
+            3,
+        );
+
+        (new MappingTransforms())->apply('trim', ' a ');
+
+        self::assertSame([], $captured);
+    }
 }

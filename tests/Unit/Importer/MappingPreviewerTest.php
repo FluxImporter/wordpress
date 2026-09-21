@@ -206,4 +206,266 @@ final class MappingPreviewerTest extends TestCase
         self::assertNull($this->previewer()->valueAt(['sku' => 'SKU-1'], 'missing'));
         self::assertNull($this->previewer()->valueAt(['sku' => 'SKU-1'], ''));
     }
+
+    public function test_walk_rules_with_no_listeners_matches_todays_shape_plus_empty_custom(): void
+    {
+        $result = $this->previewer()->walkRules(
+            ['title' => 'Hello', 'sku' => 'A-1', 'category' => 'News', 'mystery' => 'X'],
+            [
+                'title_source' => 'title',
+                'title'    => 'post_title',
+                'sku'      => 'meta_sku',
+                'category' => 'tax_category',
+                'mystery'  => 'wat_mystery',
+            ],
+            'post',
+        );
+
+        self::assertSame(
+            [
+                'core'     => ['post_title' => 'Hello'],
+                'meta'     => ['sku' => 'A-1'],
+                'tax'      => ['category' => ['News']],
+                'custom'   => [],
+                'warnings' => ['unknown_destination:wat_mystery'],
+            ],
+            $result,
+        );
+    }
+
+    public function test_map_field_value_filter_receives_arguments_in_order(): void
+    {
+        $captured = null;
+        $record   = ['sku' => 'A-1'];
+        $mapping  = ['title_source' => 'sku', 'sku' => 'meta_sku'];
+
+        add_filter(
+            'flux_importer/map_field_value',
+            function (mixed $value, string $dest, string $sourceField, array $record, array $mapping) use (&$captured): mixed {
+                $captured = [$value, $dest, $sourceField, $record, $mapping];
+
+                return $value;
+            },
+            10,
+            5,
+        );
+
+        $this->previewer()->walkRules($record, $mapping, 'post');
+
+        self::assertSame(['A-1', 'meta_sku', 'sku', $record, $mapping], $captured);
+    }
+
+    public function test_map_field_value_return_replaces_value_for_core_meta_and_tax(): void
+    {
+        add_filter(
+            'flux_importer/map_field_value',
+            static fn (mixed $value): mixed => $value . '-changed',
+            10,
+            5,
+        );
+
+        $result = $this->previewer()->walkRules(
+            ['title' => 'A', 'sku' => 'B', 'category' => 'C'],
+            [
+                'title_source' => 'title',
+                'title'    => 'post_title',
+                'sku'      => 'meta_sku',
+                'category' => 'tax_category',
+            ],
+            'post',
+        );
+
+        self::assertSame(['post_title' => 'A-changed'], $result['core']);
+        self::assertSame(['sku' => 'B-changed'], $result['meta']);
+        self::assertSame(['category' => ['C-changed']], $result['tax']);
+    }
+
+    public function test_map_field_value_fires_after_the_named_transform(): void
+    {
+        $seen = null;
+        add_filter(
+            'flux_importer/map_field_value',
+            function (mixed $value) use (&$seen): mixed {
+                $seen = $value;
+
+                return $value;
+            },
+            10,
+            5,
+        );
+
+        $this->previewer()->walkRules(
+            ['sku' => '  A-1  '],
+            ['title_source' => 'sku', 'sku' => ['field' => 'meta_sku', 'transform' => 'trim']],
+            'post',
+        );
+
+        self::assertSame('A-1', $seen);
+    }
+
+    public function test_is_custom_handler_field_receives_false_and_destination(): void
+    {
+        $captured = null;
+        add_filter(
+            'flux_importer/is_custom_handler_field',
+            function (mixed $default, string $dest) use (&$captured): mixed {
+                $captured = [$default, $dest];
+
+                return false;
+            },
+            10,
+            2,
+        );
+
+        $this->previewer()->walkRules(
+            ['x' => 'y'],
+            ['title_source' => 'x', 'x' => 'wat_x'],
+            'post',
+        );
+
+        self::assertSame([false, 'wat_x'], $captured);
+    }
+
+    public function test_is_custom_handler_field_true_claims_the_value_and_suppresses_the_warning(): void
+    {
+        add_filter('flux_importer/is_custom_handler_field', static fn (): bool => true, 10, 2);
+
+        $result = $this->previewer()->walkRules(
+            ['x' => 'y'],
+            ['title_source' => 'x', 'x' => 'wat_x'],
+            'post',
+        );
+
+        self::assertSame(['wat_x' => 'y'], $result['custom']);
+        self::assertSame([], $result['warnings']);
+    }
+
+    public function test_is_custom_handler_field_false_keeps_todays_unknown_destination_warning(): void
+    {
+        add_filter('flux_importer/is_custom_handler_field', static fn (): bool => false, 10, 2);
+
+        $result = $this->previewer()->walkRules(
+            ['x' => 'y'],
+            ['title_source' => 'x', 'x' => 'wat_x'],
+            'post',
+        );
+
+        self::assertSame([], $result['custom']);
+        self::assertContains('unknown_destination:wat_x', $result['warnings']);
+    }
+
+    public function test_per_name_transform_filter_fires_via_walk_rules_for_an_unknown_name(): void
+    {
+        $captured = null;
+        add_filter(
+            'flux_importer/mapping/transform/does_not_exist',
+            function (mixed $value, mixed $raw, array $record) use (&$captured): mixed {
+                $captured = [$value, $raw, $record];
+
+                return $value;
+            },
+            10,
+            3,
+        );
+
+        $record = ['sku' => 'x'];
+        $this->previewer()->walkRules(
+            $record,
+            ['title_source' => 'sku', 'sku' => ['field' => 'meta_sku', 'transform' => 'does_not_exist']],
+            'post',
+        );
+
+        self::assertSame(['x', 'x', $record], $captured);
+    }
+
+    public function test_per_name_transform_filter_does_not_fire_when_the_rule_names_no_transform(): void
+    {
+        $fired = false;
+        add_filter(
+            'flux_importer/mapping/transform/trim',
+            function (mixed $value) use (&$fired): mixed {
+                $fired = true;
+
+                return $value;
+            },
+            10,
+            1,
+        );
+
+        $this->previewer()->walkRules(
+            ['sku' => 'x'],
+            ['title_source' => 'sku', 'sku' => 'meta_sku'],
+            'post',
+        );
+
+        self::assertFalse($fired);
+    }
+
+    public function test_unknown_transform_warning_still_fires_when_nothing_handles_the_name(): void
+    {
+        $result = $this->previewer()->walkRules(
+            ['sku' => 'x'],
+            ['title_source' => 'sku', 'sku' => ['field' => 'meta_sku', 'transform' => 'does_not_exist']],
+            'post',
+        );
+
+        self::assertContains('unknown_transform:does_not_exist', $result['warnings']);
+    }
+
+    public function test_unknown_transform_warning_disappears_when_a_listener_handles_the_name(): void
+    {
+        add_filter(
+            'flux_importer/mapping/transform/does_not_exist',
+            static fn (mixed $value): mixed => strrev((string) $value),
+            10,
+            1,
+        );
+
+        $result = $this->previewer()->walkRules(
+            ['sku' => 'abc'],
+            ['title_source' => 'sku', 'sku' => ['field' => 'meta_sku', 'transform' => 'does_not_exist']],
+            'post',
+        );
+
+        self::assertSame(['sku' => 'cba'], $result['meta']);
+        self::assertSame([], $result['warnings']);
+    }
+
+    public function test_unknown_transform_warning_disappears_when_a_listener_returns_the_value_unchanged(): void
+    {
+        add_filter(
+            'flux_importer/mapping/transform/does_not_exist',
+            static fn (mixed $value): mixed => $value,
+            10,
+            1,
+        );
+
+        $result = $this->previewer()->walkRules(
+            ['sku' => 'abc'],
+            ['title_source' => 'sku', 'sku' => ['field' => 'meta_sku', 'transform' => 'does_not_exist']],
+            'post',
+        );
+
+        self::assertSame(['sku' => 'abc'], $result['meta']);
+        self::assertSame([], $result['warnings']);
+    }
+
+    public function test_known_transform_never_warns_with_or_without_a_listener(): void
+    {
+        $withoutListener = $this->previewer()->walkRules(
+            ['sku' => '  A-1  '],
+            ['title_source' => 'sku', 'sku' => ['field' => 'meta_sku', 'transform' => 'trim']],
+            'post',
+        );
+        self::assertSame([], $withoutListener['warnings']);
+
+        add_filter('flux_importer/mapping/transform/trim', static fn (mixed $value): mixed => $value, 10, 1);
+
+        $withListener = $this->previewer()->walkRules(
+            ['sku' => '  A-1  '],
+            ['title_source' => 'sku', 'sku' => ['field' => 'meta_sku', 'transform' => 'trim']],
+            'post',
+        );
+        self::assertSame([], $withListener['warnings']);
+    }
 }

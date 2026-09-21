@@ -127,7 +127,20 @@ export function useImportRun( importerId ) {
 					if ( abortedRef.current || unmountedRef.current ) {
 						return;
 					}
-					// Keep the cursor so the run can be resumed from where it broke.
+					// 'import_failed' is the endpoint's terminal answer: it has
+					// already written the log row to `failed`, which is not an
+					// active run, so import/resume answers 409 "No active run for
+					// this importer" and Resume becomes a button that cannot work.
+					// Drop the cursor so RunControls offers Run instead.
+					//
+					// Only this code. Every other rejection here — a network blip,
+					// a gateway 5xx, an expired nonce — leaves the row active and
+					// genuinely resumable, and for those the cursor is exactly what
+					// lets the user carry on from where the run broke.
+					if ( 'import_failed' === err?.code ) {
+						cursorRef.current = null;
+						setCanResume( false );
+					}
 					setError( err );
 					setThrottle( null );
 					setPhase( RUN_PHASES.ERROR );

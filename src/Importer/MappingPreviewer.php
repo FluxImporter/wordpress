@@ -123,6 +123,7 @@ final class MappingPreviewer
      *   core: array<string, mixed>,
      *   meta: array<string, mixed>,
      *   tax: array<string, list<mixed>>,
+     *   custom: array<string, mixed>,
      *   warnings: list<string>
      * }
      */
@@ -136,6 +137,7 @@ final class MappingPreviewer
         $core = [];
         $meta = [];
         $tax  = [];
+        $custom = [];
         $warnings = [];
 
         foreach ($mapping as $sourceField => $rule) {
@@ -151,12 +153,28 @@ final class MappingPreviewer
 
             $value = $this->valueAt($record, (string) $sourceField);
             if ('' !== $transformName) {
-                if (! $this->transforms->has($transformName)) {
+                $value = $this->transforms->apply($transformName, $value, $record);
+                // Warn only when neither the registry nor a listener on the per-name
+                // filter handles this transform name.
+                if (
+                    ! $this->transforms->has($transformName)
+                    && ! has_filter('flux_importer/mapping/transform/' . $transformName)
+                ) {
                     $warnings[] = 'unknown_transform:' . $transformName;
-                } else {
-                    $value = $this->transforms->apply($transformName, $value);
                 }
             }
+
+            // Fires after the named transform, not before: a listener must see the value
+            // the transform produced, not the raw one it would otherwise have to redo.
+            /** @var mixed $value */
+            $value = apply_filters(
+                'flux_importer/map_field_value',
+                $value,
+                $dest,
+                (string) $sourceField,
+                $record,
+                $mapping,
+            );
 
             if (str_starts_with($dest, $corePrefix)) {
                 $core[$dest] = $value;
@@ -172,10 +190,18 @@ final class MappingPreviewer
                 continue;
             }
 
+            // Gated only here, in the no-prefix-matched branch: a destination that already
+            // routes to core/meta/tax must stay there, so this only ever claims a field
+            // walkRules() would otherwise warn about, never overrides a known routing.
+            if ((bool) apply_filters('flux_importer/is_custom_handler_field', false, $dest)) {
+                $custom[$dest] = $value;
+                continue;
+            }
+
             $warnings[] = 'unknown_destination:' . $dest;
         }
 
-        return ['core' => $core, 'meta' => $meta, 'tax' => $tax, 'warnings' => $warnings];
+        return ['core' => $core, 'meta' => $meta, 'tax' => $tax, 'custom' => $custom, 'warnings' => $warnings];
     }
 
     /**

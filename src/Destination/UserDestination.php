@@ -34,10 +34,17 @@ final class UserDestination implements DestinationInterface
 
     public function upsert(DestinationPayload $payload): ImportResult
     {
-        $existingId = $this->findExistingUser($payload->importerId, $payload->compositeIdentity);
+        // The fourth find_existing_post argument is this destination's own entity type, not
+        // the payload's entity hint: users carry no post type, and ProcessImportEndpoint
+        // always resolves a user run's hint to '' -- the payload's raw value a listener could
+        // never use. getEntityType() supplies the real, always-non-empty string 'user' instead.
+        $existingId = $this->findExistingUser($payload, $this->getEntityType());
 
+        // coreFieldsForCreate() drops ID, which on this destination would otherwise rewrite
+        // an unrelated account -- conventionally the site administrator, who owns id 1. The
+        // update branch below sets ID itself, from the entity findExistingUser() resolved.
         $args = array_merge(
-            $payload->coreFields,
+            $payload->coreFieldsForCreate(),
             [
                 'display_name' => $payload->title,
                 'description'  => $payload->content,
@@ -68,20 +75,22 @@ final class UserDestination implements DestinationInterface
         return ImportResult::created($result, []);
     }
 
-    private function findExistingUser(string $importerId, string $compositeIdentity): ?int
+    private function findExistingUser(DestinationPayload $payload, string $entityType): ?int
     {
         $query = new WP_User_Query([
             'number'     => 1,
             // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded identity lookup (two indexed meta keys)
             'meta_query' => [
                 'relation' => 'AND',
-                ['key' => PostDestination::META_IMPORTER_ID, 'value' => $importerId, 'compare' => '='],
-                ['key' => PostDestination::META_UNIQUE_VALUE, 'value' => $compositeIdentity, 'compare' => '='],
+                ['key' => PostDestination::META_IMPORTER_ID, 'value' => $payload->importerId, 'compare' => '='],
+                ['key' => PostDestination::META_UNIQUE_VALUE, 'value' => $payload->compositeIdentity, 'compare' => '='],
             ],
         ]);
 
         $ids = $query->get_results();
-        return [] === $ids ? null : (int) $ids[0];
+        $existingId = [] === $ids ? null : (int) $ids[0];
+
+        return FindExistingPostFilter::apply($existingId, $payload, $entityType);
     }
 
     /**
@@ -92,11 +101,12 @@ final class UserDestination implements DestinationInterface
      */
     private function writeAuxiliaryData(int $userId, string $importerId, string $compositeIdentity, array $meta): void
     {
-        update_user_meta($userId, PostDestination::META_IMPORTER_ID, $importerId);
-        update_user_meta($userId, PostDestination::META_UNIQUE_VALUE, $compositeIdentity);
         foreach ($meta as $key => $value) {
             update_user_meta($userId, (string) $key, $value);
         }
+        // Last, so our identity wins every collision -- see PostDestination for why.
+        update_user_meta($userId, PostDestination::META_IMPORTER_ID, $importerId);
+        update_user_meta($userId, PostDestination::META_UNIQUE_VALUE, $compositeIdentity);
     }
 }
 

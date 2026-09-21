@@ -160,6 +160,48 @@ final class PrepareImportEndpoint extends BaseEndpoint
             ],
         ]);
 
+        // §19.4 freezes this as `(string $importerId, array $config)`. It fires here because
+        // the log row is where a run's identity first exists — before this line there is a
+        // validated importer but no run, so there would be nothing for a listener to look up.
+        // The config announced is the importer's STORED source config, not $resolvedConfig:
+        // resolve() adds an absolute server path for a file-backed source, and a run
+        // announcement is no place to hand one out. Everything a listener needs to resolve
+        // the file itself (the `file_id`) is in the stored config anyway.
+        //
+        // Guarded because this is the first third-party code to run against a live run, and
+        // it runs between the row's creation and this response. Unguarded, a listener that
+        // raises leaves the row on `pending`, which findActiveByImporter() counts as active —
+        // so every later attempt to run this importer is refused as `run_in_progress` and the
+        // importer is wedged behind a run that never started. §19.4 names the prepare endpoint
+        // as a lifecycle firing site, so a run that dies here ends the same way one that dies
+        // mid-chunk does: a terminal row, the cause in its stats, then the announcement.
+        try {
+            do_action('flux_importer/import/started', $importerId, $sourceConfig);
+        } catch (Throwable $e) {
+            $this->logs->mergeStats($logId, [
+                'errors'  => ['run_failed:' . $e->getMessage()],
+                'failure' => [
+                    'message'     => $e->getMessage(),
+                    'type'        => $e::class,
+                    'chunk_index' => null,
+                ],
+            ]);
+            $this->logs->update($logId, [
+                'status'       => 'failed',
+                'completed_at' => gmdate('Y-m-d H:i:s'),
+            ]);
+            do_action('flux_importer/import/failed', $importerId, $e);
+
+            // Fixed message, for the reason every source-read failure here uses one: an
+            // exception's text routinely carries an absolute server path. The cause is in
+            // the row's stats above.
+            return $this->error(
+                'import_failed',
+                'The import run stopped on an error and has been marked failed. See the run log for details.',
+                500,
+            );
+        }
+
         return $this->success([
             'log_id'         => $logId,
             'total_records'  => count($records),

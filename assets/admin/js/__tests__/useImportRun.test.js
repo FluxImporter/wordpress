@@ -658,6 +658,74 @@ describe( 'useImportRun — driver loop and controls', () => {
 		] );
 	} );
 
+	it( 'stops offering resume when the server reports the run failed', async () => {
+		// The server marks the log row `failed` before answering with this code, and
+		// `failed` is terminal — it is not an active run, so import/resume answers 409
+		// "No active run for this importer". Offering Resume here hands the user a
+		// button that cannot work; they need Run.
+		let call = 0;
+		restClient.post.mockImplementation( ( path ) => {
+			if ( path.startsWith( 'import/prepare/' ) ) {
+				return Promise.resolve( {
+					log_id: 5,
+					total_records: 10,
+					total_chunks: 3,
+				} );
+			}
+			if ( 'import/process' === path ) {
+				call += 1;
+				if ( 1 === call ) {
+					return Promise.resolve( {
+						status: 'running',
+						next_chunk_index: 1,
+						resume_offset: 0,
+						stats: { processed: 4 },
+					} );
+				}
+				return Promise.reject( {
+					code: 'import_failed',
+					message:
+						'The import run stopped on an error and has been marked failed.',
+					status: 500,
+					data: { status: 500 },
+				} );
+			}
+			return Promise.resolve( { status: 'ok' } );
+		} );
+		const { result } = await readyToRun();
+
+		await act( async () => {
+			await result.current.start();
+		} );
+
+		expect( result.current.phase ).toBe( RUN_PHASES.ERROR );
+		expect( result.current.canResume ).toBe( false );
+		// What the run already did is still on screen; only the offer to resume goes.
+		expect( result.current.stats.processed ).toBe( 4 );
+
+		// canResume alone would not prove the cursor was dropped, so drive a resume and
+		// confirm it restarts from 0,0 rather than the chunk the failure stopped on.
+		restClient.post.mockImplementation( ( path ) => {
+			if ( 'import/process' === path ) {
+				return Promise.resolve( {
+					status: 'completed',
+					stats: { processed: 10 },
+				} );
+			}
+			return Promise.resolve( { status: 'ok' } );
+		} );
+
+		await act( async () => {
+			await result.current.resume();
+		} );
+
+		expect( restClient.post ).toHaveBeenCalledWith( 'import/process', {
+			importer_id: 'imp-1',
+			chunk_index: 0,
+			resume_offset: 0,
+		} );
+	} );
+
 	it( 'keeps counters and offers resume when a process call throws', async () => {
 		let call = 0;
 		restClient.post.mockImplementation( ( path ) => {

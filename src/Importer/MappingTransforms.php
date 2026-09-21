@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace FluxImporter\Importer;
 
+// apply() documents its full parameter contract; Squiz and Slevomat disagree about a scalar @param.
+// phpcs:disable Squiz.Commenting.FunctionComment.ParamNameNoMatch,Squiz.Commenting.FunctionComment.SpacingAfterParamType,SlevomatCodingStandard.TypeHints.ParameterTypeHint.UselessAnnotation
+
 final class MappingTransforms
 {
     /** @var array<string, callable(mixed): mixed> */
@@ -26,13 +29,19 @@ final class MappingTransforms
         $this->registry = $registry;
     }
 
-    public function apply(string $name, mixed $value): mixed
+    /**
+     * @param string               $name
+     * @param mixed                $value
+     * @param array<string, mixed> $record
+     */
+    public function apply(string $name, mixed $value, array $record = []): mixed
     {
-        if (! isset($this->registry[$name])) {
-            return $value;
+        $raw = $value;
+        if (isset($this->registry[$name])) {
+            $value = ($this->registry[$name])($value);
         }
 
-        return ($this->registry[$name])($value);
+        return apply_filters('flux_importer/mapping/transform/' . $name, $value, $raw, $record);
     }
 
     public function has(string $name): bool

@@ -477,4 +477,160 @@ final class PrepareImportEndpointTest extends TestCase
         self::assertSame(['removed' => 0, 'restored' => 0], $data['reconciliation']);
         self::assertSame('publish', $GLOBALS['wp_test_posts'][50]['post_status']);
     }
+
+    public function test_import_started_fires_once_with_the_importer_id_and_its_source_config(): void
+    {
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode([['name' => 'A', 'sku' => 'a1']]), 'status' => 200],
+        ];
+        $id = $this->publishedApiImporter('https://api.example/started');
+
+        $seen = [];
+        $logSeen = [];
+        $logs = $this->logs;
+        add_action(
+            'flux_importer/import/started',
+            static function (string $importerId, array $config) use (&$seen, &$logSeen, $logs): void {
+                $seen[] = [$importerId, $config];
+                // The action's whole point of attachment: a listener must be able to find the
+                // run it was told about, which means the row exists before the announcement.
+                $logSeen[] = $logs->findActiveByImporter($importerId);
+            },
+            10,
+            2,
+        );
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $this->endpoint->handle($req);
+
+        self::assertCount(1, $seen, 'started fires exactly once per prepared run');
+        self::assertSame($id, $seen[0][0]);
+        self::assertSame(['url' => 'https://api.example/started'], $seen[0][1]);
+        self::assertNotNull($logSeen[0], 'the log row must already exist when started fires');
+        self::assertSame('pending', $logSeen[0]['status']);
+    }
+
+    /**
+     * The regression guard the config choice deserves, and which the API-shaped importers in
+     * the other started tests cannot give it: for them resolution is a no-op, so announcing
+     * the resolved config instead of the stored one would not fail a single assertion.
+     *
+     * A file-backed importer is the case where the two genuinely differ. FileResolver::resolve()
+     * swaps `file_id` for an absolute `path` on the way to reading the file, and this
+     * repository has just spent a whole change refusing request-supplied filesystem paths
+     * across four entry points. Handing that path to every listener on a public action would
+     * give it back, so the announcement carries the stored config and nothing else.
+     */
+    public function test_import_started_announces_the_stored_config_never_the_resolved_path(): void
+    {
+        $csv = tempnam(sys_get_temp_dir(), 'csv');
+        file_put_contents($csv, "id,name\n1,Alice\n");
+        $fileId = $this->files->create([
+            'name'     => 'x.csv',
+            'filename' => 'x.csv',
+            'path'     => $csv,
+            'type'     => 'text/csv',
+            'size'     => filesize($csv) ?: 0,
+        ]);
+        $id = $this->importers->create([
+            'id'            => 'imp-started-file',
+            'name'          => 'File backed',
+            'source_type'   => 'file',
+            'source_config' => ['file_id' => $fileId, 'file_type' => 'csv', 'has_header' => true],
+            'field_mapping' => ['title_source' => 'name', 'name' => 'post_title'],
+            'post_type'     => 'post',
+            'unique_field'  => 'id',
+            'status'        => 'published',
+        ]);
+
+        $seen = [];
+        add_action('flux_importer/import/started', static function (string $importerId, array $config) use (
+            &$seen
+        ): void {
+            $seen[] = $config;
+        }, 10, 2);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+        unlink($csv);
+
+        // The run really did resolve and read the file, so this is not passing because
+        // resolution never happened.
+        self::assertSame(1, $resp->get_data()['data']['total_records']);
+
+        self::assertCount(1, $seen);
+        self::assertSame($fileId, $seen[0]['file_id'], 'the stored handle the wizard wrote');
+        self::assertArrayNotHasKey('path', $seen[0], 'never the absolute server path resolve() produces');
+        self::assertStringNotContainsString($csv, (string) json_encode($seen[0]));
+    }
+
+    public function test_a_throwing_started_listener_ends_the_run_instead_of_wedging_the_importer(): void
+    {
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode([['name' => 'A', 'sku' => 'a1']]), 'status' => 200],
+        ];
+        $id = $this->publishedApiImporter('https://api.example/started-throws');
+
+        // The announcement is the first third-party code to run against a live run, and it
+        // runs after the row exists. Unguarded, a listener that raises leaves the row on
+        // `pending` — which findActiveByImporter() counts as active, so every later run of
+        // this importer is refused as run_in_progress and the importer is wedged.
+        add_action('flux_importer/import/started', static function (): void {
+            throw new \LogicException('started listener exploded on /srv/private/key.pem');
+        }, 10, 2);
+
+        $seen = [];
+        add_action('flux_importer/import/failed', static function (string $importerId, \Throwable $e) use (
+            &$seen
+        ): void {
+            $seen[] = [$importerId, $e];
+        }, 10, 2);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame('import_failed', $resp->get_error_code());
+        self::assertSame(500, $resp->get_error_data()['status']);
+        self::assertNull($this->logs->findActiveByImporter($id), 'the run must not stay active');
+
+        $rows = $this->logs->findByImporter($id);
+        self::assertCount(1, $rows);
+        self::assertSame('failed', $rows[0]['status']);
+        self::assertNotNull($rows[0]['completed_at']);
+        self::assertSame(
+            'started listener exploded on /srv/private/key.pem',
+            $rows[0]['stats']['failure']['message'],
+        );
+
+        self::assertCount(1, $seen);
+        self::assertInstanceOf(\LogicException::class, $seen[0][1]);
+
+        $body = $resp->get_error_message() . ' ' . var_export($resp->get_error_data(), true);
+        self::assertStringNotContainsString('/srv/private', $body);
+    }
+
+    public function test_import_started_does_not_fire_when_the_run_is_refused(): void
+    {
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode([['name' => 'A', 'sku' => 'a1']]), 'status' => 200],
+        ];
+        $id = $this->publishedApiImporter('https://api.example/refused');
+        $this->logs->create(['importer_id' => $id, 'status' => 'running']);
+
+        $fired = 0;
+        add_action('flux_importer/import/started', static function () use (&$fired): void {
+            ++$fired;
+        }, 10, 2);
+
+        $req = new WP_REST_Request('POST', '');
+        $req->set_param('id', $id);
+        $resp = $this->endpoint->handle($req);
+
+        self::assertInstanceOf(\WP_Error::class, $resp);
+        self::assertSame(0, $fired, 'no row is created, so no run started');
+    }
 }

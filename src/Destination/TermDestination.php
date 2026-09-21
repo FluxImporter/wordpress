@@ -34,11 +34,16 @@ final class TermDestination implements DestinationInterface
 
     public function upsert(DestinationPayload $payload): ImportResult
     {
+        // '' is what ProcessImportEndpoint produces for a term importer with no taxonomy
+        // configured. The payload carries this raw value, not a normalised one -- ImportEngine
+        // only normalises an empty hint for before_import's own argument, never for the
+        // payload -- so an unconfigured importer fails here rather than reaching a write
+        // against a taxonomy that does not exist.
         if ('' === $payload->entityHint) {
             return ImportResult::failed('taxonomy_required');
         }
 
-        $existingId = $this->findExistingTerm($payload->importerId, $payload->compositeIdentity, $payload->entityHint);
+        $existingId = $this->findExistingTerm($payload, $payload->entityHint);
 
         $args = array_intersect_key(
             $payload->coreFields,
@@ -72,7 +77,7 @@ final class TermDestination implements DestinationInterface
         return ImportResult::created($termId, []);
     }
 
-    private function findExistingTerm(string $importerId, string $compositeIdentity, string $taxonomy): ?int
+    private function findExistingTerm(DestinationPayload $payload, string $taxonomy): ?int
     {
         $query = new WP_Term_Query([
             'taxonomy'   => $taxonomy,
@@ -81,17 +86,23 @@ final class TermDestination implements DestinationInterface
             // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded identity lookup (two indexed meta keys)
             'meta_query' => [
                 'relation' => 'AND',
-                ['key' => PostDestination::META_IMPORTER_ID, 'value' => $importerId, 'compare' => '='],
-                ['key' => PostDestination::META_UNIQUE_VALUE, 'value' => $compositeIdentity, 'compare' => '='],
+                ['key' => PostDestination::META_IMPORTER_ID, 'value' => $payload->importerId, 'compare' => '='],
+                ['key' => PostDestination::META_UNIQUE_VALUE, 'value' => $payload->compositeIdentity, 'compare' => '='],
             ],
         ]);
 
         $ids = $query->get_terms();
-        if ([] === $ids || ! is_array($ids)) {
-            return null;
+        $existingId = null;
+        if ([] !== $ids && is_array($ids)) {
+            $first = $ids[0];
+            $existingId = $first instanceof \WP_Term ? $first->term_id : (int) $first;
         }
-        $first = $ids[0];
-        return $first instanceof \WP_Term ? $first->term_id : (int) $first;
+
+        // For a term the fourth find_existing_post argument is the taxonomy -- §3.4: the
+        // name reads post-shaped, but it applies to all three destinations. An importer with
+        // no taxonomy configured never gets this far: upsert() refuses it above, so $taxonomy
+        // is always a real, non-empty name by the time a listener sees it.
+        return FindExistingPostFilter::apply($existingId, $payload, $taxonomy);
     }
 
     /**
@@ -102,11 +113,12 @@ final class TermDestination implements DestinationInterface
      */
     private function writeAuxiliaryData(int $termId, string $importerId, string $compositeIdentity, array $meta): void
     {
-        update_term_meta($termId, PostDestination::META_IMPORTER_ID, $importerId);
-        update_term_meta($termId, PostDestination::META_UNIQUE_VALUE, $compositeIdentity);
         foreach ($meta as $key => $value) {
             update_term_meta($termId, (string) $key, $value);
         }
+        // Last, so our identity wins every collision -- see PostDestination for why.
+        update_term_meta($termId, PostDestination::META_IMPORTER_ID, $importerId);
+        update_term_meta($termId, PostDestination::META_UNIQUE_VALUE, $compositeIdentity);
     }
 }
 

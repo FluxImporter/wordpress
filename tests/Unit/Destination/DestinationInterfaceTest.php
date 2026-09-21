@@ -35,6 +35,7 @@ final class DestinationInterfaceTest extends TestCase
             meta: [],
             taxAssignments: [],
             entityHint: 'h',
+            identityValues: ['sku' => '1'],
         );
         self::assertInstanceOf(ImportResult::class, $stub->upsert($payload));
         self::assertCount(1, $stub->upserts);

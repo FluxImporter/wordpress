@@ -39,11 +39,14 @@ final class PostDestination implements DestinationInterface
 
     public function upsert(DestinationPayload $payload): ImportResult
     {
-        $existingId = $this->findExistingPost($payload->importerId, $payload->compositeIdentity, $payload->entityHint);
+        $existingId = $this->findExistingPost($payload, $payload->entityHint);
 
+        // Which post this writes to is findExistingPost()'s decision and nothing else's. ID
+        // is dropped by coreFieldsForCreate() -- see DestinationPayload for the hazard -- and
+        // reinstated below only on the update branch, from the entity the lookup resolved.
         $postArgs = array_merge(
             ['post_status' => 'publish'],
-            $payload->coreFields,
+            $payload->coreFieldsForCreate(),
             [
                 'post_title'   => $payload->title,
                 'post_content' => $payload->content,
@@ -87,7 +90,7 @@ final class PostDestination implements DestinationInterface
         return ImportResult::created($result, $warnings);
     }
 
-    private function findExistingPost(string $importerId, string $compositeIdentity, string $postType): ?int
+    private function findExistingPost(DestinationPayload $payload, string $postType): ?int
     {
         $query = new WP_Query([
             'post_type'      => $postType,
@@ -96,20 +99,18 @@ final class PostDestination implements DestinationInterface
             // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded identity lookup (two indexed meta keys)
             'meta_query'     => [
                 'relation' => 'AND',
-                ['key' => self::META_IMPORTER_ID, 'value' => $importerId, 'compare' => '='],
-                ['key' => self::META_UNIQUE_VALUE, 'value' => $compositeIdentity, 'compare' => '='],
+                ['key' => self::META_IMPORTER_ID, 'value' => $payload->importerId, 'compare' => '='],
+                ['key' => self::META_UNIQUE_VALUE, 'value' => $payload->compositeIdentity, 'compare' => '='],
             ],
         ]);
 
-        if ([] === $query->posts) {
-            return null;
-        }
-        $first = $query->posts[0];
-        if (is_int($first)) {
-            return $first;
+        $existingId = null;
+        if ([] !== $query->posts) {
+            $first = $query->posts[0];
+            $existingId = is_int($first) ? $first : (int) $first->ID;
         }
 
-        return (int) $first->ID;
+        return FindExistingPostFilter::apply($existingId, $payload, $postType);
     }
 
     /**
@@ -127,15 +128,25 @@ final class PostDestination implements DestinationInterface
         array $meta,
         array $taxAssignments
     ): array {
-        update_post_meta($postId, self::META_IMPORTER_ID, $importerId);
-        update_post_meta($postId, self::META_UNIQUE_VALUE, $compositeIdentity);
         foreach ($meta as $key => $value) {
             update_post_meta($postId, (string) $key, $value);
         }
+        // Last, so our identity wins every collision. The payload's meta can carry either of
+        // these keys two ways: a mapping rule naming meta__flux_unique_value, which a user
+        // can type today, or a flux_importer/mapped_data listener adding it. Either would
+        // overwrite the identity the next run's lookup keys on, and the run after that would
+        // create a duplicate of every record instead of updating it.
+        update_post_meta($postId, self::META_IMPORTER_ID, $importerId);
+        update_post_meta($postId, self::META_UNIQUE_VALUE, $compositeIdentity);
 
         $warnings = [];
         foreach ($taxAssignments as $taxonomy => $terms) {
-            $result = wp_set_object_terms($postId, $terms, $taxonomy, false);
+            // PHP converts a numeric-string array key back to an int; a taxonomy named
+            // numerically would otherwise arrive here as an int. Real wp_set_object_terms()
+            // has no type hints and would just fail with a WP_Error the line below already
+            // turns into a warning, but the test stub declares string $taxonomy, so an
+            // uncast int throws a TypeError there and only there.
+            $result = wp_set_object_terms($postId, $terms, (string) $taxonomy, false);
             if ($result instanceof WP_Error) {
                 $warnings[] = sprintf('tax_assignment_failed:%s:%s', $taxonomy, $result->get_error_message());
             }

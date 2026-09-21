@@ -6,6 +6,9 @@ declare(strict_types=1);
 $GLOBALS['wp_test_calls'] = [];
 $GLOBALS['wp_test_options'] = [];
 $GLOBALS['wp_test_filters'] = [];
+// Registered action callbacks, keyed by hook, in registration order. do_action() runs them;
+// nothing in src/ fired an action before Slice R, so the stub only recorded the call.
+$GLOBALS['wp_test_actions'] = [];
 $GLOBALS['wp_test_http_calls'] ??= [];
 $GLOBALS['wp_test_http_queue'] ??= [];
 $GLOBALS['wp_test_posts']        ??= [];
@@ -28,9 +31,116 @@ $GLOBALS['wp_test_insert_term_override'] ??= null;
 $GLOBALS['wp_test_update_term_override'] ??= null;
 $GLOBALS['wp_test_current_screen'] = null;
 
+/**
+ * Normalises whatever is stored under a hook key into a list of listener entries.
+ *
+ * Two shapes are supported. add_filter()/add_action() store a list of
+ * ['callback' => ..., 'priority' => int, 'accepted_args' => int] entries, which is how a
+ * chain of several listeners is represented. Around twenty tests instead assign a bare
+ * callable straight into $GLOBALS['wp_test_filters'][$hook]; that keeps working and keeps
+ * its old contract of receiving every argument, which is what accepted_args === null means.
+ *
+ * @return list<array{callback: mixed, priority: int, accepted_args: int|null}>
+ */
+function flux_test_hook_entries(mixed $stored): array {
+    if (null === $stored) {
+        return [];
+    }
+    // Checked before the array branch: [$object, 'method'] is both an array and a callable.
+    if (is_callable($stored)) {
+        return [['callback' => $stored, 'priority' => 10, 'accepted_args' => null]];
+    }
+    if (! is_array($stored)) {
+        return [];
+    }
+
+    $entries = [];
+    foreach ($stored as $entry) {
+        if (! is_array($entry) || ! array_key_exists('callback', $entry)) {
+            continue;
+        }
+        $accepted = $entry['accepted_args'] ?? null;
+        $entries[] = [
+            'callback'      => $entry['callback'],
+            'priority'      => (int) ($entry['priority'] ?? 10),
+            'accepted_args' => null === $accepted ? null : (int) $accepted,
+        ];
+    }
+
+    // usort is stable in PHP 8, so registration order survives within one priority.
+    usort($entries, static fn (array $a, array $b): int => $a['priority'] <=> $b['priority']);
+
+    return $entries;
+}
+
+/**
+ * Slices the argument list the way WordPress does, to the listener's accepted_args.
+ *
+ * @param  list<mixed> $args
+ * @return list<mixed>
+ */
+function flux_test_hook_args(array $args, ?int $accepted): array {
+    return null === $accepted ? $args : array_slice($args, 0, max(0, $accepted));
+}
+
+/**
+ * Mirrors WordPress's _wp_filter_build_unique_id(): the identity a callback is registered,
+ * deduplicated, removed and looked up by. A string callback (a function name, or the
+ * 'Class::method' form) is its own id. Otherwise the id is built from the target object's own
+ * identity (spl_object_hash), never its source code -- which is why two closures with
+ * identical bodies are still two distinct listeners in real WordPress, and here.
+ */
+function flux_test_callback_id(callable $callback): ?string {
+    if (is_string($callback)) {
+        return $callback;
+    }
+    if (is_object($callback)) {
+        // Closures (and any other invokable object) are identified by their own identity.
+        $callback = [$callback, ''];
+    } else {
+        $callback = (array) $callback;
+    }
+    if (is_object($callback[0])) {
+        return spl_object_hash($callback[0]) . $callback[1];
+    }
+    if (is_string($callback[0])) {
+        return $callback[0] . '::' . $callback[1];
+    }
+    return null;
+}
+
+/**
+ * Shared by add_filter()/add_action(): WordPress stores callbacks keyed by [priority][id], so
+ * registering the same callback at the same priority twice overwrites that one slot rather
+ * than adding a second listener -- and, because overwriting a PHP array key in place does not
+ * move it, the callback keeps its original position in the chain rather than moving to the
+ * end. A different priority, or a different callback (by the id above), is a new entry -- two
+ * extensions filtering one hook is the case handle_custom_field's $handled parameter exists
+ * for, so a chain of distinct listeners is still the point of this function, not just dedup.
+ *
+ * @param  list<array{callback: mixed, priority: int, accepted_args: int|null}> $chain
+ * @return list<array{callback: mixed, priority: int, accepted_args: int|null}>
+ */
+function flux_test_add_hook_entry(array $chain, callable $callback, int $priority, int $accepted_args): array {
+    $id = flux_test_callback_id($callback);
+    foreach ($chain as $index => $entry) {
+        if ($entry['priority'] !== $priority || ! is_callable($entry['callback'])) {
+            continue;
+        }
+        if (flux_test_callback_id($entry['callback']) === $id) {
+            $chain[$index] = compact('callback', 'priority', 'accepted_args');
+            return $chain;
+        }
+    }
+    $chain[] = compact('callback', 'priority', 'accepted_args');
+    return $chain;
+}
+
 if (! function_exists('add_action')) {
     function add_action(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
         $GLOBALS['wp_test_calls']['add_action'][] = compact('hook', 'callback', 'priority', 'accepted_args');
+        $chain = flux_test_hook_entries($GLOBALS['wp_test_actions'][$hook] ?? null);
+        $GLOBALS['wp_test_actions'][$hook] = flux_test_add_hook_entry($chain, $callback, $priority, $accepted_args);
         return true;
     }
 }
@@ -38,25 +148,159 @@ if (! function_exists('add_action')) {
 if (! function_exists('add_filter')) {
     function add_filter(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
         $GLOBALS['wp_test_calls']['add_filter'][] = compact('hook', 'callback', 'priority', 'accepted_args');
-        $GLOBALS['wp_test_filters'][$hook] = $callback;
+        $chain = flux_test_hook_entries($GLOBALS['wp_test_filters'][$hook] ?? null);
+        $GLOBALS['wp_test_filters'][$hook] = flux_test_add_hook_entry($chain, $callback, $priority, $accepted_args);
         return true;
     }
 }
 
 if (! function_exists('remove_filter')) {
     function remove_filter(string $hook, callable $callback, int $priority = 10): bool {
-        if (($GLOBALS['wp_test_filters'][$hook] ?? null) === $callback) {
+        $stored = $GLOBALS['wp_test_filters'][$hook] ?? null;
+        if (null === $stored) {
+            return false;
+        }
+        if (is_callable($stored)) {
+            if ($stored === $callback) {
+                unset($GLOBALS['wp_test_filters'][$hook]);
+                return true;
+            }
+            return false;
+        }
+
+        $kept = [];
+        $removed = false;
+        foreach (flux_test_hook_entries($stored) as $entry) {
+            if (! $removed && $entry['callback'] === $callback && $entry['priority'] === $priority) {
+                $removed = true;
+                continue;
+            }
+            $kept[] = $entry;
+        }
+        if ([] === $kept) {
             unset($GLOBALS['wp_test_filters'][$hook]);
+        } else {
+            $GLOBALS['wp_test_filters'][$hook] = $kept;
+        }
+        return $removed;
+    }
+}
+
+if (! function_exists('remove_action')) {
+    // The action twin of remove_filter() above -- same comparison, same priority
+    // sensitivity, targeting $wp_test_actions instead of $wp_test_filters.
+    function remove_action(string $hook, callable $callback, int $priority = 10): bool {
+        $stored = $GLOBALS['wp_test_actions'][$hook] ?? null;
+        if (null === $stored) {
+            return false;
+        }
+        if (is_callable($stored)) {
+            if ($stored === $callback) {
+                unset($GLOBALS['wp_test_actions'][$hook]);
+                return true;
+            }
+            return false;
+        }
+
+        $kept = [];
+        $removed = false;
+        foreach (flux_test_hook_entries($stored) as $entry) {
+            if (! $removed && $entry['callback'] === $callback && $entry['priority'] === $priority) {
+                $removed = true;
+                continue;
+            }
+            $kept[] = $entry;
+        }
+        if ([] === $kept) {
+            unset($GLOBALS['wp_test_actions'][$hook]);
+        } else {
+            $GLOBALS['wp_test_actions'][$hook] = $kept;
+        }
+        return $removed;
+    }
+}
+
+/**
+ * Shared by has_filter()/has_action(). Mirrors WP_Hook::has_filter(): with no $callback,
+ * whether anything at all is registered; with one, the priority it is registered at, or false;
+ * with a $priority too, whether it is registered at exactly that one.
+ *
+ * @param list<array{callback: mixed, priority: int, accepted_args: int|null}> $entries
+ */
+function flux_test_has_hook(array $entries, callable|false $callback, int|false $priority): bool|int {
+    if (false === $callback) {
+        return [] !== $entries;
+    }
+    $id = flux_test_callback_id($callback);
+    if (null === $id) {
+        return false;
+    }
+    foreach ($entries as $entry) {
+        if (! is_callable($entry['callback']) || flux_test_callback_id($entry['callback']) !== $id) {
+            continue;
+        }
+        if (false === $priority) {
+            return $entry['priority'];
+        }
+        if ($entry['priority'] === $priority) {
             return true;
         }
-        return false;
+    }
+    return false;
+}
+
+/**
+ * wp_unique_term_slug(): a slug already taken in a taxonomy gains a numeric suffix rather
+ * than being refused. Core's version also walks parents for a hierarchical taxonomy before
+ * falling back to a counter; this models the counter alone, which is the part that decides
+ * whether an insert succeeds.
+ */
+function flux_test_unique_term_slug(string $slug, string $taxonomy): string {
+    $taken = [];
+    foreach ($GLOBALS['wp_test_term_store'] ?? [] as $row) {
+        if ((string) ($row['taxonomy'] ?? '') === $taxonomy) {
+            $taken[(string) ($row['slug'] ?? '')] = true;
+        }
+    }
+    if (! isset($taken[$slug])) {
+        return $slug;
+    }
+    $suffix = 2;
+    while (isset($taken[$slug . '-' . (string) $suffix])) {
+        $suffix++;
+    }
+    return $slug . '-' . (string) $suffix;
+}
+
+if (! function_exists('has_filter')) {
+    function has_filter(string $hook_name, callable|false $callback = false, int|false $priority = false): bool|int {
+        return flux_test_has_hook(
+            flux_test_hook_entries($GLOBALS['wp_test_filters'][$hook_name] ?? null),
+            $callback,
+            $priority,
+        );
+    }
+}
+
+if (! function_exists('has_action')) {
+    function has_action(string $hook_name, callable|false $callback = false, int|false $priority = false): bool|int {
+        return flux_test_has_hook(
+            flux_test_hook_entries($GLOBALS['wp_test_actions'][$hook_name] ?? null),
+            $callback,
+            $priority,
+        );
     }
 }
 
 if (! function_exists('apply_filters')) {
     function apply_filters(string $hook, mixed $value, mixed ...$args): mixed {
-        if (isset($GLOBALS['wp_test_filters'][$hook]) && is_callable($GLOBALS['wp_test_filters'][$hook])) {
-            return ($GLOBALS['wp_test_filters'][$hook])($value, ...$args);
+        foreach (flux_test_hook_entries($GLOBALS['wp_test_filters'][$hook] ?? null) as $entry) {
+            if (! is_callable($entry['callback'])) {
+                continue;
+            }
+            // The filtered value is argument one, so it is threaded through the chain.
+            $passed = flux_test_hook_args(array_merge([$value], $args), $entry['accepted_args']);
+            $value = ($entry['callback'])(...$passed);
         }
         return $value;
     }
@@ -65,6 +309,12 @@ if (! function_exists('apply_filters')) {
 if (! function_exists('do_action')) {
     function do_action(string $hook, mixed ...$args): void {
         $GLOBALS['wp_test_calls']['do_action'][] = ['hook' => $hook, 'args' => $args];
+        foreach (flux_test_hook_entries($GLOBALS['wp_test_actions'][$hook] ?? null) as $entry) {
+            if (! is_callable($entry['callback'])) {
+                continue;
+            }
+            ($entry['callback'])(...flux_test_hook_args($args, $entry['accepted_args']));
+        }
     }
 }
 
@@ -444,6 +694,28 @@ if (! function_exists('wp_insert_post')) {
         if (! empty($GLOBALS['wp_test_insert_override'])) {
             return $GLOBALS['wp_test_insert_override'];
         }
+        // Real wp_insert_post() (wp-includes/post.php, the `if ( ! empty( $postarr['ID'] ) )`
+        // branch) treats a non-empty ID as an UPDATE of that post, and refuses an ID no post
+        // owns. This stub used to force `['ID' => $id]` last and so discarded a supplied one
+        // entirely, which made the most destructive thing a mapped_data listener can do --
+        // routing a create onto an unrelated entity -- invisible to every test.
+        //
+        // Both halves are modelled on purpose. Without the update branch, a create carrying
+        // someone else's ID looks harmless here while it overwrites that post on a real site.
+        // Without the refusal, a create that correctly strips the ID is indistinguishable
+        // from one that merely ignored it.
+        if (! empty($postarr['ID'])) {
+            $existingId = (int) $postarr['ID'];
+            if (! isset($GLOBALS['wp_test_posts'][$existingId])) {
+                return $wpError ? new WP_Error('invalid_post', 'Invalid post ID.') : 0;
+            }
+            $GLOBALS['wp_test_posts'][$existingId] = array_merge(
+                $GLOBALS['wp_test_posts'][$existingId],
+                $postarr,
+                ['ID' => $existingId]
+            );
+            return $existingId;
+        }
         $id = ++$GLOBALS['wp_test_post_id_seq'];
         $GLOBALS['wp_test_posts'][$id] = array_merge(
             ['ID' => $id, 'post_status' => 'publish', 'post_type' => 'post'],
@@ -532,14 +804,71 @@ if (! function_exists('wp_insert_user')) {
         if (! empty($GLOBALS['wp_test_insert_user_override'])) {
             return $GLOBALS['wp_test_insert_user_override'];
         }
-        $login = (string) ($userdata['user_login'] ?? '');
+        // Real wp_insert_user() (wp-includes/user.php) treats a non-empty ID as an update of
+        // that user and refuses an ID no user owns -- see wp_insert_post() above for why the
+        // stub has to model both halves rather than discarding a supplied ID.
+        $update = false;
+        $existingId = 0;
+        if (! empty($userdata['ID'])) {
+            $existingId = (int) $userdata['ID'];
+            if (! isset($GLOBALS['wp_test_users'][$existingId])) {
+                return new WP_Error('invalid_user_id', 'Invalid user ID.');
+            }
+            $update = true;
+        }
+        $stored = $update ? $GLOBALS['wp_test_users'][$existingId] : [];
+        $login = (string) ($userdata['user_login'] ?? $stored['user_login'] ?? '');
         if ('' === $login) {
             return new WP_Error('empty_user_login', 'Cannot create a user with an empty login name.');
         }
-        $email = (string) ($userdata['user_email'] ?? '');
+        $email = (string) ($userdata['user_email'] ?? $stored['user_email'] ?? '');
         $pass  = (string) ($userdata['user_pass'] ?? '');
-        if ('' === $email && '' === $pass) {
+        if (! $update && '' === $email && '' === $pass) {
             return new WP_Error('user_email_or_pass_required', 'A user requires either an email or password.');
+        }
+        // The two uniqueness checks have DIFFERENT guards, which an earlier version of this
+        // stub got wrong by treating them alike.
+        //
+        // user.php:2270 -- login, create path only: `if ( ! $update && username_exists(
+        // $user_login ) )`. A user keeping its own login through an update is not a duplicate
+        // of itself. Compared exactly here; WordPress's username_exists() goes through SQL,
+        // whose case sensitivity is a collation property and not something the PHP source
+        // states, so this stub does not claim to model it.
+        if (! $update) {
+            foreach ($GLOBALS['wp_test_users'] as $existing) {
+                if ((string) ($existing['user_login'] ?? '') === $login) {
+                    return new WP_Error('existing_user_login', 'Sorry, that username already exists!');
+                }
+            }
+        }
+        // user.php:2344-2349 -- email, on a create AND on an update that CHANGES the address:
+        // `( ! $update || ( ! empty( $old_user_data ) && 0 !== strcasecmp( $user_email,
+        // $old_user_data->user_email ) ) ) && ! defined( 'WP_IMPORTING' ) && email_exists(
+        // $user_email )`. An update that leaves the address alone skips the check entirely,
+        // which is why no self-exclusion is needed here either.
+        //
+        // The WP_IMPORTING arm is deliberately NOT modelled: this plugin never defines that
+        // constant (nothing in src/ or fluximporter.php does), so on a real site the check
+        // always applies to our writes. Modelling the escape hatch would make the stub
+        // looser than the code path we actually take.
+        $emailChanged = ! $update || 0 !== strcasecmp($email, (string) ($stored['user_email'] ?? ''));
+        if ('' !== $email && $emailChanged) {
+            foreach ($GLOBALS['wp_test_users'] as $existing) {
+                if (0 === strcasecmp((string) ($existing['user_email'] ?? ''), $email)) {
+                    return new WP_Error('existing_user_email', 'Sorry, that email address is already used!');
+                }
+            }
+        }
+        if ($update) {
+            $GLOBALS['wp_test_users'][$existingId] = array_merge(
+                $GLOBALS['wp_test_users'][$existingId],
+                $userdata,
+                ['ID' => $existingId],
+            );
+            if (isset($userdata['description'])) {
+                $GLOBALS['wp_test_usermeta'][$existingId]['description'] = (string) $userdata['description'];
+            }
+            return $existingId;
         }
         $id = ++$GLOBALS['wp_test_user_id_seq'];
         $GLOBALS['wp_test_users'][$id] = array_merge(
@@ -623,18 +952,85 @@ if (! function_exists('wp_insert_term')) {
         if ('' === trim($name)) {
             return new WP_Error('empty_term_name', 'A name is required to create a term.');
         }
+        // wp-includes/taxonomy.php: `$slug_provided = ! empty( $args['slug'] )`, and an
+        // absent or empty slug is derived from the name. `??` alone would keep an explicit
+        // '' and diverge.
+        $slugProvided = ! empty($args['slug']);
+        $slug = $slugProvided ? (string) $args['slug'] : sanitize_title_for_query($name);
+        $parent = (int) ($args['parent'] ?? 0);
+
+        // Real wp_insert_term() refuses a duplicate on a NAME match and nothing else: both
+        // term_exists returns are nested inside `if ( $name_match )`. The match is scoped to
+        // the taxonomy and the parent, and compared case-insensitively
+        // (`strtolower( $name ) === strtolower( $_match->name )`). A supplied slug narrows
+        // that further -- `! $slug_provided || $name_match->slug === $slug || $slug_match` --
+        // but never refuses on its own: a slug colliding with a DIFFERENTLY named term falls
+        // through to wp_unique_term_slug() and inserts. This stub used to refuse that, which
+        // was stricter than WordPress under a comment claiming to describe it.
+        //
+        // The existing term id travels as the error's DATA, which is what callers use to
+        // recover the term they collided with.
+        $nameMatch = null;
+        $slugMatch = null;
+        foreach ($GLOBALS['wp_test_term_store'] as $existing) {
+            if ((string) ($existing['taxonomy'] ?? '') !== $taxonomy) {
+                continue;
+            }
+            if (null === $slugMatch && (string) ($existing['slug'] ?? '') === $slug) {
+                $slugMatch = $existing;
+            }
+            if (
+                null === $nameMatch
+                && (int) ($existing['parent'] ?? 0) === $parent
+                && strtolower((string) ($existing['name'] ?? '')) === strtolower($name)
+            ) {
+                $nameMatch = $existing;
+            }
+        }
+        if (null !== $nameMatch) {
+            $slugAgrees = ! $slugProvided || (string) ($nameMatch['slug'] ?? '') === $slug;
+            if (! is_taxonomy_hierarchical($taxonomy)) {
+                if ($slugAgrees || null !== $slugMatch) {
+                    return new WP_Error(
+                        'term_exists',
+                        'A term with the name provided already exists in this taxonomy.',
+                        (int) ($nameMatch['term_id'] ?? 0),
+                    );
+                }
+            } else {
+                // taxonomy.php:2567. The message differs by hierarchy, and it is not
+                // cosmetic: TermDestination::upsert() passes get_error_message() into
+                // ImportResult::failed(), so this text reaches the user's run log.
+                $collision = $slugAgrees ? $nameMatch : $slugMatch;
+                if (null !== $collision) {
+                    return new WP_Error(
+                        'term_exists',
+                        'A term with the name provided already exists with this parent.',
+                        (int) ($collision['term_id'] ?? 0),
+                    );
+                }
+            }
+        }
+
+        // wp_unique_term_slug(): a slug already taken in this taxonomy is suffixed rather
+        // than refused. Modelled because it is what replaces the slug refusal removed above;
+        // leaving it out would trade one divergence for another.
+        $slug = flux_test_unique_term_slug($slug, $taxonomy);
         $id = ++$GLOBALS['wp_test_term_id_seq'];
         $GLOBALS['wp_test_term_store'][$id] = array_merge(
             [
                 'term_id'     => $id,
                 'name'        => $name,
                 'taxonomy'    => $taxonomy,
-                'slug'        => $args['slug'] ?? sanitize_title_for_query($name),
+                'slug'        => $slug,
                 'description' => (string) ($args['description'] ?? ''),
                 'parent'      => (int) ($args['parent'] ?? 0),
             ],
             $args,
-            ['term_id' => $id, 'name' => $name, 'taxonomy' => $taxonomy],
+            // slug and parent are forced last, after $args: the slug stored is the one
+            // wp_unique_term_slug() settled on, which is not necessarily the one supplied,
+            // and parent is stored as the int WordPress keeps it as.
+            ['term_id' => $id, 'name' => $name, 'taxonomy' => $taxonomy, 'slug' => $slug, 'parent' => $parent],
         );
         return ['term_id' => $id, 'term_taxonomy_id' => $id];
     }
@@ -763,6 +1159,27 @@ if (! function_exists('get_taxonomies')) {
             $out[(string) $row['name']] = (object) $row;
         }
         return $out;
+    }
+}
+
+if (! function_exists('is_taxonomy_hierarchical')) {
+    /**
+     * Test stub: reads the seeded taxonomy registry first, then falls back to WordPress's own
+     * built-ins. create_initial_taxonomies() registers `category` hierarchical and every
+     * other built-in -- post_tag, nav_menu, link_category, post_format, wp_theme -- flat, so
+     * a test that seeds no registry still gets the right answer for the taxonomy it is most
+     * likely to name. Anything unregistered and unknown is flat, as register_taxonomy()'s own
+     * default is.
+     */
+    function is_taxonomy_hierarchical(string $taxonomy): bool
+    {
+        foreach ($GLOBALS['wp_test_taxonomies'] ?? [] as $row) {
+            $props = (array) $row;
+            if ((string) ($props['name'] ?? '') === $taxonomy) {
+                return (bool) ($props['hierarchical'] ?? false);
+            }
+        }
+        return 'category' === $taxonomy;
     }
 }
 
