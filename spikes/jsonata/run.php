@@ -10,6 +10,9 @@
  *   ok        -> the candidate returns the same value (numbers compared as JSON numbers)
  *   undefined -> the candidate returns null/undefined (PHP cannot tell them apart; see FINDINGS)
  *   error     -> the candidate throws (the JSONata code is compared too and reported separately)
+ *   error     -> (above) a throw passes only if it carries a JSONata code (S/T/D + 4 digits) and is not
+ *                the harness TIMEOUT
+ *   {} vs []  -> an expected empty object and an empty array are different results
  *   policy    -> cases the EmDash engine refuses for its own reasons (a template policy, not a
  *                JSONata behaviour); skipped
  */
@@ -45,11 +48,22 @@ function adapter(string $name): callable
     throw new InvalidArgumentException("unknown candidate $name");
 }
 
-/** Objects to arrays, integral floats to ints, so two results compare as JSON values. */
+/**
+ * Integral floats to ints, so two results compare as JSON values. A candidate's result keeps PHP
+ * arrays (an empty one encodes as []); the expected value keeps stdClass (an empty one encodes as
+ * {}), so an empty object and an empty array compare as different.
+ */
 function norm(mixed $v): mixed
 {
     if ($v instanceof Traversable) {
         $v = iterator_to_array($v);
+    }
+    if ($v instanceof stdClass) {
+        $o = new stdClass();
+        foreach (get_object_vars($v) as $k => $x) {
+            $o->$k = norm($x);
+        }
+        return $o;
     }
     if (is_object($v)) {
         $v = get_object_vars($v);
@@ -68,7 +82,10 @@ function errorCode(string $message): ?string
     return preg_match('/\b([STD]\d{4})\b/', $message, $m) ? $m[1] : null;
 }
 
-$cases = json_decode((string) file_get_contents(__DIR__ . '/cases.json'), true, 512, JSON_THROW_ON_ERROR);
+$raw = (string) file_get_contents(__DIR__ . '/cases.json');
+$cases = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+// The same file with objects kept as stdClass, so expected values tell {} from [].
+$caseObjects = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
 @mkdir(__DIR__ . '/results');
 pcntl_async_signals(true);
 pcntl_signal(SIGALRM, static function (): void {
@@ -78,21 +95,24 @@ pcntl_signal(SIGALRM, static function (): void {
 foreach ($candidates as $name) {
     $run = adapter($name);
     $rows = [];
-    $tally = ['pass' => 0, 'fail' => 0, 'policy' => 0, 'code_mismatch' => 0];
-    foreach ($cases as $case) {
+    $tally = ['pass' => 0, 'fail' => 0, 'policy' => 0, 'engine_error' => 0, 'code_mismatch' => 0];
+    foreach ($cases as $idx => $case) {
         $exp = $case['expected'];
+        $expValue = $caseObjects[$idx]->expected->value ?? null;
         $isPolicy = ($exp['status'] === 'error' || $exp['status'] === 'compile_error')
             && !str_starts_with($exp['message'], 'JSONata ');
         if ($isPolicy) {
-            $rows[] = ['id' => $case['id'], 'result' => 'policy'];
-            $tally['policy']++;
+            // A JavaScript TypeError inside the EmDash engine is not a JSONata behaviour either.
+            $kind = str_starts_with($exp['message'], 'Cannot read properties') ? 'engine_error' : 'policy';
+            $rows[] = ['id' => $case['id'], 'result' => $kind];
+            $tally[$kind]++;
             continue;
         }
         $got = null;
         $threw = null;
         pcntl_alarm(5);
         try {
-            $got = norm($run($case['expr'], json_decode(json_encode($case['input']), true)));
+            $got = norm($run($case['expr'], $case['input']));
         } catch (Throwable $e) {
             $threw = get_class($e) . ': ' . $e->getMessage();
         }
@@ -102,9 +122,11 @@ foreach ($candidates as $name) {
         if ($exp['status'] === 'ok' && !empty($exp['undefined'])) {
             $pass = $threw === null && $got === null;
         } elseif ($exp['status'] === 'ok') {
-            $pass = $threw === null && json_encode($got) === json_encode(norm($exp['value']));
+            $pass = $threw === null && json_encode($got) === json_encode(norm($expValue));
         } else {
-            $pass = $threw !== null;
+            // A throw counts only if it is a JSONata error (it carries a code) and not the harness
+            // timeout; a TypeError, a PHP error or a timeout is a failure.
+            $pass = $threw !== null && !str_contains($threw, 'TIMEOUT') && errorCode($threw) !== null;
             if ($pass && errorCode($threw) !== errorCode($exp['message'])) {
                 $row['code_mismatch'] = [errorCode($exp['message']), errorCode($threw)];
                 $tally['code_mismatch']++;
@@ -124,8 +146,8 @@ foreach ($candidates as $name) {
     );
     $compared = $tally['pass'] + $tally['fail'];
     printf(
-        "%-8s pass %d / %d compared (%d policy cases skipped; %d error-code mismatches among passes)\n",
-        $name, $tally['pass'], $compared, $tally['policy'], $tally['code_mismatch'],
+        "%-8s pass %d / %d compared (%d policy + %d engine-error cases skipped; %d error-code mismatches among passes)\n",
+        $name, $tally['pass'], $compared, $tally['policy'], $tally['engine_error'], $tally['code_mismatch'],
     );
     if ($list) {
         foreach ($rows as $r) {
