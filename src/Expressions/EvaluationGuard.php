@@ -7,6 +7,7 @@ namespace FluxImporter\Expressions;
 use Closure;
 use FluxImporter\Vendor\Jsonata\EvaluationException;
 use FluxImporter\Vendor\Jsonata\EvaluationHooks;
+use FluxImporter\Vendor\Jsonata\TailCall;
 use RuntimeException;
 use stdClass;
 
@@ -24,6 +25,14 @@ use stdClass;
  */
 final class EvaluationGuard implements EvaluationHooks
 {
+    /**
+     * JavaScript's `\s`, as UTF-8 bytes: matched without `/u`, so a picture holding a lone
+     * surrogate (not UTF-8) is read too, and exactly JavaScript's set (PCRE's Unicode `\s` adds
+     * U+0085 and leaves out U+FEFF).
+     */
+    private const JS_WHITESPACE = '/(?:[\t\n\x0B\f\r ]|\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]'
+        . '|\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)+/';
+
     private int $steps = 0;
 
     public function __construct(private readonly int $maxSteps = ExpressionLimits::STEPS)
@@ -246,7 +255,7 @@ final class EvaluationGuard implements EvaluationHooks
      */
     private static function checkPicture(string $picture): void
     {
-        if (mb_strlen($picture) > ExpressionLimits::PICTURE_MAX_LENGTH) {
+        if (self::utf16Length($picture) > ExpressionLimits::PICTURE_MAX_LENGTH) {
             throw new RuntimeException(
                 sprintf('$fromMillis pictures are limited to %d characters', ExpressionLimits::PICTURE_MAX_LENGTH),
             );
@@ -267,9 +276,8 @@ final class EvaluationGuard implements EvaluationHooks
             if (false === $close) {
                 return; // JSONata reports the missing bracket (D3135).
             }
-            // Byte-wise (no `/u`): a lone surrogate isn't UTF-8, and a failed match must not
-            // skip the check, so a pattern error refuses the picture.
-            $marker = preg_replace('/\s+/', '', substr($picture, $pos + 1, $close - $pos - 1));
+            // A failed match must not skip the check, so a pattern error refuses the picture.
+            $marker = preg_replace(self::JS_WHITESPACE, '', substr($picture, $pos + 1, $close - $pos - 1));
             if (null === $marker) {
                 throw new RuntimeException('$fromMillis picture could not be read');
             }
@@ -293,6 +301,25 @@ final class EvaluationGuard implements EvaluationHooks
         }
     }
 
+    /**
+     * A string's length in UTF-16 units, as JavaScript counts it: one per character, two for one
+     * outside the Basic Multilingual Plane (a four-byte UTF-8 sequence). Read from the lead bytes,
+     * so a lone surrogate (three WTF-8 bytes) counts as one.
+     */
+    private static function utf16Length(string $value): int
+    {
+        $units = 0;
+        foreach (count_chars($value, 1) as $byte => $count) {
+            if ($byte < 0x80 || ($byte >= 0xC0 && $byte < 0xF0)) {
+                $units += $count;
+            } elseif ($byte >= 0xF0) {
+                $units += 2 * $count;
+            }
+        }
+
+        return $units;
+    }
+
     private static function weightOf(int $bytes): int
     {
         return (int) ceil($bytes / ExpressionLimits::BYTES_PER_STEP);
@@ -311,6 +338,11 @@ final class EvaluationGuard implements EvaluationHooks
         }
         if ($result instanceof stdClass) {
             return self::weightOf(self::sizeOf($result));
+        }
+        // A function value, or a call in tail position (jsonata-js's tail-call thunk, a lambda):
+        // an object of 8 bytes on EmDash.
+        if ($result instanceof Closure || $result instanceof TailCall) {
+            return self::weightOf(8);
         }
 
         return 0;
