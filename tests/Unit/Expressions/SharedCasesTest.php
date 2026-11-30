@@ -20,7 +20,15 @@ use ReflectionClass;
  * removes its entry.
  *
  * @expected-difference c286 jsonata-js 2.2.2 gives the wrong hour for a negative offset ('-0530' gives 06:00 for 12:30 UTC); PHP gives the right 07:00, and spikes/jsonata/FINDINGS.md says not to copy the bug.
- * @expected-difference c446 EmDash's own $replace fails with a JavaScript TypeError ('Cannot read properties of undefined') when the replacement is missing, a bug in EmDash's replacement; PHP gives no result, as JSONata does for a missing argument.
+ * @expected-difference c446 EmDash's own $replace wrapper fails with a JavaScript TypeError when the replacement is missing (it reads its length before checking it; jsonata-js's own $replace gives "aundefinedc"); PHP gives no result, as for every other missing value worked on. An EmDash fix will make both give no result.
+ * @expected-difference c526 EmDash's own $replace wrapper fails with a JavaScript TypeError when the pattern is missing (it reads its length before checking it; jsonata-js's own $replace looks for "undefined"); PHP gives no result, as for every other missing value worked on. An EmDash fix will make both give no result.
+ * @expected-difference c527 EmDash's own $replace wrapper fails with a JavaScript TypeError when the replacement is missing (it reads its length before checking it; jsonata-js's own $replace inserts "undefined"); PHP gives no result, as for every other missing value worked on. An EmDash fix will make both give no result.
+ * @expected-difference c529 EmDash's own $split wrapper fails with a JavaScript TypeError when the separator is missing (it reads its length before checking it; jsonata-js's own $split fails too, reading `apply`); PHP gives no result, as for every other missing value worked on. An EmDash fix will make both give no result.
+ * @expected-difference c530 EmDash's own $split wrapper fails with a JavaScript TypeError when the separator is missing (it reads its length before checking it; jsonata-js's own $split fails too, reading `apply`); PHP gives no result, as for every other missing value worked on. An EmDash fix will make both give no result.
+ * @expected-difference c546 An object keyed exactly "0" to "n-1" is decoded by PHP to a list, so the plugin reads it as an array ($type differs); listed in the fixtures README as a known platform difference.
+ * @expected-difference c547 An object keyed exactly "0" to "n-1" is decoded by PHP to a list, so the plugin reads it as an array ($count differs); listed in the fixtures README as a known platform difference.
+ * @expected-difference c548 An object keyed exactly "0" to "n-1" is decoded by PHP to a list, so the plugin reads it as an array ($string differs); listed in the fixtures README as a known platform difference.
+ * @expected-difference c549 An object keyed exactly "0" to "n-1" is decoded by PHP to a list, so the plugin reads it as an array (o.`0` differs); listed in the fixtures README as a known platform difference.
  */
 final class SharedCasesTest extends TestCase
 {
@@ -62,7 +70,7 @@ final class SharedCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(512, self::cases());
+        self::assertCount(549, self::cases());
     }
 
     public function test_expected_differences_name_real_cases(): void

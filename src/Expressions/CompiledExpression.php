@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Expressions;
 
+use ErrorException;
 use FluxImporter\Vendor\Jsonata\EvaluationException;
 use FluxImporter\Vendor\Jsonata\EvaluationOptions;
 use FluxImporter\Vendor\Jsonata\ExpressionService;
@@ -36,6 +37,27 @@ final class CompiledExpression
      * when a step, time, depth or sequence limit stopped it.
      */
     public function evaluate(mixed $input): Evaluation
+    {
+        // A PHP warning or notice inside the engine fails this evaluation instead of reaching the
+        // site's log; deprecations go on as usual.
+        // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- turns engine warnings into a failed evaluation
+        set_error_handler(
+            // Whatever the site's error_reporting, so the outcome is the same everywhere (the
+            // engine silences nothing with `@`).
+            static function (int $severity, string $message, string $file, int $line): bool {
+                throw new ErrorException($message, 0, $severity, $file, $line);
+            },
+            E_WARNING | E_NOTICE | E_USER_WARNING | E_USER_NOTICE | E_USER_ERROR | E_RECOVERABLE_ERROR,
+        );
+
+        try {
+            return $this->evaluateRecord($input);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private function evaluateRecord(mixed $input): Evaluation
     {
         try {
             if (self::arrayDepth($input) > ExpressionLimits::ARRAY_MAX_DEPTH) {
@@ -75,7 +97,7 @@ final class CompiledExpression
      */
     public static function describe(EvaluationException $e): string
     {
-        $message = (string) preg_replace('/^Error [A-Z]\d{4}: /', '', $e->getMessage());
+        $message = preg_replace('/^Error [A-Z]\d{4}: /', '', $e->getMessage()) ?? $e->getMessage();
         $at = $e->position > 0 ? " at character {$e->position}" : '';
 
         return "JSONata {$e->jsonataCode}{$at}: {$message}";

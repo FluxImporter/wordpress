@@ -97,6 +97,30 @@ final class EvaluationGuardTest extends TestCase
         (new EvaluationGuard())->callBuiltin('toMillis', ['2024', '[Y]'], null);
     }
 
+    public function test_a_missing_pad_width_is_refused(): void
+    {
+        // The engine leaves a missing argument out, keeping the others' positions.
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('$pad width is limited to 10000 characters');
+        (new EvaluationGuard())->callBuiltin('pad', [0 => 'a', 2 => '-'], null);
+    }
+
+    public function test_missing_patterns_and_separators_pass_to_the_engine(): void
+    {
+        $guard = new EvaluationGuard();
+
+        self::assertSame([0 => 'a,b', 2 => 1], $guard->callBuiltin('split', [0 => 'a,b', 2 => 1], null));
+        self::assertSame([0 => 'abc', 2 => 'x'], $guard->callBuiltin('replace', [0 => 'abc', 2 => 'x'], null));
+        self::assertSame([0 => 'abc'], $guard->callBuiltin('contains', [0 => 'abc'], null));
+    }
+
+    public function test_a_picture_that_is_not_utf8_is_still_checked(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('$fromMillis widths are limited to 64');
+        (new EvaluationGuard())->callBuiltin('fromMillis', [0, "[Y\xED\xA0\x80 ,\t100]"], null);
+    }
+
     public function test_other_built_ins_pass_unchanged(): void
     {
         self::assertSame(['abc'], (new EvaluationGuard())->callBuiltin('uppercase', ['abc'], null));
