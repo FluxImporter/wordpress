@@ -1,9 +1,10 @@
 {
     "candidate": "monster",
     "tally": {
-        "pass": 164,
-        "fail": 329,
-        "policy": 19,
+        "pass": 162,
+        "fail": 331,
+        "policy": 18,
+        "engine_error": 1,
         "code_mismatch": 0
     },
     "cases": [
@@ -3371,7 +3372,14 @@
         {
             "id": "c327",
             "expr": "{}",
-            "result": "pass"
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": []
+            },
+            "got": {
+                "value": []
+            }
         },
         {
             "id": "c328",
@@ -3426,7 +3434,14 @@
         {
             "id": "c338",
             "expr": "{'a': nope}",
-            "result": "pass"
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": []
+            },
+            "got": {
+                "value": []
+            }
         },
         {
             "id": "c339",
@@ -4406,7 +4421,7 @@
         },
         {
             "id": "c446",
-            "result": "policy"
+            "result": "engine_error"
         },
         {
             "id": "c447",
