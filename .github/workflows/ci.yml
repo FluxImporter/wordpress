@@ -54,8 +54,8 @@ jobs:
           # The lowest version the plugin header allows.
           - wp: '6.5'
             core: https://downloads.wordpress.org/release/wordpress-6.5.zip
-          # .wp-env.json's own core, the latest 6.x.
-          - wp: latest 6.x
+          # .wp-env.json's own core, the latest 6.x when it was pinned. Bump both together.
+          - wp: '6.9.12'
             core: ''
     steps:
       - uses: actions/checkout@v4
@@ -81,6 +81,15 @@ jobs:
         env:
           WP_ENV_CORE: ${{ matrix.core }}
 
+      - name: Check the installed WordPress version
+        run: |
+          installed="$(npm run --silent wp-env run tests-cli wp core version 2>/dev/null)"
+          echo "Installed WordPress: $installed"
+          if [ "$installed" != "${{ matrix.wp }}" ]; then
+            echo "::error::Expected WordPress ${{ matrix.wp }}, but wp-env installed $installed."
+            exit 1
+          fi
+
       - run: npm run test:wp
 
   shared-fixtures:
@@ -92,7 +101,12 @@ jobs:
       - name: Re-sync at SOURCE and compare
         run: |
           if [ ! -f tests/Fixtures/shared/SOURCE ]; then
-            echo "::warning::tests/Fixtures/shared/SOURCE is missing: no shared fixtures are synced yet."
+            if [ -n "$(git ls-files tests/Fixtures/shared)" ]; then
+              echo "::error::tests/Fixtures/shared/ holds fixtures but no SOURCE, so they can't be checked."
+              echo "Run bin/sync-shared-fixtures.sh <emdash-sha> and commit the result."
+              exit 1
+            fi
+            echo "::warning::No shared fixtures are synced yet: tests/Fixtures/shared/ is empty."
             exit 0
           fi
           bin/sync-shared-fixtures.sh "$(cat tests/Fixtures/shared/SOURCE)"
