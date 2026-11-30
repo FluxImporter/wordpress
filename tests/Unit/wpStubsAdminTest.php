@@ -42,7 +42,7 @@ final class WpStubsAdminTest extends TestCase
 
     public function test_rest_url_and_wp_create_nonce_return_deterministic_strings(): void
     {
-        self::assertSame('https://example.test/wp-json/wp/v2/fluximporter/', rest_url('wp/v2/fluximporter/'));
+        self::assertSame('https://example.test/wp-json/flux-importer/v1/', rest_url('flux-importer/v1/'));
         self::assertSame('test-nonce-wp_rest', wp_create_nonce('wp_rest'));
     }
 

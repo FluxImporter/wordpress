@@ -66,7 +66,7 @@ final class BaseEndpointTest extends TestCase
 
         $calls = $GLOBALS['wp_test_calls']['register_rest_route'];
         self::assertCount(1, $calls);
-        self::assertSame('wp/v2/fluximporter', $calls[0]['namespace']);
+        self::assertSame('flux-importer/v1', $calls[0]['namespace']);
         self::assertSame('/things', $calls[0]['route']);
         self::assertArrayHasKey('permission_callback', $calls[0]['args']);
     }

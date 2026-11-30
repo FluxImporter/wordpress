@@ -9,7 +9,7 @@ use WP_REST_Response;
 
 abstract class BaseEndpoint
 {
-    public const NAMESPACE = 'wp/v2/fluximporter';
+    public const NAMESPACE = 'flux-importer/v1';
 
     abstract public function register(): void;
 

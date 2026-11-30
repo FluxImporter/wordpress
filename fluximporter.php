@@ -7,7 +7,7 @@ declare(strict_types=1);
  * Description: Import data from APIs, files and more into WordPress posts, users and terms.
  * Version:     0.1.0
  * Requires PHP: 8.1
- * Requires at least: 5.0
+ * Requires at least: 6.5
  * Text Domain: flux-importer
  * Domain Path: /languages
  * License:     GPL-2.0-or-later

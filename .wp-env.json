@@ -1,0 +1,6 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/wp-env.json",
+	"core": "https://downloads.wordpress.org/release/wordpress-6.9.12.zip",
+	"phpVersion": "8.1",
+	"plugins": [ "." ]
+}

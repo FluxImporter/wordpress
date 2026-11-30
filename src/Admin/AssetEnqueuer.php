@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Admin;
 
+use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Settings\SettingsStore;
 
 final class AssetEnqueuer
@@ -104,7 +105,7 @@ final class AssetEnqueuer
         );
 
         wp_localize_script($entryHandle, self::LOCALIZE_VAR, [
-            'restUrl'   => rest_url('wp/v2/fluximporter/'),
+            'restUrl'   => rest_url(BaseEndpoint::NAMESPACE . '/'),
             'restNonce' => wp_create_nonce('wp_rest'),
             'isDev'     => defined('WP_DEBUG') && WP_DEBUG,
             'aiConfigured' => $this->settings->aiConfigured(),

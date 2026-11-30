@@ -8,7 +8,9 @@
     "start": "wp-scripts start",
     "test": "wp-scripts test-unit-js --passWithNoTests",
     "lint:js": "wp-scripts lint-js assets/admin/js",
-    "lint:css": "wp-scripts lint-style 'assets/admin/css/**/*.css'"
+    "lint:css": "wp-scripts lint-style 'assets/admin/css/**/*.css'",
+    "test:wp": "wp-env run tests-cli --env-cwd=wp-content/plugins/$(basename \"$PWD\") vendor/bin/phpunit -c phpunit-wp.xml",
+    "wp-env": "wp-env"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
@@ -16,6 +18,7 @@
     "@wordpress/components": "^27.6.0",
     "@wordpress/data": "^9.28.0",
     "@wordpress/element": "^5.0.0",
+    "@wordpress/env": "^11.17.0",
     "@wordpress/i18n": "^5.0.0",
     "@wordpress/notices": "^4.26.0",
     "@wordpress/scripts": "^27.0.0",
