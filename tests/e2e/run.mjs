@@ -574,7 +574,7 @@ await step( page, 'term-run', async () => {
 	// The prepare response is the authoritative chunk count: with chunk size 2 the
 	// five fixture products must split into three.
 	const prepared = page.waitForResponse(
-		( r ) => r.url().includes( '/import/prepare/' ) && r.request().method() === 'POST'
+		( r ) => r.url().includes( '/flux-importer/v1/import/prepare/' ) && r.request().method() === 'POST'
 	).catch( () => null );
 	await runApp().getByRole( 'button', { name: 'Run import' } ).click();
 	const prepareResponse = await prepared;

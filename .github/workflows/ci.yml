@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Style, static analysis, tests and build (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.3']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: composer:v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: composer install --no-interaction --no-progress
+      - run: npm ci
+
+      - run: composer style:check
+      - run: composer phpstan
+      - run: composer test
+      - run: npm run lint:js
+      - run: npm test
+      - run: npm run build
+
+  wordpress:
+    name: Real-WordPress suite (WordPress ${{ matrix.wp }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The lowest version the plugin header allows.
+          - wp: '6.5'
+            core: https://downloads.wordpress.org/release/wordpress-6.5.zip
+          # .wp-env.json's own core, the latest 6.x.
+          - wp: latest 6.x
+            core: ''
+    steps:
+      - uses: actions/checkout@v4
+
+      # The vendor directory is mounted into wp-env's PHP 8.1 containers, so install it with PHP 8.1.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          coverage: none
+          tools: composer:v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: composer install --no-interaction --no-progress
+      - run: npm ci
+      - run: npm run build
+
+      - name: Start wp-env
+        run: npm run wp-env start
+        env:
+          WP_ENV_CORE: ${{ matrix.core }}
+
+      - run: npm run test:wp
+
+  shared-fixtures:
+    name: Shared fixtures match their emdash commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Re-sync at SOURCE and compare
+        run: |
+          if [ ! -f tests/Fixtures/shared/SOURCE ]; then
+            echo "::warning::tests/Fixtures/shared/SOURCE is missing: no shared fixtures are synced yet."
+            exit 0
+          fi
+          bin/sync-shared-fixtures.sh "$(cat tests/Fixtures/shared/SOURCE)"
+          git diff --exit-code tests/Fixtures/shared
+          untracked="$(git ls-files --others --exclude-standard tests/Fixtures/shared)"
+          if [ -n "$untracked" ]; then
+            echo "::error::Files at SOURCE's commit are missing from tests/Fixtures/shared:"
+            echo "$untracked"
+            exit 1
+          fi

@@ -56,7 +56,7 @@ async function execute( options ) {
 }
 
 function buildPath( path ) {
-	return `/wp/v2/fluximporter/${ path }`.replace( /\/{2,}/g, '/' );
+	return `/flux-importer/v1/${ path }`.replace( /\/{2,}/g, '/' );
 }
 
 function request( path, method, body ) {

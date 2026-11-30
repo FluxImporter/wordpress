@@ -82,7 +82,7 @@ final class AssetEnqueuerTest extends TestCase
         self::assertSame('fluxImporterMain', $localize[0]['object_name']);
 
         $data = $localize[0]['data'];
-        self::assertSame('https://example.test/wp-json/wp/v2/fluximporter/', $data['restUrl']);
+        self::assertSame('https://example.test/wp-json/flux-importer/v1/', $data['restUrl']);
         self::assertSame('test-nonce-wp_rest', $data['restNonce']);
         self::assertIsBool($data['isDev']);
 

@@ -14,7 +14,7 @@ describe( 'restClient', () => {
 		apiFetch.mockReset();
 		apiFetch.use.mockReset();
 		global.window.fluxImporterMain = {
-			restUrl: 'https://example.test/wp-json/wp/v2/fluximporter/',
+			restUrl: 'https://example.test/wp-json/flux-importer/v1/',
 			restNonce: 'abc123',
 			isDev: false,
 		};
@@ -35,7 +35,7 @@ describe( 'restClient', () => {
 		apiFetch.mockResolvedValue( { ok: true } );
 		await restClient.get( 'importers' );
 		expect( apiFetch ).toHaveBeenCalledWith( {
-			path: '/wp/v2/fluximporter/importers',
+			path: '/flux-importer/v1/importers',
 			method: 'GET',
 		} );
 	} );
@@ -99,7 +99,7 @@ describe( 'restClient', () => {
 		await restClient.patch( 'importers/imp-1', { name: 'Products' } );
 
 		expect( apiFetch ).toHaveBeenCalledWith( {
-			path: '/wp/v2/fluximporter/importers/imp-1',
+			path: '/flux-importer/v1/importers/imp-1',
 			method: 'PATCH',
 			data: { name: 'Products' },
 		} );
@@ -130,7 +130,7 @@ describe( 'restClient', () => {
 		await restClient.postMultipart( 'files', fd );
 
 		expect( apiFetch ).toHaveBeenCalledWith( {
-			path: '/wp/v2/fluximporter/files',
+			path: '/flux-importer/v1/files',
 			method: 'POST',
 			body: fd,
 		} );
