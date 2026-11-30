@@ -495,8 +495,9 @@ final class Plugin
         );
 
         $this->container->set(
-            \FluxImporter\Admin\MainPageController::class,
-            static fn (): \FluxImporter\Admin\MainPageController => new \FluxImporter\Admin\MainPageController(),
+            \FluxImporter\Admin\ImportsPageController::class,
+            static fn (): \FluxImporter\Admin\ImportsPageController
+                => new \FluxImporter\Admin\ImportsPageController(),
         );
         $this->container->set(
             \FluxImporter\Admin\CreateImportPageController::class,
@@ -522,7 +523,7 @@ final class Plugin
             \FluxImporter\Admin\MenuRegistrar::class,
             static fn (Container $c): \FluxImporter\Admin\MenuRegistrar =>
                 new \FluxImporter\Admin\MenuRegistrar(
-                    $c->get(\FluxImporter\Admin\MainPageController::class),
+                    $c->get(\FluxImporter\Admin\ImportsPageController::class),
                     $c->get(\FluxImporter\Admin\CreateImportPageController::class),
                     $c->get(\FluxImporter\Admin\RunImportPageController::class),
                     $c->get(\FluxImporter\Admin\EditImportPageController::class),

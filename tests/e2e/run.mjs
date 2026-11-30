@@ -101,7 +101,7 @@ page.on( 'response', async ( r ) => {
 } );
 
 const wiz = () => page.locator( '#flux-importer-create' );
-const mainApp = () => page.locator( '#flux-importer-main' );
+const importsApp = () => page.locator( '#flux-importer-imports' );
 const runApp = () => page.locator( '#flux-importer-run' );
 const settingsApp = () => page.locator( '#flux-importer-settings' );
 
@@ -125,14 +125,83 @@ await step( page, 'login', async () => {
 	return 'logged in';
 } );
 
-// ---------------------------------------------------------- main listing
-await step( page, 'main-page-renders', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
-	await mainApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 1500 );
-	await shot( page, 'main-list' );
-	return `${ await mainApp().locator( 'tbody tr' ).count() } importer row(s)`;
-} );
+// ---------------------------------------------------------- imports home
+// Until each slice adds its list route, every tab is empty: a missing route
+// (404 rest_no_route) shows the empty state, never the failed one.
+const HOME_TABS = {
+	jobs: [ 'Jobs', 'No imports yet' ],
+	templates: [ 'Templates', 'No templates yet' ],
+	sources: [ 'Sources', 'No URL sources yet' ],
+	schedules: [ 'Schedules', 'No schedules yet' ],
+};
+
+for ( const width of [ 1280, 782 ] ) {
+	await step( page, `imports-home-${ width }`, async () => {
+		await page.setViewportSize( { width, height: 900 } );
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		const tabs = importsApp().getByRole( 'tab' );
+		if ( ( await tabs.count() ) !== 4 ) {
+			throw new Error( `expected 4 tabs, got ${ await tabs.count() }` );
+		}
+		const newImport = importsApp().getByRole( 'link', { name: 'New import' } );
+		if ( ( await newImport.getAttribute( 'href' ) ) !== 'admin.php?page=flux-importer-create' ) {
+			throw new Error( 'New import does not lead to the wizard' );
+		}
+		const seen = [];
+		for ( const [ id, [ label, empty ] ] of Object.entries( HOME_TABS ) ) {
+			await importsApp().getByRole( 'tab', { name: label } ).click();
+			await importsApp().getByRole( 'heading', { name: empty } ).waitFor( { timeout: 10000 } );
+			if ( ! page.url().includes( `tab=${ id }` ) ) {
+				throw new Error( `the URL did not keep tab=${ id }: ${ page.url() }` );
+			}
+			if ( ( await importsApp().getByRole( 'alert' ).count() ) > 0 ) {
+				throw new Error( `${ label } shows the failed state` );
+			}
+			const overflow = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( overflow > 0 ) {
+				throw new Error( `${ label } scrolls sideways by ${ overflow }px at ${ width }px` );
+			}
+			// The tab underline slides for 0.1 s; let it settle before the picture.
+			await page.waitForTimeout( 400 );
+			await shot( page, `imports-home-${ id }-${ width }` );
+			seen.push( `${ label }: ${ await tabs.filter( { hasText: label } ).innerText() }`.replace( /\n/g, ' ' ) );
+		}
+		const pro = importsApp().getByRole( 'link', { name: /Flux Importer Pro/ } );
+		await importsApp().getByRole( 'tab', { name: 'Sources' } ).click();
+		if ( ( await pro.getAttribute( 'href' ) ) !== 'https://www.fluximporter.com/pricing/' ) {
+			throw new Error( 'the Sources empty state has no pricing link' );
+		}
+		await page.reload( { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		const selected = importsApp().getByRole( 'tab', { selected: true } );
+		if ( ( await selected.innerText() ).split( '\n' )[ 0 ] !== 'Sources' ) {
+			throw new Error( 'a reload did not reopen the Sources tab' );
+		}
+		return `${ seen.join( '; ' ) }; no sideways scroll; reload keeps the tab`;
+	} );
+}
+await page.setViewportSize( { width: 1500, height: 1100 } );
+
+/**
+ * The Run link for an importer, from the Run Import screen's picker: the old
+ * importer list is gone, and the Imports home's Templates tab lands with slice 1.
+ *
+ * @param {string} name The importer's name.
+ * @return {Promise<string>} The href.
+ */
+async function runHrefFor( name ) {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-run`, { waitUntil: 'networkidle' } );
+	await runApp().waitFor( { timeout: 20000 } );
+	await page.waitForTimeout( 2000 );
+	const link = runApp().getByRole( 'link', { name, exact: true } );
+	if ( ( await link.count() ) === 0 ) {
+		throw new Error( `"${ name }" is not in the Run Import picker` );
+	}
+	return link.first().getAttribute( 'href' );
+}
 
 // AI must be off for the post walk: the site may carry a real key from the
 // predecessor plugin, and this walk never makes a live provider call.
@@ -292,22 +361,16 @@ await step( page, 'save-as-draft', async () => {
 	return 'saved';
 } );
 
-// --------------------------------------------------- back to the listing
-const runHref = await step( page, 'listing-shows-new-importer', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
-	await mainApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 2000 );
-	await shot( page, 'main-list-after-create' );
-	const row = mainApp().locator( 'tr' ).filter( { hasText: NAME } );
-	if ( ( await row.count() ) === 0 ) {
-		throw new Error( `"${ NAME }" not in the list` );
-	}
-	return await row.getByRole( 'link', { name: 'Run' } ).first().getAttribute( 'href' );
+// ------------------------------------------------ back to the run picker
+const runHref = await step( page, 'run-picker-shows-new-importer', async () => {
+	const href = await runHrefFor( NAME );
+	await shot( page, 'run-picker-after-create' );
+	return href;
 } );
 
 // ------------------------------------------------------------- run page
 await step( page, 'run-page-publish-gate', async () => {
-	if ( ! runHref ) throw new Error( 'no Run href from the listing' );
+	if ( ! runHref ) throw new Error( 'no Run href from the picker' );
 	await page.goto( `${ ADMIN }/${ runHref.replace( /^\.?\//, '' ) }`, { waitUntil: 'networkidle' } );
 	await runApp().waitFor( { timeout: 20000 } );
 	await page.waitForTimeout( 3000 );
@@ -552,11 +615,7 @@ await step( page, 'term-mapping-unmapped-unique-field', async () => {
 } );
 
 await step( page, 'term-publish', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
-	await mainApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 2000 );
-	const row = mainApp().locator( 'tr' ).filter( { hasText: TERM_NAME } );
-	const href = await row.getByRole( 'link', { name: 'Run' } ).first().getAttribute( 'href' );
+	const href = await runHrefFor( TERM_NAME );
 	await page.goto( `${ ADMIN }/${ href.replace( /^\.?\//, '' ) }`, { waitUntil: 'networkidle' } );
 	await runApp().waitFor( { timeout: 20000 } );
 	await page.waitForTimeout( 3000 );
@@ -617,12 +676,15 @@ await step( page, 'term-verify-terms-exist', async () => {
 // ------------------------------------------------ the edit round trip
 const EDITED = NAME + ' (edited)';
 
+// The Edit page has no menu entry and the old list that linked to it is gone,
+// so the walk opens it by URL, with the id from the Run link.
 await step( page, 'edit-link-opens-the-editor', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
-	await mainApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 1500 );
-	const row = mainApp().locator( 'tr' ).filter( { hasText: NAME } );
-	await row.getByRole( 'link', { name: 'Edit' } ).first().click();
+	if ( ! runHref ) throw new Error( 'no Run href to take the importer id from' );
+	const id = new URL( runHref, `${ ADMIN }/` ).searchParams.get( 'importer_id' );
+	await page.goto(
+		`${ ADMIN }/admin.php?page=flux-importer-edit&importer_id=${ encodeURIComponent( id ) }`,
+		{ waitUntil: 'networkidle' }
+	);
 	await page.waitForTimeout( 3500 );
 	await shot( page, 'edit-loaded' );
 	const body = await page.locator( 'body' ).innerText();

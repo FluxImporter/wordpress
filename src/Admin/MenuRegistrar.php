@@ -7,7 +7,7 @@ namespace FluxImporter\Admin;
 final class MenuRegistrar
 {
     public function __construct(
-        private readonly MainPageController $mainController,
+        private readonly ImportsPageController $importsController,
         private readonly CreateImportPageController $createController,
         private readonly RunImportPageController $runController,
         private readonly EditImportPageController $editController,
@@ -18,13 +18,24 @@ final class MenuRegistrar
     public function register(): void
     {
         add_menu_page(
-            __('Flux Importer', 'flux-importer'),
+            __('Imports', 'flux-importer'),
             __('Flux Importer', 'flux-importer'),
             'manage_options',
             'flux-importer',
-            [$this->mainController, 'render'],
+            [$this->importsController, 'render'],
             'dashicons-download',
             25,
+        );
+
+        // The first submenu item repeats the top-level slug, so the menu reads "Imports"
+        // rather than repeating "Flux Importer".
+        add_submenu_page(
+            'flux-importer',
+            __('Imports', 'flux-importer'),
+            __('Imports', 'flux-importer'),
+            'manage_options',
+            'flux-importer',
+            [$this->importsController, 'render'],
         );
 
         add_submenu_page(
