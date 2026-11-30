@@ -1,0 +1,11 @@
+{
+  "name": "fluximporter/jsonata-spike",
+  "description": "Throwaway spike: candidate PHP JSONata libraries. Not part of the plugin.",
+  "type": "project",
+  "license": "GPL-2.0-or-later",
+  "require": {
+    "jhumanj/jsonata-php": "^0.0.9",
+    "monster-anshu/jsonata-php": "^0.0.1"
+  },
+  "config": { "sort-packages": true }
+}
