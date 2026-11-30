@@ -1,0 +1,179 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Expressions;
+
+use FluxImporter\Expressions\CompiledExpression;
+use FluxImporter\Expressions\Evaluation;
+use FluxImporter\Expressions\ExpressionCompiler;
+use FluxImporter\Expressions\ExpressionLimits;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Runaway expressions end as `Evaluation(ok: false, limit: true)`, stopped by a step count or a
+ * check made before anything large is built: PHP cannot catch running out of memory, so the
+ * limits must fire first. The wall-clock bound is 2 s locally; CI machines may be slower, so
+ * FLUX_EXPRESSION_LIMIT_SECONDS raises it there.
+ */
+final class ExpressionLimitsTest extends TestCase
+{
+    private function compile(string $expr): CompiledExpression
+    {
+        $compiled = (new ExpressionCompiler())->compile($expr);
+        self::assertInstanceOf(CompiledExpression::class, $compiled, is_string($compiled) ? $compiled : '');
+
+        return $compiled;
+    }
+
+    private static function secondsAllowed(): float
+    {
+        $env = getenv('FLUX_EXPRESSION_LIMIT_SECONDS');
+
+        return false === $env || '' === $env ? 2.0 : (float) $env;
+    }
+
+    public function test_limits_match_emdash(): void
+    {
+        self::assertSame(4096, ExpressionLimits::MAX_BYTES);
+        self::assertSame(100000, ExpressionLimits::STEPS);
+        self::assertSame(1000, ExpressionLimits::TIMEOUT_MS);
+        self::assertSame(200, ExpressionLimits::DEPTH);
+        self::assertSame(100000, ExpressionLimits::SEQUENCE);
+        self::assertSame(10000, ExpressionLimits::PAD_MAX_WIDTH);
+        self::assertSame(32, ExpressionLimits::ARRAY_MAX_DEPTH);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function runaways(): array
+    {
+        return [
+            'range of 5 million' => [
+                '$count([1..5000000])',
+                '/^JSONata D2015: The maximum sequence length of 100000 was exceeded/',
+            ],
+            '$pad to 100 million' => [
+                "\$pad('a', 100000000)",
+                '/^\$pad width is limited to 10000 characters$/',
+            ],
+            '3000 x 3000 nested $map' => [
+                '$count($map([1..3000], function($a) { $map([1..3000], function($b) { $a * $b }) }))',
+                '/^Expression exceeded 100000 evaluation steps$/',
+            ],
+        ];
+    }
+
+    #[DataProvider('runaways')]
+    public function test_runaway_ends_as_a_limit(string $expr, string $message): void
+    {
+        $compiled = $this->compile($expr);
+        $started = hrtime(true);
+        $result = $compiled->evaluate([]);
+        $seconds = (hrtime(true) - $started) / 1e9;
+
+        self::assertFalse($result->ok);
+        self::assertMatchesRegularExpression($message, $result->message);
+        self::assertLessThan(self::secondsAllowed(), $seconds);
+        // `$pad` is refused outright (not a limit, as on EmDash); the others are limits.
+        self::assertSame(! str_contains($expr, '$pad'), $result->limit);
+    }
+
+    public function test_steps_stop_a_loop_before_its_strings_grow_large(): void
+    {
+        $result = $this->compile(
+            "\$reduce([1..20000], function(\$acc, \$v) { \$acc & '" . str_repeat('x', 200) . "' }, '')"
+        )->evaluate([]);
+
+        self::assertEquals(new Evaluation(false, null, false, true, 'Expression exceeded 100000 evaluation steps'), $result);
+    }
+
+    public function test_join_is_checked_before_it_builds(): void
+    {
+        // Reading 50,000 words is within the steps; joining them with a 10,000-character separator
+        // would build 500 million characters, which the check refuses before building.
+        $result = $this->compile("\$join(words, \$pad('', 10000, '-'))")
+            ->evaluate(['words' => array_fill(0, 50000, 'abcdefghij')]);
+
+        self::assertFalse($result->ok);
+        self::assertTrue($result->limit);
+        self::assertSame('Expression exceeded 100000 evaluation steps', $result->message);
+    }
+
+    public function test_deep_recursion_is_a_limit(): void
+    {
+        $result = $this->compile('($f := function($n) { $n > 0 ? 1 + $f($n - 1) : 0 }; $f(100000))')->evaluate([]);
+
+        self::assertFalse($result->ok);
+        self::assertTrue($result->limit);
+    }
+
+    public function test_time_limit_is_a_limit(): void
+    {
+        $compiled = (new ExpressionCompiler(timeoutMs: 1))->compile(
+            '$count($map([1..300], function($a) { $map([1..300], function($b) { $a * $b }) }))'
+        );
+        self::assertInstanceOf(CompiledExpression::class, $compiled);
+
+        $result = $compiled->evaluate([]);
+
+        self::assertFalse($result->ok);
+        self::assertTrue($result->limit);
+        self::assertStringStartsWith('JSONata D1012', $result->message);
+    }
+
+    public function test_a_record_nesting_arrays_past_the_limit_fails_every_expression(): void
+    {
+        $record = ['a' => 1];
+        $deep = 1;
+        for ($i = 0; $i < ExpressionLimits::ARRAY_MAX_DEPTH + 1; $i++) {
+            $deep = [$deep];
+        }
+        $record['deep'] = $deep;
+
+        self::assertEquals(
+            new Evaluation(false, null, false, true, 'The record nests arrays more than 32 levels deep'),
+            $this->compile('a')->evaluate($record)
+        );
+    }
+
+    public function test_a_record_nesting_arrays_to_the_limit_is_read(): void
+    {
+        $deep = 1;
+        for ($i = 0; $i < ExpressionLimits::ARRAY_MAX_DEPTH; $i++) {
+            $deep = ['k' => [$deep]];
+        }
+
+        self::assertEquals(new Evaluation(true, 1), $this->compile('a')->evaluate(['a' => 1, 'deep' => $deep]));
+    }
+
+    public function test_pad_width_at_the_limit_is_allowed(): void
+    {
+        $result = $this->compile("\$length(\$pad('a', -10000, '😀é'))")->evaluate([]);
+
+        self::assertEquals(new Evaluation(true, 10000), $result);
+    }
+
+    public function test_string_with_indentation_is_refused(): void
+    {
+        self::assertEquals(
+            new Evaluation(false, null, false, false, '$string with indentation is not available in templates'),
+            $this->compile('$string(o, true)')->evaluate(['o' => ['a' => 1]])
+        );
+    }
+
+    public function test_from_millis_pictures_are_capped(): void
+    {
+        self::assertSame(
+            '$fromMillis pictures are limited to 256 characters',
+            $this->compile('$fromMillis(0, p)')->evaluate(['p' => str_repeat('[Y]', 100)])->message
+        );
+        self::assertSame(
+            '$fromMillis widths are limited to 64',
+            $this->compile("\$fromMillis(0, '[Y,100000000]')")->evaluate([])->message
+        );
+        self::assertEquals(new Evaluation(true, '1970'), $this->compile("\$fromMillis(0, '[Y,4]')")->evaluate([]));
+    }
+}
