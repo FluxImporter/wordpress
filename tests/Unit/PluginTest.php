@@ -225,8 +225,8 @@ final class PluginTest extends TestCase
             $container->get(\FluxImporter\Admin\AssetEnqueuer::class),
         );
         self::assertInstanceOf(
-            \FluxImporter\Admin\MainPageController::class,
-            $container->get(\FluxImporter\Admin\MainPageController::class),
+            \FluxImporter\Admin\ImportsPageController::class,
+            $container->get(\FluxImporter\Admin\ImportsPageController::class),
         );
     }
 

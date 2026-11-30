@@ -1,0 +1,137 @@
+/*
+ * The Imports home. Native wp-admin: core's admin and component styles do
+ * most of the work, and these rules only lay the page out. No web fonts:
+ * the admin's system stack.
+ */
+
+/* Beats core's `.wrap .wp-heading-inline { display: inline-block }`. */
+.flux-imports h1.flux-imports-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.flux-imports-mark {
+	flex: none;
+}
+
+.flux-imports-tabs .components-tab-panel__tabs {
+	overflow-x: auto;
+	border-bottom: 1px solid #dcdcde;
+}
+
+.flux-imports-tabs .components-tab-panel__tabs-item {
+	flex: none;
+	gap: 6px;
+}
+
+.flux-imports-tabs__count {
+	color: #50575e;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.flux-imports-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding-top: 16px;
+}
+
+.flux-imports-summary {
+	margin: 0;
+	font-size: 14px;
+}
+
+.flux-imports-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 40px 16px;
+	border: 1px dashed #c3c4c7;
+	border-radius: 4px;
+	background: #fff;
+	color: #50575e;
+	text-align: center;
+}
+
+.flux-imports-empty__title {
+	margin: 0;
+	color: #1d2327;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.flux-imports-empty__text {
+	max-width: 36em;
+	margin: 0;
+}
+
+.flux-imports-checklist {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 4px 0 0;
+}
+
+.flux-imports-checklist li {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+}
+
+.flux-imports-checklist li.is-done svg {
+	color: #007017;
+}
+
+.flux-imports-notice.notice {
+	margin: 0;
+}
+
+.flux-imports-notice.is-waiting {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.flux-imports-counts {
+	margin: 0;
+}
+
+.flux-imports-counts .is-error {
+	color: #b32d2e;
+}
+
+.flux-imports-loading__table td {
+	height: 20px;
+}
+
+.flux-imports-skeleton {
+	display: block;
+	width: 60%;
+	height: 10px;
+	margin: 4px 0;
+	border-radius: 5px;
+	background: #dcdcde;
+	animation: flux-imports-pulse 1.4s ease-in-out infinite;
+}
+
+.flux-imports-skeleton.is-short {
+	width: 35%;
+}
+
+@keyframes flux-imports-pulse {
+
+	50% {
+		opacity: 0.45;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+	.flux-imports-skeleton {
+		animation: none;
+	}
+}

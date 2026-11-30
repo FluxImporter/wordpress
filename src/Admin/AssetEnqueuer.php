@@ -22,7 +22,7 @@ final class AssetEnqueuer
      * @var array<string, string>
      */
     private const SCREENS = [
-        'toplevel_page_flux-importer'               => 'main',
+        'toplevel_page_flux-importer'               => 'imports',
         'flux-importer_page_flux-importer-create'   => 'create-import',
         'flux-importer_page_flux-importer-run'      => 'run-import',
         // Edit reuses the wizard bundle; CreateImportPage switches on the mount point.
@@ -38,7 +38,7 @@ final class AssetEnqueuer
      *
      * @var list<string>
      */
-    private const NATIVE_ENTRIES = ['settings'];
+    private const NATIVE_ENTRIES = ['imports', 'settings'];
 
     private const WP_COMPONENTS_STYLE = 'wp-components';
 
@@ -103,6 +103,10 @@ final class AssetEnqueuer
             $styleDeps,
             $entry['version'],
         );
+
+        // The bundle's __() strings use the plugin's text domain; WordPress loads their JSON
+        // translations from the language packs.
+        wp_set_script_translations($entryHandle, 'flux-importer');
 
         wp_localize_script($entryHandle, self::LOCALIZE_VAR, [
             'restUrl'   => rest_url(BaseEndpoint::NAMESPACE . '/'),

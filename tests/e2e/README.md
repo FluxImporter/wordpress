@@ -5,6 +5,10 @@ create an importer from an uploaded JSON file, add a filter, map fields, save,
 publish, run the import, then edit the saved importer and confirm the change and
 the filter both survive a reload.
 
+It starts on the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
+px wide, opening each tab and checking that the page never scrolls sideways.
+Until each tab's slice adds its REST route, every tab shows its empty state.
+
 It exists because the unit suites cannot see a whole class of defect. Everything
 here was green in Jest and PHPUnit while the product was broken:
 
@@ -61,7 +65,7 @@ system-wide.
 
 ## Writing steps
 
-**Scope every locator to the plugin's React root** — `#flux-importer-main`,
+**Scope every locator to the plugin's React root** — `#flux-importer-imports`,
 `#flux-importer-create`, `#flux-importer-edit` or `#flux-importer-run`.
 Unscoped text matches hit the WordPress admin sidebar: an early version of this
 walk clicked `text=Post`, navigated to the posts list, and silently "passed"
