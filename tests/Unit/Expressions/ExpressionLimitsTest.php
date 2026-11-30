@@ -209,15 +209,81 @@ final class ExpressionLimitsTest extends TestCase
         );
     }
 
-    public function test_tail_recursion_is_stopped_by_steps_not_a_call_count(): void
+    public function test_tail_recursion_stops_where_emdash_stops(): void
     {
-        // About 8,000 iterations fit EmDash's 100,000 steps; the engine's own cap of 10,000 tail
-        // calls no longer applies once steps are counted, so the step limit decides.
+        // A tail call costs the same steps on both platforms: EmDash runs 8,332 iterations of this
+        // loop within 100,000 steps and stops on the next.
         $loop = '($f := function($n) { $n > 0 ? $f($n - 1) : 0 }; $f(%d))';
 
-        self::assertEquals(new Evaluation(true, 0), $this->compile(sprintf($loop, 8000))->evaluate([]));
-        $runaway = $this->compile(sprintf($loop, 1000000))->evaluate([]);
-        self::assertTrue($runaway->limit);
-        self::assertSame('Expression exceeded 100000 evaluation steps', $runaway->message);
+        self::assertEquals(new Evaluation(true, 0), $this->compile(sprintf($loop, 8332))->evaluate([]));
+        self::assertEquals(
+            new Evaluation(false, null, false, true, 'Expression exceeded 100000 evaluation steps'),
+            $this->compile(sprintf($loop, 8333))->evaluate([])
+        );
+    }
+
+    /**
+     * Running out of memory is a fatal error no evaluation can turn into a failure, so these run in
+     * a separate process with shared hosting's smaller memory limits.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function runawayTailLoops(): array
+    {
+        return [
+            'calls itself'          => ['($f := function($n) { $f($n) }; $f(1))'],
+            'in a block'            => ['($f := function($n) { ($f($n)) }; $f(1))'],
+            'in a condition'        => ['($f := function($n) { $n ? $f($n) : 0 }; $f(1))'],
+            'without arguments'     => ['($f := function() { $f() }; $f())'],
+            'counting down forever' => ['($f := function($n) { $n > 0 ? $f($n - 1) : 0 }; $f(1000000))'],
+        ];
+    }
+
+    #[DataProvider('runawayTailLoops')]
+    public function test_a_runaway_tail_loop_ends_as_a_limit_under_64_mb(string $expr): void
+    {
+        $script = sprintf(
+            'require %s; $before = memory_get_usage(); $r = (new %s())->compile($argv[1])->evaluate([]);'
+            . ' echo json_encode([$r->limit, $r->message, intdiv(memory_get_peak_usage() - $before, 1048576)]);',
+            var_export(dirname(__DIR__, 3) . '/vendor/autoload.php', true),
+            ExpressionCompiler::class,
+        );
+        $output = [];
+        exec(escapeshellarg(PHP_BINARY) . ' -d memory_limit=64M -r ' . escapeshellarg($script) . ' ' . escapeshellarg($expr) . ' 2>&1', $output, $status);
+
+        self::assertSame(0, $status, implode("\n", $output));
+        [$limit, $message, $megabytes] = json_decode(implode("\n", $output), true);
+        self::assertTrue($limit);
+        self::assertSame('Expression exceeded 100000 evaluation steps', $message);
+        self::assertLessThan(8, $megabytes);
+    }
+
+    /**
+     * JavaScript's `\s` includes non-ASCII spaces, so EmDash reads past them to the width.
+     */
+    public function test_from_millis_width_cap_reads_past_unicode_spaces(): void
+    {
+        foreach (["'[Y,\\u00a0100000000]'", "'[Y,\\u3000100]'", "'[Y\\ud800,\\u00a0100]'"] as $picture) {
+            self::assertEquals(
+                new Evaluation(false, null, false, false, '$fromMillis widths are limited to 64'),
+                $this->compile("\$fromMillis(0, {$picture})")->evaluate([]),
+                $picture
+            );
+        }
+    }
+
+    /**
+     * EmDash counts a picture's length in UTF-16 units, so a character outside the BMP counts twice.
+     */
+    public function test_from_millis_picture_length_is_counted_in_utf16_units(): void
+    {
+        self::assertEquals(
+            new Evaluation(true, str_repeat('😀', 128)),
+            $this->compile('$fromMillis(0, p)')->evaluate(['p' => str_repeat('😀', 128)])
+        );
+        self::assertEquals(
+            new Evaluation(false, null, false, false, '$fromMillis pictures are limited to 256 characters'),
+            $this->compile('$fromMillis(0, p)')->evaluate(['p' => str_repeat('😀', 129)])
+        );
     }
 }
