@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress;
 
-use PHPUnit\Framework\TestCase;
-
 final class SmokeTest extends TestCase
 {
     public function test_plugin_is_active(): void
