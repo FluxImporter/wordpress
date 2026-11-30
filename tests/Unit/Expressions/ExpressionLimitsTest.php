@@ -77,8 +77,9 @@ final class ExpressionLimitsTest extends TestCase
         self::assertFalse($result->ok);
         self::assertMatchesRegularExpression($message, $result->message);
         self::assertLessThan(self::secondsAllowed(), $seconds);
-        // `$pad` is refused outright (not a limit, as on EmDash); the others are limits.
-        self::assertSame(! str_contains($expr, '$pad'), $result->limit);
+        // EmDash refuses `$pad` with a plain error, so `limit` is false there; the others are limits.
+        $expectLimit = ! str_contains($expr, '$pad');
+        self::assertSame($expectLimit, $result->limit);
     }
 
     public function test_steps_stop_a_loop_before_its_strings_grow_large(): void
@@ -175,5 +176,48 @@ final class ExpressionLimitsTest extends TestCase
             $this->compile("\$fromMillis(0, '[Y,100000000]')")->evaluate([])->message
         );
         self::assertEquals(new Evaluation(true, '1970'), $this->compile("\$fromMillis(0, '[Y,4]')")->evaluate([]));
+    }
+
+    /**
+     * A lone surrogate is not UTF-8, so a `/u` pattern can't read the picture; the width is still
+     * found and capped (EmDash: the same message).
+     */
+    public function test_from_millis_width_cap_holds_with_a_lone_surrogate(): void
+    {
+        foreach (["'[Y\\ud800,100000000]'", "'[Y\\ud800,300000000]'", "'[\\udc00 Y , 1000000]'"] as $picture) {
+            self::assertEquals(
+                new Evaluation(false, null, false, false, '$fromMillis widths are limited to 64'),
+                $this->compile("\$fromMillis(0, {$picture})")->evaluate([]),
+                $picture
+            );
+        }
+    }
+
+    public function test_pad_with_a_missing_width_is_refused_as_on_emdash(): void
+    {
+        self::assertEquals(
+            new Evaluation(false, null, false, false, '$pad width is limited to 10000 characters'),
+            $this->compile("\$pad('a', nope, '-')")->evaluate([])
+        );
+    }
+
+    public function test_string_with_indentation_is_refused_even_for_a_missing_value(): void
+    {
+        self::assertEquals(
+            new Evaluation(false, null, false, false, '$string with indentation is not available in templates'),
+            $this->compile('$string(nope, true)')->evaluate([])
+        );
+    }
+
+    public function test_tail_recursion_is_stopped_by_steps_not_a_call_count(): void
+    {
+        // About 8,000 iterations fit EmDash's 100,000 steps; the engine's own cap of 10,000 tail
+        // calls no longer applies once steps are counted, so the step limit decides.
+        $loop = '($f := function($n) { $n > 0 ? $f($n - 1) : 0 }; $f(%d))';
+
+        self::assertEquals(new Evaluation(true, 0), $this->compile(sprintf($loop, 8000))->evaluate([]));
+        $runaway = $this->compile(sprintf($loop, 1000000))->evaluate([]);
+        self::assertTrue($runaway->limit);
+        self::assertSame('Expression exceeded 100000 evaluation steps', $runaway->message);
     }
 }

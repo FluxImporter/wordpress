@@ -81,6 +81,37 @@ final class CompiledExpressionTest extends TestCase
         self::assertInstanceOf(Evaluation::class, $result);
     }
 
+    public function test_a_php_warning_becomes_a_failure(): void
+    {
+        // A malformed tree (an identifier without a name) makes the engine read an absent key.
+        $result = (new CompiledExpression(['type' => 'identifier']))->evaluate(['a' => 1]);
+
+        self::assertFalse($result->ok);
+        self::assertFalse($result->limit);
+        self::assertStringContainsString('Undefined array key "name"', $result->message);
+    }
+
+    public function test_the_error_handler_is_restored(): void
+    {
+        $before = set_error_handler(null);
+        restore_error_handler();
+
+        (new CompiledExpression(['type' => 'identifier']))->evaluate([]);
+        $this->compile('a')->evaluate(['a' => 1]);
+
+        $after = set_error_handler(null);
+        restore_error_handler();
+        self::assertSame($before, $after);
+    }
+
+    public function test_missing_optional_arguments_count_as_left_out(): void
+    {
+        self::assertEquals(new Evaluation(true, 'bcdef'), $this->compile('$substring(s, 1, nope)')->evaluate(['s' => 'abcdef']));
+        self::assertEquals(new Evaluation(true, 2), $this->compile('$round(n, nope)')->evaluate(['n' => 1.55]));
+        self::assertEquals(new Evaluation(true, null, true), $this->compile("\$lookup(o, 'a')")->evaluate(['o' => ['b' => 1]]));
+        self::assertEquals(new Evaluation(true, null, true), $this->compile("\$join(nope, ',')")->evaluate([]));
+    }
+
     public function test_empty_object_results_stay_objects(): void
     {
         self::assertSame('{}', JsonValue::encode($this->compile('{}')->evaluate([])->value));

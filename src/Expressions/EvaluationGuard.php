@@ -87,8 +87,9 @@ final class EvaluationGuard implements EvaluationHooks
                 }
                 break;
             case 'pad':
-                $width = $arguments[1] ?? 0;
-                $wide = is_int($width) || is_float($width) ? abs((float) $width) : 0.0;
+                // A missing width is NaN on EmDash, which its check refuses.
+                $width = $arguments[1] ?? null;
+                $wide = is_int($width) || is_float($width) ? abs((float) $width) : NAN;
                 if (! (floor($wide) <= ExpressionLimits::PAD_MAX_WIDTH)) {
                     throw new RuntimeException(
                         sprintf('$pad width is limited to %d characters', ExpressionLimits::PAD_MAX_WIDTH),
@@ -186,11 +187,11 @@ final class EvaluationGuard implements EvaluationHooks
     {
         self::requireString('split', $arguments, 1);
         $str = $arguments[0] ?? null;
-        $separator = $arguments[1];
+        $separator = $arguments[1] ?? null;
         $limit = $arguments[2] ?? null;
 
-        if (! is_string($str)) {
-            return;
+        if (! is_string($str) || ! is_string($separator)) {
+            return; // Nothing to build: the engine gives no result for a missing value.
         }
 
         $max = (is_int($limit) || is_float($limit)) && $limit >= 0 ? $limit : PHP_INT_MAX;
@@ -266,12 +267,21 @@ final class EvaluationGuard implements EvaluationHooks
             if (false === $close) {
                 return; // JSONata reports the missing bracket (D3135).
             }
-            $marker = (string) preg_replace('/\s+/u', '', substr($picture, $pos + 1, $close - $pos - 1));
+            // Byte-wise (no `/u`): a lone surrogate isn't UTF-8, and a failed match must not
+            // skip the check, so a pattern error refuses the picture.
+            $marker = preg_replace('/\s+/', '', substr($picture, $pos + 1, $close - $pos - 1));
+            if (null === $marker) {
+                throw new RuntimeException('$fromMillis picture could not be read');
+            }
             $comma = strrpos($marker, ',');
             if (false !== $comma) {
                 foreach (explode('-', substr($marker, $comma + 1)) as $part) {
                     // JavaScript's parseInt: leading digits, so `100x` is 100.
-                    $width = 1 === preg_match('/^[+-]?\d+/', $part, $digits) ? (int) $digits[0] : 0;
+                    $matched = preg_match('/^[+-]?\d+/', $part, $digits);
+                    if (false === $matched) {
+                        throw new RuntimeException('$fromMillis picture could not be read');
+                    }
+                    $width = 1 === $matched ? (int) $digits[0] : 0;
                     if ($width > ExpressionLimits::PICTURE_MAX_WIDTH) {
                         throw new RuntimeException(
                             sprintf('$fromMillis widths are limited to %d', ExpressionLimits::PICTURE_MAX_WIDTH),
