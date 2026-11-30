@@ -1,0 +1,106 @@
+{
+    "_readme": [
+        "This file locks the dependencies of your project to a known state",
+        "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
+        "This file is @generated automatically"
+    ],
+    "content-hash": "fc874e622d535ea048e4259d7a3524fe",
+    "packages": [
+        {
+            "name": "jhumanj/jsonata-php",
+            "version": "v0.0.9",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/JhumanJ/jsonata-php.git",
+                "reference": "c154dbc1e2aa4b293a98bbcc77f95c356bd02cfd"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/JhumanJ/jsonata-php/zipball/c154dbc1e2aa4b293a98bbcc77f95c356bd02cfd",
+                "reference": "c154dbc1e2aa4b293a98bbcc77f95c356bd02cfd",
+                "shasum": ""
+            },
+            "require": {
+                "ext-json": "*",
+                "php": "^8.2"
+            },
+            "require-dev": {
+                "laravel/pint": "^1.17",
+                "pestphp/pest": "^3.8",
+                "symfony/process": "^7.2"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "JsonataPhp\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "description": "A standalone PHP port of jsonata-js/jsonata extracted from Raydocs.",
+            "keywords": [
+                "expression-language",
+                "jsonata",
+                "php",
+                "raydocs"
+            ],
+            "support": {
+                "issues": "https://github.com/JhumanJ/jsonata-php/issues",
+                "source": "https://github.com/JhumanJ/jsonata-php/tree/v0.0.9"
+            },
+            "time": "2026-10-13T14:43:00+00:00"
+        },
+        {
+            "name": "monster-anshu/jsonata-php",
+            "version": "0.0.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/monster-anshu/jsonata-php.git",
+                "reference": "5d4e59a3a7ffe37f3b24f8e0dbbddca09a78c3b5"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/monster-anshu/jsonata-php/zipball/5d4e59a3a7ffe37f3b24f8e0dbbddca09a78c3b5",
+                "reference": "5d4e59a3a7ffe37f3b24f8e0dbbddca09a78c3b5",
+                "shasum": ""
+            },
+            "require-dev": {
+                "friendsofphp/php-cs-fixer": "^3.86",
+                "rector/rector": "^2.1"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Monster\\JsonataPhp\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Himanshu Gunwant",
+                    "email": "hgunwant2312@gmail.com"
+                }
+            ],
+            "description": "A PHP port of JSONata - a lightweight query and transformation language for JSON.",
+            "support": {
+                "issues": "https://github.com/monster-anshu/jsonata-php/issues",
+                "source": "https://github.com/monster-anshu/jsonata-php/tree/0.0.1"
+            },
+            "time": "2025-08-31T16:41:45+00:00"
+        }
+    ],
+    "packages-dev": [],
+    "aliases": [],
+    "minimum-stability": "stable",
+    "stability-flags": {},
+    "prefer-stable": false,
+    "prefer-lowest": false,
+    "platform": {},
+    "platform-dev": {},
+    "plugin-api-version": "2.6.0"
+}

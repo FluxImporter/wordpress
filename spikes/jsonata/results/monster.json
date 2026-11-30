@@ -1,0 +1,5016 @@
+{
+    "candidate": "monster",
+    "tally": {
+        "pass": 164,
+        "fail": 329,
+        "policy": 19,
+        "code_mismatch": 0
+    },
+    "cases": [
+        {
+            "id": "c001",
+            "expr": "$string(o)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "{\"a\":1,\"b\":2}"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c002",
+            "expr": "$substring(s, -5, 3)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "Wor"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c003",
+            "expr": "$substringBefore(s, ',')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "Hello"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c004",
+            "expr": "$substringAfter(s, ', ')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "World"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c005",
+            "expr": "$lowercase(s)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "hello, world"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c006",
+            "expr": "$uppercase(s)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "HELLO, WORLD"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c007",
+            "expr": "$length(s)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 12
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c008",
+            "expr": "$trim('  a \n b ')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a b"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c009",
+            "expr": "$pad('7', -3, '0')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "007"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c010",
+            "expr": "$contains(s, 'World')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c011",
+            "expr": "$replace(s, 'l', 'L', 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "HeLLo, World"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c012",
+            "expr": "$split(s, ', ')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "Hello",
+                    "World"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c013",
+            "expr": "$join(words, '-')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a-b"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c014",
+            "expr": "$encodeUrlComponent(u)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a%20b%26c"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c015",
+            "expr": "$encodeUrl('https://x.test/a b')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "https://x.test/a%20b"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c016",
+            "expr": "$decodeUrlComponent('a%20b%26c')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a b&c"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c017",
+            "expr": "$decodeUrl('https://x.test/a%20b')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "https://x.test/a b"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c018",
+            "expr": "$number('4.5')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 4.5
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c019",
+            "expr": "$floor(n)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 3
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c020",
+            "expr": "$ceil(n)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 4
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c021",
+            "expr": "$round(n)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 4
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c022",
+            "expr": "$abs(-2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c023",
+            "expr": "$sqrt(16)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 4
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c024",
+            "expr": "$power(2, 10)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1024
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c025",
+            "expr": "$formatBase(255, 16)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ff"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c026",
+            "expr": "$sum(xs)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 6
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c027",
+            "expr": "$max(xs)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 3
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c028",
+            "expr": "$min(xs)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c029",
+            "expr": "$average(xs)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c030",
+            "expr": "$boolean(s)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c031",
+            "expr": "$not(true)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c032",
+            "expr": "$exists(nope)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c033",
+            "expr": "$type(o)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "object"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c034",
+            "expr": "$count(xs)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 3
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c035",
+            "expr": "$map(xs, function($v) { $v * 2 })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    6,
+                    2,
+                    4
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c036",
+            "expr": "$filter(xs, function($v) { $v > 1 })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    3,
+                    2
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c037",
+            "expr": "$single(xs, function($v) { $v = 1 })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c038",
+            "expr": "$reduce(xs, function($a, $v) { $a + $v })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 6
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c039",
+            "expr": "$append(xs, 4)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    3,
+                    1,
+                    2,
+                    4
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c040",
+            "expr": "$reverse(xs)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    2,
+                    1,
+                    3
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c041",
+            "expr": "$lookup(o, 'b')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c042",
+            "expr": "$keys(o)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a",
+                    "b"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c043",
+            "expr": "$toMillis(d)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1704067200000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c044",
+            "expr": "$fromMillis(0, '[Y0001]-[M01]-[D01]')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1970-01-01"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c045",
+            "expr": "first & ' ' & last",
+            "result": "pass"
+        },
+        {
+            "id": "c046",
+            "expr": "$round($number(price) * 1.2, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 12.67
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c047",
+            "expr": "`Unit Price`",
+            "result": "pass"
+        },
+        {
+            "id": "c048",
+            "expr": "`@sku` & '/' & `#text`",
+            "result": "pass"
+        },
+        {
+            "id": "c049",
+            "expr": "nope",
+            "result": "pass"
+        },
+        {
+            "id": "c050",
+            "expr": "items[x > 5]",
+            "result": "pass"
+        },
+        {
+            "id": "c051",
+            "expr": "'$now() and $random()'",
+            "result": "pass"
+        },
+        {
+            "id": "c052",
+            "expr": "now & random",
+            "result": "pass"
+        },
+        {
+            "id": "c053",
+            "expr": "$contains(name, 'a.c')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c054",
+            "expr": "$split(name, '.')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a",
+                    "b",
+                    "c"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c055",
+            "expr": "$replace(name, '(a+)+$', '-')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "aaaa-"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c056",
+            "expr": "'/a+/'",
+            "result": "pass"
+        },
+        {
+            "id": "c057",
+            "expr": "price > 0",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T2009 at character 7: The values \"3\" and 0 either side of operator \">\" must be of the same data type"
+            },
+            "got": {
+                "value": true
+            }
+        },
+        {
+            "id": "c058",
+            "expr": "$pad('x', 5, fill)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "xabab"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c059",
+            "expr": "$pad('x', -5, '😀é')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "😀é😀éx"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c060",
+            "expr": "$pad(name, 4)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ab  "
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c061",
+            "expr": "name ~> $pad(3)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ab "
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c062",
+            "expr": "$toMillis('2024-01-01T10:00:00Z')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1704103200000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c063",
+            "expr": "$toMillis(d)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1704096000250
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c064",
+            "expr": "d.$toMillis()",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1704067200000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c065",
+            "expr": "$toMillis(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c066",
+            "expr": "$toMillis('soon')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3110 at character 10: The argument of the toMillis function must be an ISO 8601 formatted timestamp. Given \"soon\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c067",
+            "result": "policy"
+        },
+        {
+            "id": "c068",
+            "expr": "$sum($map([1..1000], function($v) { $v }))",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 500500
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c069",
+            "expr": "$count([1..40000])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 40000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c070",
+            "expr": "s ~> $substring(7)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "World"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c071",
+            "expr": "words.$uppercase()",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "A",
+                    "B"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c072",
+            "expr": "($double := function($v) { $v * 2 }; $map(xs, $double))",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    6,
+                    2,
+                    4
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c073",
+            "expr": "($f := function($a, $b) { $a & $b }; $map(words, $f('-', ?)))",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "-a",
+                    "-b"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c074",
+            "expr": "($t := $trim(s); $c := function() { $count(xs) }; $t & $c())",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "Hello, World3"
+            },
+            "got": {
+                "value": ""
+            }
+        },
+        {
+            "id": "c075",
+            "expr": "{\"a\": price, \"b\": {\"c\": 1}}",
+            "result": "pass"
+        },
+        {
+            "id": "c076",
+            "expr": "items.{'n': n}",
+            "result": "pass"
+        },
+        {
+            "id": "c077",
+            "expr": "$length(s)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 3
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c078",
+            "expr": "$substring(s, 1, 1)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "😀"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c079",
+            "result": "policy"
+        },
+        {
+            "id": "c080",
+            "expr": "$string(o, false)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "{\"a\":1,\"b\":2}"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c081",
+            "expr": "$fromMillis(0, '[Y,4]')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1970"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c082",
+            "expr": "price >",
+            "result": "pass"
+        },
+        {
+            "id": "c083",
+            "expr": "$substring(name, 0",
+            "result": "pass"
+        },
+        {
+            "id": "c084",
+            "expr": "name & ' (' & sku & ')'",
+            "result": "pass"
+        },
+        {
+            "id": "c085",
+            "expr": "$lowercase(name & ' ' & sku)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "blue widget bw-001"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c086",
+            "expr": "$round($number(price) * 1.2, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 12.67
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c087",
+            "expr": "first & ' ' & last",
+            "result": "pass"
+        },
+        {
+            "id": "c088",
+            "expr": "$lowercase($replace(title, ' ', '-'))",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "hello-big-world"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c089",
+            "expr": "$map(tags, function($t) { $trim($t) })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a",
+                    "b"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c090",
+            "expr": "$map($split(tags, ','), function($t) { $trim($t) })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "red",
+                    "green",
+                    "blue"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c091",
+            "expr": "name & ' photo'",
+            "result": "pass"
+        },
+        {
+            "id": "c092",
+            "expr": "'https://cdn.example.com/products/' & ImageFile",
+            "result": "pass"
+        },
+        {
+            "id": "c093",
+            "expr": "$number(stock) > 0",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c094",
+            "expr": "$number(stock) > 0",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c095",
+            "expr": "flag = true",
+            "result": "pass"
+        },
+        {
+            "id": "c096",
+            "expr": "sku = 'BW-001' and $number(qty) >= 5",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": false
+            }
+        },
+        {
+            "id": "c097",
+            "expr": "items^(>n).n",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    3,
+                    2,
+                    1
+                ]
+            },
+            "got": {
+                "value": [
+                    1,
+                    2,
+                    3
+                ]
+            }
+        },
+        {
+            "id": "c098",
+            "expr": "items^(<tag).tag",
+            "result": "pass"
+        },
+        {
+            "id": "c099",
+            "expr": "items[x > 5].tag",
+            "result": "pass"
+        },
+        {
+            "id": "c100",
+            "expr": "items[0].tag",
+            "result": "pass"
+        },
+        {
+            "id": "c101",
+            "expr": "items[-1].tag",
+            "result": "pass"
+        },
+        {
+            "id": "c102",
+            "expr": "items.n",
+            "result": "pass"
+        },
+        {
+            "id": "c103",
+            "expr": "$sum(items.x)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 17
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c104",
+            "expr": "$count(items)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 3
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c105",
+            "expr": "items.{'k': tag, 'v': x}",
+            "result": "pass"
+        },
+        {
+            "id": "c106",
+            "expr": "{'a': 1, 'b': [1, 2]}",
+            "result": "pass"
+        },
+        {
+            "id": "c107",
+            "expr": "nested.a.b.c",
+            "result": "pass"
+        },
+        {
+            "id": "c108",
+            "expr": "nested.a.zzz",
+            "result": "pass"
+        },
+        {
+            "id": "c109",
+            "expr": "nul",
+            "result": "pass"
+        },
+        {
+            "id": "c110",
+            "expr": "$exists(nul)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c111",
+            "expr": "empty",
+            "result": "pass"
+        },
+        {
+            "id": "c112",
+            "expr": "$boolean(empty)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c113",
+            "expr": "$not(empty)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c114",
+            "expr": "flag ? 'yes' : 'no'",
+            "result": "pass"
+        },
+        {
+            "id": "c115",
+            "expr": "qty > 3 ? 'many' : 'few'",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T2009 at character 5: The values \"5\" and 3 either side of operator \">\" must be of the same data type"
+            },
+            "got": {
+                "value": "many"
+            }
+        },
+        {
+            "id": "c116",
+            "expr": "$number(qty) + 1",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 6
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c117",
+            "expr": "qty + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c118",
+            "expr": "$number(qty) * 2 - 1",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 9
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c119",
+            "expr": "7 / 2",
+            "result": "pass"
+        },
+        {
+            "id": "c120",
+            "expr": "7 % 2",
+            "result": "pass"
+        },
+        {
+            "id": "c121",
+            "expr": "-7 % 3",
+            "result": "pass"
+        },
+        {
+            "id": "c122",
+            "expr": "10 / 4",
+            "result": "pass"
+        },
+        {
+            "id": "c123",
+            "expr": "1 / 3",
+            "result": "pass"
+        },
+        {
+            "id": "c124",
+            "expr": "0.1 + 0.2",
+            "result": "pass"
+        },
+        {
+            "id": "c125",
+            "expr": "1e21",
+            "result": "pass"
+        },
+        {
+            "id": "c126",
+            "expr": "1e21 + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c127",
+            "expr": "big",
+            "result": "pass"
+        },
+        {
+            "id": "c128",
+            "expr": "tiny * 3",
+            "result": "pass"
+        },
+        {
+            "id": "c129",
+            "expr": "1 / 0",
+            "result": "pass"
+        },
+        {
+            "id": "c130",
+            "expr": "$sqrt(-1)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3060 at character 6: The sqrt function cannot be applied to a negative number: -1"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c131",
+            "expr": "'a' < 'b'",
+            "result": "pass"
+        },
+        {
+            "id": "c132",
+            "expr": "1 = 1.0",
+            "result": "pass"
+        },
+        {
+            "id": "c133",
+            "expr": "'1' = 1",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": true
+            }
+        },
+        {
+            "id": "c134",
+            "expr": "null = null",
+            "result": "pass"
+        },
+        {
+            "id": "c135",
+            "expr": "nope = nope",
+            "result": "pass"
+        },
+        {
+            "id": "c136",
+            "expr": "[1..5]",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                ]
+            },
+            "got": {
+                "value": []
+            }
+        },
+        {
+            "id": "c137",
+            "expr": "[1..5][$ > 2]",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    3,
+                    4,
+                    5
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c138",
+            "expr": "$ in [1, 2]",
+            "result": "pass"
+        },
+        {
+            "id": "c139",
+            "expr": "3 in [1, 2, 3]",
+            "result": "pass"
+        },
+        {
+            "id": "c140",
+            "expr": "'b' in ['a', 'b']",
+            "result": "pass"
+        },
+        {
+            "id": "c141",
+            "expr": "qty and stock",
+            "result": "pass"
+        },
+        {
+            "id": "c142",
+            "expr": "stock or nope",
+            "result": "pass"
+        },
+        {
+            "id": "c143",
+            "expr": "'a' & 1 & true & null",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a1truenull"
+            },
+            "got": {
+                "threw": "ValueError: Only JSON types (values, Map, List) can be stringified. Unsupported type: object"
+            }
+        },
+        {
+            "id": "c144",
+            "expr": "$string(1.0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c145",
+            "expr": "$string(0.1 + 0.2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "0.3"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c146",
+            "expr": "$string(1e21)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1e+21"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c147",
+            "expr": "$string(123456789012345678)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "123456789012345680"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c148",
+            "expr": "$string(1/3)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "0.333333333333333"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c149",
+            "expr": "$string(true)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "true"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c150",
+            "expr": "$string(null)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "null"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c151",
+            "expr": "$string([1, 'a'])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "[1,\"a\"]"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c152",
+            "expr": "$string({'a': [1, {'b': null}]})",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "{\"a\":[1,{\"b\":null}]}"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c153",
+            "expr": "$string(items)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "[{\"n\":1,\"x\":1,\"tag\":\"a\"},{\"n\":2,\"x\":7,\"tag\":\"b\"},{\"n\":3,\"x\":9,\"tag\":\"c\"}]"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c154",
+            "expr": "$round(2.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c155",
+            "expr": "$round(3.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 4
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c156",
+            "expr": "$round(-2.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": -2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c157",
+            "expr": "$round(2.675, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 2.68
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c158",
+            "expr": "$round(1234.5678, -2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1200
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c159",
+            "expr": "$round(0.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 0
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c160",
+            "expr": "$floor(-3.2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": -4
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c161",
+            "expr": "$ceil(-3.2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": -3
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c162",
+            "expr": "$abs(-0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 0
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c163",
+            "expr": "$power(2, 0.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1.4142135623730951
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c164",
+            "expr": "$power(-8, 1/3)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3061 at character 7: The power function has resulted in a value that cannot be represented as a JSON number: base=-8, exponent=0.3333333333333333"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c165",
+            "expr": "$number('0x1F')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 31
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c166",
+            "expr": "$number('1e3')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c167",
+            "expr": "$number(' 5 ')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \" 5 \""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c168",
+            "expr": "$number('')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c169",
+            "expr": "$number('abc')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"abc\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c170",
+            "expr": "$number(true)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c171",
+            "expr": "$number(null)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 8: Argument 1 of function \"number\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c172",
+            "expr": "$number(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c173",
+            "expr": "$number('1,5')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"1,5\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c174",
+            "expr": "$number('007')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 7
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c175",
+            "expr": "$number('-.5')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"-.5\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c176",
+            "expr": "$formatBase(10, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1010"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c177",
+            "expr": "$formatBase(-255, 16)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "-ff"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c178",
+            "expr": "$formatBase(3.7, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "100"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c179",
+            "expr": "$substring(uni, 2, 3)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ïcö"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c180",
+            "expr": "$length(uni)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 11
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c181",
+            "expr": "$uppercase(uni)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ÜNÏCÖDÉ 😀 É"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c182",
+            "expr": "$lowercase(uni)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ünïcödé 😀 é"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c183",
+            "expr": "$substring('hello', 1)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ello"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c184",
+            "expr": "$substring('hello', -3)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "llo"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c185",
+            "expr": "$substring('hello', 10)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": ""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c186",
+            "expr": "$substring('hello', 1, 0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": ""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c187",
+            "expr": "$substring('hello', 1, -2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": ""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c188",
+            "expr": "$substringBefore('a-b-c', '-')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c189",
+            "expr": "$substringAfter('a-b-c', '-')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "b-c"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c190",
+            "expr": "$substringAfter('abc', 'z')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "abc"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c191",
+            "expr": "$substringBefore('abc', 'z')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "abc"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c192",
+            "expr": "$trim('  a   b  ')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a b"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c193",
+            "expr": "$trim(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c194",
+            "expr": "$trim('\t x \n')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "x"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c195",
+            "expr": "$pad('abc', 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "abc"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c196",
+            "expr": "$pad('abc', -6, '12')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "121abc"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c197",
+            "expr": "$pad('5', 3, '0')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "500"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c198",
+            "expr": "$contains('abc', 'b')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c199",
+            "expr": "$contains('abc', 'z')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c200",
+            "expr": "$contains(nope, 'a')",
+            "result": "pass"
+        },
+        {
+            "id": "c201",
+            "expr": "$contains('', '')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c202",
+            "expr": "$replace('aaa', 'a', 'b')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "bbb"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c203",
+            "expr": "$replace('aaa', 'a', 'b', 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "bba"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c204",
+            "expr": "$replace('abc', '', '-')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3010 at character 9: Second argument of replace function cannot be an empty string"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c205",
+            "expr": "$replace('a.b', '.', '-')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a-b"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c206",
+            "expr": "$split('a,b,,c', ',')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a",
+                    "b",
+                    "",
+                    "c"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c207",
+            "expr": "$split('abc', '')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a",
+                    "b",
+                    "c"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c208",
+            "expr": "$split('a,b,c', ',', 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a",
+                    "b"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c209",
+            "expr": "$split(nope, ',')",
+            "result": "pass"
+        },
+        {
+            "id": "c210",
+            "expr": "$split('', ',')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    ""
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c211",
+            "expr": "$join(['a', 'b', 'c'])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "abc"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c212",
+            "expr": "$join(['a'], ',')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c213",
+            "expr": "$join([], ',')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": ""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c214",
+            "expr": "$join('x', ',')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "x"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c215",
+            "expr": "$encodeUrlComponent('é ü/?')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "%C3%A9%20%C3%BC%2F%3F"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c216",
+            "expr": "$encodeUrl('a b/é?x=1&y=ü#h')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a%20b/%C3%A9?x=1&y=%C3%BC#h"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c217",
+            "expr": "$decodeUrlComponent('%C3%A9%20')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "é "
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c218",
+            "expr": "$decodeUrlComponent('%zz')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3140 at character 20: Malformed URL passed to $decodeUrlComponent(): \"%zz\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c219",
+            "expr": "$decodeUrl('%E2%82%AC')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "€"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c220",
+            "expr": "$sum([])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 0
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c221",
+            "expr": "$sum(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c222",
+            "expr": "$sum(['a'])",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0412 at character 5: Argument 1 of function \"sum\" must be an array of \"numbers\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c223",
+            "expr": "$max([])",
+            "result": "pass"
+        },
+        {
+            "id": "c224",
+            "expr": "$min([1, 2, 3])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c225",
+            "expr": "$average([1, 2])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1.5
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c226",
+            "expr": "$average([])",
+            "result": "pass"
+        },
+        {
+            "id": "c227",
+            "expr": "$count([])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 0
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c228",
+            "expr": "$count(nope)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 0
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c229",
+            "expr": "$count(1)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c230",
+            "expr": "$count(items.tag)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 3
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c231",
+            "expr": "$boolean('false')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c232",
+            "expr": "$boolean(0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c233",
+            "expr": "$boolean([])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c234",
+            "expr": "$boolean([0])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c235",
+            "expr": "$boolean({})",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c236",
+            "expr": "$boolean([1, 0])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c237",
+            "expr": "$not(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c238",
+            "expr": "$not('a')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c239",
+            "expr": "$exists(items)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c240",
+            "expr": "$exists(empty)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c241",
+            "expr": "$type(1)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "number"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c242",
+            "expr": "$type('a')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "string"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c243",
+            "expr": "$type(null)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "null"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c244",
+            "expr": "$type([])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "array"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c245",
+            "expr": "$type(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c246",
+            "expr": "$type(true)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "boolean"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c247",
+            "expr": "$type(function(){1})",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "function"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c248",
+            "expr": "$append(1, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    1,
+                    2
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c249",
+            "expr": "$append([1], [2, 3])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    1,
+                    2,
+                    3
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c250",
+            "expr": "$append(nope, 1)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c251",
+            "expr": "$reverse([1, 2, 3])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    3,
+                    2,
+                    1
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c252",
+            "expr": "$reverse(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c253",
+            "expr": "$reverse('a')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c254",
+            "expr": "$lookup(o, 'z')",
+            "result": "pass"
+        },
+        {
+            "id": "c255",
+            "expr": "$lookup(items, 'n')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    1,
+                    2,
+                    3
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c256",
+            "expr": "$keys({'a': 1, 'b': 2})",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a",
+                    "b"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c257",
+            "expr": "$keys(items)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "n",
+                    "x",
+                    "tag"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c258",
+            "expr": "$keys(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c259",
+            "expr": "$keys('a')",
+            "result": "pass"
+        },
+        {
+            "id": "c260",
+            "expr": "$map([1, 2, 3], function($v, $i) { $v * $i })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    0,
+                    2,
+                    6
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c261",
+            "expr": "$map(nope, function($v) { $v })",
+            "result": "pass"
+        },
+        {
+            "id": "c262",
+            "expr": "$map([1, 2], function($v, $i, $a) { $count($a) })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    2,
+                    2
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c263",
+            "expr": "$map('a', function($v) { $v & '!' })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a!"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c264",
+            "expr": "$filter([1, 2, 3, 4], function($v, $i) { $v % 2 = 0 })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    2,
+                    4
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c265",
+            "expr": "$filter(items, function($v) { $v.x > 5 }).tag",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "b",
+                    "c"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c266",
+            "expr": "$single([1, 2, 3], function($v) { $v > 5 })",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3139 at character 8: The $single() function expected exactly 1 matching result.  Instead it matched 0."
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c267",
+            "expr": "$single([1, 2, 3], function($v) { $v > 1 })",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3138 at character 8: The $single() function expected exactly 1 matching result.  Instead it matched more."
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c268",
+            "expr": "$reduce([1, 2, 3, 4], function($a, $v) { $a * $v }, 10)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 240
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c269",
+            "expr": "$reduce([], function($a, $v) { $a + $v })",
+            "result": "pass"
+        },
+        {
+            "id": "c270",
+            "expr": "$reduce(['a', 'b'], function($a, $v) { $a & $v })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ab"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c271",
+            "expr": "$toMillis('2024-02-29T12:30:45.123Z')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1709209845123
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c272",
+            "expr": "$toMillis('2024-02-29')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1709164800000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c273",
+            "expr": "$toMillis('2024-02-29T12:30:45+05:30')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1709190045000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c274",
+            "expr": "$toMillis('2024-02-30')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1709251200000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c275",
+            "expr": "$toMillis('2024')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1704067200000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c276",
+            "expr": "$toMillis('2024-03')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1709251200000
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c277",
+            "expr": "$toMillis('20240229T123045Z')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3110 at character 10: The argument of the toMillis function must be an ISO 8601 formatted timestamp. Given \"20240229T123045Z\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c278",
+            "expr": "$fromMillis(1709209845123)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "2024-02-29T12:30:45.123Z"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c279",
+            "expr": "$fromMillis(0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1970-01-01T00:00:00.000Z"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c280",
+            "expr": "$fromMillis(-86400000)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1969-12-31T00:00:00.000Z"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c281",
+            "expr": "$fromMillis(1709209845123, '[Y]-[M01]-[D01] [H01]:[m01]:[s01]')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "2024-02-29 12:30:45"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c282",
+            "expr": "$fromMillis(1709209845123, '[FNn] [D1o] [MNn] [Y]')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "Thursday 29th February 2024"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c283",
+            "expr": "$fromMillis(1709209845123, '[h]:[m01] [P]')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "12:30 pm"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c284",
+            "expr": "$fromMillis(1709209845123, '[Y0001]-[M01]-[D01]T[H01]:[m01]:[s01].[f001]Z')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "2024-02-29T12:30:45.123Z"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c285",
+            "expr": "$fromMillis(1709209845123, '[D01]/[M01]/[Y]', '+0200')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "29/02/2024"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c286",
+            "expr": "$fromMillis(1709209845123, '[H01]:[m01]', '-0530')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "06:00"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c287",
+            "expr": "$fromMillis(1709209845123, '[Z]')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "+00:00"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c288",
+            "expr": "$fromMillis(1709209845123, '[W]')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "9"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c289",
+            "expr": "$fromMillis(1709209845123, '[d]')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "60"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c290",
+            "expr": "$fromMillis(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c291",
+            "expr": "$fromMillis(1.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1970-01-01T00:00:00.001Z"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c292",
+            "result": "policy"
+        },
+        {
+            "id": "c293",
+            "result": "policy"
+        },
+        {
+            "id": "c294",
+            "result": "policy"
+        },
+        {
+            "id": "c295",
+            "expr": "($x := 5; $y := $x * 2; $x + $y)",
+            "result": "pass"
+        },
+        {
+            "id": "c296",
+            "expr": "($f := function($n) { $n <= 1 ? 1 : $n * $f($n - 1) }; $f(10))",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 3628800
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c297",
+            "expr": "$map([1,2,3], function($v) { $v })[1]",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c298",
+            "expr": "(1 + 2) * 3",
+            "result": "pass"
+        },
+        {
+            "id": "c299",
+            "expr": "1 + 2 * 3",
+            "result": "pass"
+        },
+        {
+            "id": "c300",
+            "expr": "-(3)",
+            "result": "pass"
+        },
+        {
+            "id": "c301",
+            "expr": "- 3 + 5",
+            "result": "pass"
+        },
+        {
+            "id": "c302",
+            "expr": "'abc' ~> $uppercase()",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ABC"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c303",
+            "result": "policy"
+        },
+        {
+            "id": "c304",
+            "expr": "qty ~> $number() ~> $string()",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "5"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c305",
+            "expr": "sku ~> $substringBefore('-')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "BW"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c306",
+            "expr": "items.tag ~> $join(',')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a,b,c"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c307",
+            "expr": "$.sku",
+            "result": "pass"
+        },
+        {
+            "id": "c308",
+            "expr": "$$.sku",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "BW-001"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c309",
+            "expr": "items.($$.sku & tag)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "BW-001a",
+                    "BW-001b",
+                    "BW-001c"
+                ]
+            },
+            "got": {
+                "value": [
+                    "a",
+                    "b",
+                    "c"
+                ]
+            }
+        },
+        {
+            "id": "c310",
+            "expr": "items.(n * 2)",
+            "result": "pass"
+        },
+        {
+            "id": "c311",
+            "expr": "items[n > 1].(n * 2)",
+            "result": "pass"
+        },
+        {
+            "id": "c312",
+            "expr": "items[tag = 'b']",
+            "result": "pass"
+        },
+        {
+            "id": "c313",
+            "expr": "items.tag[0]",
+            "result": "pass"
+        },
+        {
+            "id": "c314",
+            "expr": "items[[0, 2]].tag",
+            "result": "pass"
+        },
+        {
+            "id": "c315",
+            "expr": "items[0..1].tag",
+            "result": "pass"
+        },
+        {
+            "id": "c316",
+            "expr": "tags ~> $split(',') ~> $map(function($t) { $trim($t) }) ~> $join('|')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "red|green|blue"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c317",
+            "expr": "'a' & ('b' & 'c')",
+            "result": "pass"
+        },
+        {
+            "id": "c318",
+            "expr": "\"double\" & 'single'",
+            "result": "pass"
+        },
+        {
+            "id": "c319",
+            "expr": "'it''s'",
+            "result": "pass"
+        },
+        {
+            "id": "c320",
+            "expr": "'tab\\there'",
+            "result": "pass"
+        },
+        {
+            "id": "c321",
+            "expr": "'uni\\u00e9'",
+            "result": "pass"
+        },
+        {
+            "id": "c322",
+            "expr": "'\\\\'",
+            "result": "pass"
+        },
+        {
+            "id": "c323",
+            "expr": "'\\n'",
+            "result": "pass"
+        },
+        {
+            "id": "c324",
+            "expr": "/* comment */ 1 + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c325",
+            "expr": "1 + /* c */ 1",
+            "result": "pass"
+        },
+        {
+            "id": "c326",
+            "expr": "[]",
+            "result": "pass"
+        },
+        {
+            "id": "c327",
+            "expr": "{}",
+            "result": "pass"
+        },
+        {
+            "id": "c328",
+            "expr": "[[1, 2], [3]]",
+            "result": "pass"
+        },
+        {
+            "id": "c329",
+            "expr": "[[1, 2], [3]][0]",
+            "result": "pass"
+        },
+        {
+            "id": "c330",
+            "expr": "[1, [2, 3]].$",
+            "result": "pass"
+        },
+        {
+            "id": "c331",
+            "expr": "[1, 2, 3].($ * 2)",
+            "result": "pass"
+        },
+        {
+            "id": "c332",
+            "expr": "[1, 2, 3][$ > 1]",
+            "result": "pass"
+        },
+        {
+            "id": "c333",
+            "expr": "[1, 2, 3][1]",
+            "result": "pass"
+        },
+        {
+            "id": "c334",
+            "expr": "[1, 2, 3][-1]",
+            "result": "pass"
+        },
+        {
+            "id": "c335",
+            "expr": "[1,2,3][2]",
+            "result": "pass"
+        },
+        {
+            "id": "c336",
+            "expr": "[[1,2],[3,4]].$[0]",
+            "result": "pass"
+        },
+        {
+            "id": "c337",
+            "expr": "{'a': 1}.a",
+            "result": "pass"
+        },
+        {
+            "id": "c338",
+            "expr": "{'a': nope}",
+            "result": "pass"
+        },
+        {
+            "id": "c339",
+            "expr": "{'a': [1]}",
+            "result": "pass"
+        },
+        {
+            "id": "c340",
+            "expr": "{'a': [1, 2]}.a",
+            "result": "pass"
+        },
+        {
+            "id": "c341",
+            "expr": "[{'a': 1}, {'a': 2}].a",
+            "result": "pass"
+        },
+        {
+            "id": "c342",
+            "result": "policy"
+        },
+        {
+            "id": "c343",
+            "expr": "items.{'a': n}.a",
+            "result": "pass"
+        },
+        {
+            "id": "c344",
+            "expr": "{'x': $sum(items.n), 'y': $count(items)}",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "x": 6,
+                    "y": 3
+                }
+            },
+            "got": {
+                "value": []
+            }
+        },
+        {
+            "id": "c345",
+            "expr": "true ? 1",
+            "result": "pass"
+        },
+        {
+            "id": "c346",
+            "expr": "nope ? 1 : 2",
+            "result": "pass"
+        },
+        {
+            "id": "c347",
+            "expr": "$exists(nope) ? 'a' : 'b'",
+            "result": "pass"
+        },
+        {
+            "id": "c348",
+            "expr": "nope ?: 'dflt'",
+            "result": "pass"
+        },
+        {
+            "id": "c349",
+            "expr": "'x' ?: 'dflt'",
+            "result": "pass"
+        },
+        {
+            "id": "c350",
+            "expr": "nope ?? 'dflt'",
+            "result": "pass"
+        },
+        {
+            "id": "c351",
+            "expr": "'x' ?? 'dflt'",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "x"
+            },
+            "got": {
+                "value": "dflt"
+            }
+        },
+        {
+            "id": "c352",
+            "expr": "nul ?? 'dflt'",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": null
+            },
+            "got": {
+                "value": "dflt"
+            }
+        },
+        {
+            "id": "c353",
+            "expr": "empty ?: 'dflt'",
+            "result": "pass"
+        },
+        {
+            "id": "c354",
+            "expr": "'5' + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c355",
+            "expr": "true + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c356",
+            "expr": "'a' + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c357",
+            "expr": "[1] + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c358",
+            "expr": "[1, 2] + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c359",
+            "expr": "null + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c360",
+            "expr": "nope + 1",
+            "result": "pass"
+        },
+        {
+            "id": "c361",
+            "expr": "'a' - 1",
+            "result": "pass"
+        },
+        {
+            "id": "c362",
+            "expr": "-'a'",
+            "result": "pass"
+        },
+        {
+            "id": "c363",
+            "expr": "'a' = 'a'",
+            "result": "pass"
+        },
+        {
+            "id": "c364",
+            "expr": "[1] = 1",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": true
+            }
+        },
+        {
+            "id": "c365",
+            "expr": "[1, 2] = [1, 2]",
+            "result": "pass"
+        },
+        {
+            "id": "c366",
+            "expr": "{'a': 1} = {'a': 1}",
+            "result": "pass"
+        },
+        {
+            "id": "c367",
+            "expr": "'a' != 'b'",
+            "result": "pass"
+        },
+        {
+            "id": "c368",
+            "expr": "1 < 'a'",
+            "result": "pass"
+        },
+        {
+            "id": "c369",
+            "expr": "'a' < 1",
+            "result": "pass"
+        },
+        {
+            "id": "c370",
+            "expr": "nope < 1",
+            "result": "pass"
+        },
+        {
+            "id": "c371",
+            "expr": "1 <= 1",
+            "result": "pass"
+        },
+        {
+            "id": "c372",
+            "expr": "true and false",
+            "result": "pass"
+        },
+        {
+            "id": "c373",
+            "expr": "true or false",
+            "result": "pass"
+        },
+        {
+            "id": "c374",
+            "expr": "nope and true",
+            "result": "pass"
+        },
+        {
+            "id": "c375",
+            "expr": "nope or true",
+            "result": "pass"
+        },
+        {
+            "id": "c376",
+            "expr": "'a' and 'b'",
+            "result": "pass"
+        },
+        {
+            "id": "c377",
+            "expr": "0 or 0",
+            "result": "pass"
+        },
+        {
+            "id": "c378",
+            "expr": "[] or {}",
+            "result": "pass"
+        },
+        {
+            "id": "c379",
+            "expr": "$string(1) = '1'",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": false
+            }
+        },
+        {
+            "id": "c380",
+            "expr": "$string(-0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "0"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c381",
+            "expr": "$string(1e-7)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1e-7"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c382",
+            "expr": "$string(1.5e300)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1.5e+300"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c383",
+            "expr": "$string(100)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "100"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c384",
+            "expr": "$string(1.10)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1.1"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c385",
+            "expr": "$string('é')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "é"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c386",
+            "expr": "$string(function(){1})",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": ""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c387",
+            "result": "policy"
+        },
+        {
+            "id": "c388",
+            "result": "policy"
+        },
+        {
+            "id": "c389",
+            "expr": "$string(12345678.9)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "12345678.9"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c390",
+            "expr": "$string(0.000001)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "0.000001"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c391",
+            "expr": "$string(1e-6)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "0.000001"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c392",
+            "expr": "$string(123456789012345680000)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "123456789012345680000"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c393",
+            "expr": "$string(-1.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "-1.5"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c394",
+            "expr": "$string(3.0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "3"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c395",
+            "expr": "$string(100000000000000000000)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "100000000000000000000"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c396",
+            "expr": "$string(1000000000000000000000)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "1e+21"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c397",
+            "expr": "$string(5 / 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "2.5"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c398",
+            "expr": "$string(9007199254740993)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "9007199254740992"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c399",
+            "expr": "$number('9007199254740993')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 9007199254740992
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c400",
+            "expr": "$number('1e400')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"1e400\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c401",
+            "expr": "$number('Infinity')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"Infinity\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c402",
+            "expr": "$number('NaN')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"NaN\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c403",
+            "expr": "$number('.')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \".\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c404",
+            "expr": "$number('+5')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"+5\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c405",
+            "expr": "$number('1_000')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"1_000\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c406",
+            "expr": "$number('٣')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3030 at character 8: Unable to cast value to a number: \"٣\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c407",
+            "expr": "$number([1])",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 8: Argument 1 of function \"number\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c408",
+            "expr": "$number({})",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 8: Argument 1 of function \"number\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c409",
+            "expr": "$round(1.005, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c410",
+            "expr": "$round(-1.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": -2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c411",
+            "expr": "$round(1.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c412",
+            "expr": "$round(0.285, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 0.28
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c413",
+            "expr": "$round(5.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 6
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c414",
+            "expr": "$round(6.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 6
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c415",
+            "expr": "$round(123.456, 1)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 123.5
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c416",
+            "expr": "$round(123.456, 0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 123
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c417",
+            "expr": "$round(-0.4)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 0
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c418",
+            "expr": "$round(1e21)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1.0e+21
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c419",
+            "expr": "$round(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c420",
+            "expr": "$round('a')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 7: Argument 1 of function \"round\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c421",
+            "expr": "$abs(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c422",
+            "expr": "$abs('a')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 5: Argument 1 of function \"abs\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c423",
+            "expr": "$floor('a')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 7: Argument 1 of function \"floor\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c424",
+            "expr": "$sqrt('a')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 6: Argument 1 of function \"sqrt\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c425",
+            "expr": "$power(0, 0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c426",
+            "expr": "$power(2, -1)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 0.5
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c427",
+            "expr": "$power(10, 21)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1.0e+21
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c428",
+            "expr": "$sum(1, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 5: Argument 2 of function \"sum\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c429",
+            "expr": "$max(1)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 1
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c430",
+            "expr": "$max(['a'])",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0412 at character 5: Argument 1 of function \"max\" must be an array of \"numbers\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c431",
+            "expr": "$max([1, 'a'])",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0412 at character 5: Argument 1 of function \"max\" must be an array of \"numbers\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c432",
+            "expr": "$length(5)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 8: Argument 1 of function \"length\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c433",
+            "expr": "$length(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c434",
+            "expr": "$length([1])",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 8: Argument 1 of function \"length\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c435",
+            "expr": "$uppercase(5)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 11: Argument 1 of function \"uppercase\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c436",
+            "expr": "$uppercase(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c437",
+            "expr": "$lowercase(null)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 11: Argument 1 of function \"lowercase\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c438",
+            "expr": "$substring(nope, 1)",
+            "result": "pass"
+        },
+        {
+            "id": "c439",
+            "expr": "$substring(12345, 1, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 11: Argument 3 of function \"substring\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c440",
+            "expr": "$substring('abc', 1.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "bc"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c441",
+            "expr": "$substring('abc', 0, 2.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ab"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c442",
+            "expr": "$join(['a', 1], ',')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0412 at character 6: Argument 1 of function \"join\" must be an array of \"strings\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c443",
+            "expr": "$join(['a', 'b'], nope)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "ab"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c444",
+            "expr": "$split(nul, ',')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 7: Argument 1 of function \"split\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c445",
+            "expr": "$replace(nope, 'a', 'b')",
+            "result": "pass"
+        },
+        {
+            "id": "c446",
+            "result": "policy"
+        },
+        {
+            "id": "c447",
+            "expr": "$replace('abc', 'b', 5)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0411 at character 9: Context value is not a compatible type with argument 1 of function \"replace\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c448",
+            "expr": "$replace('abc', 'b', 'x', -1)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3011 at character 9: Fourth argument of replace function must evaluate to a positive number"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c449",
+            "expr": "$replace('aXbXc', 'X', '$1')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a$1b$1c"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c450",
+            "expr": "$replace('abc', 'b', '$&')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a$&c"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c451",
+            "expr": "$contains('abc', 5)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 10: Argument 2 of function \"contains\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c452",
+            "expr": "$contains(123, 2)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 10: Argument 1 of function \"contains\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c453",
+            "expr": "$trim(123)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 6: Argument 1 of function \"trim\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c454",
+            "expr": "$trim(' a ' & nope)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c455",
+            "expr": "$pad(5, 3)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 5: Argument 2 of function \"pad\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c456",
+            "expr": "$pad('a', 0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c457",
+            "expr": "$pad('a', 3, '')",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "a  "
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c458",
+            "expr": "$encodeUrlComponent(nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c459",
+            "expr": "$encodeUrlComponent(5)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 20: Argument 1 of function \"encodeUrlComponent\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c460",
+            "expr": "$encodeUrlComponent('\\ud800')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3140 at character 20: Malformed URL passed to $encodeUrlComponent(): \"\\ud800\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c461",
+            "expr": "$append([1], nope)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    1
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c462",
+            "expr": "$append(nope, nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c463",
+            "expr": "$lookup(nope, 'a')",
+            "result": "pass"
+        },
+        {
+            "id": "c464",
+            "expr": "$lookup(o, nope)",
+            "result": "pass"
+        },
+        {
+            "id": "c465",
+            "expr": "$exists(0)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c466",
+            "expr": "$exists(null)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c467",
+            "expr": "$exists([])",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": true
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c468",
+            "expr": "$type(1.5)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "number"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c469",
+            "expr": "$type(1e21)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": "number"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c470",
+            "expr": "$fromMillis('a')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0411 at character 12: Context value is not a compatible type with argument 1 of function \"fromMillis\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c471",
+            "expr": "$toMillis(5)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 10: Argument 1 of function \"toMillis\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c472",
+            "expr": "$toMillis('')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3110 at character 10: The argument of the toMillis function must be an ISO 8601 formatted timestamp. Given \"\""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c473",
+            "expr": "$toMillis(' 2024-01-01 ')",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata D3110 at character 10: The argument of the toMillis function must be an ISO 8601 formatted timestamp. Given \" 2024-01-01 \""
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c474",
+            "expr": "$unknownFunction(1)",
+            "result": "pass"
+        },
+        {
+            "id": "c475",
+            "expr": "$substring()",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 11: Argument 1 of function \"substring\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c476",
+            "expr": "$substring(1, 2, 3, 4)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 11: Argument 3 of function \"substring\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c477",
+            "expr": "1 +",
+            "result": "pass"
+        },
+        {
+            "id": "c478",
+            "expr": "(1",
+            "result": "pass"
+        },
+        {
+            "id": "c479",
+            "expr": "'unterminated",
+            "result": "pass"
+        },
+        {
+            "id": "c480",
+            "expr": "1 2",
+            "result": "pass"
+        },
+        {
+            "id": "c481",
+            "expr": "a.",
+            "result": "pass"
+        },
+        {
+            "id": "c482",
+            "expr": "a..b",
+            "result": "pass"
+        },
+        {
+            "id": "c483",
+            "expr": "$",
+            "result": "pass"
+        },
+        {
+            "id": "c484",
+            "expr": "$count([1,2,3],4)",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 7: Argument 2 of function \"count\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c485",
+            "expr": "[1,2,3].$count()",
+            "result": "fail",
+            "expected": {
+                "status": "error",
+                "message": "JSONata T0410 at character 15: Argument 1 of function \"count\" does not match function signature"
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c486",
+            "expr": "$sum(items.n) / $count(items)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 2
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c487",
+            "expr": "$map(items, function($i) { $i.tag & $i.n })",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "a1",
+                    "b2",
+                    "c3"
+                ]
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c488",
+            "expr": "items.tag & 'x'",
+            "result": "pass"
+        },
+        {
+            "id": "c489",
+            "expr": "items.n & 'x'",
+            "result": "pass"
+        },
+        {
+            "id": "c490",
+            "expr": "[1,2] & 'x'",
+            "result": "pass"
+        },
+        {
+            "id": "c491",
+            "expr": "(items.tag)[0]",
+            "result": "pass"
+        },
+        {
+            "id": "c492",
+            "expr": "(items.tag)[1]",
+            "result": "pass"
+        },
+        {
+            "id": "c493",
+            "expr": "items.nested",
+            "result": "pass"
+        },
+        {
+            "id": "c494",
+            "expr": "$exists(items.nope)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": false
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c495",
+            "expr": "items.tag.nope",
+            "result": "pass"
+        },
+        {
+            "id": "c496",
+            "result": "policy"
+        },
+        {
+            "id": "c497",
+            "result": "policy"
+        },
+        {
+            "id": "c498",
+            "result": "policy"
+        },
+        {
+            "id": "c499",
+            "result": "policy"
+        },
+        {
+            "id": "c500",
+            "result": "policy"
+        },
+        {
+            "id": "c501",
+            "expr": "items|n|{'z': 1}|",
+            "result": "pass"
+        },
+        {
+            "id": "c502",
+            "result": "policy"
+        },
+        {
+            "id": "c503",
+            "result": "policy"
+        },
+        {
+            "id": "c504",
+            "result": "policy"
+        },
+        {
+            "id": "c505",
+            "result": "policy"
+        },
+        {
+            "id": "c506",
+            "expr": "items^(n)",
+            "result": "pass"
+        },
+        {
+            "id": "c507",
+            "expr": "items^(>x, <n).tag",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "c",
+                    "b",
+                    "a"
+                ]
+            },
+            "got": {
+                "value": [
+                    "a",
+                    "b",
+                    "c"
+                ]
+            }
+        },
+        {
+            "id": "c508",
+            "expr": "$sum(items^(>x).x)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": 17
+            },
+            "got": {
+                "value": null
+            }
+        },
+        {
+            "id": "c509",
+            "expr": "[1,2,3]^($)",
+            "result": "pass"
+        },
+        {
+            "id": "c510",
+            "expr": "[3,1,2]^(>$)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    3,
+                    2,
+                    1
+                ]
+            },
+            "got": {
+                "value": [
+                    3,
+                    1,
+                    2
+                ]
+            }
+        },
+        {
+            "id": "c511",
+            "expr": "['b', 'a', 'C']^($)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "C",
+                    "a",
+                    "b"
+                ]
+            },
+            "got": {
+                "value": [
+                    "b",
+                    "a",
+                    "C"
+                ]
+            }
+        },
+        {
+            "id": "c512",
+            "expr": "[5, 10, 9]^($)",
+            "result": "fail",
+            "expected": {
+                "status": "ok",
+                "value": [
+                    5,
+                    9,
+                    10
+                ]
+            },
+            "got": {
+                "value": [
+                    5,
+                    10,
+                    9
+                ]
+            }
+        }
+    ]
+}
