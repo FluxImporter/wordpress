@@ -56,9 +56,25 @@ final class MigrationTest extends TestCase
             self::SHOP,
         ));
         $wpdb->query("DROP TABLE IF EXISTS {$wpdb->prefix}fluximporter_importers");
-        update_option(Migrator::OPTION_NAME, Migrator::TEMPLATES_VERSION);
+        update_option(Migrator::OPTION_NAME, FLUX_IMPORTER_DB_VERSION);
         delete_option(Migrator::FAILURE_OPTION);
         parent::tearDown();
+    }
+
+    public function test_version_7_adds_the_sources_table(): void
+    {
+        global $wpdb;
+        update_option(Migrator::OPTION_NAME, Migrator::TEMPLATES_VERSION);
+
+        (new Migrator(Migrator::SOURCES_VERSION))->run();
+
+        $table = $wpdb->prefix . 'fluximporter_sources';
+        self::assertSame($table, $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)));
+        $columns = $wpdb->get_col("SHOW COLUMNS FROM {$table}"); // phpcs:ignore WordPress.DB
+        foreach (['kind', 'url', 'credential', 'config', 'delimiter', 'last_fetch', 'last_error', 'staged_id', 'fetch_state', 'revision'] as $column) {
+            self::assertContains($column, $columns);
+        }
+        self::assertSame(Migrator::SOURCES_VERSION, (int) get_option(Migrator::OPTION_NAME));
     }
 
     public function test_v5_importer_rows_become_templates(): void

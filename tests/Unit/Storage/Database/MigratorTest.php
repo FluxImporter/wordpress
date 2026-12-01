@@ -20,23 +20,24 @@ final class MigratorTest extends TestCase
         $GLOBALS['wpdb'] = new \wpdb();
     }
 
-    public function test_run_creates_three_tables_and_sets_version(): void
+    public function test_run_creates_four_tables_and_sets_version(): void
     {
-        (new Migrator(currentVersion: 6))->run();
+        (new Migrator(currentVersion: 7))->run();
 
         $calls = $GLOBALS['wp_test_calls']['dbDelta'] ?? [];
         self::assertCount(1, $calls, 'dbDelta should be called once with all queries.');
 
         $queries = $calls[0]['queries'];
         self::assertIsArray($queries);
-        self::assertCount(3, $queries);
+        self::assertCount(4, $queries);
 
         $joined = implode("\n", $queries);
+        self::assertStringContainsString('wp_fluximporter_sources', $joined);
         self::assertStringContainsString('wp_fluximporter_templates', $joined);
         self::assertStringContainsString('wp_fluximporter_logs', $joined);
         self::assertStringContainsString('wp_fluximporter_files', $joined);
 
-        self::assertSame(6, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(7, $GLOBALS['wp_test_options']['flux_importer_db_version']);
     }
 
     public function test_the_importers_table_is_no_longer_created(): void
