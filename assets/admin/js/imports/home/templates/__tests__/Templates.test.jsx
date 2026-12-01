@@ -236,7 +236,7 @@ describe( 'Templates tab', () => {
 		openMenu( 'Products' );
 		fireEvent.click( screen.getByRole( 'menuitem', { name: 'Delete' } ) );
 		const confirm = await screen.findByRole( 'dialog', {
-			name: 'Delete Products?',
+			name: 'Delete Products',
 		} );
 		fireEvent.click(
 			within( confirm ).getByRole( 'button', { name: 'Delete template' } )
@@ -271,7 +271,7 @@ describe( 'Templates tab', () => {
 		openMenu( 'Products' );
 		fireEvent.click( screen.getByRole( 'menuitem', { name: 'Delete' } ) );
 		const confirm = await screen.findByRole( 'dialog', {
-			name: 'Delete Products?',
+			name: 'Delete Products',
 		} );
 		fireEvent.click(
 			within( confirm ).getByRole( 'button', { name: 'Delete template' } )
@@ -283,7 +283,7 @@ describe( 'Templates tab', () => {
 			'Nightly run this template. Delete or change those schedules first.'
 		);
 		expect(
-			screen.getByRole( 'dialog', { name: 'Delete Products?' } )
+			screen.getByRole( 'dialog', { name: 'Delete Products' } )
 		).toBeInTheDocument();
 	} );
 

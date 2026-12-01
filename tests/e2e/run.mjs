@@ -635,7 +635,7 @@ await step( page, 'templates-export-import-delete', async () => {
 
 		await importsApp().getByRole( 'button', { name: `Actions for ${ imported }` } ).click();
 		await page.getByRole( 'menuitem', { name: 'Delete' } ).click();
-		const confirm = page.getByRole( 'dialog', { name: `Delete ${ imported }?` } );
+		const confirm = page.getByRole( 'dialog', { name: `Delete ${ imported }`, exact: true } );
 		await confirm.getByRole( 'button', { name: 'Delete template' } ).click();
 		await importsApp().getByRole( 'status' ).filter( { hasText: `Deleted ${ imported }.` } ).waitFor( { timeout: 10000 } );
 		const after = await rest( 'GET', 'templates' );

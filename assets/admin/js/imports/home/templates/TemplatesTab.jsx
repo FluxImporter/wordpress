@@ -102,7 +102,7 @@ function refusal( t, e, schedules ) {
 }
 
 /**
- * Delete {name}? Asked before the template goes; a refusal stays in the dialog.
+ * Delete {name}: asked before the template goes; a refusal stays in the dialog.
  *
  * @param {Object}   props
  * @param {Object}   props.t         The template.
@@ -117,7 +117,7 @@ function ConfirmDelete( { t, busy, error, onCancel, onConfirm } ) {
 		<Modal
 			title={ sprintf(
 				/* translators: %s: the template's name. */
-				__( 'Delete %s?', 'flux-importer' ),
+				__( 'Delete %s', 'flux-importer' ),
 				t.name
 			) }
 			onRequestClose={ busy ? () => {} : onCancel }
