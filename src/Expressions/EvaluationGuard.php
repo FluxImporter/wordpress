@@ -304,10 +304,17 @@ final class EvaluationGuard implements EvaluationHooks
     /**
      * A string's length in UTF-16 units, as JavaScript counts it: one per character, two for one
      * outside the Basic Multilingual Plane (a four-byte UTF-8 sequence). Read from the lead bytes,
-     * so a lone surrogate (three WTF-8 bytes) counts as one.
+     * so a lone surrogate (three WTF-8 bytes) counts as one. A string that is neither UTF-8 nor
+     * WTF-8 (raw bytes from a CSV) counts every byte: at least the replacement characters a
+     * decoder would make of them, where its stray continuation bytes would otherwise count nothing.
      */
     private static function utf16Length(string $value): int
     {
+        $withoutSurrogates = preg_replace('/\xED[\xA0-\xBF][\x80-\xBF]/', '', $value);
+        if (null === $withoutSurrogates || ! mb_check_encoding($withoutSurrogates, 'UTF-8')) {
+            return strlen($value);
+        }
+
         $units = 0;
         foreach (count_chars($value, 1) as $byte => $count) {
             if ($byte < 0x80 || ($byte >= 0xC0 && $byte < 0xF0)) {

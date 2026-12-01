@@ -286,4 +286,29 @@ final class ExpressionLimitsTest extends TestCase
             $this->compile('$fromMillis(0, p)')->evaluate(['p' => str_repeat('😀', 129)])
         );
     }
+
+    /**
+     * A picture that isn't UTF-8 (raw bytes from a CSV): stray continuation bytes would count as
+     * nothing, so every byte counts, which is at least what EmDash's decoder makes of them.
+     */
+    public function test_from_millis_picture_length_counts_bytes_that_are_not_utf8(): void
+    {
+        foreach ([str_repeat("\x80", 1000000), '[Y]' . str_repeat("\x80", 300), str_repeat("\xC3", 257)] as $picture) {
+            self::assertEquals(
+                new Evaluation(false, null, false, false, '$fromMillis pictures are limited to 256 characters'),
+                $this->compile('$fromMillis(0, p)')->evaluate(['p' => $picture]),
+                bin2hex(substr($picture, 0, 8))
+            );
+        }
+    }
+
+    /**
+     * A lone surrogate (kept as three WTF-8 bytes) is one UTF-16 unit, as on EmDash.
+     */
+    public function test_from_millis_picture_length_counts_a_lone_surrogate_once(): void
+    {
+        $evaluation = $this->compile("\$fromMillis(0, '" . str_repeat('a', 255) . "\\ud800')")->evaluate([]);
+
+        self::assertNotSame('$fromMillis pictures are limited to 256 characters', $evaluation->message);
+    }
 }
