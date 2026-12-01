@@ -1,9 +1,74 @@
-import { listOrNone } from '../../api.js';
+import apiFetch from '@wordpress/api-fetch';
+import { listOrNone, NAMESPACE } from '../../api.js';
 
 /**
  * The Schedules tab's list: `GET flux-importer/v1/schedules`, EmDash's `schedules/list`.
- * Slice 4 (Task 7) adds the route and fills this module in.
  *
- * @return {Promise<Object[]>} The schedules.
+ * @return {Promise<{items: Object[], total: number}>} The schedules.
  */
 export const listSchedules = () => listOrNone( 'schedules' );
+
+/**
+ * One schedule as it is now: `GET flux-importer/v1/schedules/{id}`.
+ *
+ * @param {string} id The schedule.
+ * @return {Promise<{schedule: Object}>} The schedule.
+ */
+export const getSchedule = ( id ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/schedules/${ encodeURIComponent( id ) }`,
+	} );
+
+/**
+ * Saves a new schedule: `POST flux-importer/v1/schedules`, EmDash's `schedules/create`.
+ *
+ * @param {Object} input The schedule.
+ * @return {Promise<{schedule: Object}>} The saved schedule.
+ */
+export const createSchedule = ( input ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/schedules`,
+		method: 'POST',
+		data: input,
+	} );
+
+/**
+ * Changes a schedule at `revision`: `PATCH flux-importer/v1/schedules/{id}`.
+ *
+ * @param {string} id    The schedule.
+ * @param {Object} patch What changes, with `revision`.
+ * @return {Promise<{schedule: Object}>} The schedule as it is now.
+ */
+export const updateSchedule = ( id, patch ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/schedules/${ encodeURIComponent( id ) }`,
+		method: 'PATCH',
+		data: patch,
+	} );
+
+/**
+ * Deletes a schedule at `revision`.
+ *
+ * @param {string} id       The schedule.
+ * @param {number} revision The revision read.
+ * @return {Promise<{deleted: boolean}>} The answer.
+ */
+export const deleteSchedule = ( id, revision ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/schedules/${ encodeURIComponent(
+			id
+		) }?revision=${ revision }`,
+		method: 'DELETE',
+	} );
+
+/**
+ * Run now: marks the schedule due and asks WP-Cron for a tick at once.
+ *
+ * @param {string} id The schedule.
+ * @return {Promise<{schedule: Object}>} The schedule, due.
+ */
+export const runSchedule = ( id ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/schedules/${ encodeURIComponent( id ) }/run`,
+		method: 'POST',
+	} );

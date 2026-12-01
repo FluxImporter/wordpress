@@ -1,8 +1,17 @@
+import { Button, DropdownMenu, FormToggle, Modal } from '@wordpress/components';
+import { useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { CheckIcon, CircleIcon, ClockIcon } from '../../ui/icons.jsx';
 import { EmptyState } from '../../ui/states.jsx';
+import { When } from '../../ui/When.jsx';
 import { TabContent, TabSummary } from '../TabContent.jsx';
+import { deleteSchedule, runSchedule, updateSchedule } from './api.js';
+import { describeTiming, fromCron, launchMessage } from './cron.js';
+import { ScheduleDialog } from './ScheduleDialog.jsx';
+
+/** `schedules/create` refuses more (`Scheduler::MAX_SCHEDULES`). */
+const MAX_SCHEDULES = 20;
 
 function Check( { done, children } ) {
 	return (
@@ -64,46 +73,540 @@ function Missing( { templates, sources } ) {
 }
 
 /**
- * The Schedules tab (Schedules.dc.html). Until slice 4 lands its table, it shows its state,
- * what a schedule still needs, and the summary line.
+ * An address's host, for the Source column; the address itself when it does not parse.
+ *
+ * @param {string} url The address.
+ * @return {string} The host.
+ */
+function hostOf( url ) {
+	try {
+		return new URL( url ).host;
+	} catch {
+		return url;
+	}
+}
+
+/**
+ * The When cell: the timing in words, then the next run, "Queued" or why it is paused.
  *
  * @param {Object} props
- * @param {Object} props.list      The schedules, from `useList`.
- * @param {Object} props.templates The templates, from `useList`.
- * @param {Object} props.sources   The URL sources, from `useList`.
+ * @param {Object} props.s The schedule.
+ * @return {JSX.Element} The cell's content.
+ */
+function WhenCell( { s } ) {
+	let state;
+	if ( ! s.enabled ) {
+		state = (
+			<>
+				<span className="flux-imports-badge is-paused">
+					{ __( 'Paused', 'flux-importer' ) }
+				</span>
+				{ s.pause ? (
+					<span className="description">
+						{ ' ' }
+						{ sprintf(
+							/* translators: %s: why the schedule paused, such as "its source was deleted". */
+							__( 'Because %s.', 'flux-importer' ),
+							s.pause.message
+						) }
+					</span>
+				) : null }
+			</>
+		);
+	} else if ( s.due ) {
+		state = (
+			<span className="flux-imports-badge">
+				{ __( 'Queued', 'flux-importer' ) }
+			</span>
+		);
+	} else if ( s.nextRunAt ) {
+		state = (
+			<span className="description">
+				{ __( 'Next:', 'flux-importer' ) } <When iso={ s.nextRunAt } />
+			</span>
+		);
+	} else {
+		state = (
+			<span className="description">
+				{ __( 'Not scheduled', 'flux-importer' ) }
+			</span>
+		);
+	}
+	return (
+		<>
+			{ describeTiming( fromCron( s.cron ) ) }
+			<br />
+			{ state }
+		</>
+	);
+}
+
+/**
+ * Delete {name}? Asked before the schedule goes.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.s         The schedule.
+ * @param {boolean}  props.busy      Whether the delete is under way.
+ * @param {Function} props.onCancel  Keeps it.
+ * @param {Function} props.onConfirm Deletes it.
+ * @return {JSX.Element} The dialog.
+ */
+function ConfirmDelete( { s, busy, onCancel, onConfirm } ) {
+	return (
+		<Modal
+			title={ sprintf(
+				/* translators: %s: the schedule's name. */
+				__( 'Delete %s?', 'flux-importer' ),
+				s.name
+			) }
+			onRequestClose={ busy ? () => {} : onCancel }
+			className="flux-imports-dialog"
+		>
+			<div className="flux-imports-dialog__form">
+				<p>
+					{ sprintf(
+						/* translators: %s: the schedule's name. */
+						__(
+							'%s stops running. The imports it ran stay.',
+							'flux-importer'
+						),
+						s.name
+					) }
+				</p>
+				<div className="flux-imports-dialog__actions">
+					<Button
+						variant="tertiary"
+						disabled={ busy }
+						onClick={ onCancel }
+					>
+						{ __( 'Cancel', 'flux-importer' ) }
+					</Button>
+					<Button
+						variant="primary"
+						isDestructive
+						isBusy={ busy }
+						onClick={ onConfirm }
+					>
+						{ __( 'Delete schedule', 'flux-importer' ) }
+					</Button>
+				</div>
+			</div>
+		</Modal>
+	);
+}
+
+/**
+ * The schedules' table (Schedules.dc.html): Schedule, Source, When (UTC), Last run, Active and
+ * the row's actions. Narrow, wp-list-table stacks each row with its column names.
+ *
+ * @param {Object}   props
+ * @param {Object[]} props.items     The schedules.
+ * @param {Object}   props.templates The templates, from `useList`.
+ * @param {Object}   props.sources   The URL sources, from `useList`.
+ * @param {string}   props.working   The id of the row an action is running on, if any.
+ * @param {Function} props.onToggle  Pauses or resumes a schedule.
+ * @param {Function} props.onRun     Runs a schedule now.
+ * @param {Function} props.onEdit    Opens a schedule in the dialog.
+ * @param {Function} props.onDelete  Asks to delete a schedule.
+ * @return {JSX.Element} The table.
+ */
+function SchedulesTable( {
+	items,
+	templates,
+	sources,
+	working,
+	onToggle,
+	onRun,
+	onEdit,
+	onDelete,
+} ) {
+	const templateName = ( id ) =>
+		templates.items.find( ( t ) => t.id === id )?.name ??
+		__( 'Deleted template', 'flux-importer' );
+	const col = {
+		schedule: __( 'Schedule', 'flux-importer' ),
+		source: __( 'Source', 'flux-importer' ),
+		when: __( 'When', 'flux-importer' ),
+		last: __( 'Last run', 'flux-importer' ),
+		active: __( 'Active', 'flux-importer' ),
+		actions: __( 'Actions', 'flux-importer' ),
+	};
+	return (
+		<table className="wp-list-table widefat striped flux-imports-schedules">
+			<thead>
+				<tr>
+					<th scope="col" className="column-primary">
+						{ col.schedule }
+					</th>
+					<th scope="col">{ col.source }</th>
+					<th scope="col">{ col.when }</th>
+					<th scope="col">{ col.last }</th>
+					<th scope="col">{ col.active }</th>
+					<th scope="col">
+						<span className="screen-reader-text">
+							{ col.actions }
+						</span>
+					</th>
+				</tr>
+			</thead>
+			<tbody>
+				{ items.map( ( s ) => {
+					const source = sources.items.find(
+						( r ) => r.id === s.sourceId
+					);
+					const busy = working === s.id;
+					return (
+						<tr key={ s.id } className="is-expanded">
+							<td
+								className="column-primary"
+								data-colname={ col.schedule }
+							>
+								<strong>{ s.name }</strong>
+								<br />
+								<span className="description">
+									{ templateName( s.templateId ) }
+								</span>
+							</td>
+							<td data-colname={ col.source }>
+								{ source ? (
+									<>
+										{ source.name }
+										<br />
+										<code>{ hostOf( source.url ) }</code>
+									</>
+								) : (
+									__( 'Deleted source', 'flux-importer' )
+								) }
+							</td>
+							<td data-colname={ col.when }>
+								<WhenCell s={ s } />
+							</td>
+							<td data-colname={ col.last }>
+								{ s.lastLaunch ? (
+									<>
+										<When iso={ s.lastLaunch.at } />
+										<br />
+										<span
+											className={
+												'failed' ===
+												s.lastLaunch.outcome
+													? 'description is-error'
+													: 'description'
+											}
+										>
+											{ launchMessage( s.lastLaunch ) }
+										</span>
+									</>
+								) : (
+									<span className="description">
+										{ __(
+											'Never launched',
+											'flux-importer'
+										) }
+									</span>
+								) }
+							</td>
+							<td data-colname={ col.active }>
+								<FormToggle
+									checked={ s.enabled }
+									disabled={ busy }
+									aria-label={ sprintf(
+										/* translators: %s: the schedule's name. */
+										__( 'Active: %s', 'flux-importer' ),
+										s.name
+									) }
+									onChange={ () => onToggle( s ) }
+								/>
+							</td>
+							<td
+								data-colname={ col.actions }
+								className="flux-imports-schedules__actions"
+							>
+								<Button
+									variant="tertiary"
+									disabled={ busy || ! s.enabled }
+									aria-label={ sprintf(
+										/* translators: %s: the schedule's name. */
+										__( 'Run now %s', 'flux-importer' ),
+										s.name
+									) }
+									onClick={ () => onRun( s ) }
+								>
+									{ __( 'Run now', 'flux-importer' ) }
+								</Button>
+								<DropdownMenu
+									icon="ellipsis"
+									label={ sprintf(
+										/* translators: %s: the schedule's name. */
+										__( 'Actions for %s', 'flux-importer' ),
+										s.name
+									) }
+									controls={ [
+										{
+											title: __(
+												'Edit',
+												'flux-importer'
+											),
+											onClick: () => onEdit( s ),
+										},
+										{
+											title: __(
+												'Delete',
+												'flux-importer'
+											),
+											onClick: () => onDelete( s ),
+										},
+									] }
+								/>
+							</td>
+						</tr>
+					);
+				} ) }
+			</tbody>
+		</table>
+	);
+}
+
+/**
+ * The Schedules tab (Schedules.dc.html; EmDash `home/schedules/SchedulesTab.tsx`): New
+ * schedule, the summary line, and each schedule with its template, source, timing and next
+ * run (UTC), last launch, an Active switch (pause and resume), Run now, Edit and Delete.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.list      The schedules, from `useList`.
+ * @param {Object}   props.templates The templates, from `useList`.
+ * @param {Object}   props.sources   The URL sources, from `useList`.
+ * @param {Function} props.goTo      Opens a tab.
  * @return {JSX.Element} The tab.
  */
-export function SchedulesTab( { list, templates, sources } ) {
+export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
+	// `undefined`: closed; null: a new schedule; a row: that schedule.
+	const [ editing, setEditing ] = useState( undefined );
+	const [ deleting, setDeleting ] = useState( null );
+	const [ working, setWorking ] = useState( null );
+	const [ status, setStatus ] = useState( null );
+	const [ failure, setFailure ] = useState( null );
 	const n = list.total;
+	const paused = list.items.filter( ( s ) => ! s.enabled ).length;
+	const atLimit = n >= MAX_SCHEDULES;
+	// Shown once the list has loaded, and kept while it reads again after a change.
+	const toolbar =
+		'ready' === list.status || ( 'loading' === list.status && status );
+
+	const act = async ( s, run, done ) => {
+		setWorking( s.id );
+		setStatus( null );
+		setFailure( null );
+		try {
+			await run();
+			setStatus( done );
+			list.retry();
+		} catch ( e ) {
+			setFailure(
+				sprintf(
+					/* translators: 1: the schedule's name, 2: why the action failed. */
+					__( '%1$s: %2$s', 'flux-importer' ),
+					s.name,
+					e?.message || __( 'Something went wrong.', 'flux-importer' )
+				)
+			);
+		} finally {
+			setWorking( null );
+		}
+	};
+
+	const onToggle = ( s ) =>
+		act(
+			s,
+			() =>
+				updateSchedule( s.id, {
+					revision: s.revision,
+					enabled: ! s.enabled,
+				} ),
+			s.enabled
+				? sprintf(
+						/* translators: %s: the schedule's name. */
+						__( 'Paused %s.', 'flux-importer' ),
+						s.name
+				  )
+				: sprintf(
+						/* translators: %s: the schedule's name. */
+						__( 'Resumed %s.', 'flux-importer' ),
+						s.name
+				  )
+		);
+	const onRun = ( s ) =>
+		act(
+			s,
+			() => runSchedule( s.id ),
+			sprintf(
+				/* translators: %s: the schedule's name. */
+				__( 'Queued a run of %s.', 'flux-importer' ),
+				s.name
+			)
+		);
+
 	return (
-		<TabContent
-			list={ list }
-			loadingLabel={ __( 'Loading schedules', 'flux-importer' ) }
-			failedTitle={ __(
-				'Schedules could not be loaded.',
-				'flux-importer'
-			) }
-			empty={
-				<EmptyState
-					icon={ <ClockIcon /> }
-					title={ __( 'No schedules yet', 'flux-importer' ) }
-					text={ __(
-						'A schedule runs a saved template on a saved URL source, on a timer.',
-						'flux-importer'
-					) }
+		<>
+			{ toolbar ? (
+				<div className="flux-imports-toolbar">
+					<Button
+						variant="secondary"
+						disabled={ atLimit }
+						aria-describedby={
+							atLimit ? 'flux-imports-schedule-limit' : undefined
+						}
+						onClick={ () => {
+							setStatus( null );
+							setFailure( null );
+							setEditing( null );
+						} }
+					>
+						{ __( 'New schedule', 'flux-importer' ) }
+					</Button>
+					{ atLimit ? (
+						<p
+							id="flux-imports-schedule-limit"
+							className="description"
+						>
+							{ sprintf(
+								/* translators: %d: the most schedules a site holds. */
+								__(
+									'The site holds at most %d schedules. Delete one to add another.',
+									'flux-importer'
+								),
+								MAX_SCHEDULES
+							) }
+						</p>
+					) : null }
+					{ status ? (
+						<p
+							role="status"
+							className="flux-imports-toolbar__status"
+						>
+							{ status }
+						</p>
+					) : null }
+				</div>
+			) : null }
+			{ failure ? (
+				<div
+					className="notice notice-error inline flux-imports-notice"
+					role="alert"
 				>
-					<Missing templates={ templates } sources={ sources } />
-				</EmptyState>
-			}
-			summary={
-				<TabSummary
-					lead={ sprintf(
-						/* translators: %s: a number of schedules. */
-						_n( '%s schedule', '%s schedules', n, 'flux-importer' ),
-						formatNumber( n )
-					) }
+					<p>{ failure }</p>
+				</div>
+			) : null }
+			<TabContent
+				list={ list }
+				loadingLabel={ __( 'Loading schedules', 'flux-importer' ) }
+				failedTitle={ __(
+					'Schedules could not be loaded.',
+					'flux-importer'
+				) }
+				empty={
+					<EmptyState
+						icon={ <ClockIcon /> }
+						title={ __( 'No schedules yet', 'flux-importer' ) }
+						text={ __(
+							'A schedule runs a saved template on a saved URL source, on a timer.',
+							'flux-importer'
+						) }
+					>
+						<Missing templates={ templates } sources={ sources } />
+					</EmptyState>
+				}
+				summary={
+					<TabSummary
+						lead={ sprintf(
+							/* translators: %s: a number of schedules. */
+							_n(
+								'%s schedule',
+								'%s schedules',
+								n,
+								'flux-importer'
+							),
+							formatNumber( n )
+						) }
+						rest={ [
+							paused > 0
+								? sprintf(
+										/* translators: %s: a number of schedules. */
+										_n(
+											'%s paused',
+											'%s paused',
+											paused,
+											'flux-importer'
+										),
+										formatNumber( paused )
+								  )
+								: '',
+							__( 'times in UTC', 'flux-importer' ),
+						] }
+					/>
+				}
+			>
+				<SchedulesTable
+					items={ list.items }
+					templates={ templates }
+					sources={ sources }
+					working={ working }
+					onToggle={ onToggle }
+					onRun={ onRun }
+					onEdit={ ( s ) => {
+						setStatus( null );
+						setFailure( null );
+						setEditing( s );
+					} }
+					onDelete={ setDeleting }
 				/>
-			}
-		/>
+			</TabContent>
+			{ undefined === editing ? null : (
+				<ScheduleDialog
+					schedule={ editing }
+					templates={ templates }
+					sources={ sources }
+					goTo={ goTo }
+					onClose={ () => setEditing( undefined ) }
+					onSaved={ ( schedule, created ) => {
+						setEditing( undefined );
+						setStatus(
+							created
+								? sprintf(
+										/* translators: %s: the schedule's name. */
+										__( 'Created %s.', 'flux-importer' ),
+										schedule.name
+								  )
+								: sprintf(
+										/* translators: %s: the schedule's name. */
+										__( 'Saved %s.', 'flux-importer' ),
+										schedule.name
+								  )
+						);
+						list.retry();
+					} }
+				/>
+			) }
+			{ deleting ? (
+				<ConfirmDelete
+					s={ deleting }
+					busy={ working === deleting.id }
+					onCancel={ () => setDeleting( null ) }
+					onConfirm={ async () => {
+						const s = deleting;
+						await act(
+							s,
+							() => deleteSchedule( s.id, s.revision ),
+							sprintf(
+								/* translators: %s: the schedule's name. */
+								__( 'Deleted %s.', 'flux-importer' ),
+								s.name
+							)
+						);
+						setDeleting( null );
+					} }
+				/>
+			) : null }
+		</>
 	);
 }

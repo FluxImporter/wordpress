@@ -367,9 +367,8 @@ await step( page, 'verify-posts-created', async () => {
 } );
 
 // ---------------------------------------------------------- imports home
-// Jobs, Templates and Sources have routes; Jobs and Templates show what the run above
-// made and Sources is empty. Schedules has none yet, so a missing route (404
-// rest_no_route) shows the empty state, never the failed one.
+// Jobs and Templates show what the run above made; Sources and Schedules are empty
+// until the steps below add one of each.
 const HOME_TABS = {
 	jobs: [ 'Jobs', /^\d+ imports?\b/ ],
 	templates: [ 'Templates', /^\d+ templates?\b/ ],
@@ -489,6 +488,89 @@ await step( page, 'sources-add-a-source', async () => {
 	} finally {
 		const saved = await rest( 'GET', 'sources' );
 		for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === source ) ) {
+			const removed = await rest( 'DELETE', `sources/${ item.id }` );
+			if ( 200 !== removed.status ) {
+				throw new Error( `the source could not be deleted: ${ removed.status }` );
+			}
+		}
+	}
+} );
+
+// ---------------------------------------------------------- create a schedule
+// The walk's template on a source saved through the route, scheduled through the Schedules
+// tab's dialog: daily at 06:00 UTC, so no tick is due while the walk runs. It is paused with
+// its Active switch and deleted through its menu; the source goes in `finally`.
+await step( page, 'schedules-create-a-schedule', async () => {
+	const name = `E2E Nightly ${ Date.now() }`;
+	const feed = `E2E Schedule Feed ${ Date.now() }`;
+	try {
+		const source = await rest( 'POST', 'sources', { name: feed, url: 'https://feeds.example.com/e2e-schedule.csv' } );
+		if ( 201 !== source.status ) {
+			throw new Error( `the source answered ${ source.status }` );
+		}
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		await importsApp().getByRole( 'heading', { name: 'No schedules yet' } ).waitFor( { timeout: 10000 } );
+		await importsApp().getByRole( 'button', { name: 'New schedule' } ).click();
+		const dialog = page.getByRole( 'dialog', { name: 'New schedule' } );
+		await dialog.waitFor( { timeout: 5000 } );
+		await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+		await dialog.getByText( 'Enter a name.' ).waitFor( { timeout: 5000 } );
+		await dialog.getByLabel( 'Name' ).fill( name );
+		await dialog.getByLabel( 'Template' ).selectOption( { label: NAME } );
+		await dialog.getByLabel( 'Source' ).selectOption( { label: feed } );
+		await dialog.getByLabel( 'Daily' ).check();
+		await dialog.getByLabel( 'Time (UTC)' ).fill( '06:00' );
+		await dialog.getByLabel( 'Save them as drafts' ).check();
+		await shot( page, 'schedules-new-dialog' );
+		await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+		await importsApp().getByRole( 'status' ).filter( { hasText: `Created ${ name }.` } ).waitFor( { timeout: 10000 } );
+
+		const listed = await rest( 'GET', 'schedules' );
+		const row = listed.body.items.find( ( item ) => item.name === name );
+		if ( ! row || '0 6 * * *' !== row.cron || false !== row.publish || ! /T06:00:00\.000Z$/.test( row.nextRunAt ?? '' ) ) {
+			throw new Error( `the route does not list the schedule as made: ${ JSON.stringify( listed.body ).slice( 0, 300 ) }` );
+		}
+		const tableRow = importsApp().locator( 'tbody tr' ).filter( { hasText: name } );
+		await tableRow.waitFor( { timeout: 10000 } );
+		const text = await tableRow.innerText();
+		for ( const part of [ NAME, feed, 'Every day at 06:00 UTC', 'Next:', 'Never launched' ] ) {
+			if ( ! text.includes( part ) ) {
+				throw new Error( `the row does not show "${ part }": ${ text.replace( /\s+/g, ' ' ) }` );
+			}
+		}
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		if ( overflow > 0 ) {
+			throw new Error( `the Schedules tab scrolls sideways by ${ overflow }px` );
+		}
+		await shot( page, 'schedules-created' );
+
+		await importsApp().getByLabel( `Active: ${ name }` ).click();
+		await importsApp().getByRole( 'status' ).filter( { hasText: `Paused ${ name }.` } ).waitFor( { timeout: 10000 } );
+		const paused = await rest( 'GET', `schedules/${ row.id }` );
+		if ( false !== paused.body.schedule?.enabled || null !== paused.body.schedule?.nextRunAt ) {
+			throw new Error( `the switch did not pause it: ${ JSON.stringify( paused.body ).slice( 0, 200 ) }` );
+		}
+
+		await importsApp().getByRole( 'button', { name: `Actions for ${ name }` } ).click();
+		await page.getByRole( 'menuitem', { name: 'Delete' } ).click();
+		const confirm = page.getByRole( 'dialog', { name: `Delete ${ name }?` } );
+		await confirm.getByRole( 'button', { name: 'Delete schedule' } ).click();
+		await importsApp().getByRole( 'status' ).filter( { hasText: `Deleted ${ name }.` } ).waitFor( { timeout: 10000 } );
+		const after = await rest( 'GET', 'schedules' );
+		if ( after.body.items.some( ( item ) => item.name === name ) ) {
+			throw new Error( 'the schedule is still listed after Delete' );
+		}
+		return `created "${ name }" (0 6 * * *, drafts, next ${ row.nextRunAt }), paused with its switch, deleted`;
+	} finally {
+		const left = await rest( 'GET', 'schedules' );
+		for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === name ) ) {
+			await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+		}
+		const saved = await rest( 'GET', 'sources' );
+		for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
 			const removed = await rest( 'DELETE', `sources/${ item.id }` );
 			if ( 200 !== removed.status ) {
 				throw new Error( `the source could not be deleted: ${ removed.status }` );

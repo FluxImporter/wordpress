@@ -89,6 +89,7 @@ export function Home() {
 				list={ lists.schedules }
 				templates={ lists.templates }
 				sources={ lists.sources }
+				goTo={ goTo }
 			/>
 		),
 	};

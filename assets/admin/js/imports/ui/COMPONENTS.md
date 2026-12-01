@@ -82,11 +82,11 @@ this row.
 | Element | Kumo | wp-admin | Status |
 |---|---|---|---|
 | Site locked banner | Banner (warning) + lock icon | `SiteLocked kind="export"` | Built (component) |
-| New schedule | Button secondary + plus icon | `Button variant="secondary"` | Slice 4 |
-| Source cell | Table cell | `<code>` host, path in `.description` | Slice 4 |
-| When | Text | `When`; header says "times in UTC" once | Built (`When`) / Slice 4 |
-| Active | Switch | `ToggleControl` labelled "Active" | Slice 4 |
-| Run now + menu | ghost Button + DropdownMenu | `Button variant="tertiary"` + `DropdownMenu` | Slice 4 |
+| New schedule | Button secondary + plus icon | `Button variant="secondary"`, opening `ScheduleDialog` (`Modal`) | Built (slice 4) |
+| Source cell | Table cell | source name, host in `<code>` | Built (slice 4) |
+| When | Text | timing in words, then `When` for the next run; the summary says "times in UTC" once | Built (slice 4) |
+| Active | Switch | `FormToggle` labelled "Active: {name}" (the column header shows "Active") | Built (slice 4) |
+| Run now + menu | ghost Button + DropdownMenu | `Button variant="tertiary"` + `DropdownMenu` (Edit, Delete) | Built (slice 4) |
 | Run log | Dialog + Table + Badge | `Modal` + `wp-list-table` | Slice 12 |
 | What is missing | list | `ul.flux-imports-checklist` with check and circle icons | Built |
 
