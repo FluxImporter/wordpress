@@ -15,6 +15,9 @@ counts it, checks a second source by the same name is refused, and deletes it
 through the route. It then schedules the walk's template on a new source
 through the Schedules tab's New schedule dialog (daily at 06:00 UTC, as drafts),
 checks the route and the table show it, pauses it with its Active switch and
+deletes it through its menu. On the Templates tab it exports the walk's template
+through its menu and reads the download back, imports the shared EmDash posts
+template through Import a template, checks the row says Needs re-mapping, and
 deletes it through its menu. The retired Create, Run and
 Edit screens must no longer mount.
 
