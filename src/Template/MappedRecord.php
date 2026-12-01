@@ -1,0 +1,51 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Template;
+
+/**
+ * One record after the template (EmDash's `applyTemplate` result): the key, the slug, each field's converted value
+ * by target, the term paths by taxonomy (`null` clears the taxonomy), the publication time as UTC ISO, and what went
+ * wrong. A record with `errors` is not written; one that is `filtered` is skipped.
+ */
+final class MappedRecord
+{
+    public ?string $key = null;
+
+    public ?string $slug = null;
+
+    /** @var array<string, mixed> */
+    public array $fields = [];
+
+    /** @var array<string, list<list<string>>|null> Each term as its path from the root. */
+    public array $taxonomies = [];
+
+    /** Absent when the template maps no publishAt; then `hasPublishAt` is false. */
+    public ?string $publishAt = null;
+
+    public bool $hasPublishAt = false;
+
+    public bool $filtered = false;
+
+    /** @var list<array{field: string, code: string, message: string}> */
+    public array $errors = [];
+
+    /** @var list<array{field: string, code: string, message: string}> */
+    public array $warnings = [];
+
+    public function failed(): bool
+    {
+        return [] !== $this->errors;
+    }
+
+    public function addError(string $field, string $code, string $message): void
+    {
+        $this->errors[] = ['field' => $field, 'code' => $code, 'message' => $message];
+    }
+
+    public function addWarning(string $field, string $code, string $message): void
+    {
+        $this->warnings[] = ['field' => $field, 'code' => $code, 'message' => $message];
+    }
+}

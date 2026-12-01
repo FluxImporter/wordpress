@@ -1,0 +1,196 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Sources\Readers;
+
+use Generator;
+
+/**
+ * CSV as EmDash reads it (sources/csv.ts): RFC 4180 quoting, a carriage return outside quotes ignored, rows without
+ * content skipped, a UTF-8 byte-order mark skipped. The first row is the header: names trimmed, a blank name
+ * `column_<n>`, a repeated name `csv_syntax`. Each record maps every header name to its cell (`""` when the row is
+ * short); a row with another number of cells is a `column_count` record error. The delimiter is a source setting
+ * (Decision P13), a comma by default.
+ */
+final class CsvReader implements ReaderInterface
+{
+    private const QUOTE = '"';
+
+    /**
+     * @param array<string, mixed> $source
+     * @param array<string, mixed> $options
+     * @return Generator<int, mixed>
+     */
+    public function records(string $path, array $source, array $options): Generator
+    {
+        $headers = null;
+        $seq = 0;
+        try {
+            foreach ($this->rows($path, self::delimiter($options)) as $fields) {
+                if (null === $headers) {
+                    $headers = self::normalizeHeaders($fields);
+                    continue;
+                }
+                if (count($fields) !== count($headers)) {
+                    $message = sprintf('Expected %d columns', count($headers));
+                    yield $seq => new ReaderError($seq, 'column_count', $message, false);
+                    ++$seq;
+                    continue;
+                }
+                $values = [];
+                foreach ($headers as $i => $name) {
+                    $values[$name] = $fields[$i] ?? '';
+                }
+                yield $seq => $values;
+                ++$seq;
+            }
+            if (null === $headers) {
+                throw new SourceError('csv_syntax', 'CSV has no header row', 0);
+            }
+        } catch (SourceError $e) {
+            yield $seq => new ReaderError($seq, $e->sourceCode, $e->getMessage(), true);
+        }
+    }
+
+    /**
+     * The header's column names, as records name them, or the error that refuses the file.
+     *
+     * @param  array<string, mixed> $options
+     * @return list<string>|ReaderError
+     */
+    public function header(string $path, array $options): array|ReaderError
+    {
+        try {
+            foreach ($this->rows($path, self::delimiter($options)) as $fields) {
+                return self::normalizeHeaders($fields);
+            }
+        } catch (SourceError $e) {
+            return new ReaderError(0, $e->sourceCode, $e->getMessage(), true);
+        }
+
+        return new ReaderError(0, 'csv_syntax', 'CSV has no header row', true);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    public static function delimiter(array $options): string
+    {
+        $delimiter = $options['delimiter'] ?? ',';
+
+        return is_string($delimiter) && 1 === strlen($delimiter) && "\n" !== $delimiter && '"' !== $delimiter
+            && "\r" !== $delimiter ? $delimiter : ',';
+    }
+
+    /**
+     * @param  list<string> $raw
+     * @return list<string>
+     * @throws SourceError For a repeated name.
+     */
+    public static function normalizeHeaders(array $raw): array
+    {
+        $seen = [];
+        $names = [];
+        foreach ($raw as $i => $header) {
+            $trimmed = \FluxImporter\Template\ValueConverters::jsTrim($header);
+            $name = '' === $trimmed ? 'column_' . ($i + 1) : $trimmed;
+            if (isset($seen[$name])) {
+                throw new SourceError('csv_syntax', sprintf('Duplicate header "%s"', $name), 0);
+            }
+            $seen[$name] = true;
+            $names[] = $name;
+        }
+
+        return $names;
+    }
+
+    /**
+     * `parseCsvRows`: each row with content, as its decoded fields.
+     *
+     * @return Generator<int, list<string>>
+     * @throws SourceError On an unterminated quote or a record over 4 MiB.
+     */
+    private function rows(string $path, string $delimiter): Generator
+    {
+        $field = '';
+        $fields = [];
+        $state = 'start';
+        $rowStart = 0;
+        $hasContent = false;
+        $first = true;
+        $stops = $delimiter . "\n\r";
+        foreach (ByteSource::chunks($path, false) as $offset => $bytes) {
+            if ($first) {
+                $first = false;
+                if (str_starts_with($bytes, "\xEF\xBB\xBF")) {
+                    $bytes = (string) substr($bytes, 3);
+                    $offset = 3;
+                    $rowStart = 3;
+                }
+            }
+            $length = strlen($bytes);
+            $i = 0;
+            while ($i < $length) {
+                $b = $bytes[$i];
+                if ('quoted' === $state) {
+                    $next = strpos($bytes, self::QUOTE, $i);
+                    $end = false === $next ? $length : $next;
+                    $field .= substr($bytes, $i, $end - $i);
+                    $i = $end;
+                    if (false !== $next) {
+                        $state = 'quoteInQuoted';
+                        ++$i;
+                    }
+                } elseif ('quoteInQuoted' === $state && self::QUOTE === $b) {
+                    $field .= self::QUOTE;
+                    $state = 'quoted';
+                    ++$i;
+                } elseif ('start' === $state && self::QUOTE === $b) {
+                    $state = 'quoted';
+                    $hasContent = true;
+                    ++$i;
+                } elseif ($delimiter === $b) {
+                    $fields[] = ByteSource::scrub($field);
+                    $field = '';
+                    $state = 'start';
+                    $hasContent = true;
+                    ++$i;
+                } elseif ("\n" === $b) {
+                    $fields[] = ByteSource::scrub($field);
+                    $field = '';
+                    if ($hasContent) {
+                        yield $fields;
+                    }
+                    $fields = [];
+                    $rowStart = $offset + $i + 1;
+                    $hasContent = false;
+                    $state = 'start';
+                    ++$i;
+                } elseif ("\r" === $b) {
+                    ++$i;
+                } else {
+                    $run = strcspn($bytes, $stops, $i);
+                    $field .= substr($bytes, $i, $run);
+                    $state = 'unquoted';
+                    $hasContent = true;
+                    $i += $run;
+                }
+                if ($offset + $i - $rowStart > ByteSource::MAX_RECORD_BYTES) {
+                    throw new SourceError(
+                        'csv_syntax',
+                        sprintf('A record is larger than %d bytes', ByteSource::MAX_RECORD_BYTES),
+                        $rowStart,
+                    );
+                }
+            }
+        }
+        if ('quoted' === $state) {
+            throw new SourceError('csv_syntax', 'Unterminated quoted field', $rowStart);
+        }
+        $fields[] = ByteSource::scrub($field);
+        if ($hasContent) {
+            yield $fields;
+        }
+    }
+}

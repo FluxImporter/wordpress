@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "collection": "products",
+  "locale": "en",
+  "key": {
+    "from": "sku"
+  },
+  "fields": {
+    "released": {
+      "type": "date",
+      "from": "Released",
+      "format": "dd/MM/yyyy",
+      "tz": "site"
+    }
+  }
+}

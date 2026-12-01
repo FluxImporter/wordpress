@@ -6,6 +6,7 @@ namespace FluxImporter\Tests\Unit\Destination;
 
 use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Destination\PostDestination;
+use FluxImporter\Destination\PrefixedFieldInterface;
 use FluxImporter\Destination\TermDestination;
 use FluxImporter\Destination\UserDestination;
 use FluxImporter\Tests\Support\DestinationStub;
@@ -71,6 +72,31 @@ final class DestinationRegistryTest extends TestCase
         DestinationRegistry::reset();
         $second = DestinationRegistry::getInstance();
         self::assertNotSame($first, $second);
+    }
+
+    public function test_field_prefixes_come_from_the_filter(): void
+    {
+        $woo = new class implements PrefixedFieldInterface {
+            public function entityTypes(): array
+            {
+                return ['post'];
+            }
+
+            public function write(string $entity, int $id, string $name, mixed $value): void
+            {
+            }
+        };
+        self::assertSame([], DestinationRegistry::getInstance()->prefixes());
+
+        $GLOBALS['wp_test_filters']['flux_importer/field_prefixes'] = static fn (array $p): array => $p + [
+            'woo' => $woo,
+            'meta' => $woo,
+            'acf' => $woo,
+            'Bad-Prefix' => $woo,
+            'plain' => new \stdClass(),
+        ];
+
+        self::assertSame(['woo' => $woo], DestinationRegistry::getInstance()->prefixes());
     }
 }
 

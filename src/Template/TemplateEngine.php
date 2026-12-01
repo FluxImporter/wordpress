@@ -1,0 +1,293 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Template;
+
+use FluxImporter\Expressions\CompiledExpression;
+use FluxImporter\Expressions\Evaluation;
+use FluxImporter\Expressions\ExpressionCompiler;
+use FluxImporter\Sources\Readers\SourcePaths;
+use stdClass;
+use WeakMap;
+
+/**
+ * EmDash's `filterRecord` and `applyTemplate` (engine/template.ts) for one record (spec S3): the filter, then the
+ * key, the slug, `publishAt`, each field and each taxonomy, every error collected in that order. `bylines` and
+ * `translationOf` are not read: WordPress ignores them (template-format.md §5). Records arrive in
+ * `JsonValue::decode` form.
+ */
+final class TemplateEngine
+{
+    public const MAX_KEY_LENGTH = 256;
+
+    private const MISSING_KEY = 'The key column is empty';
+
+    /** Mapping types later slices write; the engine reads nothing for them (checkSite refuses them). */
+    private const LATER = ['image', 'file', 'reference', 'blocks'];
+
+    /** @var WeakMap<Template, array<string, CompiledExpression|string>> */
+    private WeakMap $compiled;
+
+    private readonly ExpressionCompiler $compiler;
+
+    private readonly PortableTextHtml $portableText;
+
+    public function __construct(?PortableTextHtml $portableText = null, ?ExpressionCompiler $compiler = null)
+    {
+        $this->compiled = new WeakMap();
+        $this->compiler = $compiler ?? new ExpressionCompiler();
+        $this->portableText = $portableText ?? new PortableTextHtml();
+    }
+
+    public function map(Template $t, mixed $record, MapContext $ctx): MappedRecord
+    {
+        $out = new MappedRecord();
+        $filter = $t->filter();
+        if (null !== $filter) {
+            $result = $this->evaluate($t, 'source.filter', $filter, $record);
+            if (! $result->ok) {
+                $out->addError('filter', $result->limit ? 'expr_limit' : 'filter_error', $result->message);
+                return $out;
+            }
+            if (false === $result->value || $result->undefined) {
+                $out->filtered = true;
+                return $out;
+            }
+            if (true !== $result->value) {
+                $out->addError(
+                    'filter',
+                    'filter_not_boolean',
+                    'The filter must give true or false; it gave ' . self::kindOf($result->value),
+                );
+                return $out;
+            }
+        }
+
+        $failed = new stdClass();
+        $read = function (string $field, array $mapping, string $label) use ($t, $record, $out, $failed): mixed {
+            $format = $t->format();
+            if (! is_string($mapping['expr'] ?? null)) {
+                return SourcePaths::resolve($record, (string) ($mapping['from'] ?? ''), $format);
+            }
+            $result = $this->evaluate($t, $label, $mapping['expr'], $record);
+            if ($result->ok) {
+                return $result->undefined ? null : $result->value;
+            }
+            $out->addError($field, $result->limit ? 'expr_limit' : 'expr_error', $result->message);
+
+            return $failed;
+        };
+
+        $key = $t->key();
+        $keyField = is_string($key['from'] ?? null) ? $key['from'] : 'key';
+        $raw = $read($keyField, $key, 'key.expr');
+        if ($raw !== $failed) {
+            $text = ValueConverters::scalarText($raw);
+            $trimmed = null === $text ? '' : ValueConverters::jsTrim($text);
+            if (null === $text) {
+                $out->addError($keyField, 'not_scalar', ValueConverters::NOT_SCALAR_MESSAGE);
+            } elseif ('' === $trimmed) {
+                $out->addError($keyField, 'missing_key', self::MISSING_KEY);
+            } elseif (ValueConverters::utf16Length($trimmed) > self::MAX_KEY_LENGTH) {
+                $message = sprintf('Keys are limited to %d characters', self::MAX_KEY_LENGTH);
+                $out->addError($keyField, 'key_too_long', $message);
+            } else {
+                $out->key = $trimmed;
+            }
+        }
+
+        $slug = $t->slug();
+        if (null !== $slug) {
+            $raw = $read('slug', $slug, 'slug.expr');
+            if ($raw !== $failed) {
+                $text = ValueConverters::scalarText($raw);
+                if (null === $text) {
+                    $out->addError('slug', 'not_scalar', ValueConverters::NOT_SCALAR_MESSAGE);
+                } else {
+                    $out->slug = ValueConverters::slugify($text);
+                    if ('' === $out->slug) {
+                        $out->addError('slug', 'empty_slug', 'The slug would be empty');
+                    }
+                }
+            }
+        }
+
+        $publishAt = $t->publishAt();
+        if (null !== $publishAt) {
+            $out->hasPublishAt = true;
+            $raw = $read('publishAt', $publishAt, 'publishAt.expr');
+            if ($raw !== $failed) {
+                $convert = ValueConverters::date(
+                    is_string($publishAt['format'] ?? null) ? $publishAt['format'] : null,
+                    ValueConverters::zoneName((string) ($publishAt['tz'] ?? 'UTC'), $ctx->timezone),
+                    null,
+                    'datetime',
+                    0 === $ctx->nowMs ? null : $ctx->nowMs,
+                );
+                $result = $convert($raw);
+                if ($result['ok']) {
+                    $out->publishAt = is_string($result['value'] ?? null) ? $result['value'] : null;
+                } else {
+                    $out->addError('publishAt', (string) ($result['code'] ?? ''), (string) ($result['message'] ?? ''));
+                }
+            }
+        }
+
+        /** @var list<array{field: string, text: ?string, options: array<string, mixed>, at: int}> $sources */
+        $sources = [];
+        foreach ($t->fields() as $field => $mapping) {
+            $type = (string) ($mapping['type'] ?? '');
+            if (in_array($type, self::LATER, true)) {
+                continue;
+            }
+            $raw = $read($field, $mapping, 'fields.' . $field . '.expr');
+            if ($raw === $failed) {
+                continue;
+            }
+            $target = 'date' === $type && isset($mapping['output']) ? ['type' => 'text'] : null;
+            $result = ValueConverters::forMapping($mapping, $target, $ctx->timezone)($raw);
+            if (! $result['ok']) {
+                $out->addError($field, (string) ($result['code'] ?? ''), (string) ($result['message'] ?? ''));
+                continue;
+            }
+            if ('portableText' === $type) {
+                $text = $result['value'] ?? null;
+                $sources[] = [
+                    'field' => $field,
+                    'text' => is_string($text) ? $text : null,
+                    'options' => $mapping,
+                    'at' => count($out->errors),
+                ];
+                continue;
+            }
+            $out->fields[$field] = $result['value'] ?? null;
+        }
+        if ([] !== $sources) {
+            $this->convertSources($sources, $out);
+        }
+
+        foreach ($t->taxonomies() as $name => $mapping) {
+            $field = 'taxonomies.' . $name;
+            $raw = $read($field, $mapping, $field . '.expr');
+            if ($raw === $failed) {
+                continue;
+            }
+            $result = ValueConverters::taxonomy($mapping, $ctx->hierarchical[$name] ?? false)($raw);
+            if (! $result['ok']) {
+                $out->addError($field, (string) ($result['code'] ?? ''), (string) ($result['message'] ?? ''));
+                continue;
+            }
+            /** @var list<list<string>>|null $terms */
+            $terms = $result['value'] ?? null;
+            $out->taxonomies[$name] = $terms;
+        }
+
+        return $out;
+    }
+
+    /**
+     * `convertSources`: no field is converted when one is over its own limit or the record's sources are over 512
+     * KiB together; then each field in template order, the HTML of the record capped at 1 MiB. A field's errors go
+     * where it was read, so they stay in template order.
+     *
+     * @param list<array{field: string, text: ?string, options: array<string, mixed>, at: int}> $sources
+     */
+    private function convertSources(array $sources, MappedRecord $out): void
+    {
+        $inserted = 0;
+        $report = static function (array $source, array $found) use ($out, &$inserted): void {
+            $rows = array_map(
+                static fn (array $e): array => [
+                    'field' => $source['field'],
+                    'code' => $e['code'],
+                    'message' => $e['message'],
+                ],
+                $found,
+            );
+            array_splice($out->errors, $source['at'] + $inserted, 0, $rows);
+            $inserted += count($rows);
+        };
+        foreach ($sources as $source) {
+            $out->fields[$source['field']] = null;
+        }
+        $total = 0;
+        $tooLarge = false;
+        foreach ($sources as $source) {
+            if (null === $source['text']) {
+                continue;
+            }
+            $own = PortableTextHtml::sourceProblem($source['text'], (string) ($source['options']['format'] ?? 'html'));
+            if (null !== $own) {
+                $report($source, [$own]);
+                $tooLarge = true;
+                continue;
+            }
+            $total += strlen($source['text']);
+            if ($total > PortableTextHtml::MAX_RECORD_SOURCE_BYTES) {
+                $report($source, [self::tooLarge(PortableTextHtml::RECORD_SOURCE_TOO_LARGE_MESSAGE)]);
+                return;
+            }
+        }
+        if ($tooLarge) {
+            return;
+        }
+        $used = 0;
+        foreach ($sources as $source) {
+            if (null === $source['text']) {
+                continue;
+            }
+            $converted = $this->portableText->convert($source['text'], $source['options']);
+            foreach ($converted['warnings'] as $warning) {
+                $out->addWarning($source['field'], $warning['code'], $warning['message']);
+            }
+            $found = $converted['errors'];
+            $html = $converted['html'];
+            $used += null === $html ? 0 : strlen($html);
+            if ([] === $found && $used > PortableTextHtml::MAX_RECORD_BYTES) {
+                $report($source, [self::tooLarge(PortableTextHtml::RECORD_TOO_LARGE_MESSAGE)]);
+                return;
+            }
+            $report($source, $found);
+            $out->fields[$source['field']] = [] === $found ? $html : null;
+        }
+    }
+
+    /**
+     * Evaluates one of the template's expressions, compiled once per template. One that doesn't compile (a template
+     * that skipped the validator) fails every evaluation with its message.
+     */
+    private function evaluate(Template $t, string $label, string $source, mixed $record): Evaluation
+    {
+        $cache = $this->compiled[$t] ?? [];
+        if (! isset($cache[$label])) {
+            $cache[$label] = $this->compiler->compile($source);
+            $this->compiled[$t] = $cache;
+        }
+        $compiled = $cache[$label];
+
+        return $compiled instanceof CompiledExpression
+            ? $compiled->evaluate($record)
+            : new Evaluation(false, null, false, false, $compiled);
+    }
+
+    /**
+     * @return array{code: string, message: string}
+     */
+    private static function tooLarge(string $message): array
+    {
+        return ['code' => 'portable_text_too_large', 'message' => $message];
+    }
+
+    private static function kindOf(mixed $value): string
+    {
+        return match (true) {
+            null === $value => 'null',
+            is_array($value) && array_is_list($value) => 'an array',
+            is_array($value), is_object($value) => 'an object',
+            is_string($value) => 'a string',
+            is_bool($value) => 'a boolean',
+            default => 'a number',
+        };
+    }
+}

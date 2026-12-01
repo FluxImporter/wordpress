@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "collection": "products",
+  "locale": "en",
+  "key": {
+    "from": "sku"
+  },
+  "fields": {
+    "photo": {
+      "type": "image",
+      "from": "image_url",
+      "alt": {
+        "expr": "name & ' photo'"
+      }
+    }
+  }
+}

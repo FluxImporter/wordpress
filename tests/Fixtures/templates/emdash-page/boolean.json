@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "collection": "products",
+  "locale": "en",
+  "key": {
+    "from": "sku"
+  },
+  "fields": {
+    "featured": {
+      "type": "boolean",
+      "from": "Featured",
+      "true": [
+        "ja"
+      ],
+      "false": [
+        "nein"
+      ]
+    }
+  }
+}

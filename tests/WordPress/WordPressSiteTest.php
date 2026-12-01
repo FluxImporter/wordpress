@@ -1,0 +1,59 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\WordPress;
+
+use FluxImporter\Template\Template;
+use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Template\WordPressSite;
+
+/**
+ * The site facts the validator checks a template against (spec S1), read from real WordPress.
+ */
+final class WordPressSiteTest extends TestCase
+{
+    public function test_reads_post_types_and_taxonomies(): void
+    {
+        $site = new WordPressSite();
+
+        self::assertTrue($site->postTypeExists('post'));
+        self::assertFalse($site->postTypeExists('flux_nope'));
+        self::assertTrue($site->taxonomyExists('category'));
+        self::assertContains('post_tag', $site->taxonomiesOf('post'));
+        self::assertTrue($site->isHierarchical('category'));
+        self::assertFalse($site->isHierarchical('post_tag'));
+        self::assertFalse($site->acfActive());
+    }
+
+    public function test_timezone_is_the_name_or_the_offset(): void
+    {
+        update_option('timezone_string', 'Europe/Bucharest');
+        self::assertSame('Europe/Bucharest', (new WordPressSite())->timezone());
+
+        update_option('timezone_string', '');
+        update_option('gmt_offset', 5.5);
+        self::assertSame('+05:30', (new WordPressSite())->timezone());
+
+        update_option('gmt_offset', 0);
+        self::assertSame('UTC', (new WordPressSite())->timezone());
+    }
+
+    public function test_check_site_finds_what_this_site_lacks(): void
+    {
+        $t = Template::fromValidated([
+            'version' => 1,
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'id'],
+            'fields' => ['acf:hero' => ['type' => 'text', 'from' => 'hero']],
+            'taxonomies' => ['category' => ['from' => 'c'], 'flux_missing' => ['from' => 'm']],
+        ]);
+
+        $problems = array_map('strval', (new TemplateValidator(new WordPressSite(), []))->checkSite($t));
+
+        self::assertSame([
+            'taxonomies.flux_missing: Taxonomy "flux_missing" does not exist',
+            'fields.acf:hero: Advanced Custom Fields is not active',
+        ], $problems);
+    }
+}

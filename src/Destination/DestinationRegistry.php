@@ -36,6 +36,32 @@ final class DestinationRegistry
         return $merged;
     }
 
+    /**
+     * The destinations registered under a field-key prefix (template-format.md §3): `woo` for `woo:price`. A prefix
+     * is 1-32 characters of a-z, 0-9 and `_`; `meta` and `acf` are the plugin's own and can't be registered.
+     * Filterable through `flux_importer/field_prefixes`.
+     *
+     * @return array<string, PrefixedFieldInterface>
+     */
+    public function prefixes(): array
+    {
+        /** @var mixed $filtered */
+        $filtered = apply_filters('flux_importer/field_prefixes', []);
+        $prefixes = [];
+        foreach (is_array($filtered) ? $filtered : [] as $prefix => $destination) {
+            $prefix = (string) $prefix;
+            if (
+                1 === preg_match('/^[a-z0-9_]{1,32}$/D', $prefix)
+                && ! in_array($prefix, ['meta', 'acf'], true)
+                && $destination instanceof PrefixedFieldInterface
+            ) {
+                $prefixes[$prefix] = $destination;
+            }
+        }
+
+        return $prefixes;
+    }
+
     public function has(string $entityType): bool
     {
         return isset($this->getDestinations()[$entityType]);
