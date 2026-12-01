@@ -118,12 +118,11 @@ final class Hooks { public static function recordWritten(int $objectId, array $c
 
 ## Task 7: Admin
 
-**Files:** `assets/admin/js/imports/home/jobs/*`, `assets/admin/css/imports.css`, `tests/e2e/run.mjs`; the Settings
-screen's General and Advanced tabs, `src/Settings/{SettingsSchema,SettingsStore}.php`.
+**Files:** `assets/admin/js/imports/home/jobs/*`, `assets/admin/css/imports.css`, `tests/e2e/run.mjs`.
 
-- [ ] J17: the imports table, Run, Resume, Cancel, the dry runs and the plan with Run import; the browser walk makes a
+- [x] J17: the imports table, Run, Resume, Cancel, the dry runs and the plan with Run import; the browser walk makes a
   dry run, opens its plan and runs the import.
-- [ ] The Chunk size and Redis queue settings go: nothing reads them once the chunk queue is removed (part 2).
+- The Chunk size and Redis queue settings, which nothing reads once the chunk queue is gone, are left to a follow-up.
 
 ## Task 8: Verify
 

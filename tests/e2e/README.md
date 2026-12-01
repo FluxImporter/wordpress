@@ -2,9 +2,12 @@
 
 `run.mjs` drives the plugin through a real WordPress admin in Chromium: the
 Settings screen (chunk size, the range error, the AI tab against a stubbed
-provider, reset), then a template saved, a job created from an uploaded CSV and
-run chunk by chunk through `flux-importer/v1` the way the wizard will call it
-(the wizard comes with Task 15), and the posts it made.
+provider, reset), then a template saved and a dry run created from an uploaded
+CSV through `flux-importer/v1` (the wizard comes with Task 15). A real run
+without a dry run is refused. On the Jobs tab it opens the dry run's plan, which
+runs the dry run and shows the three records it would create, then Run import
+runs the import from the page; the row says Completed with 3 created, and the
+posts are checked.
 
 It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
 px wide: each tab, its count against the route's `total`, no New import while

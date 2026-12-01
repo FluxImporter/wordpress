@@ -284,3 +284,197 @@
 	border-color: #dba617;
 	background: #fcf9e8;
 }
+
+.flux-imports-badge.is-running {
+	border-color: #72aee6;
+	background: #f0f6fc;
+}
+
+.flux-imports-badge.is-completed {
+	border-color: #68de7c;
+	background: #edfaef;
+}
+
+.flux-imports-badge.is-failed {
+	border-color: #f86368;
+	background: #fcf0f1;
+}
+
+.flux-imports-badge.is-cancelled {
+	border-color: #c3c4c7;
+	background: #f6f7f7;
+}
+
+/* The Jobs tab's table (parity slice 6). */
+.flux-imports-jobs td {
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+
+.flux-imports-jobs .flux-imports-counts {
+	margin: 0;
+}
+
+.flux-imports-jobs .flux-imports-note {
+	display: block;
+	margin-top: 4px;
+}
+
+.flux-imports-note.is-error {
+	color: #b32d2e;
+}
+
+.flux-imports-jobs__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 8px;
+	align-items: flex-start;
+}
+
+.flux-imports-progress {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+	margin-top: 4px;
+}
+
+.flux-imports-progress progress {
+	width: 120px;
+	max-width: 100%;
+}
+
+.flux-imports-more {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+/* The dry runs under the imports: one line, the list when opened. */
+.flux-imports-dry-runs {
+	margin-top: 16px;
+	border: 1px solid #c3c4c7;
+	background: #fff;
+}
+
+.flux-imports-dry-runs summary {
+	padding: 10px 12px;
+	cursor: pointer;
+}
+
+.flux-imports-dry-runs ul {
+	margin: 0;
+	border-top: 1px solid #dcdcde;
+}
+
+.flux-imports-dry-runs li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 16px;
+	margin: 0;
+	padding: 8px 12px;
+	border-top: 1px solid #f0f0f1;
+	overflow-wrap: anywhere;
+}
+
+.flux-imports-dry-runs li:first-child {
+	border-top: 0;
+}
+
+.flux-imports-dry-runs .flux-imports-counts {
+	margin: 0;
+}
+
+.flux-imports-dry-runs__name {
+	font-weight: 600;
+}
+
+.flux-imports-dry-runs__view.components-button {
+	margin-left: auto;
+}
+
+/* A dry run's plan. */
+.flux-imports-dialog.flux-imports-plan {
+	width: 100%;
+	max-width: 960px;
+}
+
+.flux-imports-plan__checking {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.flux-imports-plan__checking .components-spinner {
+	margin: 0;
+}
+
+.flux-imports-dialog__form .flux-imports-plan__heading {
+	margin: 0 0 8px;
+	font-size: 14px;
+}
+
+.flux-imports-plan__tiles {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0;
+}
+
+.flux-imports-plan__tiles li {
+	margin: 0;
+	padding: 6px 10px;
+	border: 1px solid #dcdcde;
+	border-radius: 2px;
+}
+
+.flux-imports-plan__tiles li.is-error {
+	border-color: #f86368;
+	color: #b32d2e;
+}
+
+.flux-imports-plan__filter {
+	max-width: 240px;
+}
+
+.flux-imports-plan__records td {
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+
+.flux-imports-changes {
+	margin: 0;
+}
+
+.flux-imports-changes li {
+	margin: 0 0 2px;
+}
+
+.flux-imports-changes li.is-error {
+	color: #b32d2e;
+}
+
+.flux-imports-changes li.is-warning {
+	color: #8a4d00;
+}
+
+.flux-imports-plan__more {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.flux-imports-dialog__actions .flux-imports-plan__reason {
+	margin: 0 auto 0 0;
+	align-self: center;
+}
+
+.flux-imports-plan .flux-imports-dialog__actions {
+	flex-wrap: wrap;
+}
