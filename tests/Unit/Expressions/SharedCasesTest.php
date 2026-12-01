@@ -70,7 +70,7 @@ final class SharedCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(563, self::cases());
+        self::assertCount(593, self::cases());
     }
 
     public function test_expected_differences_name_real_cases(): void
