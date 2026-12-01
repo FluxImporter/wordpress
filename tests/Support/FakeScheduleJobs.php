@@ -6,17 +6,18 @@ namespace FluxImporter\Tests\Support;
 
 use Closure;
 use FluxImporter\Importer\JobException;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Schedules\ScheduleJobs;
 
 /**
  * Jobs for the unit suite: each takes `$chunks` steps, and each step costs `$secondsPerStep` on the clock, or the
  * seconds it is given when that is less (the chunk pauses there, as `ImportBudget` makes it). A template runs one job
- * at a time, as slice 1's do. Records what each job was created from, who the current user was, and each step's
- * budget.
+ * at a time, as the runner's real jobs do. Records what each job was created from (the source's fetched file, through
+ * `$fetchOf`), who the current user was, and each step's budget.
  */
 final class FakeScheduleJobs implements ScheduleJobs
 {
-    /** @var array<int, array{templateId: string, body: string, options: array<string, mixed>, user: int, createdAt: string, launch: ?string}> */
+    /** @var array<int, array{templateId: string, body: string, options: array<string, mixed>, user: int, createdAt: string, launch: ?string, fetched: ?array{sha256: string, stagedId: string}}> */
     public array $created = [];
 
     /** @var array<int, int> Steps run, by job. */
@@ -39,14 +40,22 @@ final class FakeScheduleJobs implements ScheduleJobs
     /** @var (Closure(string): void)|null Runs as `create()` starts, with the template's id. */
     public ?Closure $onCreate = null;
 
+    /** How many times the tick cleared dry runs. */
+    public int $clears = 0;
+
+    /**
+     * @param (Closure(JobSource): ?array{path: string, sha256: string, stagedId: string})|null $fetchOf The source's
+     *        fetched file.
+     */
     public function __construct(
         private readonly FakeClock $clock,
         public int $chunks = 1,
-        public float $secondsPerStep = 1.0
+        public float $secondsPerStep = 1.0,
+        private readonly ?Closure $fetchOf = null
     ) {
     }
 
-    public function create(string $templateId, string $path, array $options): int
+    public function create(string $templateId, JobSource $source, array $options): int
     {
         if (null !== $this->onCreate) {
             ($this->onCreate)($templateId);
@@ -57,16 +66,23 @@ final class FakeScheduleJobs implements ScheduleJobs
         if (null !== $this->active($templateId)) {
             throw new JobException('job_in_progress', 'A job of this template is already pending', 409);
         }
+        $fetch = null === $this->fetchOf ? null : ($this->fetchOf)($source);
+        if (null === $fetch) {
+            throw new JobException('not_fetched', 'The source has no fetched file; fetch it first', 409);
+        }
         $launch = $options['launch'] ?? null;
         unset($options['launch']);
 
-        return $this->add(
+        $id = $this->add(
             $templateId,
-            (string) file_get_contents($path),
+            (string) file_get_contents($fetch['path']),
             $options,
             gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->clock->now),
             is_string($launch) ? $launch : null,
         );
+        $this->created[$id]['fetched'] = ['sha256' => $fetch['sha256'], 'stagedId' => $fetch['stagedId']];
+
+        return $id;
     }
 
     /**
@@ -105,6 +121,16 @@ final class FakeScheduleJobs implements ScheduleJobs
         return null;
     }
 
+    public function fetched(int $jobId): ?array
+    {
+        return $this->created[$jobId]['fetched'] ?? null;
+    }
+
+    public function clearDryRuns(): void
+    {
+        ++$this->clears;
+    }
+
     /**
      * @param array<string, mixed> $options
      */
@@ -118,6 +144,7 @@ final class FakeScheduleJobs implements ScheduleJobs
             'user'       => get_current_user_id(),
             'createdAt'  => $createdAt,
             'launch'     => $launch,
+            'fetched'    => null,
         ];
         $this->steps[$id] = 0;
 

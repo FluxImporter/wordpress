@@ -27,6 +27,9 @@ final class Migrator
     /** The version that adds `needs_remap` to `fluximporter_templates` (parity slice 5). */
     public const TEMPLATE_REMAP_VERSION = 9;
 
+    /** The version that adds `fluximporter_jobs` and `fluximporter_records` and drops `fluximporter_logs` (slice 6). */
+    public const JOBS_VERSION = 10;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -72,21 +75,6 @@ final class Migrator
             updated_at datetime NOT NULL,
             PRIMARY KEY  (id),
             KEY idx_name (name(191))
-        ) {$charsetCollate};";
-
-        $logs = "CREATE TABLE {$prefix}fluximporter_logs (
-            id bigint(20) NOT NULL AUTO_INCREMENT,
-            importer_id varchar(36) NOT NULL,
-            status varchar(20) DEFAULT 'pending',
-            total_records int DEFAULT 0,
-            total_chunks int DEFAULT 0,
-            stats longtext,
-            started_at datetime,
-            completed_at datetime,
-            created_at datetime NOT NULL,
-            PRIMARY KEY  (id),
-            KEY idx_importer (importer_id),
-            KEY idx_status (status)
         ) {$charsetCollate};";
 
         $files = "CREATE TABLE {$prefix}fluximporter_files (
@@ -153,7 +141,67 @@ final class Migrator
             KEY idx_source (source_id)
         ) {$charsetCollate};";
 
-        dbDelta([$templates, $logs, $files, $sources, $schedules]);
+        // Version 10 (parity slice 6): jobs and their record rows, replacing slice 1's logs (spec J1, J2).
+        $jobs = "CREATE TABLE {$prefix}fluximporter_jobs (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            kind varchar(16) NOT NULL DEFAULT 'import',
+            template_id varchar(36) NOT NULL,
+            template_revision int NOT NULL DEFAULT 0,
+            template longtext NOT NULL,
+            origin varchar(16) NOT NULL DEFAULT 'api',
+            schedule_id varchar(36),
+            dry_run tinyint(1) NOT NULL DEFAULT 0,
+            dry_run_of bigint(20) unsigned,
+            started_as bigint(20) unsigned,
+            publish tinyint(1) NOT NULL DEFAULT 1,
+            force_run tinyint(1) NOT NULL DEFAULT 0,
+            source_kind varchar(16) NOT NULL,
+            source_ref varchar(255) NOT NULL DEFAULT '',
+            path text,
+            staged_id varchar(32),
+            sha256 char(64),
+            converted tinyint(1) NOT NULL DEFAULT 0,
+            format varchar(16) NOT NULL,
+            status varchar(16) NOT NULL DEFAULT 'created',
+            cursor_offset bigint(20) unsigned NOT NULL DEFAULT 0,
+            cursor_seq bigint(20) unsigned NOT NULL DEFAULT 0,
+            record_total bigint(20) unsigned,
+            counters longtext,
+            warnings longtext,
+            error longtext,
+            stats longtext,
+            lease_holder varchar(32),
+            lease_expires bigint(20),
+            version int NOT NULL DEFAULT 1,
+            created_by bigint(20) unsigned NOT NULL DEFAULT 0,
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            started_at datetime,
+            finished_at datetime,
+            PRIMARY KEY  (id),
+            KEY idx_template_status (template_id, status),
+            KEY idx_dry_run (dry_run, updated_at),
+            KEY idx_staged (staged_id)
+        ) {$charsetCollate};";
+
+        $records = "CREATE TABLE {$prefix}fluximporter_records (
+            job_id bigint(20) unsigned NOT NULL,
+            seq bigint(20) unsigned NOT NULL,
+            status varchar(16) NOT NULL,
+            source_key varchar(1024),
+            entity_id bigint(20) unsigned,
+            action varchar(16),
+            changes longtext,
+            errors longtext,
+            warnings longtext,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (job_id,seq),
+            KEY idx_job_status (job_id, status)
+        ) {$charsetCollate};";
+
+        dbDelta([$templates, $files, $sources, $schedules, $jobs, $records]);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the plugin's own table
+        $wpdb->query("DROP TABLE IF EXISTS {$prefix}fluximporter_logs");
 
         $failure = $this->migrateImporters($wpdb);
         if (null !== $failure) {

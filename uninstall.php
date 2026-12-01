@@ -25,6 +25,8 @@ $tables = [
     // Left by a site that never upgraded to database version 6.
     $wpdb->prefix . 'fluximporter_importers',
     $wpdb->prefix . 'fluximporter_logs',
+    $wpdb->prefix . 'fluximporter_jobs',
+    $wpdb->prefix . 'fluximporter_records',
     $wpdb->prefix . 'fluximporter_files',
 ];
 

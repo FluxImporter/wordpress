@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress;
 
-use FluxImporter\Importer\JobRunner;
+use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Plugin;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Storage\Repositories\TemplateRepository;
@@ -52,7 +53,12 @@ final class MigrationTest extends TestCase
             self::PAGES,
         ));
         $wpdb->query($wpdb->prepare(
-            "DELETE FROM {$wpdb->prefix}fluximporter_logs WHERE importer_id = %s",
+            "DELETE r FROM {$wpdb->prefix}fluximporter_records r JOIN {$wpdb->prefix}fluximporter_jobs j ON j.id = r.job_id"
+            . ' WHERE j.template_id = %s',
+            self::SHOP,
+        ));
+        $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$wpdb->prefix}fluximporter_jobs WHERE template_id = %s",
             self::SHOP,
         ));
         $wpdb->query("DROP TABLE IF EXISTS {$wpdb->prefix}fluximporter_importers");
@@ -193,10 +199,10 @@ final class MigrationTest extends TestCase
         $this->files[] = $csv;
         file_put_contents($csv, "sku,region,name\nA1,eu,Widget v2\n");
         $runner = Plugin::getInstance()->container()->get(JobRunner::class);
-        $job = $runner->runToEnd((int) $runner->create(self::SHOP, $csv)['id']);
+        $job = $runner->runToEnd($runner->create(self::SHOP, new JobSource(JobSource::FILE, $csv)));
         self::assertSame(['created' => 0, 'updated' => 1], [
-            'created' => $job['stats']['created'],
-            'updated' => $job['stats']['updated'],
+            'created' => $job['counters']['created'],
+            'updated' => $job['counters']['updated'],
         ]);
         self::assertSame('Widget v2', get_post($kept)->post_title ?? null);
     }

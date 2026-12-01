@@ -77,10 +77,6 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Storage\Repositories\FileRepository::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Storage\Repositories\LogRepository::class,
-            $c->get(\FluxImporter\Storage\Repositories\LogRepository::class)
-        );
-        self::assertInstanceOf(
             \FluxImporter\Storage\FileResolver::class,
             $c->get(\FluxImporter\Storage\FileResolver::class)
         );
@@ -131,14 +127,6 @@ final class PluginTest extends TestCase
         $c = Plugin::getInstance()->container();
 
         self::assertInstanceOf(
-            \FluxImporter\Queue\ChunkQueueFactory::class,
-            $c->get(\FluxImporter\Queue\ChunkQueueFactory::class)
-        );
-        self::assertInstanceOf(
-            \FluxImporter\Queue\ChunkQueueInterface::class,
-            $c->get(\FluxImporter\Queue\ChunkQueueInterface::class)
-        );
-        self::assertInstanceOf(
             \FluxImporter\Importer\ImportBudget::class,
             $c->get(\FluxImporter\Importer\ImportBudget::class)
         );
@@ -151,16 +139,20 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Destination\PostDestination::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Importer\JobRunner::class,
-            $c->get(\FluxImporter\Importer\JobRunner::class)
+            \FluxImporter\Jobs\JobRunner::class,
+            $c->get(\FluxImporter\Jobs\JobRunner::class)
         );
         self::assertInstanceOf(
             \FluxImporter\Cli\ImportCommand::class,
             $c->get(\FluxImporter\Cli\ImportCommand::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Importer\ChunkedProcessor::class,
-            $c->get(\FluxImporter\Importer\ChunkedProcessor::class)
+            \FluxImporter\Jobs\JobRepository::class,
+            $c->get(\FluxImporter\Jobs\JobRepository::class)
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Jobs\RecordRepository::class,
+            $c->get(\FluxImporter\Jobs\RecordRepository::class)
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
@@ -243,12 +235,12 @@ final class PluginTest extends TestCase
         ($callback)();
 
         self::assertArrayHasKey('dbDelta', $GLOBALS['wp_test_calls']);
-        self::assertSame(9, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(10, $GLOBALS['wp_test_options']['flux_importer_db_version']);
     }
 
     public function test_schema_upgrade_is_a_noop_when_already_current(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 9;
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 10;
         Plugin::getInstance()->boot();
 
         foreach ($GLOBALS['wp_test_calls']['add_action'] as $call) {

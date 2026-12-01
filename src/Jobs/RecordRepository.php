@@ -1,0 +1,176 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Jobs;
+
+use FluxImporter\Expressions\JsonValue;
+use wpdb;
+
+// The plugin's own table, read and written per record: nothing to cache.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+
+/**
+ * `fluximporter_records` (spec J2): one row per record a job read, keyed by `(job_id, seq)`.
+ */
+final class RecordRepository
+{
+    public const TABLE_SUFFIX = 'fluximporter_records';
+
+    /** `page()`'s status for the rows that create or update an entity, planned or written. */
+    public const CHANGE = 'change';
+
+    public function __construct(private readonly wpdb $wpdb)
+    {
+    }
+
+    /**
+     * Writes the record's row; a second write of the same `(job, seq)` replaces the first, so a step that runs a
+     * record again leaves one row.
+     */
+    public function put(int $jobId, int $seq, RecordRow $row): void
+    {
+        $t = $this->table();
+        $entity = null === $row->entityId ? 'NULL' : (string) (int) $row->entityId;
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "INSERT INTO {$t} (job_id, seq, status, source_key, entity_id, action, changes, errors, warnings,"
+            . ' updated_at)'
+            . " VALUES (%d, %d, %s, %s, {$entity}, %s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE status = VALUES(status),"
+            . ' source_key = VALUES(source_key), entity_id = VALUES(entity_id), action = VALUES(action),'
+            . ' changes = VALUES(changes), errors = VALUES(errors), warnings = VALUES(warnings),'
+            . ' updated_at = VALUES(updated_at)',
+            $jobId,
+            $seq,
+            $row->status,
+            $row->sourceKey ?? '',
+            $row->action ?? '',
+            JsonValue::encode($row->changes),
+            JsonValue::encode(self::capped($row->errors, RecordRow::MAX_ERRORS, 'errors')),
+            JsonValue::encode(self::capped($row->warnings, RecordRow::MAX_WARNINGS, 'warnings')),
+            gmdate('Y-m-d H:i:s'),
+        );
+        $this->wpdb->query((string) $sql);
+    }
+
+    /**
+     * @phpstan-impure
+     */
+    public function find(int $jobId, int $seq): ?RecordRow
+    {
+        $t = $this->table();
+        // @phpstan-ignore argument.type
+        $sql = $this->wpdb->prepare("SELECT * FROM {$t} WHERE job_id = %d AND seq = %d", $jobId, $seq);
+        $row = $this->wpdb->get_row((string) $sql, ARRAY_A);
+
+        return is_array($row) ? self::decode($row) : null;
+    }
+
+    /**
+     * The rows after `$afterSeq`, in order: all of them, those of one status, or `CHANGE`, the ones that create or
+     * update an entity.
+     *
+     * @phpstan-impure
+     * @return list<RecordRow>
+     */
+    public function page(int $jobId, int $afterSeq, int $limit, ?string $status = null): array
+    {
+        $t = $this->table();
+        [$where, $args] = self::filter($status);
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the filter adds its own.
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$t} WHERE job_id = %d AND seq > %d{$where} ORDER BY seq ASC LIMIT %d",
+            ...[$jobId, $afterSeq, ...$args, max(1, $limit)],
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+
+        return array_values(array_map([self::class, 'decode'], is_array($rows) ? $rows : []));
+    }
+
+    /**
+     * How many rows the job has, all or of one status (or `CHANGE`).
+     *
+     * @phpstan-impure
+     */
+    public function count(int $jobId, ?string $status = null): int
+    {
+        $t = $this->table();
+        [$where, $args] = self::filter($status);
+        // @phpstan-ignore argument.type
+        $sql = $this->wpdb->prepare("SELECT COUNT(*) FROM {$t} WHERE job_id = %d{$where}", ...[$jobId, ...$args]);
+
+        return (int) $this->wpdb->get_var((string) $sql);
+    }
+
+    public function deleteJob(int $jobId): void
+    {
+        $this->wpdb->delete($this->table(), ['job_id' => $jobId], ['%d']);
+    }
+
+    private function table(): string
+    {
+        return $this->wpdb->prefix . self::TABLE_SUFFIX;
+    }
+
+    /**
+     * @return array{0: string, 1: list<string>}
+     */
+    private static function filter(?string $status): array
+    {
+        if (null === $status) {
+            return ['', []];
+        }
+        if (self::CHANGE === $status) {
+            return [
+                " AND (status IN ('created', 'updated') OR (status = 'planned' AND action IN ('create', 'update')))",
+                [],
+            ];
+        }
+
+        return [' AND status = %s', [$status]];
+    }
+
+    /**
+     * At most `$max` entries; past that, the last says how many more there were.
+     *
+     * @param  list<array<string, mixed>> $items
+     * @return list<array<string, mixed>>
+     */
+    private static function capped(array $items, int $max, string $what): array
+    {
+        if (count($items) <= $max) {
+            return $items;
+        }
+        $kept = array_slice($items, 0, $max - 1);
+        $kept[] = [
+            'code' => 'truncated',
+            'message' => sprintf('%d more %s not kept', count($items) - $max + 1, $what),
+        ];
+
+        return $kept;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private static function decode(array $row): RecordRow
+    {
+        $list = static function (mixed $json): array {
+            $value = is_string($json) && '' !== $json ? json_decode($json, true) : [];
+            return is_array($value) ? array_values($value) : [];
+        };
+
+        return new RecordRow(
+            (string) $row['status'],
+            '' === (string) ($row['source_key'] ?? '') ? null : (string) $row['source_key'],
+            in_array((string) ($row['entity_id'] ?? ''), ['', '0'], true) ? null : (int) $row['entity_id'],
+            '' === (string) ($row['action'] ?? '') ? null : (string) $row['action'],
+            $list($row['changes'] ?? null),
+            $list($row['errors'] ?? null),
+            $list($row['warnings'] ?? null),
+            (int) $row['seq'],
+        );
+    }
+}

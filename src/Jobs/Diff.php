@@ -58,7 +58,7 @@ final class Diff
         return match ($mapping['type'] ?? null) {
             'date' => self::INSTANT,
             'boolean' => self::BOOLEAN,
-            'json' => self::DEEP,
+            'multiSelect', 'json' => self::DEEP,
             default => self::PLAIN,
         };
     }

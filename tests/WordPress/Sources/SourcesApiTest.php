@@ -131,14 +131,17 @@ final class SourcesApiTest extends TestCase
             'key'     => ['from' => 'sku'],
             'fields'  => ['post_title' => ['type' => 'text', 'from' => 'name']],
         ]])->get_data()['template'];
-        $job = $this->call('POST', '/jobs', ['templateId' => $template['id'], 'sourceId' => $id]);
+        $job = $this->call('POST', '/jobs', ['templateId' => $template['id'], 'sourceId' => $id, 'dryRun' => true]);
         self::assertSame(201, $job->get_status(), (string) wp_json_encode($job->get_data()));
-        self::assertSame(2, $job->get_data()['total']);
+        $ran = $this->call('POST', '/jobs/' . $job->get_data()['id'] . '/run')->get_data();
+        self::assertSame(['completed', 2], [$ran['status'], $ran['read']]);
 
-        self::assertSame(409, $this->call('POST', '/jobs', [
+        $never = $this->call('POST', '/jobs', [
             'templateId' => $template['id'],
             'sourceId'   => $this->call('POST', '/sources', ['name' => 'Never', 'url' => $url])->get_data()['id'],
-        ])->get_status());
+            'dryRun'     => true,
+        ]);
+        self::assertSame([409, 'not_fetched'], [$never->get_status(), $never->get_data()['code']]);
     }
 
     public function test_every_new_route_refuses_anonymous_users_and_subscribers(): void

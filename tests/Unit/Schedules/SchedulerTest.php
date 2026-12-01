@@ -44,7 +44,7 @@ final class SchedulerTest extends TestCase
         self::assertNotNull($job);
         self::assertSame($template, $job['templateId']);
         self::assertSame("sku,name\nA-1,Lamp\n", $job['body']);
-        self::assertSame(['publish' => false], $job['options']);
+        self::assertSame(['publish' => false, 'force' => false, 'scheduleId' => $id], $job['options']);
         self::assertSame(ScheduleHarness::OWNER, $job['user'], 'the job is created as the owner');
         self::assertSame([ScheduleHarness::OWNER, ScheduleHarness::OWNER], $this->h->jobs->stepUsers);
         self::assertSame(0, get_current_user_id(), 'the user before is restored');
@@ -402,6 +402,10 @@ final class SchedulerTest extends TestCase
         self::assertSame(2, $this->h->jobs->steps[1], 'the job is run to its end');
         self::assertNull($this->h->row($id)['current']);
         self::assertCount(1, $this->h->jobs->created);
+        // Its launch never recorded what it imported; its end does, so the same content is skipped next time.
+        $last = $this->h->row($id)['lastImport'];
+        self::assertSame(1, $last['jobId'] ?? null);
+        self::assertSame($this->h->jobs->created[1]['fetched']['sha256'], $last['sha256'] ?? null);
     }
 
     public function test_an_import_of_the_template_running_makes_the_launch_busy_before_any_fetch(): void
@@ -502,5 +506,6 @@ final class SchedulerTest extends TestCase
         self::assertFileDoesNotExist($orphan);
         self::assertFileExists($young);
         self::assertFileExists($namedPath, 'a part file a fetch names is kept, however old');
+        self::assertSame(1, $this->h->jobs->clears, 'the sweep clears idle dry runs too');
     }
 }

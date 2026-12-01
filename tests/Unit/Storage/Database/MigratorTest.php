@@ -20,25 +20,32 @@ final class MigratorTest extends TestCase
         $GLOBALS['wpdb'] = new \wpdb();
     }
 
-    public function test_run_creates_five_tables_and_sets_version(): void
+    public function test_run_creates_six_tables_drops_the_logs_and_sets_version(): void
     {
-        (new Migrator(currentVersion: 8))->run();
+        (new Migrator(currentVersion: 10))->run();
 
         $calls = $GLOBALS['wp_test_calls']['dbDelta'] ?? [];
         self::assertCount(1, $calls, 'dbDelta should be called once with all queries.');
 
         $queries = $calls[0]['queries'];
         self::assertIsArray($queries);
-        self::assertCount(5, $queries);
+        self::assertCount(6, $queries);
 
         $joined = implode("\n", $queries);
         self::assertStringContainsString('wp_fluximporter_schedules', $joined);
         self::assertStringContainsString('wp_fluximporter_sources', $joined);
         self::assertStringContainsString('wp_fluximporter_templates', $joined);
-        self::assertStringContainsString('wp_fluximporter_logs', $joined);
+        self::assertStringContainsString('wp_fluximporter_jobs', $joined);
+        self::assertStringContainsString('wp_fluximporter_records', $joined);
         self::assertStringContainsString('wp_fluximporter_files', $joined);
+        self::assertStringNotContainsString('wp_fluximporter_logs', $joined);
+        self::assertContains(
+            'DROP TABLE IF EXISTS wp_fluximporter_logs',
+            $GLOBALS['wp_test_calls']['wpdb_query'] ?? [],
+            'slice 1\'s job log goes with its engine',
+        );
 
-        self::assertSame(8, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(10, $GLOBALS['wp_test_options']['flux_importer_db_version']);
     }
 
     public function test_the_importers_table_is_no_longer_created(): void
@@ -78,11 +85,14 @@ final class MigratorTest extends TestCase
         self::assertStringContainsString('template longtext NOT NULL', $joined);
     }
 
-    public function test_without_an_importers_table_nothing_is_dropped(): void
+    public function test_without_an_importers_table_only_the_job_log_is_dropped(): void
     {
         (new Migrator(currentVersion: 6))->run();
 
-        $queries = implode("\n", $GLOBALS['wp_test_calls']['wpdb_query'] ?? []);
-        self::assertStringNotContainsString('DROP', $queries);
+        $drops = array_values(array_filter(
+            $GLOBALS['wp_test_calls']['wpdb_query'] ?? [],
+            static fn (string $q): bool => str_contains($q, 'DROP'),
+        ));
+        self::assertSame(['DROP TABLE IF EXISTS wp_fluximporter_logs'], $drops);
     }
 }

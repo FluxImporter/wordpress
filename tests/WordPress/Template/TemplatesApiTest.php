@@ -6,7 +6,8 @@ namespace FluxImporter\Tests\WordPress\Template;
 
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\JobException;
-use FluxImporter\Importer\JobRunner;
+use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Plugin;
 use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Storage\Repositories\SourceRepository;
@@ -153,7 +154,7 @@ final class TemplatesApiTest extends TestCase
         $csv = (string) tempnam(get_temp_dir(), 'remap-');
         file_put_contents($csv, "id,title\n1,A\n");
         try {
-            Plugin::getInstance()->container()->get(JobRunner::class)->create((string) $row['id'], $csv);
+            Plugin::getInstance()->container()->get(JobRunner::class)->create((string) $row['id'], new JobSource(JobSource::FILE, $csv));
             self::fail('A job ran a template that needs re-mapping');
         } catch (JobException $e) {
             self::assertSame(['template_needs_remap', 409], [$e->errorCode, $e->status]);

@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Schedules;
 
+use FluxImporter\Jobs\Hooks;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Plugin;
 use FluxImporter\Schedules\OptionLock;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Sources\Provider\FetchRunner;
+use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\StagedFiles;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
@@ -20,7 +23,7 @@ use RuntimeException;
 use WP_REST_Request;
 
 /**
- * Schedules on a real WordPress (spec C5-C12, Review Focus 4): WP-Cron's tick, slice 1's jobs, real users and the
+ * Schedules on a real WordPress (spec C5-C12, Review Focus 4): WP-Cron's tick, the runner's jobs, real users and the
  * options-row lock, with the feed on a local web server (wp-env is a `local` environment, so it may be fetched).
  */
 final class SchedulerTest extends TestCase
@@ -81,7 +84,7 @@ final class SchedulerTest extends TestCase
         }
 
         $jobs = $wpdb->get_col($wpdb->prepare(
-            "SELECT id FROM {$wpdb->prefix}fluximporter_logs WHERE importer_id = %s",
+            "SELECT id FROM {$wpdb->prefix}fluximporter_jobs WHERE template_id = %s",
             $templateId,
         ));
         self::assertCount(1, $jobs, 'two ticks at once start one job');
@@ -164,11 +167,11 @@ final class SchedulerTest extends TestCase
         $listener = static function () use (&$seen): void {
             $seen[] = get_current_user_id();
         };
-        add_action('flux_importer/import/started', $listener);
-        add_action('flux_importer/import/chunk_completed', $listener);
+        add_action(Hooks::RECORD_WRITTEN, $listener);
+        add_action(Hooks::JOB_FINISHED, $listener);
         $this->cleanup[] = static function () use ($listener): void {
-            remove_action('flux_importer/import/started', $listener);
-            remove_action('flux_importer/import/chunk_completed', $listener);
+            remove_action(Hooks::RECORD_WRITTEN, $listener);
+            remove_action(Hooks::JOB_FINISHED, $listener);
         };
 
         self::scheduler()->tick();
@@ -197,8 +200,15 @@ final class SchedulerTest extends TestCase
         $this->feed = LocalHttpServer::start($this->csv(), ['Content-Type' => 'text/csv']);
         [$id] = $this->dueSchedule();
         $clock = new FakeClock((float) time());
-        $jobs = new FakeScheduleJobs($clock, 5, 8.0);
         $c = Plugin::getInstance()->container();
+        $jobs = new FakeScheduleJobs($clock, 5, 8.0, static function (JobSource $source) use ($c): ?array {
+            $fetch = $c->get(SourceRepository::class)->find($source->id)['lastFetch'] ?? null;
+            $path = $fetch instanceof LastFetch ? $c->get(StagedFiles::class)->path($fetch->stagedId) : null;
+
+            return null === $path || ! $fetch instanceof LastFetch
+                ? null
+                : ['path' => $path, 'sha256' => $fetch->sha256, 'stagedId' => $fetch->stagedId];
+        });
         $scheduler = new Scheduler(
             self::schedules(),
             $c->get(TemplateRepository::class),
@@ -331,7 +341,14 @@ final class SchedulerTest extends TestCase
         }
         $template = (new TemplateRepository($wpdb))->findByName($this->run);
         if (null !== $template) {
-            $wpdb->delete($wpdb->prefix . 'fluximporter_logs', ['importer_id' => $template['id']]);
+            $jobs = $wpdb->get_col($wpdb->prepare(
+                "SELECT id FROM {$wpdb->prefix}fluximporter_jobs WHERE template_id = %s",
+                $template['id'],
+            ));
+            foreach ($jobs as $job) {
+                $wpdb->delete($wpdb->prefix . 'fluximporter_records', ['job_id' => (int) $job]);
+                $wpdb->delete($wpdb->prefix . 'fluximporter_jobs', ['id' => (int) $job]);
+            }
             $wpdb->delete($wpdb->prefix . 'fluximporter_templates', ['id' => $template['id']]);
         }
         $schedule = self::schedules()->findByName($this->run);

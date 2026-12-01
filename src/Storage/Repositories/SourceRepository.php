@@ -158,7 +158,8 @@ final class SourceRepository
     }
 
     /**
-     * Whether a source's last fetch names the staged file.
+     * Whether a source's last fetch names the staged file, or a job still reads it: a dry run (its real run may
+     * start from it) or a job that has not ended (parity slice 6, spec J12).
      */
     public function usesStaged(string $id): bool
     {
@@ -166,8 +167,11 @@ final class SourceRepository
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         $sql = $this->wpdb->prepare("SELECT id FROM {$t} WHERE staged_id = %s", $id); // @phpstan-ignore argument.type
         $rows = $this->wpdb->get_results($sql, ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        if (is_array($rows) && [] !== $rows) {
+            return true;
+        }
 
-        return is_array($rows) && [] !== $rows;
+        return (new \FluxImporter\Jobs\JobRepository($this->wpdb))->usesStaged($id);
     }
 
     /**
