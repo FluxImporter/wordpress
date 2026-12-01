@@ -220,6 +220,17 @@ final class RecordRepository
             $list($row['warnings'] ?? null),
             (int) $row['seq'],
             null === ($row['write_after'] ?? null) ? null : (int) $row['write_after'],
+            self::time($row['updated_at'] ?? null),
         );
+    }
+
+    /**
+     * A row's `updated_at` (UTC) in Unix seconds.
+     */
+    private static function time(mixed $at): ?int
+    {
+        $time = is_string($at) && '' !== $at ? strtotime($at . ' UTC') : false;
+
+        return false === $time ? null : $time;
     }
 }

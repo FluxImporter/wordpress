@@ -893,4 +893,47 @@ describe( 'JobsTab after review', () => {
 			screen.queryByRole( 'button', { name: 'Load more' } )
 		).not.toBeInTheDocument();
 	} );
+
+	it( 'forgets the row to focus when the read that took over Load more fails', async () => {
+		let release;
+		let asked = 0;
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'GET jobs?cursor=3': () => {
+				asked += 1;
+				const page = {
+					items: [ job( { id: 1, templateName: 'Older' } ) ],
+					hasMore: false,
+					total: 2,
+				};
+				if ( 1 === asked ) {
+					return new Promise( ( resolve ) => {
+						release = () => resolve( page );
+					} );
+				}
+				return 2 === asked
+					? Promise.reject( new Error( 'offline' ) )
+					: Promise.resolve( page );
+			},
+		} );
+		const { rerender } = render(
+			<JobsTab list={ ready( [ job( { id: 3 } ) ], 2 ) } />
+		);
+		const more = screen.getByRole( 'button', { name: 'Load more' } );
+		more.focus();
+		fireEvent.click( more );
+		await act( async () => {} );
+
+		// A poll reads the list again while Load more waits, and that read fails.
+		rerender( <JobsTab list={ ready( [ job( { id: 3 } ) ], 2 ) } /> );
+		await act( async () => {} );
+		await act( async () => release() );
+		// A later poll succeeds: it shows the row, but focus doesn't jump to it.
+		rerender( <JobsTab list={ ready( [ job( { id: 3 } ) ], 2 ) } /> );
+
+		expect( await screen.findByText( 'Older' ) ).toBeInTheDocument();
+		expect(
+			screen.getByText( 'Older', { selector: '[data-job="1"]' } )
+		).not.toHaveFocus();
+	} );
 } );

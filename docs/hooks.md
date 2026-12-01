@@ -33,6 +33,8 @@ do_action( 'flux_importer/record_written', int $object_id, array $context );
 
 Runs after each create or update, once the entity, its meta, its terms and its change fingerprints are written.
 `$object_id` is the post, user or term id, as `$context['entity']` says.
+An update writes only the fields that changed, so one that changes only meta or terms doesn't save the post, and
+`save_post` doesn't run for it. Listen here to learn of every write.
 
 | Key | Type | Value |
 | --- | --- | --- |
@@ -43,7 +45,7 @@ Runs after each create or update, once the entity, its meta, its terms and its c
 | `schedule_id` | `?string` | The schedule that started the job (a UUID), or null |
 | `owner` | `string` | The template's `owner`, or `''` |
 | `key` | `?string` | The record's key value |
-| `changes` | `list<array{field: string, before: mixed, after: mixed}>` | The fields the record changed; on a create, every field it set, with `before` null. A mapped `user_pass` is never passed: its `after` is the marker `"[set]"` |
+| `changes` | `list<array{field: string, before: mixed, after: mixed}>` | The fields the record changed; on a create, every field it set, with `before` null. A mapped `user_pass` is never passed: its `after` is the marker `"[set]"`, whatever type the template gives it |
 
 A record the import finds unchanged writes nothing and fires nothing.
 

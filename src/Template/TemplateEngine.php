@@ -40,7 +40,27 @@ final class TemplateEngine
         $this->portableText = $portableText ?? new PortableTextHtml();
     }
 
+    /** What an error or warning about a mapped `user_pass` says in place of its own message, which may quote it. */
+    public const PASSWORD_MESSAGE = 'The mapped password could not be read (%s); its value is not shown';
+
     public function map(Template $t, mixed $record, MapContext $ctx): MappedRecord
+    {
+        $out = $this->mapRecord($t, $record, $ctx);
+        if ('user' === $t->entity()) {
+            // A password is write-only (Ruling 29): a message that may quote it doesn't reach rows, plans or the CLI.
+            foreach (['errors', 'warnings'] as $list) {
+                foreach ($out->{$list} as $i => $item) {
+                    if ('user_pass' === ($item['field'] ?? null)) {
+                        $out->{$list}[$i]['message'] = sprintf(self::PASSWORD_MESSAGE, $item['code']);
+                    }
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    private function mapRecord(Template $t, mixed $record, MapContext $ctx): MappedRecord
     {
         $out = new MappedRecord();
         $filter = $t->filter();

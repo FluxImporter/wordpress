@@ -8,6 +8,7 @@ use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Destination\FindExistingPostFilter;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Jobs\Fingerprints;
+use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MapContext;
@@ -92,12 +93,16 @@ final class RecordWriter
         $core = [];
         $extra = [];
         $prefixes = $this->prefixes();
+        $keepStatus = false;
         foreach ($mapped->fields as $field => $value) {
             $field = (string) $field;
+            $parsed = FieldTarget::parse($field, $entity, $prefixes);
             if (! $sends($field)) {
+                // A mapped status the update doesn't send is unchanged: it stays, and `publish` doesn't replace it.
+                $keepStatus = $keepStatus || ($parsed instanceof FieldTarget && 'core' === $parsed->kind
+                    && 'post_status' === $parsed->name && null !== $value && '' !== self::text($value));
                 continue;
             }
-            $parsed = FieldTarget::parse($field, $entity, $prefixes);
             if (! $parsed instanceof FieldTarget) {
                 return ImportResult::failed(sprintf('%s: invalid_target: %s', $field, $parsed), $warnings);
             }
@@ -131,7 +136,7 @@ final class RecordWriter
             $written = match ($entity) {
                 'user' => $this->writeUser($core, $send, $existing, $keys),
                 'term' => $this->writeTerm($core, $send, $existing, $hint, $keys),
-                default => $this->writePost($core, $send, $existing, $hint, $ctx, $keys, null !== $only),
+                default => $this->writePost($core, $send, $existing, $hint, $ctx, $keys, null !== $only, $keepStatus),
             };
         }
         if (is_string($written)) {
@@ -178,17 +183,21 @@ final class RecordWriter
     /**
      * The user or term a killed write inserted before it could keep the record's key (spec J10): the user with the
      * record's `user_login`, or the term with its slug or name in the template's taxonomy, when it has no key and its
-     * id is above `$after` (the write's `writeAfter`). False when such an entity exists but predates the write; null
-     * when there is none. Posts get their key with the insert, so none is adopted.
+     * id is above `$after` (the write's `writeAfter`); a user also registered from `$at` (when that write began) to the
+     * end of its step. When such an entity exists but isn't the write's own, the refusal's code
+     * (`PREDATES_WRITE`, `NOT_FROM_WRITE`); null when there is none. Posts get their key with the insert, so none is
+     * adopted.
      */
-    public function adopt(Template $t, MappedRecord $mapped, ?int $after): int|false|null
+    public function adopt(Template $t, MappedRecord $mapped, ?int $after, ?int $at = null): int|string|null
     {
         $entity = $t->entity() ?? 'post';
         $found = null;
+        $registered = null;
         if ('user' === $entity) {
             $login = $mapped->fields['user_login'] ?? null;
             $user = is_string($login) && '' !== $login ? get_user_by('login', $login) : false;
             $found = $user instanceof WP_User ? $user->ID : null;
+            $registered = $user instanceof WP_User ? strtotime($user->user_registered . ' UTC') : null;
         } elseif ('term' === $entity) {
             $name = $mapped->slug ?? $mapped->fields['name'] ?? null;
             $term = is_string($name) && '' !== $name ? term_exists($name, self::hint($t)) : null;
@@ -199,8 +208,26 @@ final class RecordWriter
         }
 
         // Only an entity the cut-off write itself created: never one that was there before, such as the site's admin.
-        return null !== $after && $found > $after ? $found : false;
+        if (null === $after || $found <= $after) {
+            return self::PREDATES_WRITE;
+        }
+        // A user is also bounded by time: registered no sooner than the write began, and within the step that began it
+        // (its budget and the lease's grace), so a later sign-up with the feed's login isn't taken over (Ruling 29).
+        if (null !== $registered) {
+            $window = (int) ceil(StepBudget::seconds()) + JobRunner::LEASE_GRACE_SECONDS;
+            if (null === $at || false === $registered || $registered < $at || $registered > $at + $window) {
+                return self::NOT_FROM_WRITE;
+            }
+        }
+
+        return $found;
     }
+
+    /** `adopt()`'s refusal of a match that existed before the write began. */
+    public const PREDATES_WRITE = 'entity_predates_write';
+
+    /** `adopt()`'s refusal of a user registered outside the write's step, such as a later sign-up. */
+    public const NOT_FROM_WRITE = 'entity_not_from_write';
 
     /**
      * The highest user or term id now, kept on a create's `writing` row so a repair adopts only what that write made;
@@ -281,7 +308,8 @@ final class RecordWriter
         string $postType,
         MapContext $ctx,
         array $keys,
-        bool $partial = false
+        bool $partial = false,
+        bool $keepStatus = false
     ): int|string {
         /** @var array<string, mixed> $args What the template writes, so its keys are known only at run time. */
         $args = ['post_type' => $postType];
@@ -298,8 +326,11 @@ final class RecordWriter
             $args['post_name'] = $mapped->slug;
         }
         $mappedStatus = isset($args['post_status']) && '' !== $args['post_status'];
+        // A status the template maps that hasn't changed isn't sent: the post keeps it (Ruling 29).
         if (! $mappedStatus) {
             unset($args['post_status']);
+        }
+        if (! $mappedStatus && ! $keepStatus) {
             if ($mapped->hasPublishAt) {
                 $args['post_status'] = 'publish';
                 if (null !== $mapped->publishAt) {
@@ -326,12 +357,12 @@ final class RecordWriter
             $result = wp_insert_post(wp_slash($args), true);
         } else {
             $args['ID'] = $existing;
-            $kept = $partial ? self::keepStored($existing, $args) : [];
+            $kept = $partial ? self::keepStored($existing, $args) : null;
             try {
                 $result = wp_update_post(wp_slash($args), true);
             } finally {
-                foreach ($kept as $filter => $callback) {
-                    remove_filter($filter, $callback, PHP_INT_MAX);
+                if (null !== $kept) {
+                    remove_filter('wp_insert_post_data', $kept, PHP_INT_MAX);
                 }
             }
         }
@@ -344,32 +375,35 @@ final class RecordWriter
 
     /**
      * `wp_update_post()` saves the whole post again, so the text fields an update doesn't send would go through kses
-     * again (and lose what the author who imported them was allowed, such as an iframe). Until the update is done, each
-     * one's last save filter gives back its stored text.
+     * again (and lose what the author who imported them was allowed, such as an iframe). A `wp_insert_post_data`
+     * filter puts their stored text back, for this post's save only and once (Ruling 29): another post saved during
+     * the update, from `save_post` say, keeps its own.
      *
      * @param  array<string, mixed> $args What the update sends.
-     * @return array<string, callable> The filters added, by hook.
+     * @return callable The filter added, to remove once the update is done.
      */
-    private static function keepStored(int $id, array $args): array
+    private static function keepStored(int $id, array $args): callable
     {
-        $kept = [];
-        $fields = [
-            'post_title' => 'title_save_pre',
-            'post_content' => 'content_save_pre',
-            'post_excerpt' => 'excerpt_save_pre',
-            'post_content_filtered' => 'content_filtered_save_pre',
-        ];
-        foreach ($fields as $field => $filter) {
+        $stored = [];
+        foreach (['post_title', 'post_content', 'post_excerpt', 'post_content_filtered'] as $field) {
             if (array_key_exists($field, $args)) {
                 continue;
             }
             $value = get_post_field($field, $id, 'raw');
-            $stored = (string) wp_slash(is_string($value) ? $value : '');
-            $kept[$filter] = static fn (): string => $stored;
-            add_filter($filter, $kept[$filter], PHP_INT_MAX);
+            // The filter sees the data slashed, as `wp_insert_post()` unslashes it after.
+            $stored[$field] = wp_slash(is_string($value) ? $value : '');
         }
+        $keep = static function (array $data, array $postarr) use ($id, $stored, &$keep): array {
+            if ((int) ($postarr['ID'] ?? 0) !== $id) {
+                return $data;
+            }
+            remove_filter('wp_insert_post_data', $keep, PHP_INT_MAX);
 
-        return $kept;
+            return array_merge($data, $stored);
+        };
+        add_filter('wp_insert_post_data', $keep, PHP_INT_MAX, 2);
+
+        return $keep;
     }
 
     /**
