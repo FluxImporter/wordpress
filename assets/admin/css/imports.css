@@ -166,3 +166,75 @@
 	justify-content: flex-end;
 	gap: 8px;
 }
+
+.flux-imports-dialog.flux-imports-dialog--wide {
+	max-width: 560px;
+}
+
+.flux-imports-dialog__sentence {
+	margin: 0 0 16px;
+	color: #50575e;
+}
+
+/* Two fields side by side when there is room (Template and Source; Day and Time). */
+.flux-imports-dialog__pair {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	gap: 16px;
+}
+
+/* The choices in a row, wrapping when narrow, from the left like the other fields. */
+.flux-imports-dialog__choices .components-radio-control__group-wrapper {
+	flex-flow: row wrap;
+	justify-content: flex-start;
+	align-items: center;
+	gap: 8px 16px;
+}
+
+.flux-imports-dialog .has-error .components-base-control__help {
+	color: #b32d2e;
+}
+
+.flux-imports-dialog .notice p {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.flux-imports-problems {
+	margin: 8px 0 0 1.5em;
+	list-style: disc;
+}
+
+.flux-imports-schedules td {
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+
+.flux-imports-schedules .is-error {
+	color: #b32d2e;
+}
+
+.flux-imports-schedules__actions {
+	white-space: nowrap;
+}
+
+.flux-imports-schedules__actions .components-dropdown {
+	display: inline-block;
+}
+
+/* A word, never colour alone: "Paused" and "Queued" stay text. */
+.flux-imports-badge {
+	display: inline-block;
+	padding: 0 6px;
+	border: 1px solid #c3c4c7;
+	border-radius: 2px;
+	font-size: 12px;
+	line-height: 18px;
+}
+
+.flux-imports-badge.is-paused {
+	border-color: #dba617;
+	background: #fcf9e8;
+}
