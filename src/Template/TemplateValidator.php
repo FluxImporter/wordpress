@@ -273,8 +273,9 @@ final class TemplateValidator
     }
 
     /**
-     * An object as a PHP array keyed by string, or null (with the problem) for anything else. An empty PHP array is
-     * an empty object: decoded JSON can't always tell them apart.
+     * An object as a PHP array keyed by string, or null (with the problem) for anything else. Templates arrive in
+     * `JsonValue::decode` form, where `{}` is an empty stdClass and `[]` an empty list, so `[]` is refused as zod
+     * refuses it.
      *
      * @return array<string, mixed>|null
      */
@@ -282,7 +283,7 @@ final class TemplateValidator
     {
         if ($value instanceof stdClass) {
             $value = get_object_vars($value);
-        } elseif (! is_array($value) || ([] !== $value && array_is_list($value))) {
+        } elseif (! is_array($value) || array_is_list($value)) {
             $this->problem($path, 'Invalid input: expected ' . $expected . ', received ' . self::kind($value));
             return null;
         }

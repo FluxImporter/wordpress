@@ -9,6 +9,7 @@ parameters:
         - uninstall.php
     bootstrapFiles:
         - vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
+        - vendor-prefixed/autoload.php
     scanFiles:
         - vendor/php-stubs/wp-cli-stubs/wp-cli-stubs.php
     ignoreErrors:

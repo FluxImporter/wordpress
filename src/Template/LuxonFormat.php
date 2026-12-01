@@ -37,7 +37,8 @@ final class LuxonFormat
      */
     private const UNIX_TOKENS = ['X', 'x'];
 
-    private const TIME = '(\d\d)(?::?(\d\d)(?::?(\d\d)(?:[.,](\d{1,30}))?)?)?(?:(Z)|([+-]\d\d)(?::?(\d\d))?)?';
+    private const TIME = '([0-9][0-9])(?::?([0-9][0-9])(?::?([0-9][0-9])(?:[.,]([0-9]{1,30}))?)?)?'
+        . '(?:(Z)|([+-][0-9][0-9])(?::?([0-9][0-9]))?)?';
 
     /**
      * Luxon's `Formatter.parseFormat`: runs of one character are tokens, `'…'` is literal text, `''` a quote, and a
@@ -102,8 +103,8 @@ final class LuxonFormat
     /**
      * `DateTime.fromFormat` with Luxon's whole-string, case-insensitive matching.
      *
-     * @return array{wall: int, offset: ?int, zone: ?Zone, dateOnly: bool}|null Null when the text doesn't match or
-     *         names no valid date.
+     * @return array{wall: int, offset: ?int, zone: ?Zone, zoneName: ?string, dateOnly: bool}|null Null when the text
+     *         doesn't match or names no valid date.
      */
     public static function parse(string $text, string $format, Zone $zone, int $nowMs): ?array
     {
@@ -112,9 +113,9 @@ final class LuxonFormat
         $timeTokens = false;
         foreach (self::split($format) as $part) {
             $token = $part['text'];
-            if (! $part['literal'] && in_array($token, self::UNIX_TOKENS, true)) {
-                return null;
-            }
+            // `X` and `x` are output tokens only: Luxon's parser reads them, as any token it has no parser for, as the
+            // literal letters, matched case-insensitively (`yyyy-MM-dd X` reads "2024-01-02 x"). `unix` and
+            // `unixMs` read Unix times.
             $pattern = $part['literal'] ? null : self::tokenPattern($token);
             if (null === $pattern) {
                 $regex .= preg_quote($token, '/');
@@ -124,7 +125,8 @@ final class LuxonFormat
             $units[] = $token;
             $timeTokens = $timeTokens || 1 === preg_match('/^[HhmsSaZz]/', $token);
         }
-        if (1 !== preg_match('/^' . $regex . '$/iu', $text, $m)) {
+        // A format without a single unit token reads no date in Luxon, whatever the text.
+        if ([] === $units || 1 !== preg_match('/^' . $regex . '$/iu', $text, $m)) {
             return null;
         }
         $found = [];
@@ -135,6 +137,7 @@ final class LuxonFormat
         $values = [];
         $offset = null;
         $named = null;
+        $zoneName = null;
         foreach ($found as $letter => [$token, $value]) {
             switch ($letter) {
                 case 'y':
@@ -175,6 +178,7 @@ final class LuxonFormat
                     $offset = self::offsetMinutes($value);
                     break;
                 case 'z':
+                    $zoneName = $value;
                     $named = Zone::named($value);
                     if (null === $named) {
                         return null;
@@ -196,36 +200,42 @@ final class LuxonFormat
             }
         }
 
-        $in = $named ?? (null === $offset ? $zone : Zone::ofMinutes($offset));
-        $wall = self::fromObject($values, $nowMs, $in);
+        $wall = self::fromObject($values, $nowMs, $named ?? self::fillZone($offset, $zone));
         if (null === $wall) {
             return null;
         }
 
-        return ['wall' => $wall, 'offset' => $offset, 'zone' => $named, 'dateOnly' => ! $timeTokens];
+        return [
+            'wall'     => $wall,
+            'offset'   => $offset,
+            'zone'     => $named,
+            'zoneName' => $zoneName,
+            'dateOnly' => ! $timeTokens,
+        ];
     }
 
     /**
      * `DateTime.fromISO`: calendar, week and ordinal dates, basic or extended, with an optional `T` time, fraction
      * and offset, or a time alone (today).
      *
-     * @return array{wall: int, offset: ?int, zone: ?Zone, dateOnly: bool}|null
+     * @return array{wall: int, offset: ?int, zone: ?Zone, zoneName: ?string, dateOnly: bool}|null
      */
     public static function parseIso(string $text, Zone $zone, int $nowMs): ?array
     {
         $time = '(?:[Tt]' . self::TIME . ')?';
         $values = [];
-        if (1 === preg_match('/^([+-]\d{6}|\d{4})(?:-?(\d\d)(?:-?(\d\d))?)?' . $time . '$/D', $text, $m)) {
+        $calendar = '/^([+-][0-9]{6}|[0-9]{4})(?:-?([0-9][0-9])(?:-?([0-9][0-9]))?)?' . $time . '$/D';
+        if (1 === preg_match($calendar, $text, $m)) {
             $values = ['year' => (int) $m[1], 'month' => self::group($m, 2) ?? 1, 'day' => self::group($m, 3) ?? 1];
             $t = 4;
-        } elseif (1 === preg_match('/^(\d{4})-?W(\d\d)(?:-?(\d))?' . $time . '$/D', $text, $m)) {
+        } elseif (1 === preg_match('/^([0-9]{4})-?W([0-9][0-9])(?:-?([0-9]))?' . $time . '$/D', $text, $m)) {
             $date = self::fromWeek((int) $m[1], (int) $m[2], self::group($m, 3) ?? 1);
             if (null === $date) {
                 return null;
             }
             $values = $date;
             $t = 4;
-        } elseif (1 === preg_match('/^(\d{4})-?(\d{3})' . $time . '$/D', $text, $m)) {
+        } elseif (1 === preg_match('/^([0-9]{4})-?([0-9]{3})' . $time . '$/D', $text, $m)) {
             $values = ['year' => (int) $m[1], 'ordinal' => (int) $m[2]];
             $t = 3;
         } elseif (1 === preg_match('/^' . self::TIME . '$/D', $text, $m)) {
@@ -246,13 +256,32 @@ final class LuxonFormat
                 $offset = self::offsetMinutes($m[$t + 5] . ('' === ($m[$t + 6] ?? '') ? '' : ':' . $m[$t + 6]));
             }
         }
-        $in = null === $offset ? $zone : Zone::ofMinutes($offset);
-        $wall = self::fromObject($values, $nowMs, $in);
+        $wall = self::fromObject($values, $nowMs, self::fillZone($offset, $zone));
         if (null === $wall) {
             return null;
         }
 
-        return ['wall' => $wall, 'offset' => $offset, 'zone' => null, 'dateOnly' => '' === ($m[$t] ?? '')];
+        return [
+            'wall'     => $wall,
+            'offset'   => $offset,
+            'zone'     => null,
+            'zoneName' => null,
+            'dateOnly' => '' === ($m[$t] ?? ''),
+        ];
+    }
+
+    /**
+     * The zone whose "now" fills the units the text leaves out (the day of `HH:mm`, the month of `d`). EmDash reads
+     * text without an offset a second time in UTC to take its written fields (`engine/dates.ts`), so the missing
+     * units come from now in UTC, except under a fixed-offset `tz`, which it reads in once.
+     */
+    private static function fillZone(?int $offset, Zone $zone): Zone
+    {
+        if (null !== $offset) {
+            return Zone::ofMinutes($offset);
+        }
+
+        return $zone->isUniversal() ? $zone : Zone::utc();
     }
 
     /** `toFormat` of the instant `$ms` in `$zone`. */
@@ -476,7 +505,7 @@ final class LuxonFormat
     /** Minutes of `+5`, `-05:30` or `+0530`, signed as Luxon's `signedOffset`. */
     private static function offsetMinutes(string $text): int
     {
-        preg_match('/^([+-])(\d{1,2})(?::?(\d{2}))?$/', $text, $m);
+        preg_match('/^([+-])([0-9]{1,2})(?::?([0-9]{2}))?$/', $text, $m);
         $hours = (int) ($m[2] ?? 0);
         $minutes = (int) ($m[3] ?? 0);
         $total = $hours * 60 + $minutes;
@@ -492,21 +521,21 @@ final class LuxonFormat
         ));
 
         return match ($token) {
-            'y' => '\d{1,6}',
-            'yy' => '\d{2,4}',
-            'yyyy' => '\d{4}',
-            'M', 'L', 'd', 'H', 'h', 'm', 's' => '\d{1,2}',
-            'MM', 'LL', 'dd', 'HH', 'hh', 'mm', 'ss' => '\d{2}',
+            'y' => '[0-9]{1,6}',
+            'yy' => '[0-9]{2,4}',
+            'yyyy' => '[0-9]{4}',
+            'M', 'L', 'd', 'H', 'h', 'm', 's' => '[0-9]{1,2}',
+            'MM', 'LL', 'dd', 'HH', 'hh', 'mm', 'ss' => '[0-9]{2}',
             'MMM', 'LLL' => $names(self::MONTHS_SHORT),
             'MMMM', 'LLLL' => $names(self::MONTHS_LONG),
-            'o', 'S' => '\d{1,3}',
-            'ooo', 'SSS' => '\d{3}',
-            'E', 'c' => '\d',
+            'o', 'S' => '[0-9]{1,3}',
+            'ooo', 'SSS' => '[0-9]{3}',
+            'E', 'c' => '[0-9]',
             'EEE', 'ccc' => $names(self::WEEKDAYS_SHORT),
             'EEEE', 'cccc' => $names(self::WEEKDAYS_LONG),
             'a' => 'AM|PM',
-            'Z', 'ZZ' => '[+-]\d{1,2}(?::\d{2})?',
-            'ZZZ' => '[+-]\d{1,2}(?:\d{2})?',
+            'Z', 'ZZ' => '[+-][0-9]{1,2}(?::[0-9]{2})?',
+            'ZZZ' => '[+-][0-9]{1,2}(?:[0-9]{2})?',
             'z' => '[a-z_+\-\/]{1,256}?',
             default => null,
         };

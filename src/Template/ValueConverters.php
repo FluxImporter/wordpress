@@ -36,9 +36,9 @@ final class ValueConverters
 
     public const MAX_ITEM_LENGTH = 200;
 
-    private const NUMBER_RE = '/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/D';
+    private const NUMBER_RE = '/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/D';
 
-    private const NUMERIC_TEXT = '/^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/D';
+    private const NUMERIC_TEXT = '/^\s*[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*$/D';
 
     /** JavaScript's whitespace, which `String.prototype.trim` removes. */
     private const JS_SPACE = '[\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}'
@@ -116,12 +116,14 @@ final class ValueConverters
     }
 
     /**
-     * EmDash's `slugify`: NFKD (through SlugFolding), lower case, every run of characters other than a-z and 0-9 as
-     * one "-", none at either end, at most 200 characters.
+     * EmDash's `slugify`: NFKD (through SlugFolding), U+0300-U+036F removed, lower case, every run of characters
+     * other than a-z and 0-9 as one "-", none at either end, at most 200 characters. The marks are removed after the
+     * folding too, as EmDash removes them after NFKD: text already decomposed (NFD) carries them itself.
      */
     public static function slugify(string $text): string
     {
-        $folded = strtolower(strtr($text, SlugFolding::MAP));
+        $folded = (string) preg_replace('/[\x{0300}-\x{036F}]/u', '', strtr($text, SlugFolding::MAP));
+        $folded = strtolower($folded);
         $slug = trim((string) preg_replace('/[^a-z0-9]+/', '-', $folded), '-');
 
         return rtrim(substr($slug, 0, self::MAX_SLUG_LENGTH), '-');
@@ -177,7 +179,7 @@ final class ValueConverters
         $thousands = isset($o['thousands']) ? (string) $o['thousands'] : null;
         $sep = null === $thousands ? null : (' ' === $thousands ? '[ \x{00A0}\x{202F}]' : preg_quote($thousands, '/'));
         $grouped = null === $sep ? null
-            : '/^([+-]?)(\d{1,3}(?:' . $sep . '\d{3})+)(?=$|' . preg_quote($decimal, '/') . '|[eE])/u';
+            : '/^([+-]?)([0-9]{1,3}(?:' . $sep . '[0-9]{3})+)(?=$|' . preg_quote($decimal, '/') . '|[eE])/u';
         $seps = null === $sep ? null : '/' . $sep . '/u';
 
         return static function (mixed $raw) use ($decimal, $grouped, $seps): array {
@@ -445,7 +447,7 @@ final class ValueConverters
             if (! $isUnix && (is_int($raw) || is_float($raw))) {
                 return $invalid;
             }
-            if (null === $format && 1 !== preg_match('/^([+-]\d{6}|\d{4})/', $text)) {
+            if (null === $format && 1 !== preg_match('/^([+-][0-9]{6}|[0-9]{4})/', $text)) {
                 return $invalid;
             }
             $finish = static function (int $instant) use ($text, $asText, $output, $zone): array {
@@ -457,7 +459,7 @@ final class ValueConverters
                 return self::ok($asText ? LuxonFormat::format($instant, $output, $zone) : LuxonFormat::iso($instant));
             };
             if ($isUnix) {
-                if (is_bool($raw) || 1 !== preg_match('/^[+-]?(\d+\.?\d*|\.\d+)$/D', $text)) {
+                if (is_bool($raw) || 1 !== preg_match('/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)$/D', $text)) {
                     return $invalid;
                 }
                 $n = (float) $text;
@@ -483,14 +485,23 @@ final class ValueConverters
             if ($in->isUniversal()) {
                 return $finish($parsed['wall'] - $in->offset($parsed['wall']) * 60_000);
             }
-            if (null !== $parsed['zone'] && ! $parsed['zone']->equals($zone)) {
-                // A zone the text names follows Luxon's own handling of gaps.
-                return $finish(self::luxonInstant($parsed['wall'], $in));
+            $wall = $parsed['wall'];
+            if (null !== $parsed['zone']) {
+                // A zone the text names follows Luxon's own handling of gaps and overlaps.
+                $named = self::luxonInstant($wall, $in);
+                // Luxon's zones are equal when their names are, as written: `europe/paris` in the text is another
+                // zone than `tz` "Europe/Paris" there, though both name Paris.
+                if ($parsed['zoneName'] !== $tz) {
+                    return $finish($named);
+                }
+                // It is `tz` itself: EmDash takes the wall time Luxon settled on and finds it in `tz` again, so a
+                // gap moves forward and an overlap takes its earlier instant (`engine/dates.ts`).
+                $wall = $named + $in->offset($named) * 60_000;
             }
-            $instant = self::localInstant($parsed['wall'], $in);
+            $instant = self::localInstant($wall, $in);
             if (null === $instant && $parsed['dateOnly']) {
                 // Midnight does not exist that day: the day's first instant.
-                $instant = self::luxonInstant($parsed['wall'], $in);
+                $instant = self::luxonInstant($wall, $in);
             }
             if (null === $instant) {
                 return self::fail('invalid_date', '"' . $text . '" does not exist in ' . $tz . ' (the clocks skip it)');

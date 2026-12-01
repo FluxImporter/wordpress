@@ -74,6 +74,39 @@ final class ReaderLimitsTest extends TestCase
         self::assertStringContainsString('nested deeper than 1000 levels', $errors[0]->message);
     }
 
+    public function test_xml_nesting_inside_a_record_over_1000_levels_fails_that_record_only(): void
+    {
+        // Contract §1 (Ruling 13): inside a record the cap is per record, so the job goes on.
+        $deep = '<i>' . str_repeat('<a>', 1000) . 'x' . str_repeat('</a>', 1000) . '</i>';
+        $ok = '<i>' . str_repeat('<a>', 999) . 'y' . str_repeat('</a>', 999) . '</i>';
+        $records = iterator_to_array(
+            self::reader('xml')->records($this->file('<r>' . $deep . $ok . '<i><v>z</v></i></r>'), ['records' => 'r/i'], []),
+            false,
+        );
+
+        self::assertCount(3, $records);
+        self::assertInstanceOf(ReaderError::class, $records[0]);
+        self::assertFalse($records[0]->fatal);
+        self::assertSame('invalid_record', $records[0]->code);
+        self::assertStringContainsString('nested deeper than 1000 levels', $records[0]->message);
+        self::assertNotInstanceOf(ReaderError::class, $records[1]);
+        self::assertSame([['v' => 'z']], self::values([$records[2]]));
+    }
+
+    public function test_a_record_nested_200000_levels_deep_is_refused_without_crashing(): void
+    {
+        // The review's probe: 1.34 MB that segfaulted PHP once the record's arrays were freed.
+        $deep = '<i>' . str_repeat('<a>', 200000) . str_repeat('</a>', 200000) . '</i>';
+        $records = iterator_to_array(
+            self::reader('xml')->records($this->file('<r>' . $deep . '</r>'), ['records' => 'r/i'], []),
+            false,
+        );
+
+        self::assertCount(1, $records);
+        self::assertInstanceOf(ReaderError::class, $records[0]);
+        self::assertSame('invalid_record', $records[0]->code);
+    }
+
     public function test_utf8_bom_is_skipped_and_utf16_refused_by_the_structured_readers(): void
     {
         $file = $this->file("\xEF\xBB\xBFid\n1\n");

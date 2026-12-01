@@ -146,6 +146,11 @@ final class XmlRecordParser
                     $stack[count($stack) - 1]['children'][$frame['name']][] = $child;
                 } else {
                     ++$this->i;
+                    // A cap inside the record too (contract §1): an unbounded stack of nested arrays crashes PHP
+                    // when it is freed. The record fails; the job goes on.
+                    if (count($stack) >= ByteSource::MAX_NESTING) {
+                        self::fail(sprintf('Elements are nested deeper than %d levels', ByteSource::MAX_NESTING));
+                    }
                     $stack[] = $frame;
                 }
             } else {
