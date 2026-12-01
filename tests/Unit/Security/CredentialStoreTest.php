@@ -129,6 +129,12 @@ final class CredentialStoreTest extends TestCase
             ['ok', "a\x00b", 'secret', null],
             ['ok', "\xff", 'secret', null],
             ['ok', 'v', 'password', null],
+            // PCRE's `$` matches before a final newline; none of these may pass.
+            ["relay\n", 'v', 'header', 'X-Key'],
+            ['ok', 'v', 'header', "Host\n"],
+            ['ok', 'v', 'header', "X-Key\n"],
+            ['ok', 'v', 'header', "X-Key\r\n"],
+            ['ok', "Bearer x\n", 'header', 'X-Key'],
         ];
         foreach ($bad as [$name, $value, $kind, $header]) {
             try {
@@ -157,6 +163,24 @@ final class CredentialStoreTest extends TestCase
             self::assertSame('CREDENTIALS_UNAVAILABLE', $e->errorCode);
             self::assertSame(500, $e->status);
         }
+    }
+
+    public function test_placeholder_salts_are_credentials_unavailable_and_say_how_to_fix_it(): void
+    {
+        $store = new CredentialStore(static fn (): SecretBox => SecretBox::fromConstants([
+            'AUTH_KEY'  => 'put your unique phrase here',
+            'AUTH_SALT' => 'put your unique phrase here',
+        ]));
+
+        try {
+            $store->set('relay', 'Bearer t0ken', 'header', 'Authorization');
+            self::fail('The sample salts were used as a key');
+        } catch (CredentialError $e) {
+            self::assertSame('CREDENTIALS_UNAVAILABLE', $e->errorCode);
+            self::assertStringContainsString('FLUX_IMPORTER_ENCRYPTION_KEY', $e->getMessage());
+            self::assertStringNotContainsString('t0ken', $e->getMessage());
+        }
+        self::assertSame([], $store->list());
     }
 
     private static function store(string $material): CredentialStore

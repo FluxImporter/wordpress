@@ -5,6 +5,7 @@ jest.mock( '@wordpress/api-fetch', () => ( {
 
 import apiFetch from '@wordpress/api-fetch';
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -199,6 +200,67 @@ describe( 'Add a source', () => {
 				'The address 10.0.0.1 is not public'
 			)
 		).toBeInTheDocument();
+	} );
+
+	it( 'says when the credentials could not be loaded', async () => {
+		apiFetch.mockImplementation( ( { path } ) =>
+			path.endsWith( '/credentials' )
+				? Promise.reject( {
+						code: 'rest_forbidden',
+						message: 'Sorry, you are not allowed to do that.',
+						data: { status: 403 },
+				  } )
+				: Promise.reject( { code: 'rest_no_route' } )
+		);
+		render( <SourcesTab list={ ready() } /> );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Add a source' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+
+		expect(
+			await within( dialog ).findByText(
+				'The credentials could not be loaded, so none can be chosen: Sorry, you are not allowed to do that.'
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByLabelText( 'Credential' ).querySelectorAll( 'option' )
+		).toHaveLength( 1 );
+	} );
+
+	it( 'sends one request for two submits in the same tick', async () => {
+		let settle;
+		answer(
+			( data ) =>
+				new Promise( ( resolve ) => {
+					settle = () => resolve( { id: 'a1', ...data } );
+				} )
+		);
+		const list = ready();
+		render( <SourcesTab list={ list } /> );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Add a source' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		fill( 'Products', 'https://example.com/a.csv' );
+		const form = dialog.querySelector( 'form' );
+		act( () => {
+			form.dispatchEvent(
+				new Event( 'submit', { bubbles: true, cancelable: true } )
+			);
+			form.dispatchEvent(
+				new Event( 'submit', { bubbles: true, cancelable: true } )
+			);
+		} );
+		await act( async () => settle() );
+
+		await waitFor( () => expect( list.retry ).toHaveBeenCalledTimes( 1 ) );
+		const posts = apiFetch.mock.calls.filter(
+			( [ request ] ) => 'POST' === request.method
+		);
+		expect( posts ).toHaveLength( 1 );
 	} );
 
 	it( 'is not offered while the list loads', () => {

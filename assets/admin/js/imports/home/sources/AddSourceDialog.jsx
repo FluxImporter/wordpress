@@ -5,7 +5,7 @@ import {
 	SelectControl,
 	TextControl,
 } from '@wordpress/components';
-import { useEffect, useState } from '@wordpress/element';
+import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { createSource, listCredentials } from './api.js';
 
@@ -43,8 +43,11 @@ export function AddSourceDialog( { onClose, onSaved } ) {
 	const [ url, setUrl ] = useState( '' );
 	const [ credential, setCredential ] = useState( '' );
 	const [ credentials, setCredentials ] = useState( [] );
+	const [ credentialsError, setCredentialsError ] = useState( null );
 	const [ saving, setSaving ] = useState( false );
 	const [ error, setError ] = useState( null );
+	// Set at once, unlike `saving`: two submits in one tick both see `saving` still false.
+	const sending = useRef( false );
 
 	useEffect( () => {
 		let live = true;
@@ -56,7 +59,21 @@ export function AddSourceDialog( { onClose, onSaved } ) {
 					);
 				}
 			},
-			() => {}
+			( e ) => {
+				if ( live ) {
+					setCredentialsError(
+						sprintf(
+							/* translators: %s: why the request failed. */
+							__(
+								'The credentials could not be loaded, so none can be chosen: %s',
+								'flux-importer'
+							),
+							e?.message ||
+								__( 'the request failed.', 'flux-importer' )
+						)
+					);
+				}
+			}
 		);
 		return () => {
 			live = false;
@@ -64,14 +81,14 @@ export function AddSourceDialog( { onClose, onSaved } ) {
 	}, [] );
 
 	const filled = '' !== name.trim() && '' !== url.trim();
-	// Save stays enabled while saving, so focus stays in the dialog; a second press is ignored.
-	const ready = filled && ! saving;
 
+	// Save stays enabled while saving, so focus stays in the dialog; a second press is ignored.
 	const save = async ( event ) => {
 		event.preventDefault();
-		if ( ! ready ) {
+		if ( ! filled || sending.current ) {
 			return;
 		}
+		sending.current = true;
 		setSaving( true );
 		setError( null );
 		try {
@@ -82,6 +99,7 @@ export function AddSourceDialog( { onClose, onSaved } ) {
 			} );
 			onSaved( row );
 		} catch ( e ) {
+			sending.current = false;
 			setError( failure( e ) );
 			setSaving( false );
 		}
@@ -103,6 +121,11 @@ export function AddSourceDialog( { onClose, onSaved } ) {
 				{ error ? (
 					<Notice status="error" isDismissible={ false }>
 						{ error }
+					</Notice>
+				) : null }
+				{ credentialsError ? (
+					<Notice status="warning" isDismissible={ false }>
+						{ credentialsError }
 					</Notice>
 				) : null }
 				<TextControl

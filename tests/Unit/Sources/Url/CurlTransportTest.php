@@ -94,6 +94,27 @@ final class CurlTransportTest extends TestCase
         self::assertLessThan(200, $received);
     }
 
+    public function test_a_line_break_in_a_header_name_cannot_add_a_header(): void
+    {
+        // The feed answers 200 only to a request that carries X-Injected: yes.
+        $this->server = LocalHttpServer::start('secret', [], 0, 0, ['X-Injected', 'yes']);
+        $status = 0;
+
+        $result = $this->get(
+            ["X-Pad: 1\r\nX-Injected" => 'yes'],
+            5.0,
+            5.0,
+            static function (int $s) use (&$status): bool {
+                $status = $s;
+                return true;
+            },
+            static fn (): bool => true,
+        );
+
+        self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
+        self::assertSame(401, $status, 'the line break in the name started a new header');
+    }
+
     public function test_a_refused_connection_fails(): void
     {
         $socket = stream_socket_server('tcp://127.0.0.1:0');

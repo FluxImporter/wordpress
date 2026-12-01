@@ -13,6 +13,10 @@ use SodiumException;
  * The key is HKDF-SHA256 of `FLUX_IMPORTER_ENCRYPTION_KEY` when it is defined, else of `AUTH_KEY . AUTH_SALT`. Rotating
  * the salts or changing the constant makes every sealed value unreadable: `open()` then answers null, and the
  * credential has to be set again.
+ *
+ * Salts that are no secret are no key: missing, still `wp-config-sample.php`'s phrase, the same value twice (the
+ * sample in any language), or shorter than 32 bytes together. WordPress treats such salts as unset and `wp_salt()`
+ * falls back to random ones stored in the database; those sit next to the sealed values, so they are not used here.
  */
 final class SecretBox
 {
@@ -20,6 +24,14 @@ final class SecretBox
 
     /** The shortest `FLUX_IMPORTER_ENCRYPTION_KEY` taken. */
     public const MIN_KEY_LENGTH = 32;
+
+    /** `wp-config-sample.php`'s placeholder for every key and salt. */
+    public const SAMPLE_PHRASE = 'put your unique phrase here';
+
+    /** How to give the site a usable key, for the error. */
+    public const HOW_TO_FIX = 'define FLUX_IMPORTER_ENCRYPTION_KEY in wp-config.php as at least 32 random characters, '
+        . 'or replace AUTH_KEY and AUTH_SALT there with salts generated at '
+        . 'https://api.wordpress.org/secret-key/1.1/salt/';
 
     private const PREFIX = 'fx1:';
 
@@ -63,19 +75,26 @@ final class SecretBox
             $key = $constants['FLUX_IMPORTER_ENCRYPTION_KEY'];
             if (! is_string($key) || strlen($key) < self::MIN_KEY_LENGTH) {
                 throw CredentialError::unavailable(sprintf(
-                    'FLUX_IMPORTER_ENCRYPTION_KEY must be at least %d characters',
+                    'FLUX_IMPORTER_ENCRYPTION_KEY must be at least %d random characters',
                     self::MIN_KEY_LENGTH,
                 ));
             }
             return self::fromMaterial($key);
         }
-        $material = (is_string($constants['AUTH_KEY'] ?? null) ? $constants['AUTH_KEY'] : '')
-            . (is_string($constants['AUTH_SALT'] ?? null) ? $constants['AUTH_SALT'] : '');
-        if ('' === $material) {
-            throw CredentialError::unavailable('define AUTH_KEY and AUTH_SALT, or FLUX_IMPORTER_ENCRYPTION_KEY');
+        $key = $constants['AUTH_KEY'] ?? null;
+        $salt = $constants['AUTH_SALT'] ?? null;
+        if (
+            ! is_string($key) || ! is_string($salt) || $key === $salt
+            || self::SAMPLE_PHRASE === trim($key) || self::SAMPLE_PHRASE === trim($salt)
+            || strlen($key . $salt) < self::MIN_KEY_LENGTH
+        ) {
+            throw CredentialError::unavailable(
+                'the site\'s AUTH_KEY and AUTH_SALT are missing, the sample phrase or too short to be a key; '
+                . self::HOW_TO_FIX,
+            );
         }
 
-        return self::fromMaterial($material);
+        return self::fromMaterial($key . $salt);
     }
 
     public function seal(string $plain): string

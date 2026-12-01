@@ -45,6 +45,7 @@ final class ProviderRegistryTest extends TestCase
             $ftp,
             self::provider('url', static fn () => FetchStepResult::more([])),
             self::provider('Bad Kind', static fn () => FetchStepResult::more([])),
+            self::provider("sftp\n", static fn () => FetchStepResult::more([])),
             self::provider('ftp', static fn () => FetchStepResult::more([])),
             'not a provider',
         ]);
@@ -55,7 +56,8 @@ final class ProviderRegistryTest extends TestCase
         self::assertSame($ftp, $registry->get('ftp'));
         self::assertInstanceOf(UrlProvider::class, $registry->get('url'));
         self::assertNull($registry->get('sftp'));
-        self::assertCount(4, $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? []);
+        self::assertNull($registry->get("sftp\n"));
+        self::assertCount(5, $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? []);
     }
 
     public function test_a_provider_gets_its_secrets_and_its_staged_file_is_checked(): void

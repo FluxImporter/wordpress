@@ -89,6 +89,25 @@ final class UrlProviderTest extends TestCase
         self::assertArrayNotHasKey('remote', $error);
     }
 
+    public function test_an_error_code_with_a_trailing_newline_is_not_shown(): void
+    {
+        $this->h->server->on(self::RELAY, new FakeResponse(401, ['Content-Type' => 'application/json'], json_encode(
+            ['error' => ['code' => "UNAUTHORIZED\n", 'message' => 'Missing or wrong token']],
+            JSON_THROW_ON_ERROR,
+        )));
+        $id = $this->h->source(self::RELAY);
+
+        try {
+            $this->h->runner->run($id);
+            self::fail('The fetch should have failed');
+        } catch (ProviderError $e) {
+            self::assertSame('The server answered HTTP 401', $e->getMessage());
+        }
+        $error = $this->h->row($id)['lastError'];
+        self::assertIsArray($error);
+        self::assertArrayNotHasKey('remote', $error);
+    }
+
     public function test_credential_header_is_sent_and_dropped_when_a_redirect_leaves_the_origin(): void
     {
         $this->h->credentials->set('relay-token', 'Bearer t0ken-value', 'header', 'Authorization');

@@ -57,8 +57,11 @@ final class JobsEndpoint extends BaseEndpoint
         if (null !== $sourceId && null !== $request->get_param('fileId')) {
             return $this->error('invalid_options', 'Give fileId or sourceId, not both', 400);
         }
+        if (null !== $sourceId && ! is_string($sourceId)) {
+            return $this->error('invalid_options', 'sourceId is the id of a source', 400);
+        }
         if (null !== $sourceId) {
-            $source = $this->sources->find((string) $sourceId);
+            $source = $this->sources->find($sourceId);
             if (null === $source) {
                 return $this->error('source_not_found', 'sourceId names no source', 404);
             }
