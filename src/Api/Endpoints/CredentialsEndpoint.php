@@ -71,7 +71,7 @@ final class CredentialsEndpoint extends BaseEndpoint
         }
         $body = $request->get_json_params();
         $body = is_array($body) ? $body : [];
-        $name = (string) $request->get_param('name');
+        $name = $this->routeParam($request, 'name');
         $kind = $body['kind'] ?? CredentialStore::HEADER;
         $value = $body['value'] ?? null;
         $header = $body['header'] ?? null;
@@ -93,7 +93,7 @@ final class CredentialsEndpoint extends BaseEndpoint
 
     public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $name = (string) $request->get_param('name');
+        $name = $this->routeParam($request, 'name');
         if (! $this->credentials->delete($name)) {
             return $this->error('credential_not_found', sprintf('Credential "%s" not found', $name), 404);
         }

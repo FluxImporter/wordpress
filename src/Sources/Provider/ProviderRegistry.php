@@ -16,7 +16,7 @@ final class ProviderRegistry
 {
     public const FILTER = 'flux_importer/source_providers';
 
-    public const KIND = '/^[a-z0-9-]{1,64}$/';
+    public const KIND = '/^[a-z0-9-]{1,64}$/D';
 
     /** @var array<string, SourceProviderInterface> */
     private array $providers;

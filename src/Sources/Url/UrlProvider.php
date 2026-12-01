@@ -33,7 +33,7 @@ final class UrlProvider implements SourceProviderInterface
 
     private const REMOTE_MESSAGE_MAX_CHARS = 500;
 
-    private const REMOTE_CODE = '/^[A-Z][A-Z0-9_]{0,63}$/';
+    private const REMOTE_CODE = '/^[A-Z][A-Z0-9_]{0,63}$/D';
 
     private const REDIRECTS = [301, 302, 303, 307, 308];
 

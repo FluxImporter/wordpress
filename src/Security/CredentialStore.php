@@ -18,13 +18,13 @@ final class CredentialStore
 {
     public const OPTION = 'flux_importer_credentials';
 
-    public const NAME = '/^[a-z0-9-]{1,64}$/';
+    public const NAME = '/^[a-z0-9-]{1,64}$/D';
 
     /** An HTTP token (RFC 9110 section 5.6.2). */
-    public const HEADER_NAME = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]{1,100}$/';
+    public const HEADER_NAME = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]{1,100}$/D';
 
     /** Printable ASCII, space and tab: no CR, LF or other control characters. */
-    public const HEADER_VALUE = '/^[\t\x20-\x7e]{1,4096}$/';
+    public const HEADER_VALUE = '/^[\t\x20-\x7e]{1,4096}$/D';
 
     /** A secret's longest, in characters (P14; EmDash allows 16,384). */
     public const SECRET_MAX = 65536;

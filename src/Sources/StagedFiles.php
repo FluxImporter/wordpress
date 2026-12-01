@@ -14,9 +14,9 @@ use RuntimeException;
  */
 final class StagedFiles
 {
-    public const ID = '/^[0-9a-f]{32}$/';
+    public const ID = '/^[0-9a-f]{32}$/D';
 
-    private const PART = '/^[0-9a-f]{32}\.part$/';
+    private const PART = '/^[0-9a-f]{32}\.part$/D';
 
     private const HTACCESS = "# Flux Importer: fetched source files are never served.\n"
         . "<IfModule mod_authz_core.c>\n\tRequire all denied\n</IfModule>\n"

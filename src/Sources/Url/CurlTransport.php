@@ -51,7 +51,8 @@ final class CurlTransport implements HttpTransport
         $now = microtime(true);
         $lines = [];
         foreach ($headers as $name => $value) {
-            $lines[] = $name . ': ' . str_replace(["\r", "\n"], '', $value);
+            // The store refuses line breaks in both; dropping them here keeps any that got past it out of the request.
+            $lines[] = str_replace(["\r", "\n"], '', (string) $name) . ': ' . str_replace(["\r", "\n"], '', $value);
         }
         $version = defined('FLUX_IMPORTER_VERSION') ? FLUX_IMPORTER_VERSION : '0';
         $options = [

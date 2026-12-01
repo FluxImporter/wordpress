@@ -49,6 +49,8 @@ final class UninstallTest extends TestCase
         self::assertArrayNotHasKey('flux_importer_db_version', $GLOBALS['wp_test_options']);
         self::assertArrayNotHasKey('flux_importer_credentials', $GLOBALS['wp_test_options']);
         self::assertDirectoryDoesNotExist($uploads . '/flux-importer');
+        // GLOB_BRACE is undefined on musl and Solaris builds, where using it is a fatal error.
+        self::assertStringNotContainsString('GLOB_BRACE', (string) file_get_contents(dirname(__DIR__, 2) . '/uninstall.php'));
         @rmdir($uploads);
         // The importers table is dropped too, for a site uninstalled before the v6 migration ran.
         self::assertSame([

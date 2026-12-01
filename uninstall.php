@@ -42,9 +42,11 @@ $fluxImporterEmpty = static function (string $dir): void {
     }
 };
 foreach (['staged', 'parts'] as $fluxImporterDir) {
-    foreach (glob($fluxImporterFiles . '/' . $fluxImporterDir . '/{,.}*', GLOB_BRACE) ?: [] as $fluxImporterFile) {
-        if (is_file($fluxImporterFile)) {
-            wp_delete_file($fluxImporterFile);
+    // scandir, not glob: its brace flag is undefined on some systems (musl, Solaris), and `*` alone skips .htaccess.
+    $fluxImporterPath = $fluxImporterFiles . '/' . $fluxImporterDir;
+    foreach (is_dir($fluxImporterPath) ? (scandir($fluxImporterPath) ?: []) : [] as $fluxImporterFile) {
+        if (is_file($fluxImporterPath . '/' . $fluxImporterFile)) {
+            wp_delete_file($fluxImporterPath . '/' . $fluxImporterFile);
         }
     }
     $fluxImporterEmpty($fluxImporterFiles . '/' . $fluxImporterDir);

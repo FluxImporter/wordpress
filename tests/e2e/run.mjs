@@ -445,50 +445,56 @@ await page.setViewportSize( { width: 1500, height: 1100 } );
 // spelling. The source is deleted again through the route.
 await step( page, 'sources-add-a-source', async () => {
 	const source = `E2E Feed ${ Date.now() }`;
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=sources`, { waitUntil: 'networkidle' } );
-	await importsApp().waitFor( { timeout: 20000 } );
-	await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
-	const dialog = page.getByRole( 'dialog', { name: 'Add a source' } );
-	await dialog.waitFor( { timeout: 5000 } );
-	const save = dialog.getByRole( 'button', { name: 'Save' } );
-	if ( await save.isEnabled() ) {
-		throw new Error( 'Save is offered before a name and an address' );
-	}
-	await dialog.getByLabel( 'Name' ).fill( source );
-	await dialog.getByLabel( 'Address' ).fill( 'https://feeds.example.com/e2e.csv' );
-	await page.waitForTimeout( 500 );
-	await shot( page, 'sources-add-dialog' );
-	await save.click();
-	await importsApp().getByRole( 'status' ).filter( { hasText: `Saved ${ source }.` } ).waitFor( { timeout: 10000 } );
-	if ( ( await page.getByRole( 'dialog' ).count() ) > 0 ) {
-		throw new Error( 'the dialog stayed open after a save' );
-	}
-	const listed = await rest( 'GET', 'sources' );
-	const row = listed.body.items.find( ( item ) => item.name === source );
-	if ( ! row || row.url !== 'https://feeds.example.com/e2e.csv' ) {
-		throw new Error( `the route does not list the saved source: ${ JSON.stringify( listed.body ) }` );
-	}
-	const summary = importsApp().locator( '.flux-imports-summary' );
-	await summary.waitFor( { timeout: 10000 } );
-	if ( ! ( await summary.innerText() ).startsWith( `${ listed.body.total } URL source` ) ) {
-		throw new Error( `the summary reads "${ await summary.innerText() }", the route says ${ listed.body.total }` );
-	}
-	await shot( page, 'sources-saved' );
+	// The source is deleted whatever fails, so the next run's Sources tab is empty again.
+	try {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=sources`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
+		const dialog = page.getByRole( 'dialog', { name: 'Add a source' } );
+		await dialog.waitFor( { timeout: 5000 } );
+		const save = dialog.getByRole( 'button', { name: 'Save' } );
+		if ( await save.isEnabled() ) {
+			throw new Error( 'Save is offered before a name and an address' );
+		}
+		await dialog.getByLabel( 'Name' ).fill( source );
+		await dialog.getByLabel( 'Address' ).fill( 'https://feeds.example.com/e2e.csv' );
+		await page.waitForTimeout( 500 );
+		await shot( page, 'sources-add-dialog' );
+		await save.click();
+		await importsApp().getByRole( 'status' ).filter( { hasText: `Saved ${ source }.` } ).waitFor( { timeout: 10000 } );
+		if ( ( await page.getByRole( 'dialog' ).count() ) > 0 ) {
+			throw new Error( 'the dialog stayed open after a save' );
+		}
+		const listed = await rest( 'GET', 'sources' );
+		const row = listed.body.items.find( ( item ) => item.name === source );
+		if ( ! row || row.url !== 'https://feeds.example.com/e2e.csv' ) {
+			throw new Error( `the route does not list the saved source: ${ JSON.stringify( listed.body ) }` );
+		}
+		const summary = importsApp().locator( '.flux-imports-summary' );
+		await summary.waitFor( { timeout: 10000 } );
+		if ( ! ( await summary.innerText() ).startsWith( `${ listed.body.total } URL source` ) ) {
+			throw new Error( `the summary reads "${ await summary.innerText() }", the route says ${ listed.body.total }` );
+		}
+		await shot( page, 'sources-saved' );
 
-	await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
-	await dialog.waitFor( { timeout: 5000 } );
-	await dialog.getByLabel( 'Name' ).fill( source );
-	await dialog.getByLabel( 'Address' ).fill( 'https://feeds.example.com/other.csv' );
-	await dialog.getByRole( 'button', { name: 'Save' } ).click();
-	await dialog.getByText( 'A source with this name already exists.' ).waitFor( { timeout: 10000 } );
-	await page.keyboard.press( 'Escape' );
-	await dialog.waitFor( { state: 'detached', timeout: 5000 } );
-
-	const removed = await rest( 'DELETE', `sources/${ row.id }` );
-	if ( 200 !== removed.status ) {
-		throw new Error( `the source could not be deleted: ${ removed.status }` );
+		await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
+		await dialog.waitFor( { timeout: 5000 } );
+		await dialog.getByLabel( 'Name' ).fill( source );
+		await dialog.getByLabel( 'Address' ).fill( 'https://feeds.example.com/other.csv' );
+		await dialog.getByRole( 'button', { name: 'Save' } ).click();
+		await dialog.getByText( 'A source with this name already exists.' ).waitFor( { timeout: 10000 } );
+		await page.keyboard.press( 'Escape' );
+		await dialog.waitFor( { state: 'detached', timeout: 5000 } );
+		return `saved "${ source }", listed by the route (total ${ listed.body.total }), a second one by that name refused, deleted`;
+	} finally {
+		const saved = await rest( 'GET', 'sources' );
+		for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === source ) ) {
+			const removed = await rest( 'DELETE', `sources/${ item.id }` );
+			if ( 200 !== removed.status ) {
+				throw new Error( `the source could not be deleted: ${ removed.status }` );
+			}
+		}
 	}
-	return `saved "${ source }", listed by the route (total ${ listed.body.total }), a second one by that name refused, deleted`;
 } );
 
 // ---------------------------------------------------------- retired screens

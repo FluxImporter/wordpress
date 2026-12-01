@@ -32,7 +32,7 @@ final class SourcesEndpoint extends BaseEndpoint
     private const CAS_ATTEMPTS = 5;
 
     /** A secret's name in `config.credentials`, such as `password` (`plugin/sources.ts:251`). */
-    private const SECRET_NAME = '/^[A-Za-z][A-Za-z0-9_-]{0,63}$/';
+    private const SECRET_NAME = '/^[A-Za-z][A-Za-z0-9_-]{0,63}$/D';
 
     public function __construct(
         private readonly SourceRepository $sources,
@@ -63,7 +63,7 @@ final class SourcesEndpoint extends BaseEndpoint
 
     public function get(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $row = $this->sources->find((string) $request->get_param('id'));
+        $row = $this->sources->find($this->routeParam($request, 'id'));
 
         return null === $row ? $this->notFound() : new WP_REST_Response(self::json($row));
     }
@@ -79,6 +79,9 @@ final class SourcesEndpoint extends BaseEndpoint
             return $this->invalid('A source name is 1-100 characters');
         }
         $kind = $body['kind'] ?? UrlProvider::KIND;
+        if (! is_string($kind) || 1 !== preg_match(ProviderRegistry::KIND, $kind)) {
+            return $this->invalid('Source kinds are 1-64 characters from a-z, 0-9 and -');
+        }
         $delimiter = $body['delimiter'] ?? null;
         if (null !== $delimiter && null !== CsvReader::delimiterProblem($delimiter)) {
             return $this->invalid((string) CsvReader::delimiterProblem($delimiter));
@@ -113,7 +116,7 @@ final class SourcesEndpoint extends BaseEndpoint
         if ($body instanceof WP_Error) {
             return $body;
         }
-        $first = $this->sources->find((string) $request->get_param('id'));
+        $first = $this->sources->find($this->routeParam($request, 'id'));
         if (null === $first) {
             return $this->notFound();
         }
@@ -172,7 +175,7 @@ final class SourcesEndpoint extends BaseEndpoint
 
     public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $row = $this->sources->find((string) $request->get_param('id'));
+        $row = $this->sources->find($this->routeParam($request, 'id'));
         if (null === $row || ! $this->sources->delete((string) $row['id'], (int) $row['revision'])) {
             return $this->notFound();
         }
@@ -193,7 +196,7 @@ final class SourcesEndpoint extends BaseEndpoint
         $force = $request->get_param('force');
         try {
             $outcome = $this->runner->step(
-                (string) $request->get_param('id'),
+                $this->routeParam($request, 'id'),
                 true === $force || (is_string($force) && rest_sanitize_boolean($force)),
             );
         } catch (ProviderError $e) {
@@ -274,14 +277,15 @@ final class SourcesEndpoint extends BaseEndpoint
      * @return array<string, mixed>|WP_Error
      * @throws ProviderError From the provider's parseConfig, or BAD_CONFIG for its credentials.
      */
-    private function providerFields(mixed $kind, array $body): array|WP_Error
+    private function providerFields(string $kind, array $body): array|WP_Error
     {
-        $provider = is_string($kind) ? $this->providers->get($kind) : null;
+        $provider = $this->providers->get($kind);
         if (null === $provider) {
-            return $this->error('PROVIDER_MISSING', sprintf(
-                'No source provider is registered for kind "%s"',
-                is_string($kind) ? $kind : '',
-            ), 409);
+            return $this->error(
+                'PROVIDER_MISSING',
+                sprintf('No source provider is registered for kind "%s"', $kind),
+                409,
+            );
         }
         if (array_key_exists('url', $body) || array_key_exists('credential', $body)) {
             return $this->invalid(sprintf(

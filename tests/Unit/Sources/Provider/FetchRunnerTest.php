@@ -166,6 +166,38 @@ final class FetchRunnerTest extends TestCase
         self::assertNull($this->h->row($id)['fetchState']);
     }
 
+    public function test_a_step_that_outlived_its_lease_cannot_save(): void
+    {
+        $id = $this->h->source(self::URL);
+        // Step 1 outlives its lease (hashing a large body, say), and step 2 takes the lease over the same part file
+        // before step 1 saves. The takeover is written while step 1's request is under way.
+        $this->h->server->on(self::URL, function () use ($id): FakeResponse {
+            $row = $this->h->row($id);
+            $state = $row['fetchState'];
+            self::assertIsArray($state);
+            $this->h->sources->update($id, (int) $row['revision'], ['fetchState' => array_merge($state, [
+                'step'          => (int) $state['step'] + 1,
+                'stepStartedAt' => $this->h->clock->now,
+                'lockUntil'     => $this->h->clock->now + 50.0,
+            ])]);
+            return new FakeResponse(200, ['Content-Length' => '8'], "a,b\n1,2\n");
+        });
+
+        try {
+            $this->h->runner->step($id);
+            self::fail('A step whose lease was taken over saved its file');
+        } catch (ProviderError $e) {
+            self::assertSame('CONFLICT', $e->errorCode);
+            self::assertSame(409, $e->httpStatus);
+        }
+
+        $row = $this->h->row($id);
+        self::assertNull($row['lastFetch']);
+        self::assertNull($row['lastError'], 'the error belongs to the stale step');
+        self::assertSame(2, $row['fetchState']['step'] ?? null, 'step 2 keeps its lease');
+        self::assertSame([], $this->h->stagedFiles());
+    }
+
     public function test_restarts_when_etag_changes_between_steps(): void
     {
         $v1 = str_repeat("v1-line\n", 125);

@@ -42,7 +42,7 @@ final class FetchCommand
         try {
             $outcome = $this->run(
                 (string) ($args[0] ?? ''),
-                isset($assoc['force']) && false !== $assoc['force'],
+                self::flag(\WP_CLI\Utils\get_flag_value($assoc, 'force', false)),
                 static fn (string $line) => \WP_CLI::log($line),
             );
         } catch (ProviderError $e) {
@@ -50,6 +50,14 @@ final class FetchCommand
             return;
         }
         \WP_CLI::success(true === $outcome->changed ? 'New content fetched.' : 'No change since the last fetch.');
+    }
+
+    /**
+     * A flag as WP-CLI parses it: `--force` is true and `--no-force` false, but `--force=false` is the string "false".
+     */
+    private static function flag(mixed $value): bool
+    {
+        return true === $value || (is_string($value) && true === filter_var($value, FILTER_VALIDATE_BOOLEAN));
     }
 
     /**

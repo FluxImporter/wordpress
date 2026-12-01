@@ -400,7 +400,9 @@ final class FetchRunner
     }
 
     /**
-     * Whether two rows are the same source in the same fetch: kind, URL, credential, config and part file.
+     * Whether two rows are the same source in the same step of the same fetch: kind, URL, credential, config, part
+     * file and step. A step that outlived its lease, which a later step took over, can't save over that step's part
+     * file.
      *
      * @param array<string, mixed> $a
      * @param array<string, mixed> $b
@@ -409,7 +411,8 @@ final class FetchRunner
     {
         return $a['kind'] === $b['kind'] && $a['url'] === $b['url'] && $a['credential'] === $b['credential']
             && wp_json_encode($a['config']) === wp_json_encode($b['config'])
-            && ($a['fetchState']['part'] ?? null) === ($b['fetchState']['part'] ?? null);
+            && ($a['fetchState']['part'] ?? null) === ($b['fetchState']['part'] ?? null)
+            && ($a['fetchState']['step'] ?? null) === ($b['fetchState']['step'] ?? null);
     }
 
     private static function busy(): ProviderError

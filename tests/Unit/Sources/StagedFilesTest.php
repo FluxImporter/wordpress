@@ -51,4 +51,33 @@ final class StagedFilesTest extends TestCase
         $this->expectException(RuntimeException::class);
         $staged->partPath('../escape.part');
     }
+
+    public function test_names_with_a_trailing_newline_are_refused(): void
+    {
+        $h = new SourcesHarness();
+        try {
+            $staged = $h->staged;
+            $first = $staged->partPath($staged->newPartName());
+            file_put_contents($first, 'body');
+            $id = $staged->stage($first);
+            $name = $staged->newPartName();
+            file_put_contents($staged->partPath($name), 'part');
+
+            self::assertNull($staged->path($id . "\n"));
+            self::assertFalse($staged->exists($id . "\n"));
+            $staged->delete($id . "\n");
+            self::assertTrue($staged->exists($id));
+            $staged->deletePart($name . "\n");
+            self::assertFileExists($staged->partPath($name));
+            $refused = false;
+            try {
+                $staged->partPath($name . "\n");
+            } catch (RuntimeException) {
+                $refused = true;
+            }
+            self::assertTrue($refused, 'A part name with a newline was taken');
+        } finally {
+            $h->cleanup();
+        }
+    }
 }

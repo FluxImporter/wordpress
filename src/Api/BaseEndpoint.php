@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Api;
 
 use WP_Error;
+use WP_REST_Request;
 use WP_REST_Response;
 
 abstract class BaseEndpoint
@@ -32,6 +33,19 @@ abstract class BaseEndpoint
         /** @var bool $filtered */
         $filtered = apply_filters('flux-importer/user/can-manage-options', $can);
         return (bool) $filtered;
+    }
+
+    /**
+     * A parameter of the route's path, such as `{id}` in `sources/{id}`; '' when it is not a string. Never a body or
+     * query field of that name, which `get_param()` would prefer.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    protected function routeParam(WP_REST_Request $request, string $name): string
+    {
+        $value = $request->get_url_params()[$name] ?? null;
+
+        return is_string($value) ? $value : '';
     }
 
     protected function success(mixed $data, int $status = 200): WP_REST_Response
