@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace FluxImporter\Importer;
 
-use Closure;
 use FluxImporter\Core\Exceptions\ChunkFailedException;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Queue\ChunkQueueInterface;
@@ -37,8 +36,7 @@ final class JobRunner
         private readonly ChunkedProcessor $processor,
         private readonly ReaderFactory $readers,
         private readonly TemplateValidator $validator,
-        private readonly SettingsStore $settings,
-        private readonly ?Closure $nowMs = null
+        private readonly SettingsStore $settings
     ) {
     }
 
@@ -316,7 +314,7 @@ final class JobRunner
 
         return new MapContext(
             (new WordPressSite())->timezone(),
-            null === $this->nowMs ? (int) floor(microtime(true) * 1000) : (int) ($this->nowMs)(),
+            (int) floor(microtime(true) * 1000),
             $publish,
             $hierarchical,
         );
