@@ -778,10 +778,20 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 						setDeleting( null );
 					} }
 					onConfirm={ async () => {
-						const s = deleting;
+						// The row as the list last read it: after a refusal it has the new revision.
+						const s =
+							list.items.find( ( r ) => r.id === deleting.id ) ??
+							deleting;
+						let code = null;
 						const why = await act(
 							s,
-							() => deleteSchedule( s.id, s.revision ),
+							() =>
+								deleteSchedule( s.id, s.revision ).catch(
+									( e ) => {
+										code = e?.code ?? null;
+										throw e;
+									}
+								),
 							sprintf(
 								/* translators: %s: the schedule's name. */
 								__( 'Deleted %s.', 'flux-importer' ),
@@ -789,6 +799,14 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 							),
 							{ banner: false }
 						);
+						if ( 'schedule_not_found' === code ) {
+							// Nothing is left to delete: close, and say so above the list.
+							setDeleteError( null );
+							setFailure( why );
+							setDeleting( null );
+							setFocusAfter( '[data-schedule-new]' );
+							return;
+						}
 						// A refused delete keeps the dialog, with why, where the user is looking.
 						setDeleteError( why );
 						if ( null === why ) {

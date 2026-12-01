@@ -44,7 +44,8 @@ final class JobRunner
     /**
      * Creates a job of template `$templateId` over the file at `$path`.
      *
-     * @param  array{delimiter?: string|null, publish?: bool} $options
+     * @param  array{delimiter?: string|null, publish?: bool, launch?: string} $options `launch`: the marker of the
+     *                                                                       schedule launch that creates the job.
      * @return array<string, mixed> The job.
      * @throws JobException When the template can't run here or the file can't be read.
      */
@@ -96,6 +97,7 @@ final class JobRunner
             'stats'         => [
                 'cursor'    => ['chunk_index' => 0, 'resume_offset' => 0],
                 'options'   => ['publish' => $publish, 'delimiter' => $delimiter],
+                'launch'    => is_string($options['launch'] ?? null) ? $options['launch'] : null,
                 'processed' => 0,
                 'created'   => 0,
                 'updated'   => 0,

@@ -54,7 +54,9 @@ final class SliceOneJobsTest extends TestCase
         $active = $this->jobs->active($this->templateId);
         self::assertSame($id, $active['id'] ?? null);
         self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/', $active['createdAt'] ?? '');
-        self::assertGreaterThanOrEqual(0, strcmp($active['createdAt'], $before), 'created now, as the claim compares');
+        self::assertGreaterThanOrEqual(0, strcmp($active['createdAt'], $before), 'created now');
+        self::assertArrayHasKey('launch', (array) $active);
+        self::assertNull($active['launch'], 'a job no schedule launched has no marker');
 
         self::assertSame('completed', $this->jobs->step($id, 20.0));
         self::assertNull($this->jobs->active($this->templateId), 'an ended job is not unfinished');
@@ -80,5 +82,15 @@ final class SliceOneJobsTest extends TestCase
         $templates->delete($this->templateId, (int) ($templates->find($this->templateId)['revision'] ?? 1));
 
         self::assertSame('failed', $this->jobs->step($id, 20.0), 'the job\'s template was deleted');
+    }
+
+    public function test_a_launchs_job_carries_its_marker(): void
+    {
+        $id = $this->jobs->create($this->templateId, $this->csv, ['launch' => 'schedule-1:0123abcd']);
+
+        self::assertSame(['id' => $id, 'launch' => 'schedule-1:0123abcd'], array_intersect_key(
+            (array) $this->jobs->active($this->templateId),
+            ['id' => true, 'launch' => true],
+        ));
     }
 }

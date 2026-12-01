@@ -668,4 +668,93 @@ describe( 'After review', () => {
 		).toBeTruthy();
 		expect( list.refresh ).toHaveBeenCalled();
 	} );
+
+	it( 'retries a delete refused as changed elsewhere with the revision read again', async () => {
+		let revision = 1;
+		let deleted = false;
+		serve(
+			() => ( deleted ? [] : [ row( { revision } ) ] ),
+			( { path, method } ) => {
+				if ( 'DELETE' !== method ) {
+					return Promise.reject( { code: 'unexpected' } );
+				}
+				if ( ! path.endsWith( `?revision=${ revision }` ) ) {
+					return Promise.reject( { code: 'unexpected' } );
+				}
+				if ( 1 === revision ) {
+					// Another admin edits it first.
+					revision = 2;
+					return Promise.reject( {
+						code: 'schedule_changed',
+						message: 'changed',
+					} );
+				}
+				deleted = true;
+				return Promise.resolve( { deleted: true } );
+			}
+		);
+		render( <LiveTab /> );
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Delete' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Delete Nightly?',
+		} );
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete schedule' } )
+		);
+		await within( dialog ).findByText(
+			'Nightly changed elsewhere. The list was read again; try again.'
+		);
+		// The list has read revision 2.
+		await waitFor( () =>
+			expect(
+				apiFetch.mock.calls.filter( ( [ r ] ) => ! r.method )
+			).toHaveLength( 2 )
+		);
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete schedule' } )
+		);
+
+		await screen.findByText( 'Deleted Nightly.' );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/flux-importer/v1/schedules/a1?revision=2',
+			method: 'DELETE',
+		} );
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+	} );
+
+	it( 'closes the delete confirm when the schedule is already gone', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'schedule_not_found',
+			message: 'Schedule not found',
+		} );
+		renderTab( ready( [ row() ] ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Delete' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Delete Nightly?',
+		} );
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete schedule' } )
+		);
+
+		expect( await screen.findByRole( 'alert' ) ).toHaveTextContent(
+			'Nightly was deleted elsewhere.'
+		);
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'button', { name: 'New schedule' } )
+			).toHaveFocus()
+		);
+	} );
 } );

@@ -267,19 +267,18 @@ final class SchedulerTest extends TestCase
         self::assertCount(1, $this->h->jobs->created);
     }
 
-    public function test_adopts_the_templates_job_created_after_the_claim(): void
+    public function test_adopts_only_the_job_its_own_launch_created(): void
     {
         $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
         $template = $this->h->template();
         $id = $this->h->schedule($template, $this->h->s->source(self::URL));
         $row = $this->h->row($id);
-        $claimedAt = Scheduler::iso($this->h->s->clock->now - 30);
         // A request died after creating the launch's job and before recording it.
         $this->h->schedules->write($id, (int) $row['version'], [
             'due'     => null,
-            'current' => ['phase' => 'fetch', 'claimedAt' => $claimedAt],
+            'current' => ['phase' => 'fetch', 'claimedAt' => Scheduler::iso($this->h->s->clock->now - 30), 'launch' => 'c1'],
         ]);
-        $orphan = $this->h->jobs->seed($template, Scheduler::iso($this->h->s->clock->now - 10));
+        $orphan = $this->h->jobs->seed($template, Scheduler::iso($this->h->s->clock->now - 10), $id . ':c1');
 
         $this->h->scheduler->tick();
 
@@ -290,19 +289,119 @@ final class SchedulerTest extends TestCase
         self::assertNull($row['current']);
         self::assertCount(1, $this->h->jobs->created, 'no second job');
 
-        // One created before the claim is someone else's: the launch is busy.
+        // A job made after the claim by anything else (the wizard, the CLI) is not this launch's: busy.
         $row = $this->h->row($id);
         $this->h->schedules->write($id, (int) $row['version'], [
             'due'     => null,
-            'current' => ['phase' => 'fetch', 'claimedAt' => Scheduler::iso($this->h->s->clock->now), 'force' => true],
+            'current' => ['phase' => 'fetch', 'claimedAt' => Scheduler::iso($this->h->s->clock->now - 30), 'launch' => 'c2', 'force' => true],
         ]);
-        $other = $this->h->jobs->seed($template, Scheduler::iso($this->h->s->clock->now - 3600));
+        $wizard = $this->h->jobs->seed($template, Scheduler::iso($this->h->s->clock->now));
         $this->h->scheduler->tick();
         $row = $this->h->row($id);
         self::assertSame('busy', $row['lastLaunch']['outcome'] ?? null);
-        self::assertSame($other, $row['lastLaunch']['jobId'] ?? null);
-        self::assertSame(0, $this->h->jobs->steps[$other]);
+        self::assertSame($wizard, $row['lastLaunch']['jobId'] ?? null);
+        self::assertSame(0, $this->h->jobs->steps[$wizard], 'the schedule never drives the wizard\'s job');
         self::assertNull($row['current']);
+    }
+
+    public function test_two_schedules_on_one_template_never_share_a_job(): void
+    {
+        // Two slow feeds that can resume: each fetch spans ticks.
+        $slow = str_repeat("sku,name\n", 1) . str_repeat("A-1,Lamp\n", 150);
+        $this->h->s->server->serveFile(self::URL, new FakeFile($slow, 'v1', null, 50.0));
+        $this->h->s->server->serveFile(self::URL . '?b', new FakeFile($slow . "B-1,Clock\n", 'v1', null, 50.0));
+        $template = $this->h->template();
+        $a = $this->h->schedule($template, $this->h->s->source(self::URL, null, 'Feed A'), ['name' => 'A']);
+        $b = $this->h->schedule($template, $this->h->s->source(self::URL . '?b', null, 'Feed B'), [
+            'name'      => 'B',
+            'nextRunAt' => gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->h->s->clock->now - 30),
+        ]);
+        $this->h->jobs->chunks = 50;
+        $lockA = Scheduler::lockName($a);
+        $lockB = Scheduler::lockName($b);
+
+        // Tick 1: A claims and its fetch yields.
+        $this->h->lock->held[$lockB] = 'another tick';
+        $this->h->scheduler->tick();
+        unset($this->h->lock->held[$lockB]);
+        self::assertSame('fetch', $this->h->row($a)['current']['phase'] ?? null);
+        // Tick 2, while another tick holds A: B claims and its fetch yields; no job exists yet.
+        $this->h->lock->held[$lockA] = 'another tick';
+        $this->h->scheduler->tick();
+        unset($this->h->lock->held[$lockA]);
+        self::assertSame('fetch', $this->h->row($b)['current']['phase'] ?? null);
+        self::assertSame([], $this->h->jobs->created);
+        // Ticks while another holds B: A's fetch ends and A's job starts, after B's claim.
+        $this->h->lock->held[$lockB] = 'another tick';
+        for ($i = 0; $i < 3 && [] === $this->h->jobs->created; $i++) {
+            $this->h->scheduler->tick();
+        }
+        unset($this->h->lock->held[$lockB]);
+        self::assertCount(1, $this->h->jobs->created);
+        self::assertSame(1, $this->h->row($a)['current']['jobId'] ?? null);
+        // Ticks while another holds A: B's fetch ends while A's job runs.
+        $this->h->lock->held[$lockA] = 'another tick';
+        for ($i = 0; $i < 3 && null !== $this->h->row($b)['current']; $i++) {
+            $this->h->scheduler->tick();
+        }
+
+        $rowB = $this->h->row($b);
+        self::assertSame('busy', $rowB['lastLaunch']['outcome'] ?? null, 'B does not adopt A\'s job');
+        self::assertSame(1, $rowB['lastLaunch']['jobId'] ?? null);
+        self::assertNull($rowB['lastImport'], 'B\'s feed was not imported');
+        self::assertNull($rowB['current']);
+        self::assertCount(1, $this->h->jobs->created);
+    }
+
+    public function test_a_tick_runs_one_unit_even_when_its_budget_is_under_the_minimum(): void
+    {
+        // A host whose limit is 13 s or less: StepBudget::seconds() is 5, and the sweep has spent some of it.
+        $this->h->budget = 4.5;
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $id = $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+
+        $this->h->scheduler->tick();
+
+        self::assertNotNull($this->h->row($id)['lastLaunch'], 'a unit ran');
+        self::assertCount(1, $this->h->jobs->created);
+    }
+
+    public function test_the_time_limit_is_only_ever_raised(): void
+    {
+        self::assertNull(Scheduler::timeLimitFor(0, 20.0), 'no limit: nothing to raise');
+        self::assertSame(28, Scheduler::timeLimitFor(10, 20.0), 'a unit and the reserve');
+        self::assertSame(30, Scheduler::timeLimitFor(30, 20.0), 'never below the limit the request had');
+        self::assertSame(300, Scheduler::timeLimitFor(300, 4.5));
+    }
+
+    public function test_an_unexpected_error_after_the_job_is_created_keeps_the_job_driven(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $id = $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->jobs->chunks = 2;
+        // The write that records the job throws, once.
+        $thrown = false;
+        $GLOBALS['wpdb']->onUpdate = static function (string $table, array $data) use (&$thrown): void {
+            if (! $thrown && str_ends_with($table, 'fluximporter_schedules') && isset($data['last_import'])) {
+                $thrown = true;
+                throw new \RuntimeException('The database went away');
+            }
+        };
+
+        $this->h->scheduler->tick();
+
+        $row = $this->h->row($id);
+        self::assertTrue($thrown);
+        self::assertSame('failed', $row['lastLaunch']['outcome'] ?? null);
+        self::assertSame('INTERNAL_ERROR', $row['lastLaunch']['errorCode'] ?? null);
+        self::assertSame(1, $row['current']['jobId'] ?? null, 'the job stays the launch\'s');
+        self::assertSame('job', $row['current']['phase'] ?? null);
+
+        $this->h->scheduler->tick();
+        $GLOBALS['wpdb']->onUpdate = null;
+        self::assertSame(2, $this->h->jobs->steps[1], 'the job is run to its end');
+        self::assertNull($this->h->row($id)['current']);
+        self::assertCount(1, $this->h->jobs->created);
     }
 
     public function test_an_import_of_the_template_running_makes_the_launch_busy_before_any_fetch(): void

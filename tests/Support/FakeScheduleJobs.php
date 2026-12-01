@@ -16,7 +16,7 @@ use FluxImporter\Schedules\ScheduleJobs;
  */
 final class FakeScheduleJobs implements ScheduleJobs
 {
-    /** @var array<int, array{templateId: string, body: string, options: array<string, mixed>, user: int, createdAt: string}> */
+    /** @var array<int, array{templateId: string, body: string, options: array<string, mixed>, user: int, createdAt: string, launch: ?string}> */
     public array $created = [];
 
     /** @var array<int, int> Steps run, by job. */
@@ -57,15 +57,24 @@ final class FakeScheduleJobs implements ScheduleJobs
         if (null !== $this->active($templateId)) {
             throw new JobException('job_in_progress', 'A job of this template is already pending', 409);
         }
-        return $this->add($templateId, (string) file_get_contents($path), $options, gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->clock->now));
+        $launch = $options['launch'] ?? null;
+        unset($options['launch']);
+
+        return $this->add(
+            $templateId,
+            (string) file_get_contents($path),
+            $options,
+            gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->clock->now),
+            is_string($launch) ? $launch : null,
+        );
     }
 
     /**
      * A job of the template made elsewhere (the wizard, or a request that died before recording it), and its id.
      */
-    public function seed(string $templateId, string $createdAt): int
+    public function seed(string $templateId, string $createdAt, ?string $launch = null): int
     {
-        return $this->add($templateId, '', [], $createdAt);
+        return $this->add($templateId, '', [], $createdAt, $launch);
     }
 
     public function step(int $jobId, float $seconds): ?string
@@ -89,7 +98,7 @@ final class FakeScheduleJobs implements ScheduleJobs
     {
         foreach ($this->created as $id => $job) {
             if ($templateId === $job['templateId'] && ! isset($this->ended[$id])) {
-                return ['id' => $id, 'createdAt' => $job['createdAt']];
+                return ['id' => $id, 'createdAt' => $job['createdAt'], 'launch' => $job['launch']];
             }
         }
 
@@ -99,7 +108,7 @@ final class FakeScheduleJobs implements ScheduleJobs
     /**
      * @param array<string, mixed> $options
      */
-    private function add(string $templateId, string $body, array $options, string $createdAt): int
+    private function add(string $templateId, string $body, array $options, string $createdAt, ?string $launch): int
     {
         $id = count($this->created) + 1;
         $this->created[$id] = [
@@ -108,6 +117,7 @@ final class FakeScheduleJobs implements ScheduleJobs
             'options'    => $options,
             'user'       => get_current_user_id(),
             'createdAt'  => $createdAt,
+            'launch'     => $launch,
         ];
         $this->steps[$id] = 0;
 
