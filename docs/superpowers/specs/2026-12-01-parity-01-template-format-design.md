@@ -261,6 +261,12 @@ The record hooks of slice R that describe the old mapping (`flux_importer/mapped
 fields. `before_import`, `after_import`, `find_existing_post`, the record lifecycle actions and the run lifecycle
 actions keep firing, with the template array where they passed the mapping.
 
+With them go the `reconciliation.enabled` setting and its switch on the General tab (nothing reads it once
+`ReconciliationService` is gone), and Tailwind with its PostCSS config (P12): no remaining screen loads it. The Imports
+home's New import button and the Templates tab's Open the wizard button hide until Task 15 brings the wizard
+(`links.js` holds `WIZARD_URL = null`), rather than leading to a screen that no longer exists. The `Destination`
+classes stay for the destination and field routes the wizard helpers read; nothing calls their `upsert` now.
+
 ### S16. Routes and the CLI
 
 - `GET flux-importer/v1/templates`: `{ items, hasMore: false }`, each item the row without `template` (EmDash's
@@ -346,4 +352,11 @@ Part 2:
 - WordPress suite: `RoundTripTest::test_emdash_csv_posts_template_imports_and_runs` (the EmDash posts template
   re-mapped to posts, run through `wp flux-importer import`: terms with hierarchy, created where `create`, `future`
   posts from `publishAt`) and `MigrationTest::test_v5_importer_rows_become_templates`.
-- Unit tests for `ImporterMigration`, `TemplateRepository`, the routes, the writer and the command.
+- WordPress suite, because they need WordPress to mean anything: `JobsApiTest` (the `templates` and `jobs` routes,
+  the runner's refusals, the `filtered` and `failed` counters, a spent budget pausing after each record and resuming
+  where it stopped) and `HooksTest` (the frozen hooks in order through a template job, with the template array, a
+  `find_existing_post` answer honoured, and a throwing listener ending the job `failed`). `HooksTest` replaces the
+  importer-era `ExtensionSurfaceTest`, whose mapping hooks retired.
+- Unit tests for `ImporterMigration` and `RecordWriter::metaValue`; `MigratorTest` for the v6 schema.
+- `tests/e2e/run.mjs`: Settings, then a template, job and run over REST, the posts it made, and the Imports home's
+  tabs and counts.

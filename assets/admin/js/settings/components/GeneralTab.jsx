@@ -1,15 +1,9 @@
-import {
-	Panel,
-	PanelBody,
-	PanelRow,
-	TextControl,
-	ToggleControl,
-} from '@wordpress/components';
+import { Panel, PanelBody, PanelRow, TextControl } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import { FieldError } from './FieldError.jsx';
 
 /**
- * General tab: chunk size and the reconciliation switch.
+ * General tab: the chunk size.
  *
  * @param {Object}   props             Props.
  * @param {Object}   props.draft       Draft values nested by section.
@@ -18,7 +12,6 @@ import { FieldError } from './FieldError.jsx';
  */
 export function GeneralTab( { draft, fieldErrors, onChange } ) {
 	const chunkSize = draft?.general?.chunk_size;
-	const reconcile = draft?.reconciliation?.enabled;
 
 	return (
 		<Panel>
@@ -45,28 +38,6 @@ export function GeneralTab( { draft, fieldErrors, onChange } ) {
 					/>
 				</PanelRow>
 				<FieldError code={ fieldErrors[ 'general.chunk_size' ] } />
-			</PanelBody>
-			<PanelBody
-				title={ __( 'Reconciliation', 'flux-importer' ) }
-				initialOpen
-			>
-				<PanelRow>
-					<ToggleControl
-						label={ __(
-							'Reconcile removed records',
-							'flux-importer'
-						) }
-						checked={ Boolean( reconcile ) }
-						help={ __(
-							'When on, posts that disappear from the source are marked Removed and restored when they reappear. Turn it off for partial feeds that do not carry every record.',
-							'flux-importer'
-						) }
-						onChange={ ( value ) =>
-							onChange( 'reconciliation', 'enabled', value )
-						}
-					/>
-				</PanelRow>
-				<FieldError code={ fieldErrors[ 'reconciliation.enabled' ] } />
 			</PanelBody>
 		</Panel>
 	);

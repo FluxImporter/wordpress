@@ -43,10 +43,10 @@ export function JobsTab( { list } ) {
 						_n(
 							'%s import',
 							'%s imports',
-							list.items.length,
+							list.total,
 							'flux-importer'
 						),
-						formatNumber( list.items.length )
+						formatNumber( list.total )
 					) }
 					rest={ [
 						running > 0

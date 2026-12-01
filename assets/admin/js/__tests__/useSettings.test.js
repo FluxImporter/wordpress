@@ -18,7 +18,6 @@ import {
 const ENVELOPE = {
 	values: {
 		general: { chunk_size: 50 },
-		reconciliation: { enabled: true },
 		queue: { redis_host: '', redis_port: 6379 },
 	},
 	locked: [],

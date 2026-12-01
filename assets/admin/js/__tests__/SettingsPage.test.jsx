@@ -31,7 +31,6 @@ import { useTestAiConnection } from '../shared/useTestAiConnection.js';
 
 const VALUES = {
 	general: { chunk_size: 50 },
-	reconciliation: { enabled: true },
 	queue: { redis_host: '', redis_port: 6379 },
 };
 

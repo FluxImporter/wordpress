@@ -28,8 +28,10 @@ async function audit( container ) {
 	return results;
 }
 
-const rows = ( n ) =>
-	Array.from( { length: n }, ( _, i ) => ( { id: `${ i }` } ) );
+const rows = ( n ) => ( {
+	items: Array.from( { length: n }, ( _, i ) => ( { id: `${ i }` } ) ),
+	hasMore: false,
+} );
 
 function answer( lists ) {
 	apiFetch.mockImplementation( ( { path } ) =>
@@ -48,7 +50,12 @@ describe( 'Imports home accessibility', () => {
 
 	it( 'has no axe violations', async () => {
 		for ( const tab of [ 'jobs', 'templates', 'sources', 'schedules' ] ) {
-			answer( { jobs: [], templates: [], sources: [], schedules: [] } );
+			answer( {
+				jobs: rows( 0 ),
+				templates: rows( 0 ),
+				sources: rows( 0 ),
+				schedules: rows( 0 ),
+			} );
 			window.history.replaceState(
 				null,
 				'',

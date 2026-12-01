@@ -1,13 +1,16 @@
 # Browser end-to-end walk
 
-`run.mjs` drives the whole product through a real WordPress admin in Chromium:
-create an importer from an uploaded JSON file, add a filter, map fields, save,
-publish, run the import, then edit the saved importer and confirm the change and
-the filter both survive a reload.
+`run.mjs` drives the plugin through a real WordPress admin in Chromium: the
+Settings screen (chunk size, the range error, the AI tab against a stubbed
+provider, reset), then a template saved, a job created from an uploaded CSV and
+run chunk by chunk through `flux-importer/v1` the way the wizard will call it
+(the wizard comes with Task 15), and the posts it made.
 
-It starts on the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
-px wide, opening each tab and checking that the page never scrolls sideways.
-Until each tab's slice adds its REST route, every tab shows its empty state.
+It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
+px wide: each tab, its count against the route's `total`, no New import while
+there is no wizard, and no sideways scroll. Jobs and Templates show what the run
+made; Sources and Schedules have no route yet and show their empty states. The
+retired Create, Run and Edit screens must no longer mount.
 
 It exists because the unit suites cannot see a whole class of defect. Everything
 here was green in Jest and PHPUnit while the product was broken:
@@ -35,12 +38,22 @@ wp plugin activate flux-importer-dev
 wp user create e2ebot e2ebot@example.test --role=administrator \
    --user_pass='E2eBot!Pass123'
 
-# 3. Build the assets — the walk exercises the built bundles, not the sources.
+# 3. The AI stub, so Test connection makes no outbound call.
+cp tests/e2e/mu-plugins/flux-e2e-ai-stub.php /path/to/wordpress/wp-content/mu-plugins/
+
+# 4. Build the assets — the walk exercises the built bundles, not the sources.
 cd -
 npm run build
 
-# 4. Go.
-node tests/e2e/run.mjs
+# 5. Go.
+FLUX_E2E_ACK_SETTINGS_RESET=1 node tests/e2e/run.mjs
+```
+
+Against wp-env instead (`npx wp-env start`; the plugin is active there):
+
+```bash
+npx wp-env run cli sh -c "mkdir -p wp-content/mu-plugins && cp wp-content/plugins/<this-folder>/tests/e2e/mu-plugins/flux-e2e-ai-stub.php wp-content/mu-plugins/"
+WP_BASE=http://localhost:8888 WP_USER=admin WP_PASS=password FLUX_E2E_ACK_SETTINGS_RESET=1 node tests/e2e/run.mjs
 ```
 
 Screenshots land in `tests/e2e/shots/` (gitignored), one per step plus one per
@@ -65,8 +78,8 @@ system-wide.
 
 ## Writing steps
 
-**Scope every locator to the plugin's React root** — `#flux-importer-imports`,
-`#flux-importer-create`, `#flux-importer-edit` or `#flux-importer-run`.
+**Scope every locator to the plugin's React root** — `#flux-importer-imports`
+or `#flux-importer-settings`.
 Unscoped text matches hit the WordPress admin sidebar: an early version of this
 walk clicked `text=Post`, navigated to the posts list, and silently "passed"
 several later steps while testing the wrong page entirely.
@@ -77,6 +90,7 @@ the import worked.
 
 ## Cleaning up
 
-The walk creates importers named `E2E Products <timestamp>`, uploads
-`fixture-products.json`, and imports posts titled after the fixture's records.
-Remove them, restore whatever plugin you deactivated, and delete the user.
+The walk saves a template named `E2E Semicolons <timestamp>`, uploads
+`fixture-semicolons.csv`, and imports three posts titled `Semicolon …`; it
+resets the plugin's settings at the end. Remove the posts, the template and the
+upload, restore whatever plugin you deactivated, and delete the user.

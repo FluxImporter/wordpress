@@ -19,6 +19,8 @@ if (file_exists(__DIR__ . '/vendor/autoload.php')) {
 global $wpdb;
 
 $tables = [
+    $wpdb->prefix . 'fluximporter_templates',
+    // Left by a site that never upgraded to database version 6.
     $wpdb->prefix . 'fluximporter_importers',
     $wpdb->prefix . 'fluximporter_logs',
     $wpdb->prefix . 'fluximporter_files',

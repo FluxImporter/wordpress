@@ -14,7 +14,6 @@ final class SettingsSchemaTest extends TestCase
     {
         self::assertSame([
             'general'        => ['chunk_size' => 50],
-            'reconciliation' => ['enabled' => true],
             'queue'          => ['redis_host' => '', 'redis_port' => 6379, 'redis_password' => ''],
             'ai'             => ['provider' => '', 'api_key' => '', 'model' => '', 'instructions' => ''],
         ], (new SettingsSchema())->defaults());

@@ -35,7 +35,6 @@ final class SettingsStoreTest extends TestCase
         $all = $this->store()->all();
 
         self::assertSame(10, $all['general']['chunk_size']);
-        self::assertTrue($all['reconciliation']['enabled']);
         self::assertSame(6379, $all['queue']['redis_port']);
     }
 
@@ -138,13 +137,11 @@ final class SettingsStoreTest extends TestCase
     {
         $GLOBALS['wp_test_options']['flux_importer_settings'] = [
             'general'        => ['chunk_size' => 2],
-            'reconciliation' => ['enabled' => false],
             'queue'          => ['redis_host' => 'redis.local', 'redis_port' => 6380, 'redis_password' => 'pw'],
         ];
         $store = $this->store();
 
         self::assertSame(2, $store->chunkSize());
-        self::assertFalse($store->reconciliationEnabled());
         self::assertSame(['host' => 'redis.local', 'port' => 6380, 'password' => 'pw'], $store->redis());
     }
 
@@ -178,7 +175,7 @@ final class SettingsStoreTest extends TestCase
         $all = $this->store()->all();
 
         self::assertArrayNotHasKey('legacy', $all);
-        self::assertSame(['general', 'reconciliation', 'queue', 'ai'], array_keys($all));
+        self::assertSame(['general', 'queue', 'ai'], array_keys($all));
         self::assertSame(10, $all['general']['chunk_size']);
     }
 

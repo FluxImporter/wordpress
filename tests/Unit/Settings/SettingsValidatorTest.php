@@ -29,7 +29,6 @@ final class SettingsValidatorTest extends TestCase
     {
         self::assertSame([], $this->validator()->validate([
             'general'        => ['chunk_size' => 25],
-            'reconciliation' => ['enabled' => false],
             'queue'          => ['redis_host' => 'redis.local', 'redis_port' => 6380, 'redis_password' => 'pw'],
         ]));
     }
@@ -86,14 +85,13 @@ final class SettingsValidatorTest extends TestCase
         self::assertSame([], $validator->validate(['general' => ['chunk_size' => '1']]));
     }
 
-    public function test_bool_must_be_a_real_bool(): void
+    public function test_the_retired_reconciliation_switch_is_unknown(): void
     {
-        $validator = $this->validator();
-
-        self::assertSame(['reconciliation.enabled' => 'invalid'], $validator->validate(['reconciliation' => ['enabled' => 'true']]));
-        self::assertSame(['reconciliation.enabled' => 'invalid'], $validator->validate(['reconciliation' => ['enabled' => 1]]));
-        self::assertSame([], $validator->validate(['reconciliation' => ['enabled' => true]]));
-        self::assertSame([], $validator->validate(['reconciliation' => ['enabled' => false]]));
+        // Reconciliation went with the importer runs (spec S14).
+        self::assertSame(
+            ['reconciliation.enabled' => 'unknown'],
+            $this->validator()->validate(['reconciliation' => ['enabled' => true]]),
+        );
     }
 
     public function test_string_type_and_length(): void
@@ -129,12 +127,10 @@ final class SettingsValidatorTest extends TestCase
         self::assertSame(
             [
                 'general'        => ['chunk_size' => 25],
-                'reconciliation' => ['enabled' => true],
                 'queue'          => ['redis_host' => 'redis.local', 'redis_port' => 6380, 'redis_password' => ' <b>raw</b> '],
             ],
             $this->validator()->coerce([
                 'general'        => ['chunk_size' => '25'],
-                'reconciliation' => ['enabled' => true],
                 'queue'          => [
                     'redis_host'     => ' <b>redis.local</b> ',
                     'redis_port'     => '6380',

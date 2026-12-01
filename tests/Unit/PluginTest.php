@@ -30,32 +30,26 @@ final class PluginTest extends TestCase
         self::assertSame(Plugin::getInstance(), Plugin::getInstance());
     }
 
-    public function test_boot_registers_init_and_rest_api_hooks(): void
+    public function test_boot_registers_the_rest_api_hook(): void
     {
         Plugin::getInstance()->boot();
 
         $actions = array_column($GLOBALS['wp_test_calls']['add_action'] ?? [], 'hook');
-        self::assertContains('init', $actions);
         self::assertContains('rest_api_init', $actions);
     }
 
-    public function test_boot_registers_removed_post_status_on_init(): void
+    public function test_boot_no_longer_registers_the_removed_post_status(): void
     {
+        // Reconciliation and its `removed` status are gone (spec S14).
         Plugin::getInstance()->boot();
 
-        $initHook = null;
         foreach ($GLOBALS['wp_test_calls']['add_action'] as $call) {
-            if ('init' === $call['hook'] && 20 === $call['priority']) {
-                $initHook = $call['callback'];
-                break;
+            if ('init' === $call['hook']) {
+                ($call['callback'])();
             }
         }
 
-        self::assertNotNull($initHook);
-        ($initHook)();
-
-        $statuses = array_column($GLOBALS['wp_test_calls']['register_post_status'] ?? [], 'status');
-        self::assertContains('removed', $statuses);
+        self::assertArrayNotHasKey('register_post_status', $GLOBALS['wp_test_calls']);
     }
 
     public function test_container_exposes_core_services(): void
@@ -75,8 +69,8 @@ final class PluginTest extends TestCase
         $c = Plugin::getInstance()->container();
 
         self::assertInstanceOf(
-            \FluxImporter\Storage\Repositories\ImporterRepository::class,
-            $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class)
+            \FluxImporter\Storage\Repositories\TemplateRepository::class,
+            $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class)
         );
         self::assertInstanceOf(
             \FluxImporter\Storage\Repositories\FileRepository::class,
@@ -91,8 +85,8 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Storage\FileResolver::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Core\ImporterValidator::class,
-            $c->get(\FluxImporter\Core\ImporterValidator::class)
+            \FluxImporter\Template\TemplateValidator::class,
+            $c->get(\FluxImporter\Template\TemplateValidator::class)
         );
         self::assertInstanceOf(
             \FluxImporter\Detectors\DetectorRegistry::class,
@@ -103,8 +97,8 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Detectors\DetectorFactory::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\ImportersEndpoint::class)
+            \FluxImporter\Api\Endpoints\TemplatesEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\TemplatesEndpoint::class)
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
@@ -157,32 +151,20 @@ final class PluginTest extends TestCase
             $c->get(\FluxImporter\Destination\PostDestination::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Importer\ImportEngine::class,
-            $c->get(\FluxImporter\Importer\ImportEngine::class)
+            \FluxImporter\Importer\JobRunner::class,
+            $c->get(\FluxImporter\Importer\JobRunner::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Importer\ReconciliationService::class,
-            $c->get(\FluxImporter\Importer\ReconciliationService::class)
+            \FluxImporter\Cli\ImportCommand::class,
+            $c->get(\FluxImporter\Cli\ImportCommand::class)
         );
         self::assertInstanceOf(
             \FluxImporter\Importer\ChunkedProcessor::class,
             $c->get(\FluxImporter\Importer\ChunkedProcessor::class)
         );
         self::assertInstanceOf(
-            \FluxImporter\Api\Endpoints\PrepareImportEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\PrepareImportEndpoint::class)
-        );
-        self::assertInstanceOf(
-            \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\ProcessImportEndpoint::class)
-        );
-        self::assertInstanceOf(
-            \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\ImportControlEndpoint::class)
-        );
-        self::assertInstanceOf(
-            \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\ImportStatusEndpoint::class)
+            \FluxImporter\Api\Endpoints\JobsEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\JobsEndpoint::class)
         );
     }
 
@@ -241,30 +223,12 @@ final class PluginTest extends TestCase
         self::assertContains('admin_enqueue_scripts', $actions);
     }
 
-    public function test_container_resolves_create_import_page_controller(): void
-    {
-        $container = \FluxImporter\Plugin::getInstance()->container();
-        self::assertInstanceOf(
-            \FluxImporter\Admin\CreateImportPageController::class,
-            $container->get(\FluxImporter\Admin\CreateImportPageController::class),
-        );
-    }
-
-    public function test_container_provides_the_edit_page_controller(): void
-    {
-        $c = Plugin::getInstance()->container();
-
-        self::assertInstanceOf(
-            \FluxImporter\Admin\EditImportPageController::class,
-            $c->get(\FluxImporter\Admin\EditImportPageController::class),
-        );
-    }
-
     public function test_boot_upgrades_the_schema_on_plugins_loaded(): void
     {
         // Activation hooks do not fire on an in-place plugin update, so a site left at
         // an older schema would INSERT into columns that do not exist yet.
-        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 4;
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 5;
+        $GLOBALS['wpdb'] = new \wpdb();
         Plugin::getInstance()->boot();
 
         $callback = null;
@@ -279,12 +243,12 @@ final class PluginTest extends TestCase
         ($callback)();
 
         self::assertArrayHasKey('dbDelta', $GLOBALS['wp_test_calls']);
-        self::assertSame(5, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(6, $GLOBALS['wp_test_options']['flux_importer_db_version']);
     }
 
     public function test_schema_upgrade_is_a_noop_when_already_current(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 5;
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 6;
         Plugin::getInstance()->boot();
 
         foreach ($GLOBALS['wp_test_calls']['add_action'] as $call) {
@@ -377,5 +341,21 @@ final class PluginTest extends TestCase
         self::assertContains('/ai/suggest-mappings', $routes);
         self::assertContains('/settings/ai/test', $routes);
         self::assertContains('/ai/detect-setup', $routes);
+    }
+
+    public function test_rest_controller_registers_the_template_and_job_routes(): void
+    {
+        $GLOBALS['wp_test_calls'] = [];
+
+        Plugin::getInstance()->container()->get(RestController::class)->registerEndpoints();
+
+        $routes = array_column($GLOBALS['wp_test_calls']['register_rest_route'] ?? [], 'route');
+        self::assertContains('/templates', $routes);
+        self::assertContains('/templates/(?P<id>[A-Za-z0-9-]+)', $routes);
+        self::assertContains('/jobs', $routes);
+        self::assertContains('/jobs/(?P<id>\\d+)', $routes);
+        self::assertContains('/jobs/(?P<id>\\d+)/run', $routes);
+        self::assertNotContains('/importers', $routes);
+        self::assertNotContains('/import/prepare/(?P<id>[a-z0-9-]+)', $routes);
     }
 }

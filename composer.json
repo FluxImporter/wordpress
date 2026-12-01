@@ -9,10 +9,11 @@
         "league/commonmark": "^2.5"
     },
     "require-dev": {
-        "phpunit/phpunit": "^10",
-        "szepeviktor/phpstan-wordpress": "^2",
         "itinerisltd/itineris-wp-coding-standards": "^1",
-        "php-stubs/wordpress-stubs": "*"
+        "php-stubs/wordpress-stubs": "*",
+        "php-stubs/wp-cli-stubs": "^2.12",
+        "phpunit/phpunit": "^10",
+        "szepeviktor/phpstan-wordpress": "^2"
     },
     "autoload": {
         "psr-4": {

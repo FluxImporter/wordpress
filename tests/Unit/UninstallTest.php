@@ -40,7 +40,9 @@ final class UninstallTest extends TestCase
             $GLOBALS['wp_test_options']['flux_importer_settings'],
         );
         self::assertArrayNotHasKey('flux_importer_db_version', $GLOBALS['wp_test_options']);
+        // The importers table is dropped too, for a site uninstalled before the v6 migration ran.
         self::assertSame([
+            'DROP TABLE IF EXISTS `wp_fluximporter_templates`',
             'DROP TABLE IF EXISTS `wp_fluximporter_importers`',
             'DROP TABLE IF EXISTS `wp_fluximporter_logs`',
             'DROP TABLE IF EXISTS `wp_fluximporter_files`',

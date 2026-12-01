@@ -1,0 +1,279 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\WordPress;
+
+use FluxImporter\Importer\ChunkedProcessor;
+use FluxImporter\Importer\ImportBudget;
+use FluxImporter\Importer\JobException;
+use FluxImporter\Importer\JobRunner;
+use FluxImporter\Importer\RecordWriter;
+use FluxImporter\Importer\TermResolver;
+use FluxImporter\Plugin;
+use FluxImporter\Queue\ChunkQueueInterface;
+use FluxImporter\Settings\SettingsStore;
+use FluxImporter\Sources\Readers\ReaderFactory;
+use FluxImporter\Storage\Repositories\FileRepository;
+use FluxImporter\Storage\Repositories\LogRepository;
+use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\TemplateEngine;
+use FluxImporter\Template\TemplateValidator;
+use WP_REST_Request;
+use WP_REST_Response;
+
+/**
+ * `flux-importer/v1/templates` and `flux-importer/v1/jobs` (spec S16), and what the job runner refuses, counts and
+ * resumes.
+ */
+final class JobsApiTest extends TestCase
+{
+    private const CSV = "sku,name,price\nA1,Lamp,12\nA2,Clock,abc\nA3,Board,3\n";
+
+    private string $csv = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->csv = (string) tempnam(get_temp_dir(), 'jobs-');
+        file_put_contents($this->csv, self::CSV);
+        wp_set_current_user(1);
+    }
+
+    protected function tearDown(): void
+    {
+        if (is_file($this->csv)) {
+            unlink($this->csv);
+        }
+        parent::tearDown();
+    }
+
+    public function test_templates_routes_list_get_and_create(): void
+    {
+        $bad = $this->call('POST', '/templates', ['name' => ' padded', 'template' => self::template()]);
+        self::assertSame(400, $bad->get_status());
+        self::assertSame('invalid_name', $bad->get_data()['code']);
+
+        $invalid = $this->call('POST', '/templates', ['name' => 'Products', 'template' => ['version' => 2]]);
+        self::assertSame(400, $invalid->get_status());
+        self::assertSame('invalid_template', $invalid->get_data()['code']);
+        self::assertNotSame([], $invalid->get_data()['data']['problems']);
+
+        $created = $this->call('POST', '/templates', [
+            'name'        => 'Products',
+            'description' => 'From the shop',
+            'template'    => self::template(),
+        ]);
+        self::assertSame(201, $created->get_status());
+        $id = $created->get_data()['template']['id'];
+        self::assertSame(1, $created->get_data()['template']['revision']);
+        self::assertSame(['problems' => [], 'warnings' => []], $created->get_data()['check']);
+
+        $taken = $this->call('POST', '/templates', ['name' => 'Products', 'template' => self::template()]);
+        self::assertSame(409, $taken->get_status());
+        self::assertSame('name_taken', $taken->get_data()['code']);
+
+        $list = $this->call('GET', '/templates')->get_data();
+        self::assertFalse($list['hasMore']);
+        self::assertSame(count($list['items']), $list['total']);
+        $mine = array_values(array_filter($list['items'], static fn (array $t): bool => $id === $t['id']));
+        self::assertCount(1, $mine);
+        self::assertSame('csv', $mine[0]['format']);
+        self::assertSame(['entity' => 'post', 'postType' => 'post'], $mine[0]['target']);
+        self::assertArrayNotHasKey('template', $mine[0]);
+
+        $one = $this->call('GET', '/templates/' . $id);
+        self::assertSame('From the shop', $one->get_data()['description']);
+        self::assertSame('price', $one->get_data()['template']['fields']['meta:price']['from']);
+        self::assertSame(404, $this->call('GET', '/templates/nope')->get_status());
+    }
+
+    public function test_jobs_routes_create_run_and_read(): void
+    {
+        $templateId = $this->save('Jobs route');
+        $fileId = Plugin::getInstance()->container()->get(FileRepository::class)->create([
+            'name'     => 'products.csv',
+            'filename' => basename($this->csv),
+            'path'     => $this->csv,
+            'type'     => 'text/csv',
+            'size'     => strlen(self::CSV),
+        ]);
+
+        self::assertSame(400, $this->call('POST', '/jobs', ['fileId' => $fileId])->get_status());
+        $noFile = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => 999999]);
+        self::assertSame(404, $noFile->get_status());
+
+        $created = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $fileId, 'publish' => 'false']);
+        self::assertSame(201, $created->get_status());
+        $job = $created->get_data();
+        self::assertSame('pending', $job['status']);
+        self::assertSame(3, $job['total']);
+        self::assertFalse($job['stats']['options']['publish']);
+
+        $again = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $fileId]);
+        self::assertSame(409, $again->get_status());
+        self::assertSame('job_in_progress', $again->get_data()['code']);
+
+        $ran = $this->call('POST', '/jobs/' . $job['id'] . '/run')->get_data();
+        self::assertSame('completed', $ran['status']);
+        self::assertSame(2, $ran['stats']['created']);
+        self::assertSame(1, $ran['stats']['failed']);
+        self::assertStringStartsWith('Record 2, meta:price: ', $ran['stats']['errors'][0]);
+        self::assertSame('draft', self::postFor('A1')->post_status, 'publish: false writes new posts as drafts');
+
+        self::assertSame('completed', $this->call('GET', '/jobs/' . $job['id'])->get_data()['status']);
+        self::assertSame(404, $this->call('GET', '/jobs/999999')->get_status());
+        $ended = $this->call('POST', '/jobs/' . $job['id'] . '/run');
+        self::assertSame(409, $ended->get_status());
+        self::assertSame('not_runnable', $ended->get_data()['code']);
+
+        $list = $this->call('GET', '/jobs')->get_data();
+        self::assertSame(count($list['items']), $list['total']);
+        self::assertContains($job['id'], array_column($list['items'], 'id'));
+    }
+
+    public function test_the_runner_refuses_what_it_cannot_run(): void
+    {
+        $runner = Plugin::getInstance()->container()->get(JobRunner::class);
+
+        self::assertSame('template_not_found', self::refusal(fn () => $runner->create('nope', $this->csv)));
+
+        $migrated = Plugin::getInstance()->container()->get(TemplateRepository::class)->create(
+            'Needs a rewrite',
+            '',
+            self::template(),
+            null,
+            ['notes' => [], 'filterRewriteNeeded' => true],
+        );
+        self::assertIsArray($migrated);
+        self::assertSame(
+            'filter_rewrite_needed',
+            self::refusal(fn () => $runner->create((string) $migrated['id'], $this->csv)),
+        );
+
+        $scheduled = self::template();
+        $scheduled['publishAt'] = ['from' => 'date'];
+        $id = $this->save('Scheduled', $scheduled);
+        self::assertSame(
+            'invalid_options',
+            self::refusal(fn () => $runner->create($id, $this->csv, ['publish' => false])),
+        );
+
+        $id = $this->save('Missing file');
+        self::assertSame('file_not_found', self::refusal(fn () => $runner->create($id, $this->csv . '.gone')));
+    }
+
+    public function test_the_filter_counts_what_it_leaves_out(): void
+    {
+        $template = self::template();
+        $template['source']['filter'] = "sku != 'A3'";
+        $runner = Plugin::getInstance()->container()->get(JobRunner::class);
+        $job = $runner->runToEnd((int) $runner->create($this->save('Filtered', $template), $this->csv)['id']);
+
+        self::assertSame('completed', $job['status']);
+        self::assertSame(3, $job['stats']['processed']);
+        self::assertSame(1, $job['stats']['created']);
+        self::assertSame(1, $job['stats']['filtered']);
+        self::assertSame(1, $job['stats']['failed']);
+    }
+
+    public function test_a_spent_budget_pauses_after_each_record_and_resumes_where_it_stopped(): void
+    {
+        $c = Plugin::getInstance()->container();
+        $runner = new JobRunner(
+            $c->get(TemplateRepository::class),
+            $c->get(LogRepository::class),
+            $c->get(ChunkQueueInterface::class),
+            new ChunkedProcessor(
+                $c->get(ChunkQueueInterface::class),
+                new TemplateEngine(),
+                new RecordWriter(new TermResolver()),
+                new ImportBudget(seconds: 0.0),
+            ),
+            new ReaderFactory(),
+            $c->get(TemplateValidator::class),
+            $c->get(SettingsStore::class),
+        );
+        $template = self::template();
+        $template['fields']['meta:price'] = ['type' => 'text', 'from' => 'price'];
+        $job = $runner->create($this->save('Paused', $template), $this->csv);
+
+        $statuses = [];
+        do {
+            $job = $runner->run((int) $job['id']);
+            $statuses[] = $job['status'];
+        } while ('completed' !== $job['status'] && count($statuses) < 10);
+
+        self::assertSame(['paused', 'paused', 'completed'], $statuses);
+        self::assertSame(3, $job['stats']['processed']);
+        self::assertSame(3, $job['stats']['created']);
+        self::assertSame('abc', get_post_meta(self::postFor('A2')->ID, 'price', true));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function template(): array
+    {
+        return [
+            'version' => 1,
+            'source'  => ['format' => 'csv'],
+            'target'  => ['entity' => 'post', 'postType' => 'post'],
+            'key'     => ['from' => 'sku'],
+            'fields'  => [
+                'post_title' => ['type' => 'text', 'from' => 'name'],
+                'meta:price' => ['type' => 'number', 'from' => 'price'],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed>|null $template
+     */
+    private function save(string $name, ?array $template = null): string
+    {
+        $row = Plugin::getInstance()->container()->get(TemplateRepository::class)
+            ->create($name, '', $template ?? self::template());
+        self::assertIsArray($row);
+
+        return (string) $row['id'];
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function call(string $method, string $route, array $body = []): WP_REST_Response
+    {
+        $request = new WP_REST_Request($method, '/flux-importer/v1' . $route);
+        if ([] !== $body) {
+            $request->set_header('Content-Type', 'application/json');
+            $request->set_body((string) wp_json_encode($body));
+        }
+
+        return rest_ensure_response(rest_do_request($request));
+    }
+
+    private static function refusal(callable $create): string
+    {
+        try {
+            $create();
+        } catch (JobException $e) {
+            return $e->errorCode;
+        }
+
+        return 'no refusal';
+    }
+
+    private static function postFor(string $key): \WP_Post
+    {
+        $posts = get_posts([
+            'post_type'   => 'post',
+            'post_status' => 'any',
+            'meta_key'    => '_flux_importer_key', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+            'meta_value'  => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+        ]);
+        self::assertCount(1, $posts);
+
+        return $posts[0];
+    }
+}
