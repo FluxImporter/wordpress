@@ -17,6 +17,16 @@ final class Workbook
     public const SHARED_STRINGS_MAX_BYTES = 52428800;
 
     /**
+     * Caps on the workbook-level lists (spec X11, `template-format.md` §1): past one the workbook is refused, where it
+     * would otherwise exhaust PHP's memory. Excel stays far below them: at most 64,000 cell formats and a few hundred
+     * custom number formats; a workbook relationship per sheet plus the styles, strings, theme and a few others.
+     */
+    public const RELATIONSHIPS_MAX = 131072;
+    public const SHEETS_MAX = 65536;
+    public const NUMBER_FORMATS_MAX = 65536;
+    public const CELL_STYLES_MAX = 65536;
+
+    /**
      * Built-in number formats that are dates or times (ECMA-376 Part 1, 18.8.30): 14-22, 45 and 47, plus the East
      * Asian 27-36 and 50-58. 46 is `[h]:mm:ss`, an elapsed time, which stays a number.
      */
@@ -52,7 +62,9 @@ final class Workbook
         /** @var array<string, array{type: string, part: string}> $targets */
         $targets = [];
         if ($parts->has(self::WORKBOOK_RELS)) {
+            $count = 0;
             foreach (PartXml::elements($parts, self::WORKBOOK_RELS, 'Relationships/Relationship') as $rel) {
+                self::cap(++$count, self::RELATIONSHIPS_MAX, 'relationships');
                 if ('External' === self::attr($rel, 'TargetMode')) {
                     continue;
                 }
@@ -65,7 +77,9 @@ final class Workbook
             }
         }
         $sheets = [];
+        $count = 0;
         foreach (PartXml::elements($parts, self::WORKBOOK, 'workbook/sheets/sheet') as $sheet) {
+            self::cap(++$count, self::SHEETS_MAX, 'sheets');
             $name = self::attr($sheet, 'name');
             $id = self::relationshipId($sheet);
             $rel = null === $id ? null : ($targets['#' . $id] ?? null);
@@ -171,7 +185,9 @@ final class Workbook
     public static function dateStyles(ZipParts $parts, string $part): array
     {
         $codes = [];
+        $count = 0;
         foreach (PartXml::elements($parts, $part, 'styleSheet/numFmts/numFmt', true) as $fmt) {
+            self::cap(++$count, self::NUMBER_FORMATS_MAX, 'custom number formats');
             $id = self::number(self::attr($fmt, 'numFmtId'));
             $code = self::attr($fmt, 'formatCode');
             if (null !== self::integer($id) && null !== $code) {
@@ -180,6 +196,7 @@ final class Workbook
         }
         $dates = [];
         foreach (PartXml::elements($parts, $part, 'styleSheet/cellXfs/xf', true) as $xf) {
+            self::cap(count($dates) + 1, self::CELL_STYLES_MAX, 'cell styles');
             $id = self::integer(self::number(self::attr($xf, 'numFmtId') ?? '0'));
             $code = null === $id ? null : ($codes[$id] ?? null);
             $dates[] = null === $code ? null !== $id && in_array($id, self::DATE_FORMAT_IDS, true)
@@ -351,6 +368,18 @@ final class Workbook
         }
 
         return '';
+    }
+
+    /**
+     * Refuses the workbook once a list holds more than its cap.
+     *
+     * @throws XlsxError
+     */
+    private static function cap(int $count, int $max, string $what): void
+    {
+        if ($count > $max) {
+            throw new XlsxError(sprintf('The workbook has more than %s %s', number_format($max), $what));
+        }
     }
 
     /** A UTF-16 code unit as UTF-8; a surrogate becomes U+FFFD. */

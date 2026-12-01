@@ -34,7 +34,8 @@ The shared fixtures `readers/xlsx-*.xlsx` pin the records, header names and warn
 | X7 | **Values, rows and headers are EmDash's** (`xlsx.ts:102-249`): every cell type, `_xHHHH_` escapes, rich text without phonetic runs, cells placed by `r` or after the previous one, rows by `r` or after the previous one, rows without values skipped, cells right of the header ignored, `column_<letter>` and `_2` renames, `_row` unless a header has that name, and the four warnings with EmDash's wording. The 1900 system repeats Excel's leap-year bug; serial 60, negative serials and years after 9999 are unreadable. | The acceptance list and the fixtures. |
 | X8 | **A record is EmDash's JSON line, decoded as JSON Lines.** The reader writes each row as the JSON text EmDash writes (`xlsx.ts:278-279`) and decodes it with the JSON Lines reader's `JsonScanner::parseRecord`, so numbers decode exactly as on EmDash (a 20-digit integer stays text, `-0` is `0`). The keys are then put in JavaScript's order: names that are array indexes (`2026`) first, ascending, then the rest in column order. | EmDash's records are JavaScript objects, and the order shows in `$keys()` and `$string()`. |
 | X9 | **Limits** (below), with EmDash's values. A workbook over its limit and a conversion over the source limit are `too_large` (413), as EmDash's `TOO_LARGE`; every workbook problem is `invalid_source` (422). | `plugin/xlsx.ts:62-91`, `:129-152`. |
-| X10 | **Shared strings are packed**: one string holding them all and an offset per string, so a million strings cost 8 MB of offsets on top of their text, not a PHP string each. | PHP spends about 56 bytes on each small string; EmDash's limits would otherwise need about 100 MB on PHP. |
+| X10 | **Shared strings are packed**: one string holding them all and an offset per string, so a million strings cost about 16 MB of offsets (a packed PHP array of ints) on top of their text, not a PHP string each. | PHP spends about 56 bytes on each small string; EmDash's limits would otherwise need about 100 MB on PHP. |
+| X11 | **Workbook lists are capped** (fix round 1): more than 131,072 relationships in `xl/_rels/workbook.xml.rels`, 65,536 sheets in `xl/workbook.xml`, 65,536 custom number formats or 65,536 cell styles refuse the workbook with `invalid_source` ("The workbook has more than 65,536 cell styles"). Excel stays far below them (64,000 cell formats at most, a few hundred custom formats; a relationship per sheet plus a few parts). The shared contract has them (`template-format.md` §1, emdash #93); EmDash adopts them later (§8). | A 755 KB workbook of 20 million `<xf/>`, or an 848 KB one of 3.4 million `<sheet>`, exhausted PHP's memory: a fatal error, not a refusal. |
 
 ## 3. Limits
 
@@ -44,6 +45,7 @@ The shared fixtures `readers/xlsx-*.xlsx` pin the records, header names and warn
 | One part, uncompressed | 100 MiB from the directory, and counted while inflating | the same |
 | Expansion | at most 200 times the compressed size | the same |
 | Shared strings | 1,000,000 strings and 50 MiB | the same |
+| Workbook lists | 131,072 relationships; 65,536 sheets, custom number formats and cell styles | none yet (contract §8 item 5) |
 | One element (a row, a shared string) | 4 MiB of its names, attribute values and text | 4 MiB of its bytes |
 | Rows and columns | 1,048,576 and 16,384 (XFD) | the same |
 | Nesting | libxml's default, 256 levels | 1000 levels outside a record |
@@ -51,6 +53,9 @@ The shared fixtures `readers/xlsx-*.xlsx` pin the records, header names and warn
 | All converted records | `wp_max_upload_size()`; `too_large` | `maxSourceBytes`, 32 MiB on Workers |
 
 ## 4. Differences that remain
+
+- The workbook-list caps (X11) apply on WordPress only until EmDash adopts them.
+- Without `ext-xmlreader`, a workbook is `invalid_source` ("Reading .xlsx files needs the PHP extension xmlreader").
 
 - A `<!DOCTYPE>` without an internal subset is refused (X5); EmDash ignores it.
 - An element's 4 MiB is counted on its content, not its markup, so a row just under 4 MiB of XML may be read here and
