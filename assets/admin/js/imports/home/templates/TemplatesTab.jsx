@@ -128,7 +128,7 @@ function ConfirmDelete( { t, busy, error, onCancel, onConfirm } ) {
 					{ sprintf(
 						/* translators: %s: the template's name. */
 						__(
-							"%s can't be restored. The entries it imported stay.",
+							'Delete the template %s? Jobs made from it keep their copy.',
 							'flux-importer'
 						),
 						t.name
