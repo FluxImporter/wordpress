@@ -41,15 +41,23 @@
         <exclude-pattern>src/Importer/TermResolver.php</exclude-pattern>
         <exclude-pattern>src/Storage/Database/ImporterMigration.php</exclude-pattern>
         <exclude-pattern>src/Storage/Repositories/TemplateRepository.php</exclude-pattern>
+        <!-- URL sources and fetch steps (parity slice 3) port EmDash's sources the same way. -->
+        <exclude-pattern>src/Sources/Provider/*</exclude-pattern>
+        <exclude-pattern>src/Sources/Url/*</exclude-pattern>
+        <exclude-pattern>src/Security/*</exclude-pattern>
+        <exclude-pattern>src/Storage/Repositories/SourceRepository.php</exclude-pattern>
+        <exclude-pattern>src/Api/Endpoints/SourcesEndpoint.php</exclude-pattern>
     </rule>
     <rule ref="Squiz.Commenting.FunctionComment.MissingParamName">
         <exclude-pattern>src/Template/*</exclude-pattern>
+        <exclude-pattern>src/Storage/Repositories/SourceRepository.php</exclude-pattern>
     </rule>
     <rule ref="Squiz.Commenting.FunctionComment.EmptyThrows">
         <exclude-pattern>src/Sources/Readers/*</exclude-pattern>
     </rule>
     <rule ref="Squiz.Commenting.FunctionCommentThrowTag">
         <exclude-pattern>src/Sources/Readers/*</exclude-pattern>
+        <exclude-pattern>src/Sources/Provider/*</exclude-pattern>
     </rule>
 
     <config name="minimum_supported_wp_version" value="6.5"/>

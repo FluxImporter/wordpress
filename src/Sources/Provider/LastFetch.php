@@ -1,0 +1,143 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Sources\Provider;
+
+/**
+ * What a successful fetch saves on the source (EmDash `LastFetch`, `sources/fetcher.ts:37-57`). `stagedId` names the
+ * staged file (EmDash's `uploadId`); `records` is how many records a job read from it; `state` is a provider's
+ * change-detection state, a flat object of strings and finite numbers that no route shows.
+ */
+final class LastFetch
+{
+    /**
+     * @param array<string, string|int|float>|null $state
+     */
+    public function __construct(
+        public readonly string $at,
+        public readonly int $status,
+        public readonly ?string $etag,
+        public readonly ?string $lastModified,
+        public readonly string $sha256,
+        public readonly int $bytes,
+        public readonly string $stagedId,
+        public readonly ?int $records = null,
+        public readonly ?array $state = null
+    ) {
+    }
+
+    /**
+     * An ISO 8601 time in UTC with milliseconds, as JavaScript's `toISOString()` writes it.
+     */
+    public static function iso(float $seconds): string
+    {
+        $whole = (int) floor($seconds);
+
+        return gmdate('Y-m-d\TH:i:s', $whole) . sprintf('.%03dZ', (int) floor(($seconds - $whole) * 1000));
+    }
+
+    /**
+     * This fetch with other values for some fields (named as the constructor's parameters).
+     *
+     * @param array<string, mixed> $changes
+     */
+    public function with(array $changes): self
+    {
+        $values = array_merge($this->fields(), $changes);
+
+        return new self(
+            (string) $values['at'],
+            (int) $values['status'],
+            null === $values['etag'] ? null : (string) $values['etag'],
+            null === $values['lastModified'] ? null : (string) $values['lastModified'],
+            (string) $values['sha256'],
+            (int) $values['bytes'],
+            (string) $values['stagedId'],
+            null === $values['records'] ? null : (int) $values['records'],
+            is_array($values['state']) ? $values['state'] : null,
+        );
+    }
+
+    /**
+     * The stored form, without the fields that are not set.
+     *
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        return array_filter($this->fields(), static fn (mixed $v): bool => null !== $v);
+    }
+
+    /**
+     * Reads the stored form; null for anything that isn't one.
+     */
+    public static function fromArray(mixed $data): ?self
+    {
+        if (! is_array($data)) {
+            return null;
+        }
+        $types = ['at' => 'is_string', 'status' => 'is_int', 'sha256' => 'is_string', 'bytes' => 'is_int'];
+        foreach ($types as $k => $is) {
+            if (! $is($data[$k] ?? null)) {
+                return null;
+            }
+        }
+        if (! is_string($data['stagedId'] ?? null)) {
+            return null;
+        }
+        $optional = static fn (string $k): ?string => is_string($data[$k] ?? null) ? $data[$k] : null;
+        $state = $data['state'] ?? null;
+
+        return new self(
+            $data['at'],
+            $data['status'],
+            $optional('etag'),
+            $optional('lastModified'),
+            $data['sha256'],
+            $data['bytes'],
+            $data['stagedId'],
+            is_int($data['records'] ?? null) ? $data['records'] : null,
+            self::validState($state) && is_array($state) ? $state : null,
+        );
+    }
+
+    /**
+     * Whether `$state` is absent or a flat object of strings and finite numbers (`plugin/sources.ts:557-564`).
+     */
+    public static function validState(mixed $state): bool
+    {
+        if (null === $state) {
+            return true;
+        }
+        if (! is_array($state) || (array_is_list($state) && [] !== $state)) {
+            return false;
+        }
+        foreach ($state as $key => $value) {
+            $number = (is_int($value) || is_float($value)) && is_finite((float) $value);
+            if (! is_string($key) || (! is_string($value) && ! $number)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function fields(): array
+    {
+        return [
+            'at'           => $this->at,
+            'status'       => $this->status,
+            'etag'         => $this->etag,
+            'lastModified' => $this->lastModified,
+            'sha256'       => $this->sha256,
+            'bytes'        => $this->bytes,
+            'stagedId'     => $this->stagedId,
+            'records'      => $this->records,
+            'state'        => $this->state,
+        ];
+    }
+}

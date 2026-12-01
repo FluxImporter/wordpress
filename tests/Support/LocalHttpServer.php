@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Support;
+
+use RuntimeException;
+
+/**
+ * PHP's built-in web server on 127.0.0.1 and a free port, answering every request with `$body` (and `$headers`).
+ * For the tests that need a real socket: cURL's pinning, and the transport's deadlines.
+ */
+final class LocalHttpServer
+{
+    /** @var resource */
+    private $process;
+
+    private function __construct(public readonly int $port, private readonly string $dir, $process)
+    {
+        $this->process = $process;
+    }
+
+    /**
+     * @param array<string, string> $headers
+     * @param int                   $delayMs Milliseconds before the answer.
+     * @param int                   $dripMs  Milliseconds between body bytes; 0 sends the body at once.
+     * @param array{string, string}|null $required A header name and value without which the answer is Relay's 401.
+     */
+    public static function start(
+        string $body,
+        array $headers = [],
+        int $delayMs = 0,
+        int $dripMs = 0,
+        ?array $required = null
+    ): self {
+        $dir = sys_get_temp_dir() . '/flux-http-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700, true);
+        file_put_contents($dir . '/body', $body);
+        $check = null === $required ? '' : sprintf(
+            'if (%s !== ($_SERVER[%s] ?? null)) { http_response_code(401); header("Content-Type: application/json"); '
+            . 'echo json_encode(["error" => ["code" => "UNAUTHORIZED", "message" => "Missing or wrong token"]]); '
+            . 'return true; } ',
+            var_export($required[1], true),
+            var_export('HTTP_' . strtoupper(str_replace('-', '_', $required[0])), true),
+        );
+        file_put_contents($dir . '/router.php', '<?php ' . $check . sprintf(
+            'usleep(%d); foreach (%s as $n => $v) { header($n . ": " . $v); } '
+            . '$b = file_get_contents(%s); if (0 === %d) { echo $b; return true; } '
+            . 'header("Content-Length: " . strlen($b)); while (ob_get_level() > 0) { ob_end_flush(); } '
+            . 'ob_implicit_flush(true); foreach (str_split($b) as $c) { echo $c; flush(); usleep(%d); } '
+            . 'return true;',
+            $delayMs * 1000,
+            var_export($headers, true),
+            var_export($dir . '/body', true),
+            $dripMs,
+            $dripMs * 1000,
+        ));
+        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        if (false === $socket) {
+            throw new RuntimeException('No free port');
+        }
+        $name = (string) stream_socket_get_name($socket, false);
+        fclose($socket);
+        $port = (int) substr($name, (int) strrpos($name, ':') + 1);
+
+        $process = proc_open(
+            [PHP_BINARY, '-S', '127.0.0.1:' . $port, $dir . '/router.php'],
+            [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes,
+            $dir,
+        );
+        if (! is_resource($process)) {
+            throw new RuntimeException('Could not start the server');
+        }
+        $deadline = microtime(true) + 5;
+        while (microtime(true) < $deadline) {
+            $probe = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+            if (false !== $probe) {
+                fclose($probe);
+                return new self($port, $dir, $process);
+            }
+            usleep(20_000);
+        }
+        proc_terminate($process);
+        throw new RuntimeException('The server did not start');
+    }
+
+    public function stop(): void
+    {
+        proc_terminate($this->process);
+        proc_close($this->process);
+        foreach (glob($this->dir . '/*') ?: [] as $file) {
+            unlink($file);
+        }
+        rmdir($this->dir);
+    }
+}

@@ -97,7 +97,7 @@ final class Plugin
 
     private function registerCoreServices(): void
     {
-        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 6;
+        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 7;
 
         $this->container->set(
             Migrator::class,
@@ -439,6 +439,7 @@ final class Plugin
                     $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
                 ),
         );
+        $this->registerSourceServices();
         $this->container->set(
             \FluxImporter\Cli\ImportCommand::class,
             static fn (Container $c): \FluxImporter\Cli\ImportCommand =>
@@ -493,6 +494,47 @@ final class Plugin
                 buildUrl: defined('FLUX_IMPORTER_BUILD_URL') ? FLUX_IMPORTER_BUILD_URL : '',
                 settings: $c->get(\FluxImporter\Settings\SettingsStore::class),
             ),
+        );
+    }
+
+    /**
+     * URL sources, credentials and fetch steps (parity slice 3).
+     */
+    private function registerSourceServices(): void
+    {
+        /** @var \wpdb $wpdb */
+        global $wpdb;
+        $wpdbRef = $wpdb;
+        $this->container->set(
+            \FluxImporter\Storage\Repositories\SourceRepository::class,
+            static fn (): \FluxImporter\Storage\Repositories\SourceRepository =>
+                new \FluxImporter\Storage\Repositories\SourceRepository($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Sources\StagedFiles::class,
+            static fn (): \FluxImporter\Sources\StagedFiles => \FluxImporter\Sources\StagedFiles::forSite(),
+        );
+        $this->container->set(
+            \FluxImporter\Security\CredentialStore::class,
+            static fn (): \FluxImporter\Security\CredentialStore => \FluxImporter\Security\CredentialStore::forSite(),
+        );
+        $this->container->set(
+            \FluxImporter\Sources\Provider\ProviderRegistry::class,
+            static fn (): \FluxImporter\Sources\Provider\ProviderRegistry =>
+                \FluxImporter\Sources\Provider\ProviderRegistry::forSite(new \FluxImporter\Sources\Url\UrlProvider(
+                    \FluxImporter\Security\UrlGuard::forSite(),
+                    new \FluxImporter\Sources\Url\CurlTransport(),
+                )),
+        );
+        $this->container->set(
+            \FluxImporter\Sources\Provider\FetchRunner::class,
+            static fn (Container $c): \FluxImporter\Sources\Provider\FetchRunner =>
+                new \FluxImporter\Sources\Provider\FetchRunner(
+                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                    $c->get(\FluxImporter\Sources\Provider\ProviderRegistry::class),
+                    $c->get(\FluxImporter\Security\CredentialStore::class),
+                    $c->get(\FluxImporter\Sources\StagedFiles::class),
+                ),
         );
     }
 }

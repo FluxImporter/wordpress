@@ -32,6 +32,13 @@ final class UninstallTest extends TestCase
             'ai'      => ['provider' => 'openai', 'api_key' => 'sk-x'],
         ];
         $GLOBALS['wp_test_options']['flux_importer_db_version'] = 5;
+        $GLOBALS['wp_test_options']['flux_importer_credentials'] = ['token' => ['kind' => 'secret', 'value' => 'fx1:x']];
+        $uploads = sys_get_temp_dir() . '/flux-uninstall-' . bin2hex(random_bytes(4));
+        $GLOBALS['wp_test_uploads_base'] = $uploads;
+        foreach (['staged/0123456789abcdef0123456789abcdef', 'staged/.htaccess', 'parts/index.php'] as $file) {
+            @mkdir(dirname($uploads . '/flux-importer/' . $file), 0700, true);
+            file_put_contents($uploads . '/flux-importer/' . $file, 'x');
+        }
 
         require_once dirname(__DIR__, 2) . '/uninstall.php';
 
@@ -40,9 +47,13 @@ final class UninstallTest extends TestCase
             $GLOBALS['wp_test_options']['flux_importer_settings'],
         );
         self::assertArrayNotHasKey('flux_importer_db_version', $GLOBALS['wp_test_options']);
+        self::assertArrayNotHasKey('flux_importer_credentials', $GLOBALS['wp_test_options']);
+        self::assertDirectoryDoesNotExist($uploads . '/flux-importer');
+        @rmdir($uploads);
         // The importers table is dropped too, for a site uninstalled before the v6 migration ran.
         self::assertSame([
             'DROP TABLE IF EXISTS `wp_fluximporter_templates`',
+            'DROP TABLE IF EXISTS `wp_fluximporter_sources`',
             'DROP TABLE IF EXISTS `wp_fluximporter_importers`',
             'DROP TABLE IF EXISTS `wp_fluximporter_logs`',
             'DROP TABLE IF EXISTS `wp_fluximporter_files`',

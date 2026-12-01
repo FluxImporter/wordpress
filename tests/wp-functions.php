@@ -1364,3 +1364,38 @@ if (! defined('ABSPATH')) {
 if (! defined('WPINC')) {
     define('WPINC', 'wp-includes');
 }
+
+if (! function_exists('wp_get_environment_type')) {
+    function wp_get_environment_type(): string
+    {
+        return (string) ($GLOBALS['wp_test_environment_type'] ?? 'production');
+    }
+}
+
+if (! function_exists('_doing_it_wrong')) {
+    function _doing_it_wrong(string $function_name, string $message, string $version): void
+    {
+        $GLOBALS['wp_test_calls']['_doing_it_wrong'][] = compact('function_name', 'message', 'version');
+    }
+}
+
+if (! function_exists('wp_mkdir_p')) {
+    function wp_mkdir_p(string $target): bool
+    {
+        return is_dir($target) || mkdir($target, 0755, true);
+    }
+}
+
+if (! function_exists('wp_parse_url')) {
+    function wp_parse_url(string $url, int $component = -1): mixed
+    {
+        return parse_url($url, $component);
+    }
+}
+
+if (! function_exists('esc_html')) {
+    function esc_html(string $text): string
+    {
+        return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+    }
+}
