@@ -69,4 +69,36 @@ final class DiffTest extends TestCase
         self::assertSame('plain', Diff::comparisonOf(['type' => 'string']));
         self::assertSame('plain', Diff::comparisonOf([]));
     }
+
+    /**
+     * What V8's `Date.parse` reads under `TZ=UTC` (Node 22), for forms the shared fixture leaves out.
+     */
+    public function test_reads_dates_as_v8_does(): void
+    {
+        $cases = [
+            '2026-04-31' => '2026-05-01T00:00:00.000Z',
+            '2026-02-30T00:00:00Z' => '2026-03-02T00:00:00.000Z',
+            '2026-12-01t06:00:00z' => '2026-12-01T06:00:00.000Z',
+            '2026-12-01T06:00:00.123456Z' => '2026-12-01T06:00:00.123Z',
+            '2026-12-01T06:00:00+23:59' => '2026-11-30T06:01:00.000Z',
+            '2026-12-01 6:0' => '2026-12-01T06:00:00.000Z',
+            '2026-12-01 06:00:00 GMT+0200' => '2026-12-01T04:00:00.000Z',
+            '2026/12/1' => '2026-12-01T00:00:00.000Z',
+            '1/12/2026' => '2026-01-12T00:00:00.000Z',
+            'dec 1, 2026' => '2026-12-01T00:00:00.000Z',
+            'Tuesday, December 1, 2026' => '2026-12-01T00:00:00.000Z',
+            'Tue Dec 01 2026 06:00:00 GMT+0000 (Coordinated Universal Time)' => '2026-12-01T06:00:00.000Z',
+            'Feb 30, 2026' => '2026-03-02T00:00:00.000Z',
+            '+002026-12-01T06:00:00Z' => '2026-12-01T06:00:00.000Z',
+        ];
+        foreach ($cases as $text => $iso) {
+            self::assertSame(Diff::parseDate($iso), Diff::parseDate($text), $text);
+            self::assertNotNull(Diff::parseDate($text), $text);
+        }
+        foreach (['2026-12-01T24:30:00Z', '2026-12-01T23:60:00Z', '2026-04-32', '2026-12-01T06:00:00+24:00',
+            '2026-12-01T6:00:00Z', '2026-12-01 06', '13/01/2026', '-000000-01-01T00:00:00Z', '2026-13-01 00:00:00',
+            '2026-12-01T06Z', '1764568800000', 'now'] as $text) {
+            self::assertNull(Diff::parseDate($text), $text);
+        }
+    }
 }
