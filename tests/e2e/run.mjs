@@ -265,9 +265,9 @@ await step( page, 'settings-ai-bad-key', async () => {
 	return 'invalid key rejected without leaking it';
 } );
 
-// ------------------------------------------------------- template, job, run
-// The wizard comes with Task 15; until then a template is saved, and a job created and
-// run, through flux-importer/v1 the way the wizard will call it.
+// ------------------------------------------------------- template, dry run, run
+// The wizard comes with Task 15; until then a template is saved and a dry run created
+// through flux-importer/v1, and the Jobs tab shows its plan and runs the import.
 let fileId = null;
 let templateId = null;
 let jobId = null;
@@ -322,33 +322,63 @@ await step( page, 'rest-save-a-template', async () => {
 	return `template ${ templateId }; problems ${ answer.body.check.problems.length }; invalid and duplicate refused`;
 } );
 
-await step( page, 'rest-create-and-run-the-job', async () => {
-	const created = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';' } );
+await step( page, 'rest-create-a-dry-run', async () => {
+	// Over REST a real run starts only from a finished dry run.
+	const real = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';' } );
+	if ( 409 !== real.status || 'dry_run_required' !== real.body.code ) {
+		throw new Error( `a real run without a dry run answered ${ real.status } ${ real.body.code }` );
+	}
+	const created = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';', dryRun: true } );
 	if ( 201 !== created.status ) {
 		throw new Error( `create answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
 	}
 	jobId = created.body.id;
-	if ( 3 !== created.body.total || 2 !== created.body.chunks ) {
-		throw new Error( `expected 3 records in 2 chunks, got ${ created.body.total } in ${ created.body.chunks }` );
+	if ( ! created.body.dryRun || 'created' !== created.body.status ) {
+		throw new Error( `expected a waiting dry run, got ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
 	}
-	let job = created.body;
-	let calls = 0;
-	while ( [ 'pending', 'running', 'paused' ].includes( job.status ) && calls < 20 ) {
-		const ran = await rest( 'POST', `jobs/${ jobId }/run` );
-		if ( 200 !== ran.status ) {
-			throw new Error( `run answered ${ ran.status }: ${ JSON.stringify( ran.body ).slice( 0, 200 ) }` );
-		}
-		job = ran.body;
-		calls += 1;
+	const early = await rest( 'POST', `jobs/${ jobId }/start` );
+	if ( 409 !== early.status || 'dry_run_incomplete' !== early.body.code ) {
+		throw new Error( `starting an unfinished dry run answered ${ early.status } ${ early.body.code }` );
 	}
-	if ( 'completed' !== job.status || 3 !== job.stats.created ) {
-		throw new Error( `job ended ${ job.status }: ${ JSON.stringify( job.stats ).slice( 0, 300 ) }` );
+	return `dry run ${ jobId } waiting; a real run without it refused`;
+} );
+
+// The Jobs tab runs the dry run from its plan, shows what it would do, and runs the import.
+await step( page, 'jobs-dry-run-plan-and-run', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+	await importsApp().waitFor( { timeout: 20000 } );
+	await importsApp().locator( '.flux-imports-dry-runs summary' ).click();
+	await importsApp().locator( `[data-dry-run="${ jobId }"]` ).click();
+	const dialog = page.getByRole( 'dialog', { name: `Dry run of ${ NAME }` } );
+	await dialog.waitFor( { timeout: 10000 } );
+	await dialog.getByText( 'Dry run of 3 records. Nothing is written yet.' ).waitFor( { timeout: 30000 } );
+	const counts = await dialog.locator( '.flux-imports-plan__tiles' ).innerText();
+	if ( ! /3\s+to create/.test( counts ) ) {
+		throw new Error( `the plan's counts read "${ counts.replace( /\n/g, ' ' ) }"` );
 	}
-	const read = await rest( 'GET', `jobs/${ jobId }` );
-	if ( 'completed' !== read.body.status ) {
-		throw new Error( 'GET jobs/<id> does not say completed' );
+	await dialog.getByText( 'post_title: — → Semicolon Lamp' ).waitFor( { timeout: 10000 } );
+	const posts = await rest( 'GET', 'jobs?dryRun=1' );
+	const listed = posts.body.items.find( ( j ) => j.id === jobId );
+	if ( ! listed || 'completed' !== listed.status ) {
+		throw new Error( 'the dry run did not complete' );
 	}
-	return `job ${ jobId } completed in ${ calls } run calls; created ${ job.stats.created }`;
+	await page.waitForTimeout( 400 );
+	await shot( page, 'jobs-dry-run-plan' );
+	await dialog.getByRole( 'button', { name: 'Run import' } ).click();
+	await dialog.waitFor( { state: 'detached', timeout: 10000 } );
+	const row = importsApp().locator( '.flux-imports-jobs tbody tr' ).filter( { hasText: NAME } ).first();
+	await row.getByText( 'Completed' ).waitFor( { timeout: 30000 } );
+	const text = await row.innerText();
+	if ( ! /3 created/.test( text ) ) {
+		throw new Error( `the import's row reads "${ text.replace( /\n/g, ' ' ) }"` );
+	}
+	await page.waitForTimeout( 400 );
+	await shot( page, 'jobs-after-run' );
+	const again = await rest( 'POST', `jobs/${ jobId }/start` );
+	if ( 200 !== again.status ) {
+		throw new Error( `starting the dry run again answered ${ again.status }` );
+	}
+	return `dry run ${ jobId } planned 3 creates; Run import created 3; starting it again returns job ${ again.body.id }`;
 } );
 
 await step( page, 'verify-posts-created', async () => {

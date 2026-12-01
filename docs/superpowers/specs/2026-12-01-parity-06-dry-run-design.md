@@ -25,8 +25,8 @@ field's value before and after). Over REST and in the admin, a real run starts o
 - `src/Jobs/`: `JobRepository`, `RecordRepository`, `RecordRow`, `JobSource`, `JobProgress`, `JobCounters`, `JobRunner`,
   `RecordPlanner`, `Diff`, `Fingerprints`, `Hooks`. Slice 1's `JobRunner`, `ChunkedProcessor`, `ChunkResult`, chunk
   queue (`src/Queue/`), `LogRepository` and `SliceOneJobs` are removed. `ImportBudget` stays: the new runner's step
-  checks it after each record. The Settings screen's Chunk size and Redis queue settings no longer do anything; part 3
-  removes them from the screen and the schema.
+  checks it after each record. The Settings screen's Chunk size and Redis queue settings no longer do anything; removing
+  them (the screen, the schema and the settings tests built on them) is left to a follow-up.
 - The readers resume from a byte offset, as EmDash's do, so a job streams its records and never holds them.
 - REST: `jobs` (list, create a dry run), `jobs/{id}` (get), `jobs/{id}/run` (one step), `jobs/{id}/start` (the real
   run of a dry run), `jobs/{id}/pause`, `/resume`, `/cancel`, `jobs/{id}/records` (the rows, paged).
