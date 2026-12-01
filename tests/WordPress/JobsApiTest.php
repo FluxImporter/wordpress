@@ -251,8 +251,18 @@ final class JobsApiTest extends TestCase
         }
         self::assertSame('template_not_runnable', $refused);
 
-        // A registered "2024": the job finds it attached to posts, maps it and assigns the terms.
+        // A registered "2024": the job finds it attached to posts, maps it and assigns the terms. WordPress core
+        // itself mishandles a taxonomy named with digits only: its term counting (6.5) and term cache warn on it,
+        // whoever writes the post, so warnings from wp-includes/taxonomy.php are let through here; any other fails.
         register_taxonomy('2024', 'post', ['hierarchical' => true]);
+        $previous = null;
+        $previous = set_error_handler(static function (int $no, string $message, string $file = '', int $line = 0) use (&$previous): bool {
+            if (str_ends_with($file, '/wp-includes/taxonomy.php')) {
+                return true;
+            }
+
+            return is_callable($previous) && (bool) $previous($no, $message, $file, $line);
+        }, E_WARNING);
         try {
             $template['taxonomies'] = (object) ['2024' => ['from' => 'name', 'create' => true]];
             $id = $this->save('Taxonomy 2024', $template);
@@ -260,18 +270,10 @@ final class JobsApiTest extends TestCase
             self::assertSame(201, $job->get_status(), (string) wp_json_encode($job->get_data()));
             $ran = $this->call('POST', '/jobs/' . $job->get_data()['id'] . '/run')->get_data();
             self::assertSame('completed', $ran['status'] ?? null, (string) wp_json_encode($ran));
-            // WordPress's own term cache warns on a taxonomy named with digits only (update_object_term_cache), so
-            // the post is found without priming it.
-            $posts = get_posts([
-                'post_type'              => 'post',
-                'post_status'            => 'any',
-                'meta_key'               => '_flux_importer_key', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-                'meta_value'             => 'A1', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
-                'fields'                 => 'ids',
-            ]);
-            self::assertCount(1, $posts);
-            self::assertSame(['Lamp'], wp_get_object_terms($posts[0], '2024', ['fields' => 'names']));
+            self::assertSame([2, 1], [$ran['stats']['created'], $ran['stats']['failed']], (string) wp_json_encode($ran['stats']));
+            self::assertSame(['Lamp'], wp_get_object_terms(self::postFor('A1')->ID, '2024', ['fields' => 'names']));
         } finally {
+            restore_error_handler();
             unregister_taxonomy('2024');
         }
     }
