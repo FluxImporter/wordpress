@@ -579,6 +579,78 @@ await step( page, 'schedules-create-a-schedule', async () => {
 	}
 } );
 
+// ------------------------------------------------------------ templates as files
+// The walk's template is exported through its menu (the download is read back), then the
+// shared EmDash file is imported through the dialog: it waits to be re-mapped (parity slice 5,
+// T5) and is deleted through its menu; anything left goes in `finally`.
+await step( page, 'templates-export-import-delete', async () => {
+	const imported = `E2E From EmDash ${ Date.now() }`;
+	const emdash = readFileSync( `${ HERE }/../Fixtures/shared/templates/emdash-posts-csv.json` );
+	try {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=templates`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		await importsApp().getByRole( 'button', { name: `Actions for ${ NAME }` } ).click();
+		const [ download ] = await Promise.all( [
+			page.waitForEvent( 'download' ),
+			page.getByRole( 'menuitem', { name: 'Export' } ).click(),
+		] );
+		const file = JSON.parse( readFileSync( await download.path(), 'utf8' ) );
+		if ( 'flux-importer' !== file.generator?.plugin || NAME !== file.name || ! file.template?.target ) {
+			throw new Error( `the export is not this template's file: ${ JSON.stringify( file ).slice( 0, 200 ) }` );
+		}
+		await importsApp().getByRole( 'status' ).filter( { hasText: `Exported ${ NAME }.` } ).waitFor( { timeout: 10000 } );
+
+		await importsApp().getByRole( 'button', { name: 'Import a template' } ).click();
+		const dialog = page.getByRole( 'dialog', { name: 'Import a template' } );
+		await dialog.waitFor( { timeout: 5000 } );
+		await dialog.locator( 'input[type="file"]' ).setInputFiles( {
+			name: 'emdash-posts-csv.json',
+			mimeType: 'application/json',
+			buffer: emdash,
+		} );
+		await dialog.getByText( 'Chosen file: emdash-posts-csv.json' ).waitFor( { timeout: 5000 } );
+		await dialog.getByLabel( 'New name (optional)' ).fill( imported );
+		await page.waitForTimeout( 500 );
+		await shot( page, 'templates-import-dialog' );
+		await dialog.getByRole( 'button', { name: 'Import', exact: true } ).click();
+		await importsApp()
+			.getByRole( 'status' )
+			.filter( { hasText: `Imported ${ imported }. It needs re-mapping before it runs.` } )
+			.waitFor( { timeout: 10000 } );
+		const tableRow = importsApp().locator( 'tbody tr' ).filter( { hasText: imported } );
+		await tableRow.waitFor( { timeout: 10000 } );
+		const text = await tableRow.innerText();
+		for ( const part of [ 'Needs re-mapping', 'No target yet', 'Posts with categories, tags and publish times.' ] ) {
+			if ( ! text.includes( part ) ) {
+				throw new Error( `the row does not show "${ part }": ${ text.replace( /\s+/g, ' ' ) }` );
+			}
+		}
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		if ( overflow > 0 ) {
+			throw new Error( `the Templates tab scrolls sideways by ${ overflow }px` );
+		}
+		await shot( page, 'templates-imported' );
+
+		await importsApp().getByRole( 'button', { name: `Actions for ${ imported }` } ).click();
+		await page.getByRole( 'menuitem', { name: 'Delete' } ).click();
+		const confirm = page.getByRole( 'dialog', { name: `Delete ${ imported }`, exact: true } );
+		await confirm.getByRole( 'button', { name: 'Delete template' } ).click();
+		await importsApp().getByRole( 'status' ).filter( { hasText: `Deleted ${ imported }.` } ).waitFor( { timeout: 10000 } );
+		const after = await rest( 'GET', 'templates' );
+		if ( after.body.items.some( ( item ) => item.name === imported ) ) {
+			throw new Error( 'the imported template is still listed after Delete' );
+		}
+		return `exported "${ NAME }" (${ download.suggestedFilename() }); imported the EmDash file as "${ imported }", waiting to be re-mapped; deleted it`;
+	} finally {
+		const left = await rest( 'GET', 'templates' );
+		for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === imported ) ) {
+			await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+		}
+	}
+} );
+
 // ---------------------------------------------------------- retired screens
 await step( page, 'retired-screens-are-gone', async () => {
 	const menu = await page.locator( '#adminmenu a[href*="page=flux-importer"]' ).allInnerTexts();

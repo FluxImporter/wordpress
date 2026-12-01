@@ -82,7 +82,12 @@ export function Home() {
 	const label = labels();
 	const panels = {
 		jobs: () => <JobsTab list={ lists.jobs } />,
-		templates: () => <TemplatesTab list={ lists.templates } />,
+		templates: () => (
+			<TemplatesTab
+				list={ lists.templates }
+				schedules={ lists.schedules }
+			/>
+		),
 		sources: () => <SourcesTab list={ lists.sources } />,
 		schedules: () => (
 			<SchedulesTab
