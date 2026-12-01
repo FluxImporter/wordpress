@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace FluxImporter\Jobs;
 
 /**
- * A job after a step (spec J7): its status (`JobStatus`), whether another step has work to do, and its counters
- * (EmDash's `Counters`).
+ * A job after a step (spec J7): its status (`JobStatus`), whether another step has work to do, its counters
+ * (EmDash's `Counters`), and whether the step did nothing because another step holds the job (`busy`): a caller
+ * stepping it in a loop then waits before it asks again.
  */
 final class JobProgress
 {
@@ -16,7 +17,8 @@ final class JobProgress
     public function __construct(
         public readonly string $status,
         public readonly bool $more,
-        public readonly array $counters
+        public readonly array $counters,
+        public readonly bool $busy = false
     ) {
     }
 }

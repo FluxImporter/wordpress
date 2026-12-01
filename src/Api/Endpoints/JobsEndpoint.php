@@ -124,7 +124,9 @@ final class JobsEndpoint extends BaseEndpoint
             return $this->fromException($e);
         }
 
-        return new WP_REST_Response(['more' => $progress->more] + (array) $this->jobs->get($id));
+        return new WP_REST_Response(
+            ['more' => $progress->more, 'busy' => $progress->busy] + (array) $this->jobs->get($id),
+        );
     }
 
     public function start(WP_REST_Request $request): WP_REST_Response|WP_Error

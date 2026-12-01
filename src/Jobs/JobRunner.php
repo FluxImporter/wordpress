@@ -324,7 +324,7 @@ final class JobRunner
         $holder = bin2hex(random_bytes(8));
         $expires = $now + (int) ceil($budgetSeconds) + self::LEASE_GRACE_SECONDS;
         if (! $this->jobs->acquireLease($jobId, $holder, $expires, $now)) {
-            return self::progress($job, true);
+            return self::progress($job, true, true);
         }
         $lease = new \ArrayObject(['held' => true]);
         $jobs = $this->jobs;
@@ -1008,9 +1008,9 @@ final class JobRunner
     /**
      * @param array<string, mixed> $job
      */
-    private static function progress(array $job, bool $more): JobProgress
+    private static function progress(array $job, bool $more, bool $busy = false): JobProgress
     {
-        return new JobProgress((string) $job['status'], $more, JobCounters::of((array) $job['counters']));
+        return new JobProgress((string) $job['status'], $more, JobCounters::of((array) $job['counters']), $busy);
     }
 
     /**

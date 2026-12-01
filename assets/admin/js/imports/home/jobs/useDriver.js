@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
-import { stepJob } from './api.js';
+import { stepToEnd } from './steps.js';
 
 /**
  * Runs jobs from the page: `drive(id)` calls `jobs/{id}/run` one step after another until the
- * job has no more work, the page goes, or `stop(id)`. Each step's answer is kept in `latest`, so
- * a row shows its progress before the list is read again. A job left mid-way (the page closed)
- * keeps its cursor: Run picks it up again.
+ * job has no more work, the page goes, or `stop(id)`, waiting longer each time another process
+ * holds the job (`stepToEnd`). Each step's answer is kept in `latest`, so a row shows its
+ * progress before the list is read again. A job left mid-way (the page closed) keeps its cursor:
+ * Run picks it up again. `drive` resolves with the last answer (with `elsewhere` when another
+ * process kept the job), or null when it was stopped.
  *
  * @param {Function} onEnd Called when a drive ends, however it ends.
  * @return {{latest: Object, driving: number[], drive: Function, stop: Function}} The driver.
@@ -32,20 +34,14 @@ export function useDriver( onEnd ) {
 			}
 			active.current.add( id );
 			setDriving( ( ids ) => [ ...ids, id ] );
-			let job = null;
 			try {
-				while ( active.current.has( id ) && mounted.current ) {
-					job = await stepJob( id );
-					if ( ! mounted.current ) {
-						break;
-					}
-					const step = job;
-					setLatest( ( all ) => ( { ...all, [ id ]: step } ) );
-					if ( ! step.more ) {
-						break;
-					}
-				}
-				return job;
+				const { job, elsewhere, stopped } = await stepToEnd( id, {
+					keepGoing: () =>
+						active.current.has( id ) && mounted.current,
+					onStep: ( step ) =>
+						setLatest( ( all ) => ( { ...all, [ id ]: step } ) ),
+				} );
+				return stopped ? null : { ...job, elsewhere };
 			} finally {
 				active.current.delete( id );
 				if ( mounted.current ) {

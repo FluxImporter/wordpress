@@ -426,3 +426,429 @@ describe( 'JobsTab', () => {
 		expect( results ).toHaveNoViolations();
 	} );
 } );
+
+describe( 'JobsTab after review', () => {
+	afterEach( () => {
+		jest.useRealTimers();
+	} );
+
+	it( 'waits longer each time another process holds the import, then says so', async () => {
+		jest.useFakeTimers();
+		const calls = answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'POST jobs/5/run': job( {
+				id: 5,
+				status: 'running',
+				read: 1,
+				more: true,
+				busy: true,
+			} ),
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( { id: 5, status: 'running', read: 1 } ),
+				] ) }
+			/>
+		);
+		const runs = () => calls.filter( ( c ) => 'POST jobs/5/run' === c );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Run Products' } )
+		);
+		await act( async () => {} );
+		expect( runs() ).toHaveLength( 1 );
+		await act( async () => {
+			jest.advanceTimersByTime( 999 );
+		} );
+		expect( runs() ).toHaveLength( 1 );
+		await act( async () => {
+			jest.advanceTimersByTime( 1 );
+		} );
+		expect( runs() ).toHaveLength( 2 );
+		await act( async () => {
+			jest.advanceTimersByTime( 1999 );
+		} );
+		expect( runs() ).toHaveLength( 2 );
+		for ( let i = 0; i < 20; i++ ) {
+			await act( async () => {
+				jest.advanceTimersByTime( 8000 );
+			} );
+		}
+		expect( runs() ).toHaveLength( 10 );
+		expect( screen.getByRole( 'status' ) ).toHaveTextContent(
+			'Another process is running Products. The list shows how far it got.'
+		);
+	} );
+
+	it( 'backs off while another process holds a dry run the plan is checking', async () => {
+		jest.useFakeTimers();
+		const dry = job( {
+			id: 7,
+			dryRun: true,
+			status: 'running',
+			read: 0,
+			counters: {},
+		} );
+		const calls = answer( {
+			'GET jobs?dryRun=1': { items: [ dry ], hasMore: false, total: 1 },
+			'POST jobs/7/run': { ...dry, more: true, busy: true },
+		} );
+		render( <JobsTab list={ ready( [] ) } /> );
+		fireEvent.click( await screen.findByText( 'Dry runs: 1' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'View plan of Products' } )
+		);
+		await act( async () => {} );
+		expect( calls.filter( ( c ) => 'POST jobs/7/run' === c ) ).toHaveLength(
+			1
+		);
+		await act( async () => {
+			jest.advanceTimersByTime( 500 );
+		} );
+		expect( calls.filter( ( c ) => 'POST jobs/7/run' === c ) ).toHaveLength(
+			1
+		);
+	} );
+
+	it( 'hides the zero counts of a plan, and says when nothing changes', async () => {
+		const dry = job( {
+			id: 7,
+			dryRun: true,
+			counters: { created: 2, updated: 0, unchanged: 0, failed: 0 },
+		} );
+		const none = job( {
+			id: 9,
+			dryRun: true,
+			templateName: 'Pages',
+			counters: { created: 0, updated: 0, unchanged: 0, failed: 0 },
+		} );
+		answer( {
+			'GET jobs?dryRun=1': {
+				items: [ dry, none ],
+				hasMore: false,
+				total: 2,
+			},
+			'GET jobs/7/records?after=-1&limit=50': {
+				items: [],
+				hasMore: false,
+				total: 0,
+			},
+			'GET jobs/9/records?after=-1&limit=50': {
+				items: [],
+				hasMore: false,
+				total: 0,
+			},
+		} );
+		render( <JobsTab list={ ready( [] ) } /> );
+		fireEvent.click( await screen.findByText( 'Dry runs: 2' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'View plan of Products' } )
+		);
+		let dialog = screen.getByRole( 'dialog', {
+			name: 'Dry run of Products',
+		} );
+		expect( dialog ).toHaveTextContent( '2 to create' );
+		expect( dialog ).not.toHaveTextContent( '0 to update' );
+		expect( dialog ).not.toHaveTextContent( '0 filtered out' );
+		await within( dialog ).findByText( 'No records match this filter.' );
+		fireEvent.click( within( dialog ).getByText( 'Close' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'View plan of Pages' } )
+		);
+		dialog = screen.getByRole( 'dialog', { name: 'Dry run of Pages' } );
+		expect( dialog ).toHaveTextContent( 'No changes' );
+		expect( dialog ).not.toHaveTextContent( '0 to create' );
+		await within( dialog ).findByText( 'No records match this filter.' );
+	} );
+
+	it( 'moves focus to the row when Run ends and its button goes', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'POST jobs/5/run': job( {
+				id: 5,
+				status: 'completed',
+				more: false,
+				updatedAt: '2026-12-01T10:02:00.000Z',
+			} ),
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( { id: 5, status: 'running', read: 1 } ),
+				] ) }
+			/>
+		);
+		const button = screen.getByRole( 'button', { name: 'Run Products' } );
+		button.focus();
+		fireEvent.click( button );
+
+		expect(
+			await screen.findByText( 'Products: Completed.' )
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: 'Run Products' } )
+		).not.toBeInTheDocument();
+		expect(
+			screen.getByText( 'Products', { selector: '[data-job="5"]' } )
+		).toHaveFocus();
+	} );
+
+	it( 'moves focus to the row when a cancel removes its buttons, and says it once', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'POST jobs/5/cancel': job( { id: 5, status: 'cancelled' } ),
+		} );
+		const before = ready( [ job( { id: 5, status: 'created' } ) ] );
+		const after = ready( [ job( { id: 5, status: 'cancelled' } ) ] );
+		const { rerender } = render( <JobsTab list={ before } /> );
+		before.refresh.mockImplementation( () =>
+			rerender( <JobsTab list={ after } /> )
+		);
+		const cancel = screen.getByRole( 'button', {
+			name: 'Cancel Products',
+		} );
+		cancel.focus();
+		fireEvent.click( cancel );
+		fireEvent.click(
+			within( screen.getByRole( 'dialog' ) ).getByRole( 'button', {
+				name: 'Cancel the import',
+			} )
+		);
+
+		expect(
+			await screen.findByText( 'Cancelled Products.' )
+		).toBeInTheDocument();
+		await waitFor( () =>
+			expect(
+				screen.getByText( 'Products', { selector: '[data-job="5"]' } )
+			).toHaveFocus()
+		);
+	} );
+
+	it( 'focuses the first new row after Load more, and pages by the last answer', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'GET jobs?cursor=3': {
+				items: [ job( { id: 1, templateName: 'Older' } ) ],
+				hasMore: false,
+				total: 4,
+			},
+		} );
+		render( <JobsTab list={ ready( [ job( { id: 3 } ) ], 4 ) } /> );
+
+		const more = screen.getByRole( 'button', { name: 'Load more' } );
+		more.focus();
+		fireEvent.click( more );
+
+		expect( await screen.findByText( 'Older' ) ).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: 'Load more' } )
+		).not.toBeInTheDocument();
+		expect(
+			screen.getByText( 'Older', { selector: '[data-job="1"]' } )
+		).toHaveFocus();
+	} );
+
+	it( 'offers no Resume or Run when the file the import reads is gone', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( {
+						id: 5,
+						status: 'failed',
+						sourceStored: false,
+						error: {
+							code: 'source_missing',
+							message:
+								'The file this job reads is no longer stored',
+						},
+					} ),
+					job( { id: 6, status: 'created', sourceStored: false } ),
+				] ) }
+			/>
+		);
+
+		expect(
+			screen.queryByRole( 'button', { name: /^Resume/ } )
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: /^Run/ } )
+		).not.toBeInTheDocument();
+		expect(
+			screen.getAllByRole( 'button', { name: 'Cancel Products' } )
+		).toHaveLength( 2 );
+		expect(
+			screen.getByText(
+				'The file this import reads is no longer stored.'
+			)
+		).toBeInTheDocument();
+		await act( async () => {} );
+	} );
+
+	it( 'reads the list again for a running import only, and not for one waiting to start', async () => {
+		jest.useFakeTimers();
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+		} );
+		const waiting = ready( [ job( { id: 6, status: 'created' } ) ] );
+		const { unmount } = render( <JobsTab list={ waiting } /> );
+		await act( async () => {
+			jest.advanceTimersByTime( 12000 );
+		} );
+		expect( waiting.refresh ).not.toHaveBeenCalled();
+		unmount();
+
+		const running = ready( [ job( { id: 5, status: 'running' } ) ] );
+		render( <JobsTab list={ running } /> );
+		await act( async () => {
+			jest.advanceTimersByTime( 5000 );
+		} );
+		expect( running.refresh ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'keeps its live regions mounted before they have anything to say', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+		} );
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+
+		expect( screen.getByRole( 'status' ) ).toBeEmptyDOMElement();
+		expect( screen.getByRole( 'alert' ) ).toBeEmptyDOMElement();
+		await act( async () => {} );
+	} );
+
+	it( 'shows the rows of the filter chosen last, whatever answers first', async () => {
+		const dry = job( { id: 7, dryRun: true } );
+		let slow;
+		const row = ( seq, key, status ) => ( {
+			seq,
+			status,
+			sourceKey: key,
+			action: 'failed' === status ? null : 'create',
+			changes: [],
+			errors: [],
+			warnings: [],
+		} );
+		answer( {
+			'GET jobs?dryRun=1': { items: [ dry ], hasMore: false, total: 1 },
+			'GET jobs/7/records?after=-1&limit=50': () =>
+				new Promise( ( resolve ) => {
+					slow = () =>
+						resolve( {
+							items: [ row( 0, 'ALL-1', 'planned' ) ],
+							hasMore: false,
+							total: 1,
+						} );
+				} ),
+			'GET jobs/7/records?after=-1&limit=50&status=failed': {
+				items: [ row( 1, 'FAILED-1', 'failed' ) ],
+				hasMore: false,
+				total: 1,
+			},
+		} );
+		render( <JobsTab list={ ready( [] ) } /> );
+		fireEvent.click( await screen.findByText( 'Dry runs: 1' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'View plan of Products' } )
+		);
+		const dialog = screen.getByRole( 'dialog' );
+		fireEvent.change( within( dialog ).getByLabelText( 'Show records' ), {
+			target: { value: 'failed' },
+		} );
+		expect(
+			await within( dialog ).findByText( 'FAILED-1' )
+		).toBeInTheDocument();
+		await act( async () => slow() );
+
+		expect( within( dialog ).getByText( 'FAILED-1' ) ).toBeInTheDocument();
+		expect(
+			within( dialog ).queryByText( 'ALL-1' )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'starts the import once however often Run import is pressed', async () => {
+		const dry = job( { id: 7, dryRun: true } );
+		let started;
+		const calls = answer( {
+			'GET jobs?dryRun=1': { items: [ dry ], hasMore: false, total: 1 },
+			'GET jobs/7/records?after=-1&limit=50': {
+				items: [],
+				hasMore: false,
+				total: 0,
+			},
+			'POST jobs/7/start': () =>
+				new Promise( ( resolve ) => {
+					started = () =>
+						resolve( job( { id: 8, status: 'created' } ) );
+				} ),
+			'POST jobs/8/run': job( { id: 8, more: false } ),
+		} );
+		render( <JobsTab list={ ready( [] ) } /> );
+		fireEvent.click( await screen.findByText( 'Dry runs: 1' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'View plan of Products' } )
+		);
+		const runImport = within( screen.getByRole( 'dialog' ) ).getByRole(
+			'button',
+			{ name: 'Run import' }
+		);
+		fireEvent.click( runImport );
+		fireEvent.click( runImport );
+		await act( async () => started() );
+
+		expect(
+			calls.filter( ( c ) => 'POST jobs/7/start' === c )
+		).toHaveLength( 1 );
+	} );
+
+	it( 'says Cancelled once when the page was running the import', async () => {
+		let step;
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'POST jobs/5/run': () =>
+				new Promise( ( resolve ) => {
+					step = resolve;
+				} ),
+			'POST jobs/5/cancel': job( { id: 5, status: 'cancelled' } ),
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( { id: 5, status: 'running', read: 1 } ),
+				] ) }
+			/>
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Run Products' } )
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Cancel Products' } )
+		);
+		fireEvent.click(
+			within( screen.getByRole( 'dialog' ) ).getByRole( 'button', {
+				name: 'Cancel the import',
+			} )
+		);
+		expect(
+			await screen.findByText( 'Cancelled Products.' )
+		).toBeInTheDocument();
+		await act( async () =>
+			step(
+				job( {
+					id: 5,
+					status: 'cancelled',
+					more: false,
+					updatedAt: '2026-12-01T10:03:00.000Z',
+				} )
+			)
+		);
+
+		expect( screen.getByRole( 'status' ) ).toHaveTextContent(
+			'Cancelled Products.'
+		);
+	} );
+} );
