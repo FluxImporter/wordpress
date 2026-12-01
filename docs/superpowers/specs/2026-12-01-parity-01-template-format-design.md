@@ -3,7 +3,7 @@
 Status: proposed
 Spec authority: WordPress track plan (`FluxImporter/emdash` `docs/superpowers/plans/2026-11-30-wordpress-track.md`), Task 4
 and Decisions P1, P3, P4, P5, P6, P8, P9 and P13; `docs/shared/template-format.md` §1-§7 (emdash `cd40617`, plus the
-contract PR of this slice, emdash #81); the EmDash pages `emdash/reference/template-format.md` and
+contract PR of this slice, emdash #81, merged as `04f7a79`); the EmDash pages `emdash/reference/template-format.md` and
 `emdash/reference/source-formats.md` (fluximporter-site `0e9ffa1`); EmDash `packages/emdash/src/engine/template.ts`,
 `engine/values.ts`, `engine/dates.ts`, `engine/links.ts`, `engine/shape.ts`, `engine/portable-text.ts` (options and
 limits only), `sources/readers.ts`, `sources/paths.ts`, `sources/csv.ts`, `sources/json.ts`, `sources/xml.ts`,
@@ -142,14 +142,16 @@ case-insensitive, whole-string matching:
 | `S`, `SSS` | 1-3 digits; 3 digits | milliseconds |
 | `Z`, `ZZ`, `ZZZ` | `+5`, `+05:00`, `+0500` | the same |
 | `z` | an IANA zone name | the zone name |
-| `X`, `x` | Unix seconds; milliseconds | the same |
+| `X`, `x` | no text: every value fails `invalid_date`, as in Luxon 3.7.2 | Unix seconds; milliseconds |
 | `'…'`, `''` | literal text; a quote | the same |
 
 A parsed weekday that disagrees with the date is invalid, as in Luxon. Any other run of ASCII letters (Luxon's macro
 tokens `D`…`FFFF`, `G`, `q`, `W`, `k`, `u`, `n`, unknown letters, and over-long runs such as `ddd`) is refused when the
 template is validated: problem `unsupported_date_format` at `fields.<name>.format`, `fields.<name>.output` or
 `publishAt.format`. EmDash accepts them; the contract PR (emdash #81) records the difference in `template-format.md`
-§5.
+§5. `X` and `x` are accepted wherever EmDash accepts them, as the contract lists them, but Luxon's `fromFormat`
+matches no text with them (checked with Luxon 3.7.2 on 2026-12-01), so a `format` holding one fails every value with
+`invalid_date` on both platforms; `unix` and `unixMs` read Unix times.
 
 ### S7. Readers port EmDash's scanners
 
@@ -161,8 +163,9 @@ the generator. Values are `mixed`, not only arrays: a JSON or JSON Lines record 
 (`readers/json-top-level`).
 
 The readers are byte-level ports of `sources/csv.ts:51`, `sources/json.ts` (the `JsonScanner` and `LineScanner`) and
-`sources/xml.ts` with `xml-record.ts`, reading the file in 64 KiB chunks: UTF-8 BOM skipped, UTF-16 BOM refused, 4 MiB
-per record, 1,000 levels of nesting, DTDs refused, only UTF-8 in an XML declaration. A JSON integer beyond 2^53 is
+`sources/xml.ts` with `xml-record.ts`, reading the file in 64 KiB chunks: UTF-8 BOM skipped, UTF-16 BOM refused by
+the JSON, JSON Lines and XML readers (EmDash's CSV reader only skips a UTF-8 BOM), 4 MiB per record, 1,000 levels of
+nesting (above the records for XML, as EmDash's scanner counts), DTDs refused, only UTF-8 in an XML declaration. A JSON integer beyond 2^53 is
 kept as its source text when the record holds 16 digits in a row (`keepUnsafeIntegers`, `json.ts:45`). CSV takes the
 `delimiter` option (P13, default `,`): a source setting, never a template key. `ReaderFactory::for($format)` maps
 `csv`, `json`, `jsonl` and `xml`; slice 2 registers `xlsx`.
@@ -333,6 +336,9 @@ Part 1, unit suite:
   `unsupported_date_format`, field targets.
 - `FilterMigrationTest`: 30 rules over the 14 operators on §7's 38 kinds of values, `ExpressionCompiler` against
   `RecordFilter::apply`, differing only as §7.3 items 1-3 allow, each warned; `regex` and over-4,096-byte rules.
+  Item 3 is warned on every rule that reads `S`, besides the rules §7.3 lists: a top-level array differs there too
+  (`not_contains "a"` on `[]`: PHP reads `"Array"`, the expression `"[]"`). The contract's "Warned on" list for item 3
+  should say so; until it does, WordPress warns on more rules than it names, never fewer.
 - Unit tests for `LuxonFormat`, `TemplateEngine`, `PortableTextHtml`, `SourcePaths`, `StepBudget` and each reader.
 
 Part 2:

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "collection": "products",
+  "locale": "en",
+  "key": {
+    "from": "sku"
+  },
+  "fields": {
+    "title": {
+      "type": "text",
+      "from": "name"
+    },
+    "price": {
+      "type": "number",
+      "from": "price"
+    },
+    "in_stock": {
+      "type": "boolean",
+      "from": "in_stock"
+    }
+  },
+  "taxonomies": {
+    "category": {
+      "from": "categories"
+    }
+  },
+  "rules": {
+    "mode": "upsert",
+    "updateFields": [
+      "price",
+      "in_stock",
+      "taxonomies.category"
+    ],
+    "owner": "shop-feed",
+    "missing": {
+      "action": "unpublish",
+      "maxPercent": 10
+    }
+  }
+}

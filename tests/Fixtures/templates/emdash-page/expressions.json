@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "collection": "products",
+  "locale": "en",
+  "key": {
+    "from": "sku"
+  },
+  "fields": {
+    "price": {
+      "type": "number",
+      "expr": "$round($number(price) * 1.2, 2)"
+    },
+    "name": {
+      "type": "text",
+      "expr": "first & ' ' & last"
+    }
+  },
+  "slug": {
+    "expr": "$lowercase($replace(title, ' ', '-'))"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "collection": "products",
+  "locale": "en",
+  "key": {
+    "from": "sku"
+  },
+  "fields": {
+    "title": {
+      "type": "text",
+      "from": "name"
+    }
+  },
+  "translationOf": {
+    "from": "source_sku",
+    "locale": "en-gb"
+  }
+}

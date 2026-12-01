@@ -1,0 +1,352 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Template;
+
+use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Template\Problem;
+use FluxImporter\Template\Template;
+use FluxImporter\Template\TemplateValidator;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Strict validation (template-format.md §1-§5): every key template v1 defines, `target`, the WordPress field targets
+ * and `blocks` pass; any other key is refused with EmDash's path and zod's message.
+ */
+final class TemplateValidatorTest extends TestCase
+{
+    private const PAGE = __DIR__ . '/../../Fixtures/templates/emdash-page/';
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function pageTemplates(): array
+    {
+        $rows = [];
+        foreach (glob(self::PAGE . '*.json') ?: [] as $file) {
+            $rows[basename($file, '.json')] = [$file];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function wordpressExamples(): array
+    {
+        return [
+            '§2 books' => [<<<'JSON'
+                {
+                  "version": 1,
+                  "source": { "format": "csv" },
+                  "target": { "entity": "post", "postType": "book" },
+                  "key": { "from": "isbn" },
+                  "slug": { "from": "title" },
+                  "fields": {
+                    "post_title": { "type": "text", "from": "title" },
+                    "post_excerpt": { "type": "text", "from": "summary" }
+                  },
+                  "taxonomies": {
+                    "genre": { "from": "genres", "separator": ";", "create": true }
+                  },
+                  "rules": { "mode": "upsert" }
+                }
+                JSON],
+            '§3 products' => [<<<'JSON'
+                {
+                  "version": 1,
+                  "source": { "format": "json", "records": "data.products" },
+                  "target": { "entity": "post", "postType": "product" },
+                  "key": { "from": "sku" },
+                  "fields": {
+                    "post_title": { "type": "text", "from": "name" },
+                    "post_status": { "type": "text", "expr": "active ? 'publish' : 'draft'" },
+                    "meta:price": { "type": "number", "from": "price.amount" },
+                    "meta:_external_url": { "type": "text", "from": "url" },
+                    "acf:release_date": { "type": "date", "from": "released", "format": "dd/MM/yyyy", "output": "yyyyMMdd" }
+                  },
+                  "rules": { "mode": "upsert", "updateFields": ["meta:price"] }
+                }
+                JSON],
+            '§4 block layout' => [<<<'JSON'
+                {
+                  "version": 1,
+                  "source": { "format": "csv", "filter": "status = 'active'" },
+                  "target": { "entity": "post", "postType": "page" },
+                  "key": { "from": "sku" },
+                  "slug": { "from": "name" },
+                  "fields": {
+                    "post_title": { "type": "text", "from": "name" },
+                    "post_content": { "type": "blocks", "layout": { "pattern": "42" } },
+                    "meta:sku": { "type": "text", "from": "sku" }
+                  },
+                  "rules": { "mode": "upsert", "protectEdited": true }
+                }
+                JSON],
+        ];
+    }
+
+    #[DataProvider('pageTemplates')]
+    public function test_accepts_every_template_on_the_emdash_page(string $file): void
+    {
+        $json = file_get_contents($file);
+        self::assertIsString($json);
+
+        self::assertSame([], self::strings((new TemplateValidator())->validate(JsonValue::decode($json))));
+    }
+
+    #[DataProvider('wordpressExamples')]
+    public function test_accepts_the_three_wordpress_examples(string $json): void
+    {
+        self::assertSame([], self::strings((new TemplateValidator())->validate(JsonValue::decode($json))));
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: list<string>}>
+     */
+    public static function unknownKeys(): array
+    {
+        $field = ['type' => 'text', 'from' => 'name'];
+        $base = [
+            'version' => 1,
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => $field],
+        ];
+
+        return [
+            'top level' => [
+                $base + ['extra' => 1],
+                ['template: Unrecognized key: "extra"'],
+            ],
+            'two at the top level' => [
+                $base + ['a' => 1, 'b' => 2],
+                ['template: Unrecognized keys: "a", "b"'],
+            ],
+            'in a mapping' => [
+                array_replace($base, ['fields' => ['post_title' => $field + ['trim' => true]]]),
+                ['fields.post_title: Unrecognized key: "trim"'],
+            ],
+            'in source' => [
+                $base + ['source' => ['format' => 'csv', 'delimiter' => ';']],
+                ['source: Unrecognized key: "delimiter"'],
+            ],
+            'in target' => [
+                array_replace($base, ['target' => ['entity' => 'post', 'postType' => 'post', 'status' => 'x']]),
+                ['target: Unrecognized key: "status"'],
+            ],
+            'in rules.missing' => [
+                $base + ['rules' => ['owner' => 'feed', 'missing' => ['action' => 'trash', 'delete' => true]]],
+                ['rules.missing: Unrecognized key: "delete"'],
+            ],
+            'in a taxonomy' => [
+                $base + ['taxonomies' => ['category' => ['from' => 'c', 'parent' => 'x']]],
+                ['taxonomies.category: Unrecognized key: "parent"'],
+            ],
+            'in a block layout' => [
+                array_replace($base, ['fields' => [
+                    'post_title' => $field,
+                    'post_content' => ['type' => 'blocks', 'layout' => ['pattern' => '42', 'page' => 7]],
+                ]]),
+                ['fields.post_content.layout: Unrecognized key: "page"'],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $template
+     * @param list<string>         $problems
+     */
+    #[DataProvider('unknownKeys')]
+    public function test_refuses_unknown_keys_with_path(array $template, array $problems): void
+    {
+        self::assertSame($problems, self::strings((new TemplateValidator())->validate($template)));
+    }
+
+    public function test_keeps_collection_locale_bylines_translationOf(): void
+    {
+        $template = [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'collection' => 'posts',
+            'locale' => 'en',
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'title']],
+            'bylines' => ['from' => 'authors', 'match' => 'name'],
+            'translationOf' => ['from' => 'source_id', 'locale' => 'fr'],
+        ];
+        $validator = new TemplateValidator();
+
+        self::assertSame([], self::strings($validator->validate($template)));
+        self::assertSame($template, Template::fromValidated($template)->toArray());
+
+        $warnings = $validator->jobWarnings(Template::fromValidated($template));
+        self::assertCount(2, $warnings);
+        self::assertStringContainsString('bylines', $warnings[0]);
+        self::assertStringContainsString('translationOf', $warnings[1]);
+    }
+
+    public function test_still_checks_collection_and_locale_it_ignores(): void
+    {
+        $template = [
+            'version' => 1,
+            'collection' => 'Posts',
+            'locale' => '',
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'title']],
+        ];
+
+        self::assertSame(
+            [
+                'collection: Invalid string: must match pattern /^[a-z][a-z0-9_]{0,62}$/',
+                'locale: Too small: expected string to have >=1 characters',
+            ],
+            self::strings((new TemplateValidator())->validate($template)),
+        );
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function localisedTokens(): array
+    {
+        return [
+            'D' => ['D', 'fields.when.format'],
+            'DD' => ['DD', 'fields.when.format'],
+            'tt' => ['tt', 'fields.when.format'],
+            'f' => ['f', 'fields.when.format'],
+            'FFFF in output' => ['FFFF', 'fields.when.output'],
+            'T unquoted' => ['yyyy-MM-ddTHH:mm', 'fields.when.format'],
+        ];
+    }
+
+    #[DataProvider('localisedTokens')]
+    public function test_refuses_localised_date_tokens(string $format, string $path): void
+    {
+        $key = str_ends_with($path, 'output') ? 'output' : 'format';
+        $template = [
+            'version' => 1,
+            'key' => ['from' => 'id'],
+            'fields' => [
+                'post_title' => ['type' => 'text', 'from' => 'title'],
+                'when' => ['type' => 'date', 'from' => 'when', $key => $format],
+            ],
+        ];
+
+        $problems = (new TemplateValidator())->validate($template);
+
+        self::assertCount(1, $problems);
+        self::assertSame($path, $problems[0]->path);
+        self::assertSame('unsupported_date_format', $problems[0]->code);
+    }
+
+    public function test_accepts_quoted_literals_and_supported_tokens(): void
+    {
+        $template = [
+            'version' => 1,
+            'key' => ['from' => 'id'],
+            'fields' => [
+                'post_title' => ['type' => 'text', 'from' => 'title'],
+                'meta:when' => [
+                    'type' => 'date',
+                    'from' => 'when',
+                    'format' => "yyyy-MM-dd'T'HH:mm:ss.SSS ZZ",
+                    'output' => "EEEE d MMMM yyyy 'at' h:mm a",
+                ],
+            ],
+            'publishAt' => ['from' => 'go', 'format' => 'dd/MM/yy HH:mm', 'tz' => 'site'],
+        ];
+
+        self::assertSame([], self::strings((new TemplateValidator())->validate($template)));
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2: list<string>}>
+     */
+    public static function fieldTargets(): array
+    {
+        $text = ['type' => 'text', 'from' => 'x'];
+        $post = ['entity' => 'post', 'postType' => 'post'];
+
+        return [
+            'a meta key without its prefix' => [$post, ['price' => $text], ['fields.price: "price" is not a core field of a post; meta keys take the "meta:" prefix']],
+            'post_name' => [$post, ['post_name' => $text], ['fields.post_name: "post_name" is written by the top-level "slug"']],
+            'empty meta key' => [$post, ['meta:' => $text], ['fields.meta:: A meta key is 1 to 195 characters']],
+            'unregistered prefix' => [$post, ['woo:price' => $text], ['fields.woo:price: No destination is registered for the prefix "woo"']],
+            'a user field on a post' => [$post, ['user_email' => $text], ['fields.user_email: "user_email" is not a core field of a post; meta keys take the "meta:" prefix']],
+            'a term field on a term' => [['entity' => 'term', 'taxonomy' => 'category'], ['name' => $text, 'description' => $text], []],
+            'a user field on a user' => [['entity' => 'user'], ['user_login' => $text, 'role' => $text, 'meta:x' => $text], []],
+            'blocks outside post_content' => [$post, ['post_excerpt' => ['type' => 'blocks', 'layout' => ['pattern' => 'a/b']]], ['fields.post_excerpt: "blocks" is only for post_content of a post target']],
+            'blocks with from' => [$post, ['post_content' => ['type' => 'blocks', 'from' => 'x', 'layout' => ['pattern' => 'a/b']]], ['fields.post_content: Unrecognized key: "from"']],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $target
+     * @param array<string, mixed> $fields
+     * @param list<string>         $problems
+     */
+    #[DataProvider('fieldTargets')]
+    public function test_checks_field_targets_against_the_entity(array $target, array $fields, array $problems): void
+    {
+        $template = ['version' => 1, 'target' => $target, 'key' => ['from' => 'id'], 'fields' => $fields];
+
+        self::assertSame($problems, self::strings((new TemplateValidator())->validate($template)));
+    }
+
+    public function test_refuses_publish_at_with_post_status(): void
+    {
+        $template = [
+            'version' => 1,
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'id'],
+            'fields' => ['post_status' => ['type' => 'text', 'from' => 's']],
+            'publishAt' => ['from' => 'when'],
+        ];
+
+        self::assertSame(
+            ['publishAt: A template with publishAt can\'t also map post_status'],
+            self::strings((new TemplateValidator())->validate($template)),
+        );
+    }
+
+    public function test_reports_emdash_shape_problems(): void
+    {
+        $template = [
+            'version' => 2,
+            'source' => ['format' => 'jsonl', 'records' => 'a'],
+            'key' => ['from' => 'id', 'expr' => 'id'],
+            'fields' => [
+                'price' => ['type' => 'number', 'from' => 'p', 'decimal' => ',', 'thousands' => ','],
+            ],
+        ];
+
+        self::assertSame(
+            ['version: Invalid input: expected 1', 'key: Set exactly one of "from" and "expr"', 'fields.price: thousands must differ from decimal'],
+            self::strings((new TemplateValidator())->validate($template)),
+        );
+        $valid = [
+            'version' => 1,
+            'source' => ['format' => 'jsonl', 'records' => 'a'],
+            'key' => ['from' => 'id'],
+            'fields' => ['price' => ['type' => 'number', 'from' => 'p']],
+        ];
+        self::assertSame(
+            ['source.records is not allowed for jsonl'],
+            self::strings((new TemplateValidator())->validate($valid)),
+        );
+    }
+
+    /**
+     * @param  list<Problem> $problems
+     * @return list<string>
+     */
+    private static function strings(array $problems): array
+    {
+        return array_map(static fn (Problem $p): string => (string) $p, $problems);
+    }
+}

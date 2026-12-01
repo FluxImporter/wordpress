@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "source": {
+    "format": "csv",
+    "filter": "status = 'active'"
+  },
+  "collection": "products",
+  "locale": "en",
+  "key": {
+    "from": "sku"
+  },
+  "slug": {
+    "from": "name"
+  },
+  "fields": {
+    "title": {
+      "type": "text",
+      "from": "name"
+    },
+    "price": {
+      "type": "number",
+      "from": "price",
+      "decimal": ",",
+      "thousands": "."
+    },
+    "released": {
+      "type": "date",
+      "from": "released",
+      "format": "dd/MM/yyyy",
+      "tz": "Europe/Paris"
+    },
+    "in_stock": {
+      "type": "boolean",
+      "from": "in_stock"
+    },
+    "colour": {
+      "type": "select",
+      "from": "colour",
+      "map": {
+        "Bordeaux": "red"
+      }
+    },
+    "label": {
+      "type": "text",
+      "expr": "name & ' (' & sku & ')'"
+    },
+    "photo": {
+      "type": "image",
+      "from": "image_url",
+      "alt": {
+        "from": "name"
+      }
+    },
+    "body": {
+      "type": "portableText",
+      "from": "description",
+      "format": "html"
+    }
+  },
+  "taxonomies": {
+    "category": {
+      "from": "categories",
+      "separator": ";",
+      "create": true
+    }
+  },
+  "rules": {
+    "mode": "upsert",
+    "protectEdited": true
+  }
+}

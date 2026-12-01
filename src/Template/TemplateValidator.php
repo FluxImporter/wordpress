@@ -1,0 +1,1070 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Template;
+
+use FluxImporter\Destination\DestinationRegistry;
+use FluxImporter\Expressions\CompiledExpression;
+use FluxImporter\Expressions\ExpressionCompiler;
+use FluxImporter\Sources\Readers\SourcePaths;
+use stdClass;
+
+// phpcs:disable Generic.Metrics.CyclomaticComplexity.MaxExceeded,Generic.Metrics.NestingLevel.MaxExceeded
+
+/**
+ * Template v1 as EmDash checks it (`templateShapeProblems`, engine/shape.ts), with WordPress's additions
+ * (template-format.md §2-§5): `target`, the WordPress field targets, the `blocks` mapping, the WordPress taxonomy
+ * name rule, `publishAt` against `post_date` and `post_status`, and the date tokens WordPress implements. Problems
+ * carry EmDash's paths and zod 4's messages.
+ */
+final class TemplateValidator
+{
+    public const SLUG_RE = '/^[a-z][a-z0-9_]{0,62}$/D';
+
+    public const OWNER_PATTERN = '/^[A-Za-z0-9._:-]{1,100}$/D';
+
+    public const OWNER_RULE = "An owner is 1-100 characters of A-Z, a-z, 0-9, '.', '_', ':' and '-'";
+
+    public const TAXONOMY_NAME_RE = '/^[a-z0-9_-]{1,32}$/D';
+
+    public const MAX_UPDATE_FIELDS = 200;
+
+    public const MAX_MEDIA_MAPPINGS = 5;
+
+    public const MAX_PORTABLE_TEXT_MAPPINGS = 3;
+
+    private const MAX_TAXONOMIES = 20;
+
+    private const XLSX_MAX_ROWS = 1048576;
+
+    private const FORMATS = ['csv', 'json', 'jsonl', 'xml', 'xlsx'];
+
+    private const TYPES = [
+        'text', 'number', 'date', 'boolean', 'select', 'multiSelect', 'json', 'slug', 'reference', 'image', 'file',
+        'portableText', 'blocks',
+    ];
+
+    private const ONE_SOURCE = 'Set exactly one of "from" and "expr"';
+
+    private const NAME_RULE = 'Use only a-z, 0-9, _ and -';
+
+    /** @var list<Problem> */
+    private array $problems = [];
+
+    private readonly SiteInterface $site;
+
+    /** @var array<string, \FluxImporter\Destination\PrefixedFieldInterface>|null */
+    private ?array $prefixes;
+
+    /**
+     * `$prefixes` are the registered field prefixes; the destination registry's by default.
+     *
+     * @param array<string, \FluxImporter\Destination\PrefixedFieldInterface>|null $prefixes
+     */
+    public function __construct(?SiteInterface $site = null, ?array $prefixes = null)
+    {
+        $this->site = $site ?? new WordPressSite();
+        $this->prefixes = $prefixes;
+    }
+
+    /**
+     * Every problem of the template on its own, in EmDash's order: the schema, `__proto__` keys, then what fits
+     * (paths, caps, rules, WordPress's rules, date tokens), the expressions (compiled, never evaluated) and the
+     * source block.
+     *
+     * @return list<Problem>
+     */
+    public function validate(mixed $template): array
+    {
+        $this->problems = [];
+        $t = $this->object($template, '');
+        if (null === $t) {
+            return $this->problems;
+        }
+        $this->schema($t);
+        $this->proto($template, '');
+        if ([] !== $this->problems) {
+            return $this->problems;
+        }
+        $this->fit($t);
+        $this->expressions($t);
+        $this->source($t);
+
+        return $this->problems;
+    }
+
+    /**
+     * The problems that stop a job on this site (spec S1): `target` present and registered, taxonomies registered for
+     * the post type, ACF active for `acf:` keys, prefixes still registered, `tz: "site"` readable, and the mapping
+     * types later slices bring (P6).
+     *
+     * @return list<Problem>
+     */
+    public function checkSite(Template $t): array
+    {
+        $problems = [];
+        $target = $t->target();
+        $entity = $t->entity();
+        if (null === $target || null === $entity) {
+            $message = 'A template needs a target on WordPress: posts, users or terms';
+            return [new Problem('target', $message, 'target_required')];
+        }
+        $postType = (string) ($target['postType'] ?? '');
+        $taxonomy = (string) ($target['taxonomy'] ?? '');
+        if ('post' === $entity && ! $this->site->postTypeExists($postType)) {
+            $problems[] = new Problem('target.postType', sprintf('Post type "%s" is not registered', $postType));
+        }
+        if ('term' === $entity && ! $this->site->taxonomyExists($taxonomy)) {
+            $problems[] = new Problem('target.taxonomy', sprintf('Taxonomy "%s" is not registered', $taxonomy));
+        }
+        $attached = 'post' === $entity ? $this->site->taxonomiesOf($postType) : [];
+        foreach (array_keys($t->taxonomies()) as $name) {
+            if (! $this->site->taxonomyExists($name)) {
+                $problems[] = new Problem('taxonomies.' . $name, sprintf('Taxonomy "%s" does not exist', $name));
+            } elseif (! in_array($name, $attached, true)) {
+                $problems[] = new Problem(
+                    'taxonomies.' . $name,
+                    sprintf('Taxonomy "%s" is not registered for post type "%s"', $name, $postType),
+                );
+            }
+        }
+        foreach ($t->fields() as $key => $mapping) {
+            $path = 'fields.' . $key;
+            $parsed = FieldTarget::parse($key, $entity, $this->prefixes());
+            if (is_string($parsed)) {
+                $problems[] = new Problem($path, $parsed);
+                continue;
+            }
+            if ('acf' === $parsed->kind && ! $this->site->acfActive()) {
+                $problems[] = new Problem($path, 'Advanced Custom Fields is not active');
+            }
+            $type = (string) ($mapping['type'] ?? '');
+            if (in_array($type, ['image', 'file', 'reference', 'blocks'], true)) {
+                $problems[] = new Problem(
+                    $path,
+                    sprintf('"%s" mappings arrive in a later version of Flux Importer for WordPress', $type),
+                    'not_supported_yet',
+                );
+            }
+            if ('date' === $type && 'site' === ($mapping['tz'] ?? null) && ! $this->siteZoneValid()) {
+                $problems[] = new Problem($path, sprintf(
+                    'Field "%s" reads dates in the site timezone, but "%s" is not a valid IANA timezone',
+                    $key,
+                    $this->site->timezone(),
+                ));
+            }
+        }
+        $publishAt = $t->publishAt();
+        if (null !== $publishAt && 'site' === ($publishAt['tz'] ?? null) && ! $this->siteZoneValid()) {
+            $problems[] = new Problem('publishAt', sprintf(
+                'publishAt reads times in the site timezone, but "%s" is not a valid IANA timezone',
+                $this->site->timezone(),
+            ));
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Warnings at job creation for the keys WordPress keeps but ignores (template-format.md §5, D9).
+     *
+     * @return list<string>
+     */
+    public function jobWarnings(Template $t): array
+    {
+        $warnings = [];
+        if ($t->has('bylines')) {
+            $warnings[] = 'WordPress ignores bylines; the template keeps them for EmDash';
+        }
+        if ($t->has('translationOf')) {
+            $warnings[] = 'WordPress ignores translationOf; each record is imported on its own';
+        }
+
+        return $warnings;
+    }
+
+    private function siteZoneValid(): bool
+    {
+        return null !== Zone::named($this->site->timezone());
+    }
+
+    /**
+     * @return array<string, \FluxImporter\Destination\PrefixedFieldInterface>
+     */
+    private function prefixes(): array
+    {
+        $this->prefixes ??= DestinationRegistry::getInstance()->prefixes();
+
+        return $this->prefixes;
+    }
+
+    /**
+     * @param array<string, mixed> $t
+     */
+    private function schema(array $t): void
+    {
+        $shape = [
+            'version' => fn (mixed $v, string $p) => $this->literal($v, $p, 1),
+            'source' => fn (mixed $v, string $p) => $this->sourceBlock($v, $p),
+            'target' => fn (mixed $v, string $p) => $this->target($v, $p),
+            'collection' => fn (mixed $v, string $p) => $this->string($v, $p, 1, null, self::SLUG_RE),
+            'locale' => fn (mixed $v, string $p) => $this->string($v, $p, 1),
+            'key' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, []),
+            'slug' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, []),
+            'translationOf' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, [
+                'locale' => fn (mixed $x, string $q) => $this->string($x, $q, 1),
+            ]),
+            'fields' => fn (mixed $v, string $p) => $this->fields($v, $p, $t),
+            'taxonomies' => fn (mixed $v, string $p) => $this->taxonomies($v, $p),
+            'bylines' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, [
+                'match' => fn (mixed $x, string $q) => $this->enum($x, $q, ['slug', 'name']),
+                'separator' => fn (mixed $x, string $q) => $this->string($x, $q, 1, 10),
+            ]),
+            'publishAt' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, [
+                'format' => fn (mixed $x, string $q) => $this->string($x, $q, 1),
+                'tz' => fn (mixed $x, string $q) => $this->timezone($x, $q),
+            ]),
+            'rules' => fn (mixed $v, string $p) => $this->rules($v, $p),
+        ];
+        $this->shape($t, '', $shape, ['version', 'key', 'fields']);
+    }
+
+    /**
+     * Checks an object's keys in the schema's order, then refuses keys it doesn't define. Returns whether the
+     * object and everything in it passed.
+     *
+     * @param array<string, mixed>                         $value
+     * @param array<string, callable(mixed, string): bool> $shape
+     * @param list<string>                                 $required
+     */
+    private function shape(array $value, string $path, array $shape, array $required): bool
+    {
+        $before = count($this->problems);
+        foreach ($shape as $key => $check) {
+            $at = self::join($path, $key);
+            if (! array_key_exists($key, $value)) {
+                if (in_array($key, $required, true)) {
+                    $this->problem($at, 'Invalid input: expected ' . self::expected($key) . ', received undefined');
+                }
+                continue;
+            }
+            $check($value[$key], $at);
+        }
+        $unknown = array_values(array_filter(
+            array_keys($value),
+            static fn (string $key): bool => ! array_key_exists($key, $shape) && '__proto__' !== $key,
+        ));
+        if ([] !== $unknown) {
+            $names = implode(', ', array_map(static fn (string $k): string => '"' . $k . '"', $unknown));
+            $this->problem($path, (1 === count($unknown) ? 'Unrecognized key: ' : 'Unrecognized keys: ') . $names);
+        }
+
+        return count($this->problems) === $before;
+    }
+
+    private static function expected(string $key): string
+    {
+        return match ($key) {
+            'version' => '1',
+            'fields', 'taxonomies' => 'record',
+            default => 'object',
+        };
+    }
+
+    /**
+     * An object as a PHP array keyed by string, or null (with the problem) for anything else. An empty PHP array is
+     * an empty object: decoded JSON can't always tell them apart.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function object(mixed $value, string $path, string $expected = 'object'): ?array
+    {
+        if ($value instanceof stdClass) {
+            $value = get_object_vars($value);
+        } elseif (! is_array($value) || ([] !== $value && array_is_list($value))) {
+            $this->problem($path, 'Invalid input: expected ' . $expected . ', received ' . self::kind($value));
+            return null;
+        }
+        $out = [];
+        foreach ($value as $key => $item) {
+            $out[(string) $key] = $item;
+        }
+
+        return $out;
+    }
+
+    private static function kind(mixed $value): string
+    {
+        return match (true) {
+            null === $value => 'null',
+            is_bool($value) => 'boolean',
+            is_int($value), is_float($value) => 'number',
+            is_string($value) => 'string',
+            is_array($value) && array_is_list($value) => 'array',
+            default => 'object',
+        };
+    }
+
+    private function literal(mixed $value, string $path, int $expected): bool
+    {
+        if ((is_int($value) || is_float($value)) && (float) $expected === (float) $value) {
+            return true;
+        }
+        $this->problem($path, 'Invalid input: expected ' . $expected);
+
+        return false;
+    }
+
+    private function string(mixed $value, string $path, int $min = 0, ?int $max = null, ?string $regex = null): bool
+    {
+        if (! is_string($value)) {
+            $this->problem($path, 'Invalid input: expected string, received ' . self::kind($value));
+            return false;
+        }
+        $ok = true;
+        $length = ValueConverters::utf16Length($value);
+        if ($length < $min) {
+            $this->problem($path, sprintf('Too small: expected string to have >=%d characters', $min));
+            $ok = false;
+        }
+        if (null !== $max && $length > $max) {
+            $this->problem($path, sprintf('Too big: expected string to have <=%d characters', $max));
+            $ok = false;
+        }
+        if (null !== $regex && 1 !== preg_match($regex, $value)) {
+            $shown = (string) preg_replace('/^\/(.*)\/D?$/', '/$1/', $regex);
+            $this->problem($path, 'Invalid string: must match pattern ' . $shown);
+            $ok = false;
+        }
+
+        return $ok;
+    }
+
+    private function boolean(mixed $value, string $path): bool
+    {
+        if (is_bool($value)) {
+            return true;
+        }
+        $this->problem($path, 'Invalid input: expected boolean, received ' . self::kind($value));
+
+        return false;
+    }
+
+    /**
+     * @param array<int, string> $options
+     */
+    private function enum(mixed $value, string $path, array $options): bool
+    {
+        if (is_string($value) && in_array($value, $options, true)) {
+            return true;
+        }
+        $this->problem($path, 'Invalid option: expected one of '
+            . implode('|', array_map(static fn (string $o): string => '"' . $o . '"', $options)));
+
+        return false;
+    }
+
+    private function integer(mixed $value, string $path, int $min, int $max): bool
+    {
+        if (! is_int($value) && ! is_float($value)) {
+            $this->problem($path, 'Invalid input: expected number, received ' . self::kind($value));
+            return false;
+        }
+        if (is_float($value) && (floor($value) !== $value || abs($value) > 9007199254740991.0)) {
+            $this->problem($path, 'Invalid input: expected int, received number');
+            return false;
+        }
+        if ($value < $min) {
+            $this->problem($path, sprintf('Too small: expected number to be >=%d', $min));
+            return false;
+        }
+        if ($value > $max) {
+            $this->problem($path, sprintf('Too big: expected number to be <=%d', $max));
+            return false;
+        }
+
+        return true;
+    }
+
+    private function timezone(mixed $value, string $path): bool
+    {
+        if (! $this->string($value, $path, 1)) {
+            return false;
+        }
+        if ('site' !== $value && null === Zone::named((string) $value)) {
+            $this->problem($path, 'Unknown timezone');
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * `from` or `expr`, the extra keys of `$more`, and exactly one source.
+     *
+     * @param array<string, callable(mixed, string): bool> $more
+     */
+    private function valueMapping(mixed $value, string $path, array $more): bool
+    {
+        $m = $this->object($value, $path);
+        if (null === $m) {
+            return false;
+        }
+        $shape = array_merge([
+            'from' => fn (mixed $v, string $p) => $this->string($v, $p, 1),
+            'expr' => fn (mixed $v, string $p) => $this->string($v, $p, 1),
+        ], $more);
+        if (! $this->shape($m, $path, $shape, [])) {
+            return false;
+        }
+
+        return $this->oneSource($m, $path);
+    }
+
+    /**
+     * @param array<string, mixed> $m
+     */
+    private function oneSource(array $m, string $path): bool
+    {
+        if (array_key_exists('from', $m) === array_key_exists('expr', $m)) {
+            $this->problem($path, self::ONE_SOURCE);
+            return false;
+        }
+
+        return true;
+    }
+
+    private function sourceBlock(mixed $value, string $path): bool
+    {
+        $source = $this->object($value, $path);
+        if (null === $source) {
+            return false;
+        }
+
+        return $this->shape($source, $path, [
+            'format' => fn (mixed $v, string $p) => $this->enum($v, $p, self::FORMATS),
+            'records' => fn (mixed $v, string $p) => $this->string($v, $p, 1),
+            'sheet' => function (mixed $v, string $p): bool {
+                if (is_string($v)) {
+                    return $this->string($v, $p, 1, 100);
+                }
+                if ((is_int($v) || is_float($v)) && floor((float) $v) === (float) $v && $v >= 1) {
+                    return true;
+                }
+                $this->problem($p, 'Invalid input');
+                return false;
+            },
+            'headerRow' => fn (mixed $v, string $p) => $this->integer($v, $p, 1, self::XLSX_MAX_ROWS),
+            'filter' => fn (mixed $v, string $p) => $this->string($v, $p, 1),
+        ], []);
+    }
+
+    private function target(mixed $value, string $path): bool
+    {
+        $target = $this->object($value, $path);
+        if (null === $target) {
+            return false;
+        }
+        $ok = $this->shape($target, $path, [
+            'entity' => fn (mixed $v, string $p) => $this->enum($v, $p, ['post', 'user', 'term']),
+            'postType' => fn (mixed $v, string $p) => $this->nameRule($v, $p, 20),
+            'taxonomy' => fn (mixed $v, string $p) => $this->nameRule($v, $p, 32),
+        ], ['entity']);
+        if (! $ok) {
+            return false;
+        }
+        $entity = (string) $target['entity'];
+        $wants = ['postType' => 'post' === $entity, 'taxonomy' => 'term' === $entity];
+        foreach ($wants as $key => $wanted) {
+            if ($wanted && ! array_key_exists($key, $target)) {
+                $this->problem($path, sprintf('A %s target needs %s', $entity, $key));
+                $ok = false;
+            } elseif (! $wanted && array_key_exists($key, $target)) {
+                $this->problem($path, sprintf('A %s target takes no %s', $entity, $key));
+                $ok = false;
+            }
+        }
+
+        return $ok;
+    }
+
+    private function nameRule(mixed $value, string $path, int $max): bool
+    {
+        if (! is_string($value)) {
+            $this->problem($path, 'Invalid input: expected string, received ' . self::kind($value));
+            return false;
+        }
+        $ok = $this->string($value, $path, 1, $max);
+        if (1 !== preg_match('/^[a-z0-9_-]+$/D', $value)) {
+            $this->problem($path, self::NAME_RULE);
+            $ok = false;
+        }
+
+        return $ok;
+    }
+
+    /**
+     * @param array<string, mixed> $t The whole template, for the target the keys are checked against.
+     */
+    private function fields(mixed $value, string $path, array $t): bool
+    {
+        $fields = $this->object($value, $path, 'record');
+        if (null === $fields) {
+            return false;
+        }
+        $ok = true;
+        foreach ($fields as $name => $mapping) {
+            $ok = $this->fieldMapping($mapping, self::join($path, $name)) && $ok;
+        }
+        $target = $t['target'] ?? null;
+        $target = $target instanceof stdClass ? get_object_vars($target) : $target;
+        $entity = is_array($target) && is_string($target['entity'] ?? null) ? $target['entity'] : null;
+        if (! in_array($entity, ['post', 'user', 'term', null], true)) {
+            $entity = null;
+        }
+        if ([] === $fields) {
+            $this->problem($path, 'Map at least one field');
+            $ok = false;
+        }
+        foreach ($fields as $name => $mapping) {
+            $at = self::join($path, $name);
+            if (null !== $entity) {
+                $parsed = FieldTarget::parse($name, $entity, $this->prefixes());
+                if (is_string($parsed)) {
+                    $this->problem($at, $parsed);
+                    $ok = false;
+                }
+            } elseif (
+                1 !== preg_match(self::SLUG_RE, $name)
+                && ! FieldTarget::validForSomeEntity($name, $this->prefixes())
+            ) {
+                $this->problem($at, sprintf('Invalid field name "%s"', $name));
+                $ok = false;
+            }
+            $type = is_array($mapping) ? ($mapping['type'] ?? null) : null;
+            if ('blocks' === $type && ('post_content' !== $name || ! in_array($entity, ['post', null], true))) {
+                $this->problem($at, '"blocks" is only for post_content of a post target');
+                $ok = false;
+            }
+        }
+
+        return $ok;
+    }
+
+    private function fieldMapping(mixed $value, string $path): bool
+    {
+        $m = $this->object($value, $path);
+        if (null === $m) {
+            return false;
+        }
+        $type = $m['type'] ?? null;
+        if (! is_string($type) || ! in_array($type, self::TYPES, true)) {
+            $this->problem(self::join($path, 'type'), 'Invalid discriminator value. Expected '
+                . implode(' | ', array_map(static fn (string $t): string => "'" . $t . "'", self::TYPES)));
+            return false;
+        }
+        $string = fn (int $min, ?int $max = null) => fn (mixed $v, string $p) => $this->string($v, $p, $min, $max);
+        $bool = fn (mixed $v, string $p) => $this->boolean($v, $p);
+        $enum = fn (array $options) => fn (mixed $v, string $p) => $this->enum($v, $p, $options);
+        $source = ['from' => $string(1), 'expr' => $string(1)];
+        $extra = match ($type) {
+            'number' => ['decimal' => $enum(['.', ',']), 'thousands' => $enum([',', '.', ' ', "'", '_'])],
+            'date' => [
+                'format' => $string(1),
+                'tz' => fn (mixed $v, string $p) => $this->timezone($v, $p),
+                'output' => $string(1, 100),
+            ],
+            'boolean' => [
+                'true' => fn (mixed $v, string $p) => $this->tokens($v, $p),
+                'false' => fn (mixed $v, string $p) => $this->tokens($v, $p),
+            ],
+            'select' => ['map' => fn (mixed $v, string $p) => $this->optionMap($v, $p), 'ignoreCase' => $bool],
+            'multiSelect' => [
+                'map' => fn (mixed $v, string $p) => $this->optionMap($v, $p),
+                'ignoreCase' => $bool,
+                'separator' => $string(1, 10),
+            ],
+            'json' => ['parse' => $bool],
+            'reference' => ['match' => $enum(['id', 'slug', 'key']), 'separator' => $string(1, 10)],
+            'image' => [
+                'alt' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, []),
+                'refresh' => $bool,
+            ],
+            'file' => ['refresh' => $bool],
+            'portableText' => [
+                'format' => $enum(['html', 'markdown', 'text']),
+                'baseUrl' => fn (mixed $v, string $p) => $this->baseUrl($v, $p),
+                'images' => $enum(['import', 'skip']),
+                'imageErrors' => $enum(['drop', 'fail']),
+                'unknownMarkup' => $enum(['warn', 'fail']),
+            ],
+            'blocks' => ['layout' => fn (mixed $v, string $p) => $this->layout($v, $p)],
+            default => [],
+        };
+        $shape = array_merge(['type' => static fn (): bool => true], 'blocks' === $type ? [] : $source, $extra);
+        $required = 'portableText' === $type ? ['format'] : ('blocks' === $type ? ['layout'] : []);
+        if (! $this->shape($m, $path, $shape, $required)) {
+            return false;
+        }
+        $ok = 'blocks' === $type || $this->oneSource($m, $path);
+        if ('number' === $type && isset($m['thousands']) && $m['thousands'] === ($m['decimal'] ?? '.')) {
+            $this->problem($path, 'thousands must differ from decimal');
+            $ok = false;
+        }
+        if ('boolean' === $type) {
+            $trues = is_array($m['true'] ?? null) ? $m['true'] : ValueConverters::TRUE_TOKENS;
+            $falses = is_array($m['false'] ?? null) ? $m['false'] : ValueConverters::FALSE_TOKENS;
+            $trues = array_map([self::class, 'token'], $trues);
+            $falses = array_map([self::class, 'token'], $falses);
+            foreach ($falses as $token) {
+                if (in_array($token, $trues, true)) {
+                    $this->problem($path, sprintf('"%s" is both a true and a false token', $token));
+                    $ok = false;
+                    break;
+                }
+            }
+        }
+
+        return $ok;
+    }
+
+    private static function token(mixed $t): string
+    {
+        return mb_strtolower(ValueConverters::jsTrim((string) $t));
+    }
+
+    private function tokens(mixed $value, string $path): bool
+    {
+        if (! is_array($value) || ([] !== $value && ! array_is_list($value))) {
+            $this->problem($path, 'Invalid input: expected array, received ' . self::kind($value));
+            return false;
+        }
+        $ok = true;
+        foreach ($value as $i => $token) {
+            $at = self::join($path, (string) $i);
+            if (! $this->string($token, $at, 1, 100)) {
+                $ok = false;
+            } elseif ('' === ValueConverters::jsTrim($token)) {
+                $this->problem($at, 'Tokens cannot be blank');
+                $ok = false;
+            }
+        }
+        if (count($value) < 1) {
+            $this->problem($path, 'Too small: expected array to have >=1 items');
+            $ok = false;
+        }
+        if (count($value) > 50) {
+            $this->problem($path, 'Too big: expected array to have <=50 items');
+            $ok = false;
+        }
+
+        return $ok;
+    }
+
+    private function optionMap(mixed $value, string $path): bool
+    {
+        $map = $this->object($value, $path, 'record');
+        if (null === $map) {
+            return false;
+        }
+        $ok = true;
+        foreach ($map as $key => $item) {
+            $at = self::join($path, $key);
+            $ok = $this->string($key, $at, 1, 200) && $ok;
+            $ok = $this->string($item, $at, 1, 200) && $ok;
+        }
+        if ($ok && count($map) > 1000) {
+            $this->problem($path, 'map takes at most 1,000 entries');
+            $ok = false;
+        }
+
+        return $ok;
+    }
+
+    private function baseUrl(mixed $value, string $path): bool
+    {
+        if (! $this->string($value, $path, 1)) {
+            return false;
+        }
+        $parts = parse_url((string) $value); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
+        $ok = is_array($parts) && in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)
+            && '' !== (string) ($parts['host'] ?? '') && ! isset($parts['user']) && ! isset($parts['pass']);
+        if (! $ok) {
+            $this->problem($path, 'baseUrl must be an absolute http or https URL');
+        }
+
+        return $ok;
+    }
+
+    private function layout(mixed $value, string $path): bool
+    {
+        $layout = $this->object($value, $path);
+        if (null === $layout) {
+            return false;
+        }
+
+        return $this->shape($layout, $path, [
+            'pattern' => fn (mixed $v, string $p) => $this->string($v, $p, 1, 200),
+        ], ['pattern']);
+    }
+
+    private function taxonomies(mixed $value, string $path): bool
+    {
+        $taxonomies = $this->object($value, $path, 'record');
+        if (null === $taxonomies) {
+            return false;
+        }
+        $ok = true;
+        foreach ($taxonomies as $name => $mapping) {
+            $at = self::join($path, $name);
+            $m = $this->object($mapping, $at);
+            if (null === $m) {
+                $ok = false;
+                continue;
+            }
+            $shape = [
+                'from' => fn (mixed $v, string $p) => $this->string($v, $p, 1),
+                'expr' => fn (mixed $v, string $p) => $this->string($v, $p, 1),
+                'match' => fn (mixed $v, string $p) => $this->enum($v, $p, ['slug', 'label']),
+                'separator' => fn (mixed $v, string $p) => $this->string($v, $p, 1, 10),
+                'hierarchy' => fn (mixed $v, string $p) => $this->string($v, $p, 1, 10),
+                'create' => fn (mixed $v, string $p) => $this->boolean($v, $p),
+            ];
+            if (! $this->shape($m, $at, $shape, [])) {
+                $ok = false;
+                continue;
+            }
+            $ok = $this->oneSource($m, $at) && $ok;
+            if (($m['hierarchy'] ?? '/') === ($m['separator'] ?? ',')) {
+                $this->problem($at, 'hierarchy must differ from separator');
+                $ok = false;
+            }
+        }
+        if (count($taxonomies) > self::MAX_TAXONOMIES) {
+            $this->problem($path, sprintf('Map at most %d taxonomies', self::MAX_TAXONOMIES));
+            $ok = false;
+        }
+        foreach (array_keys($taxonomies) as $name) {
+            if (1 !== preg_match(self::TAXONOMY_NAME_RE, $name)) {
+                $this->problem(self::join($path, $name), sprintf('Invalid taxonomy name "%s"', $name));
+                $ok = false;
+            }
+        }
+
+        return $ok;
+    }
+
+    private function rules(mixed $value, string $path): bool
+    {
+        $rules = $this->object($value, $path);
+        if (null === $rules) {
+            return false;
+        }
+        $ok = $this->shape($rules, $path, [
+            'mode' => fn (mixed $v, string $p) => $this->enum($v, $p, ['upsert', 'create', 'update']),
+            'updateFields' => function (mixed $v, string $p): bool {
+                if (! is_array($v) || ([] !== $v && ! array_is_list($v))) {
+                    $this->problem($p, 'Invalid input: expected array, received ' . self::kind($v));
+                    return false;
+                }
+                $ok = true;
+                foreach ($v as $i => $name) {
+                    $ok = $this->string($name, self::join($p, (string) $i), 1, 200) && $ok;
+                }
+                if (count($v) < 1) {
+                    $this->problem($p, 'Too small: expected array to have >=1 items');
+                    $ok = false;
+                } elseif (count($v) > self::MAX_UPDATE_FIELDS) {
+                    $this->problem($p, sprintf('Too big: expected array to have <=%d items', self::MAX_UPDATE_FIELDS));
+                    $ok = false;
+                }
+                return $ok;
+            },
+            'protectEdited' => fn (mixed $v, string $p) => $this->boolean($v, $p),
+            'owner' => function (mixed $v, string $p): bool {
+                if (! is_string($v)) {
+                    $this->problem($p, 'Invalid input: expected string, received ' . self::kind($v));
+                    return false;
+                }
+                if (1 !== preg_match(self::OWNER_PATTERN, $v)) {
+                    $this->problem($p, self::OWNER_RULE);
+                    return false;
+                }
+                return true;
+            },
+            'missing' => function (mixed $v, string $p): bool {
+                $missing = $this->object($v, $p);
+                if (null === $missing) {
+                    return false;
+                }
+                return $this->shape($missing, $p, [
+                    'action' => fn (mixed $x, string $q) => $this->enum($x, $q, ['trash', 'unpublish']),
+                    'maxPercent' => fn (mixed $x, string $q) => $this->integer($x, $q, 0, 100),
+                ], ['action']);
+            },
+        ], []);
+        if ($ok && array_key_exists('missing', $rules) && ! array_key_exists('owner', $rules)) {
+            $this->problem(self::join($path, 'missing'), 'rules.missing needs rules.owner');
+            $ok = false;
+        }
+
+        return $ok;
+    }
+
+    /**
+     * Every `__proto__` key in the raw input, as EmDash refuses it.
+     */
+    private function proto(mixed $value, string $path): void
+    {
+        if ($value instanceof stdClass) {
+            $value = get_object_vars($value);
+        }
+        if (! is_array($value)) {
+            return;
+        }
+        foreach ($value as $key => $item) {
+            if ('__proto__' === (string) $key) {
+                $this->problem($path, '"__proto__" is not allowed as a key');
+                continue;
+            }
+            $this->proto($item, self::join($path, (string) $key));
+        }
+    }
+
+    /**
+     * What fits (`templateShapeProblems` step 3-6) and WordPress's own rules.
+     *
+     * @param array<string, mixed> $raw
+     */
+    private function fit(array $raw): void
+    {
+        $t = Template::fromValidated($raw);
+        $format = $t->format();
+        if (in_array($format, ['json', 'jsonl', 'xml'], true)) {
+            foreach (self::paths($t) as [$where, $path]) {
+                $problem = SourcePaths::pathProblem($path, $format);
+                if (null !== $problem) {
+                    $this->problem($where, $problem);
+                }
+            }
+        }
+        $fields = $t->fields();
+        $types = array_map(static fn (array $m): string => (string) ($m['type'] ?? ''), $fields);
+        $media = count(array_filter($types, static fn (string $type): bool => 'image' === $type || 'file' === $type));
+        if ($media > self::MAX_MEDIA_MAPPINGS) {
+            $this->problem('fields', sprintf(
+                'The template maps %d image and file fields; at most %d are allowed',
+                $media,
+                self::MAX_MEDIA_MAPPINGS,
+            ));
+        }
+        $rich = count(array_filter($types, static fn (string $type): bool => 'portableText' === $type));
+        if ($rich > self::MAX_PORTABLE_TEXT_MAPPINGS) {
+            $this->problem('fields', sprintf(
+                'The template maps %d portableText fields; at most %d are allowed',
+                $rich,
+                self::MAX_PORTABLE_TEXT_MAPPINGS,
+            ));
+        }
+        $translation = $raw['translationOf'] ?? null;
+        $translation = $translation instanceof stdClass ? get_object_vars($translation) : $translation;
+        if (
+            is_array($translation) && isset($translation['locale'], $raw['locale'])
+            && mb_strtolower((string) $translation['locale']) === mb_strtolower((string) $raw['locale'])
+        ) {
+            $message = sprintf('translationOf.locale must differ from locale ("%s")', $raw['locale']);
+            $this->problem('translationOf.locale', $message);
+        }
+        foreach ($this->rulesProblems($t) as $problem) {
+            $this->problem('rules', $problem);
+        }
+        $publishAt = $t->publishAt();
+        if (null !== $publishAt) {
+            foreach (['post_date', 'post_status'] as $field) {
+                if (array_key_exists($field, $fields)) {
+                    $this->problem('publishAt', sprintf('A template with publishAt can\'t also map %s', $field));
+                }
+            }
+            $this->dateFormat($publishAt['format'] ?? null, 'publishAt.format');
+        }
+        if ([] !== $t->taxonomies() && ! in_array($t->entity(), ['post', null], true)) {
+            $this->problem('taxonomies', 'taxonomies apply only to a post target');
+        }
+        foreach ($fields as $name => $mapping) {
+            if ('date' !== ($mapping['type'] ?? null)) {
+                continue;
+            }
+            $this->dateFormat($mapping['format'] ?? null, 'fields.' . $name . '.format');
+            $this->dateFormat($mapping['output'] ?? null, 'fields.' . $name . '.output');
+        }
+    }
+
+    private function dateFormat(mixed $format, string $path): void
+    {
+        if (! is_string($format) || 'unix' === $format || 'unixMs' === $format) {
+            return;
+        }
+        $token = LuxonFormat::unsupportedToken($format);
+        if (null !== $token) {
+            $this->problems[] = new Problem($path, sprintf(
+                '"%s" is a date token Flux Importer for WordPress doesn\'t support: use the tokens listed in the '
+                . 'template format, and quote literal letters (\'T\')',
+                $token,
+            ), 'unsupported_date_format');
+        }
+    }
+
+    /**
+     * `rulesProblems` (engine/template.ts).
+     *
+     * @return list<string>
+     */
+    private function rulesProblems(Template $t): array
+    {
+        $rules = $t->rules();
+        if ([] === $rules) {
+            return [];
+        }
+        $problems = [];
+        $updates = isset($rules['updateFields']) || true === ($rules['protectEdited'] ?? null);
+        if ('create' === ($rules['mode'] ?? null) && $updates) {
+            $problems[] = 'rules.updateFields and rules.protectEdited apply to updates; mode create never updates';
+        }
+        $mapped = array_merge(
+            array_keys($t->fields()),
+            null === $t->slug() ? [] : ['slug'],
+            array_map(static fn (string $n): string => 'taxonomies.' . $n, array_keys($t->taxonomies())),
+            $t->has('bylines') ? ['bylines'] : [],
+        );
+        $seen = [];
+        foreach (is_array($rules['updateFields'] ?? null) ? $rules['updateFields'] : [] as $name) {
+            $name = (string) $name;
+            if (isset($seen[$name])) {
+                $problems[] = sprintf('rules.updateFields lists "%s" more than once', $name);
+            } elseif (! in_array($name, $mapped, true)) {
+                $problems[] = sprintf('rules.updateFields lists "%s", which the template does not map', $name);
+            }
+            $seen[$name] = true;
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Every `from` the template reads, with where it is (`templatePaths`).
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    private static function paths(Template $t): array
+    {
+        $raw = $t->toArray();
+        $froms = [];
+        $add = static function (string $where, mixed $mapping) use (&$froms): void {
+            $mapping = $mapping instanceof stdClass ? get_object_vars($mapping) : $mapping;
+            if (is_array($mapping) && is_string($mapping['from'] ?? null)) {
+                $froms[$mapping['from']] ??= [$where . '.from', $mapping['from']];
+            }
+        };
+        $add('key', $raw['key'] ?? null);
+        $add('translationOf', $raw['translationOf'] ?? null);
+        $add('slug', $raw['slug'] ?? null);
+        $add('publishAt', $raw['publishAt'] ?? null);
+        foreach ($t->fields() as $name => $mapping) {
+            $add('fields.' . $name, $mapping);
+            if ('image' === ($mapping['type'] ?? null)) {
+                $add('fields.' . $name . '.alt', $mapping['alt'] ?? null);
+            }
+        }
+        foreach ($t->taxonomies() as $name => $mapping) {
+            $add('taxonomies.' . $name, $mapping);
+        }
+        $add('bylines', $raw['bylines'] ?? null);
+
+        return array_values($froms);
+    }
+
+    /**
+     * Every expression, compiled and never evaluated; a problem names where it is (`source.filter`, `key.expr`).
+     *
+     * @param array<string, mixed> $raw
+     */
+    private function expressions(array $raw): void
+    {
+        $t = Template::fromValidated($raw);
+        $compiler = new ExpressionCompiler();
+        $compile = function (string $label, mixed $mapping, string $key = 'expr') use ($compiler): void {
+            $mapping = $mapping instanceof stdClass ? get_object_vars($mapping) : $mapping;
+            if (! is_array($mapping) || ! is_string($mapping[$key] ?? null)) {
+                return;
+            }
+            $result = $compiler->compile($mapping[$key]);
+            if (! $result instanceof CompiledExpression) {
+                $this->problem($label, $result);
+            }
+        };
+        $compile('source.filter', $t->source(), 'filter');
+        $compile('key.expr', $raw['key'] ?? null);
+        $compile('slug.expr', $raw['slug'] ?? null);
+        $compile('translationOf.expr', $raw['translationOf'] ?? null);
+        $compile('publishAt.expr', $raw['publishAt'] ?? null);
+        foreach ($t->fields() as $name => $mapping) {
+            $compile('fields.' . $name . '.expr', $mapping);
+            if ('image' === ($mapping['type'] ?? null)) {
+                $compile('fields.' . $name . '.alt.expr', $mapping['alt'] ?? null);
+            }
+        }
+        foreach ($t->taxonomies() as $name => $mapping) {
+            $compile('taxonomies.' . $name . '.expr', $mapping);
+        }
+        $compile('bylines.expr', $raw['bylines'] ?? null);
+    }
+
+    /**
+     * `checkSource` (sources/readers.ts).
+     *
+     * @param array<string, mixed> $raw
+     */
+    private function source(array $raw): void
+    {
+        $t = Template::fromValidated($raw);
+        $source = $t->source();
+        $format = $t->format();
+        if ('xlsx' !== $format) {
+            foreach (['sheet', 'headerRow'] as $key) {
+                if (array_key_exists($key, $source)) {
+                    $this->problem('source.' . $key, sprintf('source.%s is only allowed for xlsx', $key));
+                }
+            }
+        }
+        $records = $t->records();
+        if (in_array($format, ['csv', 'jsonl', 'xlsx'], true)) {
+            if (null !== $records) {
+                $this->problem('source.records', sprintf('source.records is not allowed for %s', $format));
+            }
+            return;
+        }
+        if (null === $records) {
+            if ('xml' === $format) {
+                $this->problem('source.records', 'source.records is required for xml, as in "feed/item"');
+            }
+            return;
+        }
+        $problem = SourcePaths::recordsPathProblem($records, $format);
+        if (null !== $problem) {
+            $this->problem('source.records', 'source.records: ' . $problem);
+        }
+    }
+
+    private function problem(string $path, string $message): void
+    {
+        $this->problems[] = new Problem($path, $message);
+    }
+
+    private static function join(string $path, string $key): string
+    {
+        return '' === $path ? $key : $path . '.' . $key;
+    }
+}
+
+// phpcs:enable

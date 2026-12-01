@@ -27,6 +27,22 @@
         <exclude-pattern>fluximporter.php</exclude-pattern>
     </rule>
 
+    <!-- The template engine and the readers port EmDash's TypeScript: their PHPStan types document only the
+         parameters that need them, and SourceError is thrown through private helpers. -->
+    <rule ref="Squiz.Commenting.FunctionComment.ParamNameNoMatch">
+        <exclude-pattern>src/Template/*</exclude-pattern>
+        <exclude-pattern>src/Sources/Readers/*</exclude-pattern>
+    </rule>
+    <rule ref="Squiz.Commenting.FunctionComment.MissingParamName">
+        <exclude-pattern>src/Template/*</exclude-pattern>
+    </rule>
+    <rule ref="Squiz.Commenting.FunctionComment.EmptyThrows">
+        <exclude-pattern>src/Sources/Readers/*</exclude-pattern>
+    </rule>
+    <rule ref="Squiz.Commenting.FunctionCommentThrowTag">
+        <exclude-pattern>src/Sources/Readers/*</exclude-pattern>
+    </rule>
+
     <config name="minimum_supported_wp_version" value="6.5"/>
     <config name="testVersion" value="8.1-"/>
 </ruleset>

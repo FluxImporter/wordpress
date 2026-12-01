@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "collection": "products",
+  "locale": "en",
+  "key": {
+    "from": "sku"
+  },
+  "fields": {
+    "price": {
+      "type": "number",
+      "from": "Price",
+      "decimal": ",",
+      "thousands": "."
+    }
+  }
+}
