@@ -13,7 +13,8 @@ use wpdb;
 /**
  * A lock in the options table (spec C7): the row `$name` holds `<expiry>:<token>`. `INSERT IGNORE` adds it for one
  * request only; `add_option()` can't, as it writes with `ON DUPLICATE KEY UPDATE`, which reports success to a second
- * racer whose value differs. A holder that dies leaves the row to run out after `TTL_SECONDS`.
+ * racer whose value differs. A holder that dies leaves the row to run out after `TTL_SECONDS`, or the shorter time a
+ * lock is made with.
  */
 final class OptionLock implements LockInterface
 {
@@ -25,9 +26,13 @@ final class OptionLock implements LockInterface
     /**
      * @param wpdb                  $wpdb The database.
      * @param Closure(): float|null $now  The clock, in seconds.
+     * @param int                   $ttl  How long a holder that dies keeps the lock, in seconds.
      */
-    public function __construct(private readonly wpdb $wpdb, ?Closure $now = null)
-    {
+    public function __construct(
+        private readonly wpdb $wpdb,
+        ?Closure $now = null,
+        private readonly int $ttl = self::TTL_SECONDS
+    ) {
         $this->now = $now ?? static fn (): float => microtime(true);
     }
 
@@ -35,7 +40,7 @@ final class OptionLock implements LockInterface
     {
         $now = (int) ($this->now)();
         $token = bin2hex(random_bytes(16));
-        if ($this->insert($name, ($now + self::TTL_SECONDS) . ':' . $token)) {
+        if ($this->insert($name, ($now + $this->ttl) . ':' . $token)) {
             return $token;
         }
         $held = $this->held($name);
@@ -45,7 +50,7 @@ final class OptionLock implements LockInterface
         // Expired: removed only while it still holds the value read, so of two requests one takes it.
         $this->deleteValue($name, $held);
 
-        return $this->insert($name, ($now + self::TTL_SECONDS) . ':' . $token) ? $token : null;
+        return $this->insert($name, ($now + $this->ttl) . ':' . $token) ? $token : null;
     }
 
     public function release(string $name, string $token): void

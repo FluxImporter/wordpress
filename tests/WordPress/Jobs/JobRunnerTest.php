@@ -438,4 +438,36 @@ final class JobRunnerTest extends TestCase
         self::assertSame('failed', self::runner()->step($id)->status);
         self::assertFalse(self::runner()->get($id)['sourceStored']);
     }
+
+    public function test_the_create_lock_lasts_a_minute_and_an_expired_one_is_taken_over(): void
+    {
+        global $wpdb;
+        $templateId = $this->saveTemplate('Lock');
+        $file = $this->tempFile("sku,name,price\nK1,Lamp,12\n");
+        $name = 'flux_importer_job_lock_' . md5($templateId);
+        $held = null;
+        $read = static function (string $query) use (&$read, &$held, $wpdb, $name): string {
+            if (str_starts_with($query, 'INSERT INTO `' . $wpdb->prefix . 'fluximporter_jobs`')) {
+                remove_filter('query', $read);
+                $held = $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name));
+            }
+            return $query;
+        };
+        add_filter('query', $read);
+        try {
+            $first = self::runner()->create($templateId, new JobSource(JobSource::FILE, $file), ['origin' => 'cli']);
+        } finally {
+            remove_filter('query', $read);
+        }
+        self::assertIsString($held);
+        self::assertLessThanOrEqual(time() + 60, (int) strtok($held, ':'), 'the lock runs out within a minute');
+        self::assertSame(60, JobRunner::LOCK_TTL_SECONDS);
+        self::runner()->transition($first, 'cancel');
+
+        // A create that died holding the lock 61 seconds ago left it expired: the next create takes it over.
+        $wpdb->insert($wpdb->options, ['option_name' => $name, 'option_value' => (time() - 1) . ':dead', 'autoload' => 'off']);
+        $second = self::runner()->create($templateId, new JobSource(JobSource::FILE, $file), ['origin' => 'cli']);
+        self::assertGreaterThan($first, $second);
+        self::assertNull($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name)));
+    }
 }

@@ -22,7 +22,9 @@ deletes it through its menu. On the Templates tab it exports the walk's template
 through its menu and reads the download back, imports the shared EmDash posts
 template through Import a template, checks the row says Needs re-mapping, and
 deletes it through its menu. The retired Create, Run and
-Edit screens must no longer mount.
+Edit screens must no longer mount. However the walk ends, a `finally` deletes the
+posts its import created (its real job's `created` rows, through the core REST
+API), so it runs again on the same site.
 
 It exists because the unit suites cannot see a whole class of defect. Everything
 here was green in Jest and PHPUnit while the product was broken:

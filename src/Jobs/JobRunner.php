@@ -69,6 +69,12 @@ final class JobRunner
     /** How long a create or a start waits for another one of the same template to finish inserting its job. */
     private const LOCK_WAIT_SECONDS = 1.0;
 
+    /**
+     * How long the job-create lock outlives a request that died holding it: the check and the insert it guards take
+     * milliseconds (Ruling 27).
+     */
+    public const LOCK_TTL_SECONDS = 60;
+
     /** @var Closure(): float */
     private Closure $clock;
 
@@ -285,7 +291,7 @@ final class JobRunner
             'record_total' => (int) $dry['cursor']['seq'],
             'counters' => JobCounters::of([]),
             'warnings' => $dry['warnings'],
-            'stats' => array_diff_key($dry['stats'], ['launch' => true, 'announced' => true]),
+            'stats' => array_diff_key($dry['stats'], ['launch' => true, 'announced' => true, 'run' => true]),
             'created_by' => get_current_user_id(),
         ]);
         if (0 === $id) {
@@ -382,7 +388,9 @@ final class JobRunner
         };
         $patch = ['status' => $to];
         if ('resume' === $action) {
+            // A new run of the job: its end is announced again (spec J13).
             $patch['error'] = null;
+            $patch['stats'] = ['run' => self::runOf($job) + 1] + $job['stats'];
         }
         if ('cancel' === $action) {
             $patch['finished_at'] = gmdate('Y-m-d H:i:s');
@@ -398,7 +406,8 @@ final class JobRunner
         }
         $after = (array) $this->jobs->find($jobId);
         if ('cancel' === $action) {
-            $this->finished($after);
+            // Cancelling a failed job ends no run: its failure was announced.
+            $this->finished($after, 'failed' !== $job['status']);
         }
 
         return $this->view($after);
@@ -799,18 +808,19 @@ final class JobRunner
     }
 
     /**
-     * What a real job's end announces (spec J13), once per job: a failed job that is then cancelled, or resumed to
-     * its end, announces nothing more. A completed or cancelled job lets go of the files only it read; a failed one
-     * keeps them for Resume.
+     * What a real job's run announces when it ends (spec J13, Ruling 27): once for each run, however often the same
+     * run is finalised. A failed job that is resumed starts a new run, whose end is announced again; cancelling a
+     * failed job ends no run (`$runEnded` false). A completed or cancelled job lets go of the files only it read; a
+     * failed one keeps them for Resume.
      *
      * @param array<string, mixed> $job
      */
-    private function finished(array $job): void
+    private function finished(array $job, bool $runEnded = true): void
     {
         if ($job['dryRun']) {
             return;
         }
-        if ($this->jobs->announce((int) $job['id'])) {
+        if ($runEnded && $this->jobs->announce((int) $job['id'], self::runOf($job))) {
             Hooks::jobFinished((int) $job['id'], [
                 'status' => (string) $job['status'],
                 'counters' => $job['counters'],
@@ -823,6 +833,16 @@ final class JobRunner
         if (in_array($job['status'], ['completed', 'cancelled'], true)) {
             $this->release($job);
         }
+    }
+
+    /**
+     * The job's run: 0 for its first, one more for each Resume.
+     *
+     * @param array<string, mixed> $job
+     */
+    private static function runOf(array $job): int
+    {
+        return (int) ($job['stats']['run'] ?? 0);
     }
 
     /**

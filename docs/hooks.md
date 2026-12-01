@@ -7,7 +7,7 @@ stable from 1.0.0: a context key may be added in a later version, and none is re
 | --- | --- |
 | `flux_importer/record_written` | After a record creates or updates an entity |
 | `flux_importer/record_removed` | After an entity is trashed, unpublished or deleted by an import (reserved) |
-| `flux_importer/job_finished` | Once per real import, when it first ends |
+| `flux_importer/job_finished` | Once each time a real import's run ends |
 
 The constants are on `FluxImporter\Jobs\Hooks`: `Hooks::RECORD_WRITTEN`, `Hooks::RECORD_REMOVED` and
 `Hooks::JOB_FINISHED`.
@@ -72,9 +72,10 @@ Reserved for the import's missing-records phase and for rollbacks, which come in
 do_action( 'flux_importer/job_finished', int $job_id, array $summary );
 ```
 
-Runs once per real import, when it first reaches `completed`, `failed` or `cancelled`. A failed import that is later
-resumed to its end, or cancelled, doesn't run it again: read the job (`GET /flux-importer/v1/jobs/{id}`) for how it
-ended after that.
+Runs once each time a run ends; listeners must be idempotent. A run ends when the import reaches `completed`,
+`failed` or `cancelled`. A failed import that is resumed starts a new run, so when that run ends this runs again with
+its new status. Cancelling an import that had already failed ends no run, so nothing runs. The same run is never
+announced twice, however often it is finalised.
 
 | Key | Type | Value |
 | --- | --- | --- |
