@@ -1,6 +1,6 @@
 # Parity slice 3 — URL sources, credentials and fetch steps: design
 
-Status: in progress
+Status: implemented
 Spec authority: WordPress track plan (`FluxImporter/emdash` `docs/superpowers/plans/2026-11-30-wordpress-track.md`), Task 6,
 its Decisions P5 (fetch steps) and P14 (secrets), the Global Constraints' limits table and Review Focus 2 and 3;
 `docs/shared/connectors.md` §4-§8 (change detection, limits, timeouts, errors, Relay and its use from WordPress, §8.7)
@@ -24,7 +24,10 @@ source kinds (FTP, FTPS, SFTP) that run through the same steps, staging and erro
   step), `credentials` (list), `credentials/{name}` (set, delete). `jobs` (create) also takes a `sourceId`.
 - WP-CLI: `wp flux-importer fetch <source> [--force]` runs every step in one process (P5's way out on a host with a
   short time limit).
-- Admin: the Sources tab gets **Add a source** (name, address, credential), which calls `POST sources`.
+- Admin: the Sources tab gets **Add a source** (name, address, credential), which calls `POST sources`, reads the
+  list again and says "Saved {name}." (the line stays while the list reloads). Save is disabled only while a field is
+  empty, not while saving, so focus stays in the dialog and Escape still closes it. The browser walk adds a source,
+  checks the route lists it and the summary counts it, checks a second one by that name is refused, and deletes it.
 
 Out of this slice: paging (`source.paging`, Task 28; `FetchStepInput::$cursor` carries a provider's state between steps,
 so a paged fetch can keep its page there), schedules (Task 7), the full Sources table and credential dialogs (wizard,

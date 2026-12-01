@@ -135,3 +135,34 @@
 		animation: none;
 	}
 }
+
+.flux-imports-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+}
+
+.flux-imports-toolbar__status {
+	margin: 0;
+}
+
+.flux-imports-dialog {
+	max-width: 480px;
+}
+
+.flux-imports-dialog__form {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.flux-imports-dialog__form p {
+	margin: 0;
+}
+
+.flux-imports-dialog__actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
