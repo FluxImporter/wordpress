@@ -25,12 +25,13 @@ final class ByteSource
 
     /**
      * Each chunk keyed by the offset of its first byte. With `$bom`, a UTF-8 byte-order mark is skipped and a UTF-16
-     * one throws `unsupported_encoding`.
+     * one throws `unsupported_encoding`. From `$start` above 0 (a job resuming, spec J5) the file is read from that
+     * byte, and no byte-order mark is looked for.
      *
      * @return Generator<int, string>
      * @throws SourceError When the file can't be read, or is UTF-16.
      */
-    public static function chunks(string $path, bool $bom = true): Generator
+    public static function chunks(string $path, bool $bom = true, int $start = 0): Generator
     {
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_fopen, Generic.PHP.ForbiddenFunctions.Found
         $handle = is_file($path) ? fopen($path, 'rb') : false;
@@ -40,6 +41,13 @@ final class ByteSource
         try {
             $offset = 0;
             $first = true;
+            if ($start > 0) {
+                if (0 !== fseek($handle, $start)) {
+                    throw new SourceError('invalid_source', 'The source file could not be read', $start);
+                }
+                $offset = $start;
+                $first = false;
+            }
             while (! feof($handle)) {
                 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_fread
                 $bytes = fread($handle, self::CHUNK);

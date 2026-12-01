@@ -12,6 +12,9 @@ use Generator;
  */
 final class JsonReader implements ReaderInterface
 {
+    /** @var array{offset: int, seq: int} */
+    private array $position = ['offset' => 0, 'seq' => 0];
+
     /**
      * @param array<string, mixed> $source
      * @param array<string, mixed> $options
@@ -19,18 +22,19 @@ final class JsonReader implements ReaderInterface
      */
     public function records(string $path, array $source, array $options): Generator
     {
-        unset($options);
+        [$start, $seq] = CsvReader::start($options);
+        $this->position = ['offset' => $start, 'seq' => $seq];
         $records = $source['records'] ?? null;
-        $scanner = new JsonScanner(is_string($records) && '' !== $records ? explode('.', $records) : []);
-        $seq = 0;
+        $scanner = new JsonScanner(is_string($records) && '' !== $records ? explode('.', $records) : [], $start, $seq);
         try {
-            $end = 0;
-            foreach (ByteSource::chunks($path) as $offset => $bytes) {
+            $end = $start;
+            foreach (ByteSource::chunks($path, true, $start) as $offset => $bytes) {
                 try {
                     $scanner->feed($bytes, $offset);
                 } finally {
                     foreach ($scanner->drain() as $record) {
                         $seq = $record['seq'] + 1;
+                        $this->position = ['offset' => $record['end'], 'seq' => $seq];
                         yield $record['seq'] => self::value($record);
                     }
                 }
@@ -42,6 +46,7 @@ final class JsonReader implements ReaderInterface
             $scanner->finish($end);
             foreach ($scanner->drain() as $record) {
                 $seq = $record['seq'] + 1;
+                $this->position = ['offset' => $record['end'], 'seq' => $seq];
                 yield $record['seq'] => self::value($record);
             }
         } catch (SourceError $e) {
@@ -49,8 +54,13 @@ final class JsonReader implements ReaderInterface
         }
     }
 
+    public function position(): array
+    {
+        return $this->position;
+    }
+
     /**
-     * @param array{seq: int, value?: mixed, error?: array{code: string, message: string}} $record
+     * @param array{seq: int, end?: int, value?: mixed, error?: array{code: string, message: string}} $record
      */
     public static function value(array $record): mixed
     {

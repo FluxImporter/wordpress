@@ -44,14 +44,22 @@ final class JsonScanner
 
     private int $seq = 0;
 
-    /** @var list<array{seq: int, value?: mixed, error?: array{code: string, message: string}}> */
+    /** @var list<array{seq: int, end: int, value?: mixed, error?: array{code: string, message: string}}> */
     private array $out = [];
 
     /**
+     * From `$startOffset` above 0 the scanner resumes inside the records array, after a record (spec J5), numbering
+     * from `$startSeq`.
+     *
      * @param list<string> $path The records path's keys; empty for a top-level array.
      */
-    public function __construct(private readonly array $path)
-    {
+    public function __construct(
+        private readonly array $path,
+        int $startOffset = 0,
+        private readonly int $startSeq = 0
+    ) {
+        $this->mode = $startOffset > 0 ? 'resume' : 'top';
+        $this->seq = $startSeq;
     }
 
     public function done(): bool
@@ -60,7 +68,7 @@ final class JsonScanner
     }
 
     /**
-     * @return list<array{seq: int, value?: mixed, error?: array{code: string, message: string}}>
+     * @return list<array{seq: int, end: int, value?: mixed, error?: array{code: string, message: string}}>
      */
     public function drain(): array
     {
@@ -290,6 +298,11 @@ final class JsonScanner
                     $this->mode = 'done';
                     return;
                 }
+                // A cursor sits after a record, where a comma follows; the array's start has none.
+                if ('resume' === $this->mode && 0x2C === $b && $this->seq > 0 && $this->seq === $this->startSeq) {
+                    $this->mode = 'expectValue';
+                    return;
+                }
                 $this->startValue($b, $pos);
                 return;
             case 'inValue':
@@ -349,8 +362,7 @@ final class JsonScanner
 
     private function emit(int $end): void
     {
-        unset($end);
-        $this->out[] = ['seq' => $this->seq++] + self::parseRecord($this->buf);
+        $this->out[] = ['seq' => $this->seq++, 'end' => $end] + self::parseRecord($this->buf);
         $this->buf = '';
     }
 

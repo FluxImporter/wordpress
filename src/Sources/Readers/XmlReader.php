@@ -62,8 +62,11 @@ final class XmlReader implements ReaderInterface
 
     private bool $keepBlankText = false;
 
-    /** @var list<array{seq: int, value?: mixed, error?: array{code: string, message: string}}> */
+    /** @var list<array{seq: int, end: int, value?: mixed, error?: array{code: string, message: string}}> */
     private array $out = [];
+
+    /** @var array{offset: int, seq: int} */
+    private array $position = ['offset' => 0, 'seq' => 0];
 
     /**
      * @param array<string, mixed> $source
@@ -76,15 +79,25 @@ final class XmlReader implements ReaderInterface
         $scanner->path = explode('/', (string) ($source['records'] ?? ''));
         $scanner->parents = count($scanner->path) - 1;
         $scanner->keepBlankText = (bool) ($options['keepBlankText'] ?? false);
-        $seq = 0;
+        [$start, $seq] = CsvReader::start($options);
+        $this->position = ['offset' => $start, 'seq' => $seq];
+        $scanner->seq = $seq;
+        if ($start > 0) {
+            // Resuming after a record (EmDash's XmlScanner): the open elements are the records path's parents.
+            $scanner->stack = array_slice($scanner->path, 0, $scanner->parents);
+            $scanner->matched = $scanner->parents;
+            $scanner->rootSeen = true;
+            $scanner->located = true;
+        }
         try {
-            $end = 0;
-            foreach (ByteSource::chunks($path) as $offset => $bytes) {
+            $end = $start;
+            foreach (ByteSource::chunks($path, true, $start) as $offset => $bytes) {
                 try {
                     $scanner->feed($bytes, $offset);
                 } finally {
                     foreach ($scanner->drain() as $record) {
                         $seq = $record['seq'] + 1;
+                        $this->position = ['offset' => $record['end'], 'seq' => $seq];
                         yield $record['seq'] => self::value($record);
                     }
                 }
@@ -96,8 +109,13 @@ final class XmlReader implements ReaderInterface
         }
     }
 
+    public function position(): array
+    {
+        return $this->position;
+    }
+
     /**
-     * @param array{seq: int, value?: mixed, error?: array{code: string, message: string}} $record
+     * @param array{seq: int, end: int, value?: mixed, error?: array{code: string, message: string}} $record
      */
     private static function value(array $record): mixed
     {
@@ -105,7 +123,7 @@ final class XmlReader implements ReaderInterface
     }
 
     /**
-     * @return list<array{seq: int, value?: mixed, error?: array{code: string, message: string}}>
+     * @return list<array{seq: int, end: int, value?: mixed, error?: array{code: string, message: string}}>
      */
     private function drain(): array
     {
@@ -406,7 +424,7 @@ final class XmlReader implements ReaderInterface
             $this->recordStart = $this->markupStart;
             $this->record = $this->tag;
             if ($selfClosing) {
-                $this->emit();
+                $this->emit($pos + 1);
                 return;
             }
             $this->stack[] = $name;
@@ -439,7 +457,7 @@ final class XmlReader implements ReaderInterface
         $depth = count($this->stack);
         if ($this->inRecord && $depth === $this->parents) {
             $this->inRecord = false;
-            $this->emit();
+            $this->emit($pos + 1);
         }
         if ($depth < $this->matched) {
             $this->matched = $depth;
@@ -453,9 +471,10 @@ final class XmlReader implements ReaderInterface
         }
     }
 
-    private function emit(): void
+    private function emit(int $end): void
     {
-        $this->out[] = ['seq' => $this->seq++] + XmlRecordParser::parse($this->record, $this->keepBlankText);
+        $this->out[] = ['seq' => $this->seq++, 'end' => $end]
+            + XmlRecordParser::parse($this->record, $this->keepBlankText);
         $this->record = '';
     }
 
