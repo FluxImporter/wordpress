@@ -95,6 +95,7 @@ final class DryRunTest extends TestCase
 
         $changed = $this->call('GET', '/jobs/' . $dry['id'] . '/records?filter=change')->get_data();
         self::assertSame([1, 2], array_column($changed['items'], 'seq'));
+        self::assertSame(['A2', 'A4'], array_column($changed['items'], 'sourceKey'));
         self::assertSame(2, $changed['total']);
     }
 

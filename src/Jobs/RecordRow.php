@@ -69,7 +69,7 @@ final class RecordRow
         return [
             'seq' => $this->seq,
             'status' => $this->status,
-            'key' => $this->sourceKey,
+            'sourceKey' => $this->sourceKey,
             'entityId' => $this->entityId,
             'action' => $this->action,
             'changes' => $this->changes,
