@@ -309,7 +309,7 @@ final class JobRunner
     {
         $hierarchical = [];
         foreach (array_keys($template->taxonomies()) as $taxonomy) {
-            $hierarchical[$taxonomy] = is_taxonomy_hierarchical($taxonomy);
+            $hierarchical[$taxonomy] = is_taxonomy_hierarchical((string) $taxonomy);
         }
 
         return new MapContext(
@@ -409,7 +409,8 @@ final class JobRunner
     }
 
     /**
-     * The stored template as plain PHP arrays, as the engine reads it.
+     * The stored template as plain PHP arrays, as the engine reads it. A `map` keyed 0..n may arrive as a list; read
+     * it with `ValueConverters::optionMatcher`, and cast keys to strings.
      *
      * @return array<string, mixed>
      */

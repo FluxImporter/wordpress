@@ -89,19 +89,18 @@ final class TemplatesEndpoint extends BaseEndpoint
         if (null !== $this->templates->findByName($name)) {
             return $this->error('name_taken', 'A template with this name exists', 409);
         }
+        // The site check runs before the save: a check that throws leaves nothing saved.
+        $template = Template::fromValidated(self::plain($body['template']));
+        $check = [
+            'problems' => array_map('strval', $this->validator->checkSite($template)),
+            'warnings' => $this->validator->jobWarnings($template),
+        ];
         $row = $this->templates->create($name, $description, $body['template']);
         if (null === $row) {
             return $this->error('name_taken', 'A template with this name exists', 409);
         }
-        $template = Template::fromValidated(self::plain($row['template']));
 
-        return new WP_REST_Response([
-            'template' => self::full($row),
-            'check'    => [
-                'problems' => array_map('strval', $this->validator->checkSite($template)),
-                'warnings' => $this->validator->jobWarnings($template),
-            ],
-        ], 201);
+        return new WP_REST_Response(['template' => self::full($row), 'check' => $check], 201);
     }
 
     /**
@@ -174,6 +173,9 @@ final class TemplatesEndpoint extends BaseEndpoint
     }
 
     /**
+     * The template as plain PHP arrays, as the engine reads it. A `map` keyed 0..n may arrive as a list; read it with
+     * `ValueConverters::optionMatcher`, and cast keys to strings.
+     *
      * @return array<string, mixed>
      */
     private static function plain(mixed $template): array

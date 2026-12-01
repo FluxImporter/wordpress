@@ -120,6 +120,7 @@ final class TemplateValidator
         }
         $attached = 'post' === $entity ? $this->site->taxonomiesOf($postType) : [];
         foreach (array_keys($t->taxonomies()) as $name) {
+            $name = (string) $name; // PHP keeps a numeric name such as "2024" as an integer key.
             if (! $this->site->taxonomyExists($name)) {
                 $problems[] = new Problem('taxonomies.' . $name, sprintf('Taxonomy "%s" does not exist', $name));
             } elseif (! in_array($name, $attached, true)) {
@@ -130,6 +131,7 @@ final class TemplateValidator
             }
         }
         foreach ($t->fields() as $key => $mapping) {
+            $key = (string) $key;
             $path = 'fields.' . $key;
             $parsed = FieldTarget::parse($key, $entity, $this->prefixes());
             if (is_string($parsed)) {
@@ -932,9 +934,9 @@ final class TemplateValidator
             $problems[] = 'rules.updateFields and rules.protectEdited apply to updates; mode create never updates';
         }
         $mapped = array_merge(
-            array_keys($t->fields()),
+            array_map('strval', array_keys($t->fields())),
             null === $t->slug() ? [] : ['slug'],
-            array_map(static fn (string $n): string => 'taxonomies.' . $n, array_keys($t->taxonomies())),
+            array_map(static fn (int|string $n): string => 'taxonomies.' . $n, array_keys($t->taxonomies())),
             $t->has('bylines') ? ['bylines'] : [],
         );
         $seen = [];

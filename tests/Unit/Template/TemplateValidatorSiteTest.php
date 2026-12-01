@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Template;
 
+use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Template\SiteInterface;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateValidator;
@@ -36,6 +37,22 @@ final class TemplateValidatorSiteTest extends TestCase
             'taxonomies.post_tag: Taxonomy "post_tag" is not registered for post type "product"',
             'fields.acf:hero: Advanced Custom Fields is not active',
         ], array_map('strval', self::validator()->checkSite($t)));
+    }
+
+    public function test_numeric_taxonomy_names_are_checked_as_text(): void
+    {
+        // PHP keeps the keys "0" and "2024" as integers; the site is asked about them, and answers, as text.
+        $json = '{"version": 1, "target": {"entity": "post", "postType": "post"}, "key": {"from": "id"}, '
+            . '"fields": {"post_title": {"type": "text", "from": "title"}}, '
+            . '"taxonomies": {"0": {"from": "a"}, "2024": {"from": "b"}}, "rules": {"updateFields": ["taxonomies.2024"]}}';
+        $template = JsonValue::decodeTemplate($json);
+        $validator = self::validator();
+
+        self::assertSame([], array_map('strval', $validator->validate($template)));
+        self::assertSame(
+            ['taxonomies.0: Taxonomy "0" does not exist'],
+            array_map('strval', $validator->checkSite(Template::fromValidated($template))),
+        );
     }
 
     public function test_mappings_of_later_slices_are_not_supported_yet(): void
@@ -98,12 +115,12 @@ final class TemplateValidatorSiteTest extends TestCase
 
             public function taxonomyExists(string $taxonomy): bool
             {
-                return in_array($taxonomy, ['category', 'post_tag'], true);
+                return in_array($taxonomy, ['category', 'post_tag', '2024'], true);
             }
 
             public function taxonomiesOf(string $postType): array
             {
-                return 'post' === $postType ? ['category', 'post_tag'] : [];
+                return 'post' === $postType ? ['category', 'post_tag', '2024'] : [];
             }
 
             public function isHierarchical(string $taxonomy): bool

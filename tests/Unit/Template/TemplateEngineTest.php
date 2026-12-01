@@ -65,6 +65,19 @@ final class TemplateEngineTest extends TestCase
         self::assertSame(['category' => [['Desserts', 'French'], ['Sweet']]], $out->taxonomies);
     }
 
+    public function test_maps_a_numeric_taxonomy_name(): void
+    {
+        $t = Template::fromValidated((array) JsonValue::decodeTemplate(
+            '{"version": 1, "target": {"entity": "post", "postType": "post"}, "key": {"from": "id"}, '
+            . '"fields": {"post_title": {"type": "text", "from": "t"}}, "taxonomies": {"2024": {"from": "y"}}}',
+        ));
+
+        $out = $this->engine->map($t, self::record(['id' => 1, 't' => 'x', 'y' => 'a/b']), new MapContext(hierarchical: ['2024' => true]));
+
+        self::assertSame([], $out->errors);
+        self::assertSame(['2024' => [['a', 'b']]], $out->taxonomies);
+    }
+
     public function test_filter_keeps_skips_and_fails(): void
     {
         $t = static fn (string $filter): Template => self::template([

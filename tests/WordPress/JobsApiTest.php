@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress;
 
+use FluxImporter\Api\Endpoints\TemplatesEndpoint;
 use FluxImporter\Cli\ImportCommand;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\ChunkedProcessor;
@@ -19,6 +20,7 @@ use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Storage\Repositories\LogRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\SiteInterface;
 use FluxImporter\Template\TemplateEngine;
 use FluxImporter\Template\TemplateValidator;
 use WP_REST_Request;
@@ -227,6 +229,103 @@ final class JobsApiTest extends TestCase
         }
     }
 
+    public function test_numeric_taxonomy_names_over_rest_jobs_and_the_cli(): void
+    {
+        $template = self::template();
+        $template['taxonomies'] = (object) ['0' => ['from' => 'name']];
+
+        // An unregistered "0": saved with the site's problem, and refused (422) by jobs and the CLI.
+        $created = $this->call('POST', '/templates', ['name' => 'Taxonomy zero', 'template' => $template]);
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+        self::assertSame(['taxonomies.0: Taxonomy "0" does not exist'], $created->get_data()['check']['problems']);
+        $fileId = $this->file($this->csv);
+        $job = $this->call('POST', '/jobs', ['templateId' => $created->get_data()['template']['id'], 'fileId' => $fileId]);
+        self::assertSame([422, 'template_not_runnable'], [$job->get_status(), $job->get_data()['code']]);
+        $file = get_temp_dir() . 'flux-tax-' . wp_generate_password(8, false) . '.json';
+        file_put_contents($file, (string) wp_json_encode($template));
+        try {
+            $command = Plugin::getInstance()->container()->get(ImportCommand::class);
+            $refused = self::refusal(fn () => $command->run(['template' => $file, 'file' => $this->csv]));
+        } finally {
+            unlink($file);
+        }
+        self::assertSame('template_not_runnable', $refused);
+
+        // A registered "2024": the job finds it attached to posts, maps it and assigns the terms. WordPress core
+        // itself mishandles a taxonomy named with digits only: its term counting (6.5) and term cache warn on it,
+        // whoever writes the post, so warnings from wp-includes/taxonomy.php are let through here; any other fails.
+        register_taxonomy('2024', 'post', ['hierarchical' => true]);
+        $previous = null;
+        $previous = set_error_handler(static function (int $no, string $message, string $file = '', int $line = 0) use (&$previous): bool {
+            if (str_ends_with($file, '/wp-includes/taxonomy.php')) {
+                return true;
+            }
+
+            return is_callable($previous) && (bool) $previous($no, $message, $file, $line);
+        }, E_WARNING);
+        try {
+            $template['taxonomies'] = (object) ['2024' => ['from' => 'name', 'create' => true]];
+            $id = $this->save('Taxonomy 2024', $template);
+            $job = $this->call('POST', '/jobs', ['templateId' => $id, 'fileId' => $fileId]);
+            self::assertSame(201, $job->get_status(), (string) wp_json_encode($job->get_data()));
+            $ran = $this->call('POST', '/jobs/' . $job->get_data()['id'] . '/run')->get_data();
+            self::assertSame('completed', $ran['status'] ?? null, (string) wp_json_encode($ran));
+            self::assertSame([2, 1], [$ran['stats']['created'], $ran['stats']['failed']], (string) wp_json_encode($ran['stats']));
+            self::assertSame(['Lamp'], wp_get_object_terms(self::postFor('A1')->ID, '2024', ['fields' => 'names']));
+        } finally {
+            restore_error_handler();
+            unregister_taxonomy('2024');
+        }
+    }
+
+    public function test_a_template_is_not_saved_when_its_site_check_throws(): void
+    {
+        $site = new class () implements SiteInterface {
+            public function postTypeExists(string $postType): bool
+            {
+                return true;
+            }
+
+            public function taxonomyExists(string $taxonomy): bool
+            {
+                return true;
+            }
+
+            public function taxonomiesOf(string $postType): array
+            {
+                throw new \RuntimeException('The site check broke');
+            }
+
+            public function isHierarchical(string $taxonomy): bool
+            {
+                return false;
+            }
+
+            public function acfActive(): bool
+            {
+                return false;
+            }
+
+            public function timezone(): string
+            {
+                return 'UTC';
+            }
+        };
+        $repository = Plugin::getInstance()->container()->get(TemplateRepository::class);
+        $endpoint = new TemplatesEndpoint($repository, new TemplateValidator($site));
+        $request = new WP_REST_Request('POST', '/flux-importer/v1/templates');
+        $request->set_header('Content-Type', 'application/json');
+        $request->set_body((string) wp_json_encode(['name' => 'Site check throws', 'template' => self::template()]));
+
+        try {
+            $endpoint->create($request);
+            self::fail('The site check should have thrown');
+        } catch (\RuntimeException $e) {
+            self::assertSame('The site check broke', $e->getMessage());
+        }
+        self::assertNull($repository->findByName('Site check throws'));
+    }
+
     public function test_jobs_routes_create_run_and_read(): void
     {
         $templateId = $this->save('Jobs route');
@@ -419,6 +518,17 @@ final class JobsApiTest extends TestCase
         }
 
         return rest_ensure_response(rest_do_request($request));
+    }
+
+    private function file(string $path): int
+    {
+        return (int) Plugin::getInstance()->container()->get(FileRepository::class)->create([
+            'name'     => basename($path),
+            'filename' => basename($path),
+            'path'     => $path,
+            'type'     => 'text/csv',
+            'size'     => (int) filesize($path),
+        ]);
     }
 
     private static function refusal(callable $create): string
