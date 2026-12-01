@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\WordPress;
 
 use FluxImporter\Cli\ImportCommand;
+use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\JobException;
@@ -150,6 +151,80 @@ final class JobsApiTest extends TestCase
         ]);
         $kept = $repository->find((string) $theirs['id']);
         self::assertSame(['Saved by hand', 1], [$kept['description'] ?? null, $kept['revision'] ?? null]);
+    }
+
+    public function test_cli_names_hold_to_the_rest_limit_of_100_characters(): void
+    {
+        $repository = Plugin::getInstance()->container()->get(TemplateRepository::class);
+        $hundred = str_repeat('Abcdefghij', 10);
+        self::assertIsArray($repository->create($hundred, '', self::template()));
+        $file = get_temp_dir() . 'flux-names-' . wp_generate_password(8, false) . '.json';
+        $mine = self::template();
+        $mine['fields']['post_excerpt'] = ['type' => 'text', 'from' => 'name'];
+        $command = Plugin::getInstance()->container()->get(ImportCommand::class);
+        $name = static fn (array $job): string => (string) $repository->find((string) $job['templateId'])['name'];
+
+        try {
+            file_put_contents($file, (string) wp_json_encode(['format' => 'fluximporter.template', 'name' => $hundred, 'template' => $mine]));
+            $numbered = $name($command->run(['template' => $file, 'file' => $this->csv]));
+            file_put_contents($file, (string) wp_json_encode(['format' => 'fluximporter.template', 'name' => str_repeat('Long name ', 15), 'template' => $mine]));
+            $long = $name($command->run(['template' => $file, 'file' => $this->csv]));
+        } finally {
+            unlink($file);
+        }
+
+        self::assertSame(mb_substr($hundred, 0, 96) . ' (2)', $numbered);
+        self::assertSame(rtrim(mb_substr(str_repeat('Long name ', 15), 0, 100)), $long);
+    }
+
+    public function test_numeric_map_keys_are_object_keys_in_rest_the_cli_and_jobs(): void
+    {
+        $template = self::template();
+        $template['fields']['meta:flag'] = ['type' => 'select', 'from' => 'flag', 'map' => (object) ['0' => 'off', '1' => 'on']];
+        $template['fields']['meta:one'] = ['type' => 'select', 'from' => 'flag', 'map' => (object) ['1' => 'one']];
+
+        $created = $this->call('POST', '/templates', ['name' => 'Flags', 'template' => $template]);
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+        $id = (string) $created->get_data()['template']['id'];
+        $read = (string) wp_json_encode($this->call('GET', '/templates/' . $id)->get_data()['template']);
+        self::assertStringContainsString('"map":{"0":"off","1":"on"}', $read);
+        self::assertStringContainsString('"map":{"1":"one"}', $read);
+
+        $csv = (string) tempnam(get_temp_dir(), 'flags-');
+        file_put_contents($csv, "sku,name,flag\nF1,One,1\nF0,Zero,0\n");
+        $fileId = Plugin::getInstance()->container()->get(FileRepository::class)->create([
+            'name'     => 'flags.csv',
+            'filename' => basename($csv),
+            'path'     => $csv,
+            'type'     => 'text/csv',
+            'size'     => (int) filesize($csv),
+        ]);
+        $file = get_temp_dir() . 'flags-' . wp_generate_password(8, false) . '.json';
+        $template['fields']['meta:one']['map'] = (object) ['1' => 'uno'];
+        file_put_contents($file, (string) wp_json_encode($template));
+        try {
+            $job = $this->call('POST', '/jobs', ['templateId' => $id, 'fileId' => $fileId])->get_data();
+            $ran = $this->call('POST', '/jobs/' . $job['id'] . '/run')->get_data();
+            self::assertSame(['completed', 2, 0], [$ran['status'], $ran['stats']['created'], $ran['stats']['failed']], (string) wp_json_encode($ran['stats']));
+            self::assertSame(['on', 'one'], [
+                get_post_meta(self::postFor('F1')->ID, 'flag', true),
+                get_post_meta(self::postFor('F1')->ID, 'one', true),
+            ]);
+            // "0" is in the first map and not in the second, which has no options: it is written as it is.
+            self::assertSame(['off', '0'], [
+                get_post_meta(self::postFor('F0')->ID, 'flag', true),
+                get_post_meta(self::postFor('F0')->ID, 'one', true),
+            ]);
+
+            $cli = Plugin::getInstance()->container()->get(ImportCommand::class)->run(['template' => $file, 'file' => $csv]);
+            self::assertSame('completed', $cli['status']);
+            self::assertSame('uno', get_post_meta(self::postFor('F1')->ID, 'one', true));
+            $saved = Plugin::getInstance()->container()->get(TemplateRepository::class)->find((string) $cli['templateId']);
+            self::assertStringContainsString('"map":{"1":"uno"}', JsonValue::encode($saved['template'] ?? null));
+        } finally {
+            unlink($csv);
+            unlink($file);
+        }
     }
 
     public function test_jobs_routes_create_run_and_read(): void

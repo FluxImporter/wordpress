@@ -200,7 +200,7 @@ final class TemplateValidator
     }
 
     /**
-     * @param array<string, mixed> $t
+     * @param array<int|string, mixed> $t
      */
     private function schema(array $t): void
     {
@@ -234,7 +234,7 @@ final class TemplateValidator
      * Checks an object's keys in the schema's order, then refuses keys it doesn't define. Returns whether the
      * object and everything in it passed.
      *
-     * @param array<string, mixed>                         $value
+     * @param array<int|string, mixed>                     $value
      * @param array<string, callable(mixed, string): bool> $shape
      * @param list<string>                                 $required
      */
@@ -252,7 +252,7 @@ final class TemplateValidator
             $check($value[$key], $at);
         }
         $unknown = array_values(array_filter(
-            array_keys($value),
+            array_map('strval', array_keys($value)),
             static fn (string $key): bool => ! array_key_exists($key, $shape) && '__proto__' !== $key,
         ));
         if ([] !== $unknown) {
@@ -273,11 +273,12 @@ final class TemplateValidator
     }
 
     /**
-     * An object as a PHP array keyed by string, or null (with the problem) for anything else. Templates arrive in
-     * `JsonValue::decode` form, where `{}` is an empty stdClass and `[]` an empty list, so `[]` is refused as zod
-     * refuses it.
+     * An object as a PHP array, or null (with the problem) for anything else. Templates arrive in
+     * `JsonValue::decodeTemplate` form, where an object PHP would read as a list (`{}`, `{"0": …}`) is a stdClass and
+     * `[]` a list, so a list is refused as zod refuses an array. A numeric key such as "1" is the integer 1 in the
+     * result, as PHP keeps it: cast keys to strings before reading them as text.
      *
-     * @return array<string, mixed>|null
+     * @return array<int|string, mixed>|null
      */
     private function object(mixed $value, string $path, string $expected = 'object'): ?array
     {
@@ -287,12 +288,8 @@ final class TemplateValidator
             $this->problem($path, 'Invalid input: expected ' . $expected . ', received ' . self::kind($value));
             return null;
         }
-        $out = [];
-        foreach ($value as $key => $item) {
-            $out[(string) $key] = $item;
-        }
 
-        return $out;
+        return $value;
     }
 
     private static function kind(mixed $value): string
@@ -424,7 +421,7 @@ final class TemplateValidator
     }
 
     /**
-     * @param array<string, mixed> $m
+     * @param array<int|string, mixed> $m
      */
     private function oneSource(array $m, string $path): bool
     {
@@ -506,7 +503,7 @@ final class TemplateValidator
     }
 
     /**
-     * @param array<string, mixed> $t The whole template, for the target the keys are checked against.
+     * @param array<int|string, mixed> $t The whole template, for the target the keys are checked against.
      */
     private function fields(mixed $value, string $path, array $t): bool
     {
@@ -516,7 +513,7 @@ final class TemplateValidator
         }
         $ok = true;
         foreach ($fields as $name => $mapping) {
-            $ok = $this->fieldMapping($mapping, self::join($path, $name)) && $ok;
+            $ok = $this->fieldMapping($mapping, self::join($path, (string) $name)) && $ok;
         }
         $target = $t['target'] ?? null;
         $target = $target instanceof stdClass ? get_object_vars($target) : $target;
@@ -529,6 +526,7 @@ final class TemplateValidator
             $ok = false;
         }
         foreach ($fields as $name => $mapping) {
+            $name = (string) $name;
             $at = self::join($path, $name);
             if (null !== $entity) {
                 $parsed = FieldTarget::parse($name, $entity, $this->prefixes());
@@ -672,7 +670,7 @@ final class TemplateValidator
         $ok = true;
         foreach ($map as $key => $item) {
             $at = self::join($path, $key);
-            $ok = $this->string($key, $at, 1, 200) && $ok;
+            $ok = $this->string((string) $key, $at, 1, 200) && $ok;
             $ok = $this->string($item, $at, 1, 200) && $ok;
         }
         if ($ok && count($map) > 1000) {
@@ -747,6 +745,7 @@ final class TemplateValidator
             $ok = false;
         }
         foreach (array_keys($taxonomies) as $name) {
+            $name = (string) $name;
             if (1 !== preg_match(self::TAXONOMY_NAME_RE, $name)) {
                 $this->problem(self::join($path, $name), sprintf('Invalid taxonomy name "%s"', $name));
                 $ok = false;
@@ -836,7 +835,7 @@ final class TemplateValidator
     /**
      * What fits (`templateShapeProblems` step 3-6) and WordPress's own rules.
      *
-     * @param array<string, mixed> $raw
+     * @param array<int|string, mixed> $raw
      */
     private function fit(array $raw): void
     {
@@ -988,7 +987,7 @@ final class TemplateValidator
     /**
      * Every expression, compiled and never evaluated; a problem names where it is (`source.filter`, `key.expr`).
      *
-     * @param array<string, mixed> $raw
+     * @param array<int|string, mixed> $raw
      */
     private function expressions(array $raw): void
     {
@@ -1024,7 +1023,7 @@ final class TemplateValidator
     /**
      * `checkSource` (sources/readers.ts).
      *
-     * @param array<string, mixed> $raw
+     * @param array<int|string, mixed> $raw
      */
     private function source(array $raw): void
     {
@@ -1062,9 +1061,10 @@ final class TemplateValidator
         $this->problems[] = new Problem($path, $message);
     }
 
-    private static function join(string $path, string $key): string
+    /** `$key` may be an integer: PHP keeps a numeric object key such as "0" as one. */
+    private static function join(string $path, string|int $key): string
     {
-        return '' === $path ? $key : $path . '.' . $key;
+        return '' === $path ? (string) $key : $path . '.' . $key;
     }
 }
 

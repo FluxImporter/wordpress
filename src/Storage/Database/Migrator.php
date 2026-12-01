@@ -26,8 +26,8 @@ final class Migrator
     /** Why the last migration attempt stopped, for the admin notice (spec S14); gone once one succeeds. */
     public const FAILURE_OPTION = 'flux_importer_migration_failure';
 
-    /** A template name's longest, as the REST route allows (`TemplatesEndpoint::NAME_MAX`). */
-    private const NAME_MAX = 100;
+    /** How long a failure already logged and recorded stays quiet while every request tries again. */
+    private const FAILURE_QUIET_SECONDS = 3600;
 
     private const META_UNIQUE_VALUE = '_flux_unique_value';
 
@@ -95,11 +95,17 @@ final class Migrator
 
         $failure = $this->migrateImporters($wpdb);
         if (null !== $failure) {
-            // Left at the old version, so the next request tries again; nothing was dropped. Said once per attempt
-            // in the PHP error log, and on every admin screen until an attempt succeeds.
-            // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-            error_log('Flux Importer: ' . $failure);
-            update_option(self::FAILURE_OPTION, ['message' => $failure, 'at' => gmdate('c')], false);
+            // Left at the old version, so the next request tries again; nothing was dropped. Shown on every admin
+            // screen until an attempt succeeds; logged and recorded when the reason changes, and at most once an
+            // hour while it stays the same, so a failure doesn't write on every request.
+            $last = get_option(self::FAILURE_OPTION);
+            $quiet = is_array($last) && $failure === ($last['message'] ?? null)
+                && time() - (int) strtotime((string) ($last['at'] ?? '')) < self::FAILURE_QUIET_SECONDS;
+            if (! $quiet) {
+                // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+                error_log('Flux Importer: ' . $failure);
+                update_option(self::FAILURE_OPTION, ['message' => $failure, 'at' => gmdate('c')], false);
+            }
             return;
         }
 
@@ -141,8 +147,8 @@ final class Migrator
                 [$name, $shortened] = $this->uniqueName($repository, $c['name'], $id);
                 if ($shortened) {
                     $notes[] = self::note('name', 'name_shortened', sprintf(
-                        'The importer\'s name was longer than %d characters; it was shortened',
-                        self::NAME_MAX,
+                        'The importer\'s name was shortened to fit %d characters',
+                        TemplateRepository::NAME_MAX,
                     ));
                 }
                 $shared = self::sharedTarget($byTarget[JsonValue::encode($c['template']['target'] ?? null)], $id);
@@ -165,8 +171,9 @@ final class Migrator
                 }
             }
 
+            // The notes are saved before anything they describe changes: a retry finds the same entries again.
             $later = [];
-            $kept = $this->copyKeys(ImporterMigration::keyFields($row), $wpdb, $id);
+            [$keys, $kept] = $this->pendingKeys(ImporterMigration::keyFields($row), $wpdb, $id);
             if ($kept > 0) {
                 $later[] = self::note('key', 'composite_key_kept', sprintf(
                     '%d %s kept the old key: its parts didn\'t name the key fields in order, so the template won\'t '
@@ -177,7 +184,8 @@ final class Migrator
                     1 === $kept ? 'it' : 'them',
                 ));
             }
-            $drafted = $this->draftRemovedPosts($wpdb, $id);
+            $removed = $this->removedPosts($wpdb, $id);
+            $drafted = count($removed);
             if ($drafted > 0) {
                 $later[] = self::note('target', 'removed_posts', sprintf(
                     '%d %s the importer had marked removed (gone from its source) %s drafts now: the removed status '
@@ -187,8 +195,21 @@ final class Migrator
                     1 === $drafted ? 'is' : 'are',
                 ));
             }
-            if ([] !== $later) {
-                $this->addNotes($later, $repository, $id);
+            if ([] !== $later && ! $this->addNotes($later, $repository, $id)) {
+                return sprintf(
+                    'The migration notes of the template "%s" (%s) could not be saved: %s',
+                    (string) ($row['name'] ?? ''),
+                    $id,
+                    '' !== $wpdb->last_error ? $wpdb->last_error : 'it changed while they were written',
+                );
+            }
+            foreach ($keys as [$type, $object, $key]) {
+                add_metadata($type, $object, self::META_KEY, wp_slash($key), true);
+            }
+            foreach ($removed as $post) {
+                if (false !== $wpdb->update($wpdb->posts, ['post_status' => 'draft'], ['ID' => $post])) {
+                    clean_post_cache($post);
+                }
             }
         }
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- table name is safe prefix+constant
@@ -198,8 +219,8 @@ final class Migrator
     }
 
     /**
-     * A free template name from the importer's, at most NAME_MAX characters with its " (2)", and whether the
-     * importer's name had to be shortened.
+     * A free template name from the importer's, at most `TemplateRepository::NAME_MAX` characters with its " (2)",
+     * and whether the importer's name had to be cut to fit.
      *
      * @return array{0: string, 1: bool}
      */
@@ -207,17 +228,14 @@ final class Migrator
     {
         $name = trim($name);
         $base = '' === $name ? 'Importer ' . substr($id, 0, 8) : $name;
-        $shortened = mb_strlen($base) > self::NAME_MAX;
-        $fit = static fn (string $suffix): string => rtrim(mb_substr($base, 0, self::NAME_MAX - mb_strlen($suffix)))
-            . $suffix;
-        $candidate = $fit('');
-        $n = 2;
+        $n = 1;
+        $candidate = TemplateRepository::fitName($base);
         while (null !== $repository->findByName($candidate)) {
-            $candidate = $fit(sprintf(' (%d)', $n));
-            ++$n;
+            $candidate = TemplateRepository::fitName($base, ++$n);
         }
+        $whole = $n > 1 ? sprintf('%s (%d)', $base, $n) : $base;
 
-        return [$candidate, $shortened];
+        return [$candidate, $candidate !== $whole];
     }
 
     /**
@@ -249,20 +267,22 @@ final class Migrator
 
     /**
      * Appends notes to the template's migration notes, starting them for a template the migration didn't write.
+     * Returns whether they were saved: false when the template is gone or another write got there first.
      *
      * @param list<array{path: string, code: string, message: string}> $notes
      */
-    private function addNotes(array $notes, TemplateRepository $repository, string $id): void
+    private function addNotes(array $notes, TemplateRepository $repository, string $id): bool
     {
         $row = $repository->find($id);
         if (null === $row) {
-            return;
+            return false;
         }
         $current = is_array($row['migration_notes'] ?? null)
             ? $row['migration_notes']
             : ['importer' => $id, 'notes' => [], 'filterRewriteNeeded' => false];
         $current['notes'] = array_merge(array_values((array) ($current['notes'] ?? [])), $notes);
-        $repository->update($id, (int) $row['revision'], ['migration_notes' => $current]);
+
+        return null !== $repository->update($id, (int) $row['revision'], ['migration_notes' => $current]);
     }
 
     /**
@@ -274,21 +294,23 @@ final class Migrator
     }
 
     /**
-     * Gives each entry the importer wrote a `_flux_importer_key` (spec S12) in the form the template's key computes:
-     * the value of a one-field identity (`sku=A1` becomes `A1`), and the values of a composite one joined by "|" in
-     * the key fields' order (`sku=A1` and `region=eu` joined by
-     * "\x1f" become `A1|eu`). A composite identity whose parts don't name the
-     * key fields in order keeps its old form; returns how many did.
+     * The `_flux_importer_key` (spec S12) each entry the importer wrote is to get, in the form the template's key
+     * computes: the value of a one-field identity (`sku=A1` becomes `A1`), and the values of a composite one joined
+     * by "|" in the key fields' order (`sku=A1` and `region=eu` joined by "\x1f" become `A1|eu`). A composite identity
+     * whose parts don't name the key fields in order keeps its old form; the count says how many did. Entries that
+     * have their key are left out.
      *
-     * @param list<string> $fields
+     * @param  list<string> $fields
+     * @return array{0: list<array{0: string, 1: int, 2: string}>, 1: int} Each entry's meta type, id and key.
      */
-    private function copyKeys(array $fields, wpdb $wpdb, string $id): int
+    private function pendingKeys(array $fields, wpdb $wpdb, string $id): array
     {
         $tables = [
             'post' => [$wpdb->postmeta, 'post_id'],
             'user' => [$wpdb->usermeta, 'user_id'],
             'term' => [$wpdb->termmeta, 'term_id'],
         ];
+        $keys = [];
         $kept = 0;
         foreach ($tables as $type => [$table, $column]) {
             // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- core meta table and column names
@@ -315,11 +337,11 @@ final class Migrator
                     $key = $identity;
                     ++$kept;
                 }
-                add_metadata($type, (int) $entry['object_id'], self::META_KEY, wp_slash($key), true);
+                $keys[] = [$type, (int) $entry['object_id'], $key];
             }
         }
 
-        return $kept;
+        return [$keys, $kept];
     }
 
     /**
@@ -349,11 +371,13 @@ final class Migrator
     }
 
     /**
-     * Moves the importer's posts in the retired `removed` status to `draft`, keeping their key and owner; WordPress
-     * no longer registers the status, so they would drop out of every list and the next run would duplicate them.
-     * Returns how many moved.
+     * The importer's posts in the retired `removed` status, which move to `draft` keeping their key and owner:
+     * WordPress no longer registers the status, so they would drop out of every list and the next run would duplicate
+     * them.
+     *
+     * @return list<int>
      */
-    private function draftRemovedPosts(wpdb $wpdb, string $id): int
+    private function removedPosts(wpdb $wpdb, string $id): array
     {
         $ids = $wpdb->get_col($wpdb->prepare(
             // @phpstan-ignore-next-line argument.type -- the core posts table name
@@ -364,15 +388,8 @@ final class Migrator
             $id,
             'removed',
         ));
-        $moved = 0;
-        foreach ($ids as $post) {
-            if (false !== $wpdb->update($wpdb->posts, ['post_status' => 'draft'], ['ID' => (int) $post])) {
-                clean_post_cache((int) $post);
-                ++$moved;
-            }
-        }
 
-        return $moved;
+        return array_values(array_map('intval', $ids));
     }
 
     /**
