@@ -8,12 +8,14 @@ use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Sources\Readers\CsvReader;
 use FluxImporter\Sources\Readers\ReaderError;
 use FluxImporter\Sources\Readers\ReaderFactory;
+use FluxImporter\Sources\Readers\XlsxReader;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
  * Every `tests/Fixtures/shared/readers/<name>.expected.json` (EmDash's readers) reads the same here: the same records
- * with the same `seq` and value, or record errors with the same code, or the same source error.
+ * with the same `seq` and value, or record errors with the same code, or the same source error. XLSX cases also pin
+ * the header names and the conversion's warnings.
  */
 final class ReaderCasesTest extends TestCase
 {
@@ -38,7 +40,7 @@ final class ReaderCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(15, self::cases());
+        self::assertCount(26, self::cases());
     }
 
     #[DataProvider('cases')]
@@ -72,7 +74,10 @@ final class ReaderCasesTest extends TestCase
         self::assertNull($fatal, null === $fatal ? '' : $fatal->code . ': ' . $fatal->message);
         self::assertSame(JsonValue::encode($expected['records']), JsonValue::encode($read));
 
-        if (array_key_exists('columns', $expected)) {
+        if ($reader instanceof XlsxReader) {
+            self::assertSame($expected['columns'], $reader->columns());
+            self::assertSame($expected['warnings'], $reader->warnings());
+        } elseif (array_key_exists('columns', $expected)) {
             self::assertInstanceOf(CsvReader::class, $reader);
             self::assertSame($expected['columns'], $reader->header($file, []));
         }

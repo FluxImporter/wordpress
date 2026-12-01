@@ -117,16 +117,16 @@ final class ReaderLimitsTest extends TestCase
         self::assertSame('unsupported_encoding', $errors[0]->code);
     }
 
-    public function test_factory_knows_the_four_formats(): void
+    public function test_factory_knows_the_five_formats(): void
     {
         $factory = new ReaderFactory();
-        foreach (['csv', 'json', 'jsonl', 'xml'] as $format) {
+        foreach (['csv', 'json', 'jsonl', 'xml', 'xlsx'] as $format) {
             self::assertTrue($factory->has($format));
         }
-        self::assertFalse($factory->has('xlsx'));
+        self::assertFalse($factory->has('ods'));
 
-        $factory->register('xlsx', static fn (): ReaderInterface => new CsvReader());
-        self::assertInstanceOf(CsvReader::class, $factory->for('xlsx'));
+        $factory->register('ods', static fn (): ReaderInterface => new CsvReader());
+        self::assertInstanceOf(CsvReader::class, $factory->for('ods'));
 
         $this->expectException(InvalidArgumentException::class);
         $factory->for('yaml');
