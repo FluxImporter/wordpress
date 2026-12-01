@@ -213,8 +213,9 @@ final class SchedulerTest extends TestCase
         $start = $this->h->s->clock->now;
 
         $this->h->scheduler->tick();
-        self::assertSame(3, $this->h->jobs->steps[1], 'chunks start at 0, 8 and 16 s; none at 24 s');
-        self::assertLessThanOrEqual($start + 20.0 + 8.0, $this->h->s->clock->now);
+        self::assertSame([20.0, 12.0], $this->h->jobs->budgets, 'each chunk gets what is left of the tick; 4 s is too little');
+        self::assertSame(2, $this->h->jobs->steps[1]);
+        self::assertLessThanOrEqual($start + 20.0, $this->h->s->clock->now, 'one StepBudget, never more');
         self::assertTrue($this->h->scheduler->workLeft());
         self::assertSame(
             [['timestamp' => (int) $this->h->s->clock->now + 10, 'hook' => Scheduler::HOOK, 'args' => ['continue']]],
@@ -222,9 +223,129 @@ final class SchedulerTest extends TestCase
         );
 
         $this->h->scheduler->tick();
+        $this->h->scheduler->tick();
         self::assertSame(5, $this->h->jobs->steps[1]);
         self::assertNull($this->h->row($id)['current']);
         self::assertFalse($this->h->scheduler->workLeft());
+    }
+
+    public function test_a_chunk_that_would_cross_the_budget_gets_only_what_is_left(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->jobs->chunks = 3;
+        $this->h->jobs->secondsPerStep = 12.0;
+        $start = $this->h->s->clock->now;
+
+        $this->h->scheduler->tick();
+
+        // The first chunk ends at 12 s; the second would run to 24 s, so it is given the 8 s left and pauses there.
+        self::assertSame([20.0, 8.0], $this->h->jobs->budgets);
+        self::assertSame($start + 20.0, $this->h->s->clock->now);
+    }
+
+    public function test_a_route_write_during_the_fetch_keeps_the_job(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $id = $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->jobs->chunks = 2;
+        // An administrator renames the schedule while its feed downloads: the row's version moves.
+        $this->h->jobs->onCreate = function () use ($id): void {
+            $row = $this->h->row($id);
+            $this->h->schedules->write($id, (int) $row['version'], ['name' => 'Renamed', 'revision' => 2]);
+        };
+
+        $this->h->scheduler->tick();
+
+        $row = $this->h->row($id);
+        self::assertSame('Renamed', $row['name']);
+        self::assertSame(2, $this->h->jobs->steps[1] ?? null, 'the job created is the one the tick runs');
+        self::assertSame('started', $row['lastLaunch']['outcome'] ?? null);
+        self::assertSame(1, $row['lastLaunch']['jobId'] ?? null);
+        self::assertSame(1, $row['lastImport']['jobId'] ?? null);
+        self::assertNull($row['current']);
+        self::assertCount(1, $this->h->jobs->created);
+    }
+
+    public function test_adopts_the_templates_job_created_after_the_claim(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $template = $this->h->template();
+        $id = $this->h->schedule($template, $this->h->s->source(self::URL));
+        $row = $this->h->row($id);
+        $claimedAt = Scheduler::iso($this->h->s->clock->now - 30);
+        // A request died after creating the launch's job and before recording it.
+        $this->h->schedules->write($id, (int) $row['version'], [
+            'due'     => null,
+            'current' => ['phase' => 'fetch', 'claimedAt' => $claimedAt],
+        ]);
+        $orphan = $this->h->jobs->seed($template, Scheduler::iso($this->h->s->clock->now - 10));
+
+        $this->h->scheduler->tick();
+
+        $row = $this->h->row($id);
+        self::assertSame('started', $row['lastLaunch']['outcome'] ?? null);
+        self::assertSame($orphan, $row['lastLaunch']['jobId'] ?? null);
+        self::assertSame(1, $this->h->jobs->steps[$orphan] ?? null, 'the orphan job is run to its end');
+        self::assertNull($row['current']);
+        self::assertCount(1, $this->h->jobs->created, 'no second job');
+
+        // One created before the claim is someone else's: the launch is busy.
+        $row = $this->h->row($id);
+        $this->h->schedules->write($id, (int) $row['version'], [
+            'due'     => null,
+            'current' => ['phase' => 'fetch', 'claimedAt' => Scheduler::iso($this->h->s->clock->now), 'force' => true],
+        ]);
+        $other = $this->h->jobs->seed($template, Scheduler::iso($this->h->s->clock->now - 3600));
+        $this->h->scheduler->tick();
+        $row = $this->h->row($id);
+        self::assertSame('busy', $row['lastLaunch']['outcome'] ?? null);
+        self::assertSame($other, $row['lastLaunch']['jobId'] ?? null);
+        self::assertSame(0, $this->h->jobs->steps[$other]);
+        self::assertNull($row['current']);
+    }
+
+    public function test_an_import_of_the_template_running_makes_the_launch_busy_before_any_fetch(): void
+    {
+        $this->h->s->server->on(self::URL, new FakeResponse(500, ['Content-Type' => 'text/plain'], 'down'));
+        $template = $this->h->template();
+        $id = $this->h->schedule($template, $this->h->s->source(self::URL));
+        $wizard = $this->h->jobs->seed($template, Scheduler::iso($this->h->s->clock->now - 60));
+
+        $this->h->scheduler->tick();
+
+        $row = $this->h->row($id);
+        self::assertSame([], $this->h->s->server->requests, 'no fetch while the template is busy');
+        self::assertSame('busy', $row['lastLaunch']['outcome'] ?? null);
+        self::assertSame($wizard, $row['lastLaunch']['jobId'] ?? null);
+        self::assertSame(0, $row['launchFailures'], 'the feed error never counts');
+        self::assertNull($row['due']);
+        self::assertNull($row['current']);
+    }
+
+    public function test_an_unexpected_error_fails_the_launch_and_the_others_go_on(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $broken = $this->h->template('Broken');
+        $fine = $this->h->template('Fine');
+        $source = $this->h->s->source(self::URL);
+        $a = $this->h->schedule($broken, $source, ['name' => 'A']);
+        $b = $this->h->schedule($fine, $source, ['name' => 'B']);
+        $this->h->jobs->onCreate = static function (string $templateId) use ($broken): void {
+            if ($templateId === $broken) {
+                throw new \RuntimeException('Something nobody expected');
+            }
+        };
+
+        $this->h->scheduler->tick();
+
+        $rowA = $this->h->row($a);
+        self::assertSame('failed', $rowA['lastLaunch']['outcome'] ?? null);
+        self::assertSame('INTERNAL_ERROR', $rowA['lastLaunch']['errorCode'] ?? null);
+        self::assertSame(1, $rowA['launchFailures'], 'it counts toward the pause');
+        self::assertNull($rowA['current']);
+        self::assertStringContainsString('launch failed (INTERNAL_ERROR): Something nobody expected', implode("\n", $this->h->logged));
+        self::assertSame('started', $this->h->row($b)['lastLaunch']['outcome'] ?? null, 'the other schedule still runs');
     }
 
     public function test_a_locked_schedule_is_left_to_the_tick_holding_it(): void

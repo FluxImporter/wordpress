@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Support;
 
+use Closure;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Schedules\ScheduleJobs;
 
 /**
- * Jobs for the unit suite: each takes `$chunks` steps, and each step costs `$secondsPerStep` on the clock. Records
- * what each job was created from and who the current user was.
+ * Jobs for the unit suite: each takes `$chunks` steps, and each step costs `$secondsPerStep` on the clock, or the
+ * seconds it is given when that is less (the chunk pauses there, as `ImportBudget` makes it). A template runs one job
+ * at a time, as slice 1's do. Records what each job was created from, who the current user was, and each step's
+ * budget.
  */
 final class FakeScheduleJobs implements ScheduleJobs
 {
-    /** @var array<int, array{templateId: string, body: string, options: array<string, mixed>, user: int}> */
+    /** @var array<int, array{templateId: string, body: string, options: array<string, mixed>, user: int, createdAt: string}> */
     public array $created = [];
 
     /** @var array<int, int> Steps run, by job. */
@@ -22,10 +25,19 @@ final class FakeScheduleJobs implements ScheduleJobs
     /** @var list<int> The current user at each step. */
     public array $stepUsers = [];
 
+    /** @var list<float> The seconds each step was given. */
+    public array $budgets = [];
+
     /** @var array<int, string> A status a job ends with, by job, in place of `completed`. */
     public array $endWith = [];
 
+    /** @var array<int, true> The jobs that ended. */
+    public array $ended = [];
+
     public ?JobException $refuse = null;
+
+    /** @var (Closure(string): void)|null Runs as `create()` starts, with the template's id. */
+    public ?Closure $onCreate = null;
 
     public function __construct(
         private readonly FakeClock $clock,
@@ -36,33 +48,69 @@ final class FakeScheduleJobs implements ScheduleJobs
 
     public function create(string $templateId, string $path, array $options): int
     {
+        if (null !== $this->onCreate) {
+            ($this->onCreate)($templateId);
+        }
         if (null !== $this->refuse) {
             throw $this->refuse;
         }
-        $id = count($this->created) + 1;
-        $this->created[$id] = [
-            'templateId' => $templateId,
-            'body'       => (string) file_get_contents($path),
-            'options'    => $options,
-            'user'       => get_current_user_id(),
-        ];
-        $this->steps[$id] = 0;
-
-        return $id;
+        if (null !== $this->active($templateId)) {
+            throw new JobException('job_in_progress', 'A job of this template is already pending', 409);
+        }
+        return $this->add($templateId, (string) file_get_contents($path), $options, gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->clock->now));
     }
 
-    public function step(int $jobId): ?string
+    /**
+     * A job of the template made elsewhere (the wizard, or a request that died before recording it), and its id.
+     */
+    public function seed(string $templateId, string $createdAt): int
+    {
+        return $this->add($templateId, '', [], $createdAt);
+    }
+
+    public function step(int $jobId, float $seconds): ?string
     {
         if (! isset($this->steps[$jobId])) {
             return null;
         }
-        $this->clock->advance($this->secondsPerStep);
+        $this->budgets[] = $seconds;
+        $this->clock->advance(min($this->secondsPerStep, $seconds));
         $this->stepUsers[] = get_current_user_id();
         $this->steps[$jobId]++;
         if ($this->steps[$jobId] < $this->chunks) {
             return 'running';
         }
+        $this->ended[$jobId] = true;
 
         return $this->endWith[$jobId] ?? 'completed';
+    }
+
+    public function active(string $templateId): ?array
+    {
+        foreach ($this->created as $id => $job) {
+            if ($templateId === $job['templateId'] && ! isset($this->ended[$id])) {
+                return ['id' => $id, 'createdAt' => $job['createdAt']];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function add(string $templateId, string $body, array $options, string $createdAt): int
+    {
+        $id = count($this->created) + 1;
+        $this->created[$id] = [
+            'templateId' => $templateId,
+            'body'       => $body,
+            'options'    => $options,
+            'user'       => get_current_user_id(),
+            'createdAt'  => $createdAt,
+        ];
+        $this->steps[$id] = 0;
+
+        return $id;
     }
 }

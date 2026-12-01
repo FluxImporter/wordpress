@@ -8,7 +8,8 @@ use FluxImporter\Schedules\CronToken;
 use WP_CLI;
 
 /**
- * Makes the real-cron endpoint's token, shown this once, or revokes it (spec C14).
+ * Makes the real-cron endpoint's token, shown this once, or revokes it (spec C14). The crontab line it suggests reads
+ * the header from a file of mode 600, never the token on a command line, which `ps` shows.
  *
  * ## OPTIONS
  *
@@ -39,11 +40,14 @@ final class CronTokenCommand
             return;
         }
         $token = $this->token->create();
-        WP_CLI::log('A new cron token. It is not shown again. Have a cron send it every minute or five:');
+        WP_CLI::log('A new cron token. It is not shown again.');
+        WP_CLI::log('Save the next line, alone, in a file only the cron\'s user can read, such as');
+        WP_CLI::log('~/.flux-cron-header, and run chmod 600 on it:');
+        WP_CLI::log(CronToken::HEADER . ': ' . $token);
+        WP_CLI::log('Then add this crontab line. curl (7.55 or later) reads the header from the file, so the token is');
+        WP_CLI::log('never on a command line, where ps would show it to other users of the server:');
         WP_CLI::log(sprintf(
-            "curl -s -X POST -H '%s: %s' %s",
-            CronToken::HEADER,
-            $token,
+            '*/5 * * * * curl -s -X POST -H @$HOME/.flux-cron-header %s',
             rest_url('flux-importer/v1/cron'),
         ));
         WP_CLI::success('Any token made before is revoked.');

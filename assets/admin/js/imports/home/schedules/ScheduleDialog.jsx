@@ -7,15 +7,40 @@ import {
 	Spinner,
 	TextControl,
 } from '@wordpress/components';
-import { useRef, useState } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
+import { useEffect, useRef, useState } from '@wordpress/element';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import { createSchedule, getSchedule, updateSchedule } from './api.js';
-import { clock, dayNames, fromCron, toCron } from './cron.js';
+import { clock, dayNames, fromCron, runsLabel, toCron } from './cron.js';
 
 /** `schedules/create`'s longest name. */
 const NAME_MAX = 100;
 
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/;
+
+/** The errors a change to each form key clears: editing a field drops its own error. */
+const CLEARS = {
+	name: [ 'name' ],
+	templateId: [ 'template' ],
+	sourceId: [ 'source' ],
+	minute: [ 'minute' ],
+	time: [ 'time' ],
+	cron: [ 'cron' ],
+	kind: [ 'minute', 'time', 'cron' ],
+};
+
+/**
+ * A field's props for its error: the message as its help (and so its description), and
+ * `aria-invalid`.
+ *
+ * @param {string|undefined} error The field's error.
+ * @param {string|undefined} help  What the help says without an error.
+ * @return {Object} The props.
+ */
+function invalid( error, help = undefined ) {
+	return error
+		? { help: error, className: 'has-error', 'aria-invalid': true }
+		: { help };
+}
 
 /**
  * The form for a schedule, or a new one's defaults: daily at 06:00 UTC, publishing, as the
@@ -163,9 +188,30 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 	const [ changed, setChanged ] = useState( false );
 	const [ busy, setBusy ] = useState( false );
 	const [ reloading, setReloading ] = useState( false );
+	// Bumped when a submit finds errors: focus then goes to the first invalid field.
+	const [ refused, setRefused ] = useState( 0 );
+	const formRef = useRef( null );
 	// Set at once, unlike `busy`: two submits in one tick both see `busy` still false.
 	const sending = useRef( false );
-	const set = ( patch ) => setForm( ( f ) => ( { ...f, ...patch } ) );
+	const set = ( patch ) => {
+		setForm( ( f ) => ( { ...f, ...patch } ) );
+		const cleared = Object.keys( patch ).flatMap(
+			( k ) => CLEARS[ k ] ?? []
+		);
+		if ( cleared.length > 0 ) {
+			setErrors( ( e ) => {
+				const kept = { ...e };
+				cleared.forEach( ( k ) => delete kept[ k ] );
+				return kept;
+			} );
+		}
+	};
+
+	useEffect( () => {
+		if ( refused > 0 ) {
+			formRef.current?.querySelector( '[aria-invalid="true"]' )?.focus();
+		}
+	}, [ refused ] );
 
 	const templateOptions = templates.map( ( t ) => ( {
 		value: t.id,
@@ -234,6 +280,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 		setFailure( null );
 		setChanged( false );
 		if ( Object.keys( found ).length > 0 || null === timing ) {
+			setRefused( ( n ) => n + 1 );
 			return;
 		}
 		const listed = templates.find( ( t ) => t.id === form.templateId );
@@ -254,7 +301,12 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 			if ( name !== base.name ) {
 				patch.name = name;
 			}
-			if ( form.templateId !== base.templateId && listed ) {
+			// A new template, or the same one at a newer version than the schedule runs.
+			if (
+				listed &&
+				( form.templateId !== base.templateId ||
+					listed.revision !== base.templateRevision )
+			) {
 				patch.templateId = form.templateId;
 				patch.templateRevision = listed.revision;
 			}
@@ -288,6 +340,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 				setChanged( true );
 			} else if ( 'invalid_cron' === code && 'custom' === form.kind ) {
 				setErrors( { cron: e.message } );
+				setRefused( ( n ) => n + 1 );
 			} else if ( 'name_taken' === code ) {
 				setErrors( {
 					name: __(
@@ -295,6 +348,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 						'flux-importer'
 					),
 				} );
+				setRefused( ( n ) => n + 1 );
 			} else {
 				setFailure( e );
 			}
@@ -306,21 +360,40 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 
 	const problems = failure?.data?.problems;
 	const days = dayNames();
+	const errorCount = Object.keys( errors ).length;
+	const runs = ( () => {
+		const timing = timingOf( form, {} );
+		return null === timing ? undefined : runsLabel( timing ) ?? undefined;
+	} )();
 
 	return (
 		<form
+			ref={ formRef }
 			onSubmit={ submit }
 			className="flux-imports-dialog__form"
 			noValidate
 		>
+			{ refused > 0 && errorCount > 0 ? (
+				<p role="alert" className="screen-reader-text">
+					{ sprintf(
+						/* translators: %d: how many fields have an error. */
+						_n(
+							'%d field needs attention.',
+							'%d fields need attention.',
+							errorCount,
+							'flux-importer'
+						),
+						errorCount
+					) }
+				</p>
+			) : null }
 			<TextControl
 				__nextHasNoMarginBottom
 				label={ __( 'Name', 'flux-importer' ) }
 				value={ form.name }
 				maxLength={ NAME_MAX }
 				disabled={ busy }
-				help={ errors.name }
-				className={ errors.name ? 'has-error' : undefined }
+				{ ...invalid( errors.name ) }
 				onChange={ ( name ) => set( { name } ) }
 			/>
 			<div className="flux-imports-dialog__pair">
@@ -329,8 +402,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 					label={ __( 'Template', 'flux-importer' ) }
 					value={ form.templateId }
 					disabled={ busy }
-					help={ errors.template }
-					className={ errors.template ? 'has-error' : undefined }
+					{ ...invalid( errors.template ) }
 					onChange={ ( templateId ) => set( { templateId } ) }
 					options={ [
 						{
@@ -346,8 +418,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 					label={ __( 'Source', 'flux-importer' ) }
 					value={ form.sourceId }
 					disabled={ busy }
-					help={ errors.source }
-					className={ errors.source ? 'has-error' : undefined }
+					{ ...invalid( errors.source ) }
 					onChange={ ( sourceId ) => set( { sourceId } ) }
 					options={ [
 						{
@@ -386,8 +457,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 					label={ __( 'Minute past the hour', 'flux-importer' ) }
 					value={ form.minute }
 					disabled={ busy }
-					help={ errors.minute }
-					className={ errors.minute ? 'has-error' : undefined }
+					{ ...invalid( errors.minute, runs ) }
 					onChange={ ( minute ) => set( { minute } ) }
 				/>
 			) : null }
@@ -412,8 +482,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 						label={ __( 'Time (UTC)', 'flux-importer' ) }
 						value={ form.time }
 						disabled={ busy }
-						help={ errors.time }
-						className={ errors.time ? 'has-error' : undefined }
+						{ ...invalid( errors.time, runs ) }
 						onChange={ ( time ) => set( { time } ) }
 					/>
 				</div>
@@ -426,14 +495,13 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 					spellCheck={ false }
 					autoComplete="off"
 					disabled={ busy }
-					help={
-						errors.cron ??
+					{ ...invalid(
+						errors.cron,
 						__(
 							'Five fields: minute, hour, day of month, month and day of week; or @hourly, @daily, @weekly, @monthly or @yearly.',
 							'flux-importer'
 						)
-					}
-					className={ errors.cron ? 'has-error' : undefined }
+					) }
 					onChange={ ( c ) => set( { cron: c } ) }
 				/>
 			) : null }

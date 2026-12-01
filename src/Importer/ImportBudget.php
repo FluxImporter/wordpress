@@ -21,6 +21,9 @@ final class ImportBudget
     /** How long one step may run: StepBudget::seconds() by default (spec S13). */
     private float $seconds;
 
+    /** The step under way's seconds: `$seconds`, or less when its caller has less left (a scheduled tick). */
+    private float $stepSeconds;
+
     /**
      * @param (callable(): float)|null $now
      * @param (callable(): int)|null   $mem
@@ -32,14 +35,20 @@ final class ImportBudget
         ?float $seconds = null
     ) {
         $this->seconds = $seconds ?? StepBudget::seconds();
+        $this->stepSeconds = $this->seconds;
         $this->nowFn = $now ?? static fn (): float => microtime(true);
         $this->memFn = $mem ?? static fn (): int => memory_get_usage(true);
         $this->memoryLimitBytes = $memoryLimitBytes ?? self::detectMemoryLimit();
     }
 
-    public function start(): void
+    /**
+     * Starts a step of `$seconds`, the whole budget by default; a step given more than the budget still gets the
+     * budget.
+     */
+    public function start(?float $seconds = null): void
     {
         $this->startedAt = ($this->nowFn)();
+        $this->stepSeconds = null === $seconds ? $this->seconds : min($this->seconds, max(0.0, $seconds));
     }
 
     public function exhausted(): bool
@@ -69,7 +78,7 @@ final class ImportBudget
             return false;
         }
 
-        return (($this->nowFn)() - $this->startedAt) > $this->seconds;
+        return (($this->nowFn)() - $this->startedAt) > $this->stepSeconds;
     }
 
     private function memoryExhausted(): bool

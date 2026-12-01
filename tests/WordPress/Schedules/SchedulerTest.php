@@ -214,16 +214,20 @@ final class SchedulerTest extends TestCase
 
         $scheduler->tick();
 
-        self::assertSame(3, $jobs->steps[1], 'chunks start at 0, 8 and 16 s of a 20 s budget; none at 24 s');
+        // Chunks start at 0 and 8 s and are given the 20 and 12 s left; at 16 s, 4 s is too little for another.
+        self::assertSame([20.0, 12.0], $jobs->budgets);
+        self::assertSame(2, $jobs->steps[1]);
         self::assertSame('job', self::schedules()->find($id)['current']['phase'] ?? null);
         self::assertSame((int) $clock->now + Scheduler::CONTINUE_SECONDS, wp_next_scheduled(Scheduler::HOOK, ['continue']));
-        self::assertGreaterThanOrEqual($start + 24.0, $clock->now);
+        self::assertLessThanOrEqual($start + 20.0, $clock->now, 'one StepBudget of work, never more');
 
         // WP-Cron removes the event before it runs it.
-        wp_clear_scheduled_hook(Scheduler::HOOK, ['continue']);
-        $scheduler->tick();
+        foreach ([4, 5] as $steps) {
+            wp_clear_scheduled_hook(Scheduler::HOOK, ['continue']);
+            $scheduler->tick();
+            self::assertSame($steps, $jobs->steps[1]);
+        }
 
-        self::assertSame(5, $jobs->steps[1]);
         self::assertNull(self::schedules()->find($id)['current']);
         self::assertFalse(wp_next_scheduled(Scheduler::HOOK, ['continue']), 'no work left, no continuation');
         self::assertNotFalse(wp_next_scheduled(Scheduler::HOOK), 'the five-minute tick stays');

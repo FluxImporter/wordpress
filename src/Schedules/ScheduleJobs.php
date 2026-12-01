@@ -20,8 +20,15 @@ interface ScheduleJobs
     public function create(string $templateId, string $path, array $options): int;
 
     /**
-     * Runs the job's next chunk and returns its status after it (`running`, `paused`, `completed`, `failed`,
-     * `cancelled`); null when the job is gone.
+     * Runs the job's next chunk, for at most `$seconds`, and returns its status after it (`running`, `paused`,
+     * `completed`, `failed`, `cancelled`); null when the job is gone.
      */
-    public function step(int $jobId): ?string;
+    public function step(int $jobId, float $seconds): ?string;
+
+    /**
+     * The template's unfinished job (pending, running or paused), if any: its id and when it was created (ISO 8601).
+     *
+     * @return array{id: int, createdAt: string}|null
+     */
+    public function active(string $templateId): ?array;
 }

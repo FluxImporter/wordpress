@@ -125,12 +125,13 @@ final class JobRunner
     }
 
     /**
-     * Processes the next chunk of job `$jobId` and returns the job.
+     * Processes the next chunk of job `$jobId`, within `$seconds` when given (the step budget by default), and
+     * returns the job.
      *
      * @return array<string, mixed>
      * @throws JobException When the job doesn't exist, isn't active, or a record raised.
      */
-    public function run(int $jobId): array
+    public function run(int $jobId, ?float $seconds = null): array
     {
         $log = $this->logs->find($jobId);
         if (null === $log) {
@@ -163,6 +164,7 @@ final class JobRunner
                 (int) ($cursor['resume_offset'] ?? 0),
                 $template,
                 $this->context($template, false !== ($options['publish'] ?? true)),
+                $seconds,
             );
         } catch (Throwable $e) {
             $this->fail($jobId, $templateId, $chunkIndex, $e);
@@ -219,6 +221,18 @@ final class JobRunner
         } while (in_array($job['status'], ['running', 'paused'], true));
 
         return $job;
+    }
+
+    /**
+     * The template's unfinished job (pending, running or paused) as the routes show it, or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function active(string $templateId): ?array
+    {
+        $log = $this->logs->findActiveByImporter($templateId);
+
+        return null === $log ? null : self::view($log);
     }
 
     /**

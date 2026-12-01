@@ -76,4 +76,25 @@ final class ImportBudgetTest extends TestCase
         $budget->start();
         self::assertSame('time', $budget->reason());
     }
+
+    public function test_a_step_can_be_given_less_than_the_budget_and_the_next_gets_it_back(): void
+    {
+        $now = 1000.0;
+        $budget = new ImportBudget(
+            now: static function () use (&$now): float {
+                return $now;
+            },
+            mem: static fn (): int => 1024,
+            memoryLimitBytes: 1024 * 1024,
+            seconds: 20.0,
+        );
+        $budget->start(8.0);
+        $now += 8.5;
+        self::assertTrue($budget->exhausted(), 'a scheduled tick gave this step only the 8 s it had left');
+
+        $budget->start();
+        self::assertFalse($budget->exhausted());
+        $now += 19.0;
+        self::assertFalse($budget->exhausted(), 'the next step has the whole budget again');
+    }
 }

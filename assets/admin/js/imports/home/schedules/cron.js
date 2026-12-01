@@ -134,6 +134,39 @@ export function describeTiming( t ) {
 }
 
 /**
+ * The line under the dialog's time field: when the builder's timing runs, in a sentence. Null for
+ * a custom expression, whose field says how to write one.
+ *
+ * @param {Timing} t The timing.
+ * @return {string|null} The sentence.
+ */
+export function runsLabel( t ) {
+	switch ( t.kind ) {
+		case 'hourly':
+			return sprintf(
+				/* translators: %d: a minute past the hour, 0 to 59. */
+				__( 'Runs every hour at minute %d.', 'flux-importer' ),
+				t.minute
+			);
+		case 'daily':
+			return sprintf(
+				/* translators: %s: a time such as "06:00". */
+				__( 'Runs every day at %s UTC.', 'flux-importer' ),
+				clock( t.hour, t.minute )
+			);
+		case 'weekly':
+			return sprintf(
+				/* translators: 1: a day of the week, 2: a time such as "06:00". */
+				__( 'Runs every %1$s at %2$s UTC.', 'flux-importer' ),
+				dayNames()[ t.day ],
+				clock( t.hour, t.minute )
+			);
+		default:
+			return null;
+	}
+}
+
+/**
  * What a failed launch's code means (EmDash `ERROR_MESSAGES`, for the codes a launch gives).
  *
  * @param {string|undefined} code The launch's error code.
