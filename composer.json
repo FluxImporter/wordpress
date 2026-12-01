@@ -9,11 +9,15 @@
         "league/commonmark": "^2.5"
     },
     "require-dev": {
+        "brianhenryie/strauss": "^0.22.2",
         "itinerisltd/itineris-wp-coding-standards": "^1",
         "php-stubs/wordpress-stubs": "*",
         "php-stubs/wp-cli-stubs": "^2.12",
         "phpunit/phpunit": "^10",
         "szepeviktor/phpstan-wordpress": "^2"
+    },
+    "replace": {
+        "symfony/polyfill-php80": "*"
     },
     "autoload": {
         "psr-4": {
@@ -25,7 +29,36 @@
             "FluxImporter\\Tests\\": "tests/"
         }
     },
+    "extra": {
+        "strauss": {
+            "target_directory": "vendor-prefixed",
+            "namespace_prefix": "FluxImporter\\Vendor\\",
+            "classmap_prefix": "FluxImporter_Vendor_",
+            "constant_prefix": "FLUX_IMPORTER_VENDOR_",
+            "packages": [
+                "league/commonmark"
+            ],
+            "exclude_from_prefix": {
+                "packages": [
+                    "fluximporter/jsonata-php"
+                ]
+            },
+            "delete_vendor_packages": true,
+            "include_modified_date": false,
+            "include_author": false
+        }
+    },
     "scripts": {
+        "prefix-namespaces": [
+            "strauss",
+            "@composer dump-autoload"
+        ],
+        "post-install-cmd": [
+            "@prefix-namespaces"
+        ],
+        "post-update-cmd": [
+            "@prefix-namespaces"
+        ],
         "test": "phpunit",
         "test:coverage": "phpunit --coverage-html coverage",
         "style:check": "phpcs",

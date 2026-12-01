@@ -28,6 +28,11 @@ define('FLUX_IMPORTER_BUILD_URL', FLUX_IMPORTER_PLUGIN_URL . 'build/');
 
 if (file_exists(__DIR__ . '/vendor/autoload.php')) {
     require_once __DIR__ . '/vendor/autoload.php';
+    // league/commonmark and its dependencies, scoped into FluxImporter\Vendor\ by Strauss (composer.json "extra"),
+    // so another plugin's copies of them can't collide with ours.
+    if (file_exists(__DIR__ . '/vendor-prefixed/autoload.php')) {
+        require_once __DIR__ . '/vendor-prefixed/autoload.php';
+    }
 } else {
     require_once __DIR__ . '/includes/class-autoloader.php';
 }

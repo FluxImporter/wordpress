@@ -314,6 +314,27 @@ final class TemplateValidatorTest extends TestCase
         );
     }
 
+    public function test_refuses_an_empty_json_array_where_an_object_is_expected(): void
+    {
+        // Decoded JSON keeps `{}` (stdClass) apart from `[]`, as zod does.
+        $validator = new TemplateValidator();
+        $base = '"version": 1, "key": {"from": "id"}, "fields": {"t": {"type": "text", "from": "t"}}';
+
+        self::assertSame(
+            ['source: Invalid input: expected object, received array'],
+            self::strings($validator->validate(JsonValue::decode('{' . $base . ', "source": []}'))),
+        );
+        self::assertSame(
+            ['rules: Invalid input: expected object, received array'],
+            self::strings($validator->validate(JsonValue::decode('{' . $base . ', "rules": []}'))),
+        );
+        self::assertSame(
+            ['fields: Invalid input: expected record, received array'],
+            self::strings($validator->validate(JsonValue::decode('{"version": 1, "key": {"from": "id"}, "fields": []}'))),
+        );
+        self::assertSame([], self::strings($validator->validate(JsonValue::decode('{' . $base . ', "rules": {}}'))));
+    }
+
     public function test_reports_emdash_shape_problems(): void
     {
         $template = [

@@ -37,11 +37,11 @@ final class Zone
         if (in_array($lower, ['utc', 'gmt', 'local', 'system', 'default'], true)) {
             return self::utc();
         }
-        if (1 === preg_match('/^utc([+-]\d{1,2})(?::(\d{2}))?$/D', $lower, $m)) {
-            return self::fixed((int) $m[1], isset($m[2]) ? (int) $m[2] : 0);
+        if (1 === preg_match('/^utc([+-])([0-9]{1,2})(?::([0-9]{2}))?$/D', $lower, $m)) {
+            return self::fixed('-' === $m[1], (int) $m[2], isset($m[3]) ? (int) $m[3] : 0);
         }
-        if (1 === preg_match('/^([+-]\d{2}):?(\d{2})$/D', $name, $m)) {
-            return self::fixed((int) $m[1], (int) $m[2]);
+        if (1 === preg_match('/^([+-])([0-9]{2}):?([0-9]{2})$/D', $name, $m)) {
+            return self::fixed('-' === $m[1], (int) $m[2], (int) $m[3]);
         }
         $canonical = self::names()[$lower] ?? null;
         if (null === $canonical) {
@@ -54,10 +54,10 @@ final class Zone
         }
     }
 
-    /** A fixed offset; `$minutes` takes the sign of `$hours`. */
-    public static function fixed(int $hours, int $minutes): self
+    /** A fixed offset, west of UTC when `$negative`: the sign is the text's, so `-00:30` is west of UTC. */
+    public static function fixed(bool $negative, int $hours, int $minutes): self
     {
-        $total = $hours * 60 + ($hours < 0 ? -$minutes : $minutes);
+        $total = ($negative ? -1 : 1) * ($hours * 60 + $minutes);
         if (0 === $total) {
             return self::utc();
         }

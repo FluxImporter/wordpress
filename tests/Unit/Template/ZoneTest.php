@@ -46,8 +46,8 @@ final class ZoneTest extends TestCase
 
     public function test_equal_zones(): void
     {
-        self::assertTrue(Zone::utc()->equals(Zone::fixed(0, 0)) || ! Zone::fixed(0, 0)->isUniversal());
-        self::assertTrue(Zone::fixed(3, 0)->equals(Zone::ofMinutes(180)));
-        self::assertFalse(Zone::fixed(3, 0)->equals(Zone::fixed(-3, 0)));
+        self::assertTrue(Zone::utc()->equals(Zone::fixed(false, 0, 0)) || ! Zone::fixed(false, 0, 0)->isUniversal());
+        self::assertTrue(Zone::fixed(false, 3, 0)->equals(Zone::ofMinutes(180)));
+        self::assertFalse(Zone::fixed(false, 3, 0)->equals(Zone::fixed(true, 3, 0)));
     }
 }

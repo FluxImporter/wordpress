@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Template;
 
 use Closure;
-use League\CommonMark\CommonMarkConverter;
+use FluxImporter\Vendor\League\CommonMark\CommonMarkConverter;
 use Throwable;
 
 /**

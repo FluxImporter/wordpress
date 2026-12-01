@@ -75,11 +75,16 @@ final class LuxonFormatTest extends TestCase
         self::assertSame("9'5", LuxonFormat::format($ms, "h''m", Zone::utc()));
     }
 
-    public function test_unix_tokens_parse_nothing_as_in_luxon(): void
+    public function test_unix_tokens_are_literal_letters_when_parsing_as_in_luxon(): void
     {
+        // Output tokens only: `unix` and `unixMs` read Unix times.
         self::assertNull(LuxonFormat::parse('1777885505', 'X', Zone::utc(), self::NOW));
         self::assertNull(LuxonFormat::parse('1777885505250', 'x', Zone::utc(), self::NOW));
+        // Literal and case-insensitive, and a format of literals alone reads no date.
         self::assertNull(LuxonFormat::parse('X', 'X', Zone::utc(), self::NOW));
+        self::assertNull(LuxonFormat::parse('abc', "'abc'", Zone::utc(), self::NOW));
+        self::assertNotNull(LuxonFormat::parse('2024 x', 'yyyy X', Zone::utc(), self::NOW));
+        self::assertNotNull(LuxonFormat::parse('X 2024', 'x yyyy', Zone::utc(), self::NOW));
     }
 
     public function test_iso_reading_follows_from_iso(): void

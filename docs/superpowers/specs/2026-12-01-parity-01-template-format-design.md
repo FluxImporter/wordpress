@@ -142,16 +142,22 @@ case-insensitive, whole-string matching:
 | `S`, `SSS` | 1-3 digits; 3 digits | milliseconds |
 | `Z`, `ZZ`, `ZZZ` | `+5`, `+05:00`, `+0500` | the same |
 | `z` | an IANA zone name | the zone name |
-| `X`, `x` | no text: every value fails `invalid_date`, as in Luxon 3.7.2 | Unix seconds; milliseconds |
+| `X`, `x` | the letter itself, as literal text (case-insensitive), as in Luxon 3.7.2 | Unix seconds; milliseconds |
 | `'…'`, `''` | literal text; a quote | the same |
 
 A parsed weekday that disagrees with the date is invalid, as in Luxon. Any other run of ASCII letters (Luxon's macro
 tokens `D`…`FFFF`, `G`, `q`, `W`, `k`, `u`, `n`, unknown letters, and over-long runs such as `ddd`) is refused when the
 template is validated: problem `unsupported_date_format` at `fields.<name>.format`, `fields.<name>.output` or
 `publishAt.format`. EmDash accepts them; the contract PR (emdash #81) records the difference in `template-format.md`
-§5. `X` and `x` are accepted wherever EmDash accepts them, as the contract lists them, but Luxon's `fromFormat`
-matches no text with them (checked with Luxon 3.7.2 on 2026-12-01), so a `format` holding one fails every value with
-`invalid_date` on both platforms; `unix` and `unixMs` read Unix times.
+§5. `X` and `x` are output tokens: Luxon's `fromFormat` has no parser for them and reads them as the literal letters,
+case-insensitively (`yyyy-MM-dd X` reads `2024-01-02 x`; checked with Luxon 3.7.2), and WordPress does the same.
+`unix` and `unixMs` read Unix times. A `format` with no unit token at all (`X`, `'abc'`) reads no date, as in Luxon.
+
+Text without an offset or a zone takes the units its format leaves out (the day of `HH:mm`, the month of `d`) from
+"now" in UTC, as EmDash, which reads such text a second time in UTC for its written fields; under a fixed-offset `tz`
+it reads it once, in `tz`. A `z` zone in the text follows Luxon's gap and overlap handling; when it names `tz` exactly
+as `tz` is written (Luxon compares zone names as written), the wall time Luxon settles on is found in `tz` again, so an
+overlap takes its earlier instant. `UTC-0:30` and `-00:30` keep their sign. Formats match ASCII digits only.
 
 ### S7. Readers port EmDash's scanners
 
@@ -165,7 +171,9 @@ the generator. Values are `mixed`, not only arrays: a JSON or JSON Lines record 
 The readers are byte-level ports of `sources/csv.ts:51`, `sources/json.ts` (the `JsonScanner` and `LineScanner`) and
 `sources/xml.ts` with `xml-record.ts`, reading the file in 64 KiB chunks: UTF-8 BOM skipped, UTF-16 BOM refused by
 the JSON, JSON Lines and XML readers (EmDash's CSV reader only skips a UTF-8 BOM), 4 MiB per record, 1,000 levels of
-nesting (above the records for XML, as EmDash's scanner counts), DTDs refused, only UTF-8 in an XML declaration. A JSON integer beyond 2^53 is
+nesting (above the records for XML, as EmDash's scanner counts, and inside each XML record too, where a deeper record
+fails with `invalid_record` and reading goes on: contract §1, Ruling 13; EmDash adopts the record cap later), DTDs
+refused, only UTF-8 in an XML declaration. A JSON integer beyond 2^53 is
 kept as its source text when the record holds 16 digits in a row (`keepUnsafeIntegers`, `json.ts:45`). CSV takes the
 `delimiter` option (P13, default `,`): a source setting, never a template key. `ReaderFactory::for($format)` maps
 `csv`, `json`, `jsonl` and `xml`; slice 2 registers `xlsx`.
