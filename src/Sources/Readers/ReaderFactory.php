@@ -7,7 +7,7 @@ namespace FluxImporter\Sources\Readers;
 use InvalidArgumentException;
 
 /**
- * The reader for a `source.format`. Slice 2 registers `xlsx`.
+ * The reader for a `source.format`.
  */
 final class ReaderFactory
 {
@@ -21,6 +21,7 @@ final class ReaderFactory
             'json' => static fn (): ReaderInterface => new JsonReader(),
             'jsonl' => static fn (): ReaderInterface => new JsonlReader(),
             'xml' => static fn (): ReaderInterface => new XmlReader(),
+            'xlsx' => static fn (): ReaderInterface => new XlsxReader(),
         ];
     }
 

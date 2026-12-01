@@ -11,6 +11,7 @@ use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Sources\Readers\CsvReader;
 use FluxImporter\Sources\Readers\ReaderError;
 use FluxImporter\Sources\Readers\ReaderFactory;
+use FluxImporter\Sources\Readers\XlsxReader;
 use FluxImporter\Storage\Repositories\LogRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\MapContext;
@@ -75,14 +76,18 @@ final class JobRunner
         if (null !== $problem) {
             throw new JobException('invalid_options', 'The options are invalid', 400, ['problems' => [$problem]]);
         }
-        $items = $this->read($template, $path, null === $delimiter ? [] : ['delimiter' => $delimiter]);
+        [$items, $sourceWarnings] = $this->read(
+            $template,
+            $path,
+            null === $delimiter ? [] : ['delimiter' => $delimiter],
+        );
 
         $this->queue->purge($templateId);
         $chunks = array_chunk($items, max(1, $this->settings->chunkSize()));
         foreach ($chunks as $i => $chunk) {
             $this->queue->enqueue($templateId, $i, $chunk);
         }
-        $warnings = $this->validator->jobWarnings($template);
+        $warnings = array_merge($this->validator->jobWarnings($template), $sourceWarnings);
         $jobId = $this->logs->create([
             'importer_id'   => $templateId,
             'status'        => 'pending',
@@ -271,11 +276,12 @@ final class JobRunner
     }
 
     /**
-     * Every record of the file as a queue item.
+     * Every record of the file as a queue item, and the reader's warnings (an XLSX conversion's).
      *
      * @param  array<string, mixed> $options
-     * @return list<array<string, mixed>>
-     * @throws JobException When the file can't be read.
+     * @return array{0: list<array<string, mixed>>, 1: list<string>}
+     * @throws JobException When the file can't be read; `too_large` (413) when it, or what it converts to, is over
+     *     its limit.
      */
     private function read(Template $template, string $path, array $options): array
     {
@@ -293,6 +299,9 @@ final class JobRunner
         $items = [];
         foreach ($reader->records($path, $template->source(), $options) as $seq => $value) {
             if ($value instanceof ReaderError) {
+                if ($value->fatal && 'too_large' === $value->code) {
+                    throw new JobException('too_large', $value->message, 413);
+                }
                 if ($value->fatal) {
                     throw new JobException('source_error', $value->message, 422, ['code' => $value->code]);
                 }
@@ -302,7 +311,7 @@ final class JobRunner
             $items[] = ['seq' => $seq, 'json' => JsonValue::encode($value)];
         }
 
-        return $items;
+        return [$items, $reader instanceof XlsxReader ? $reader->warnings() : []];
     }
 
     private function context(Template $template, bool $publish): MapContext
