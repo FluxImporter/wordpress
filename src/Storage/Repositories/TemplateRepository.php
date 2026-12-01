@@ -6,6 +6,7 @@ namespace FluxImporter\Storage\Repositories;
 
 use FluxImporter\Core\Uuid;
 use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Template\ValueConverters;
 use wpdb;
 
 /**
@@ -29,12 +30,12 @@ final class TemplateRepository
         . 'control or format characters';
 
     /**
-     * Whether `$name` follows NAME_RULE: 1 to NAME_MAX characters, no whitespace at either end, and no control or
-     * format characters.
+     * Whether `$name` follows NAME_RULE: 1 to NAME_MAX characters, counted in UTF-16 units as EmDash counts them, no
+     * whitespace at either end, and no control or format characters.
      */
     public static function validName(string $name): bool
     {
-        $length = mb_strlen($name);
+        $length = ValueConverters::utf16Length($name);
 
         return $length >= 1 && $length <= self::NAME_MAX
             && 1 !== preg_match('/^\s|\s$/u', $name)
@@ -42,13 +43,18 @@ final class TemplateRepository
     }
 
     /**
-     * `$name`, or `$name (n)` for `$n` above 1, cut to fit NAME_MAX characters with its number.
+     * `$name`, or `$name (n)` for `$n` above 1, cut to fit NAME_MAX UTF-16 units with its number.
      */
     public static function fitName(string $name, int $n = 1): string
     {
         $suffix = $n > 1 ? sprintf(' (%d)', $n) : '';
+        $room = self::NAME_MAX - strlen($suffix);
+        $cut = mb_substr($name, 0, $room);
+        while (ValueConverters::utf16Length($cut) > $room) {
+            $cut = mb_substr($cut, 0, -1);
+        }
 
-        return rtrim(mb_substr($name, 0, self::NAME_MAX - mb_strlen($suffix))) . $suffix;
+        return rtrim($cut) . $suffix;
     }
 
     public function __construct(private readonly wpdb $wpdb)

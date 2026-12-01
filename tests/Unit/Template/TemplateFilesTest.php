@@ -351,6 +351,82 @@ final class TemplateFilesTest extends TestCase
         self::assertSame('imp', $saved['template']['migration_notes']['importer']);
     }
 
+    public function test_removing_the_filter_clears_the_filter_rewrite_note(): void
+    {
+        $template = self::wordpressFile()['template'];
+        $template['source']['filter'] = 'price > 0';
+        $row = $this->templates->create('Migrated', '', $template, null, [
+            'importer'            => 'imp',
+            'notes'               => [],
+            'filterRewriteNeeded' => true,
+        ]);
+        self::assertIsArray($row);
+
+        // A save that keeps the stored filter keeps the note: the rules are not rewritten yet.
+        $kept = $this->files->save((string) $row['id'], 1, ['template' => $template]);
+        self::assertTrue($kept['template']['migration_notes']['filterRewriteNeeded']);
+
+        unset($template['source']['filter']);
+        $saved = $this->files->save((string) $row['id'], 2, ['template' => $template]);
+
+        self::assertFalse($saved['template']['migration_notes']['filterRewriteNeeded']);
+    }
+
+    public function test_a_whole_template_ends_the_remap_state_only_with_wordpress_targets(): void
+    {
+        $result = $this->files->import(self::emdashFile(), null);
+        $stored = $this->templates->find($result->id);
+        self::assertIsArray($stored);
+
+        // The stored body sent back whole validates (a target is optional) but still has no target.
+        $same = $this->files->save($result->id, 1, ['template' => $stored['template']]);
+        self::assertTrue($same['template']['needs_remap']);
+        self::assertSame($result->needs, $this->files->needsOf($same['template']));
+        self::assertSame(
+            ['target', 'fields.title', 'fields.excerpt', 'fields.reading_minutes', 'fields.featured', 'fields.content'],
+            array_map(static fn (string $p): string => explode(':', $p)[0], $same['check']['problems']),
+        );
+
+        // WordPress field keys on a post type this site lacks still wait for a target.
+        $answered = $this->files->import(self::emdashFile(), 'Answered', self::answers());
+        $whole = $this->templates->find($answered->id)['template'] ?? null;
+        self::assertIsArray($whole);
+        $elsewhere = $whole;
+        $elsewhere['target'] = ['entity' => 'post', 'postType' => 'book'];
+        $half = $this->files->save($result->id, 2, ['template' => $elsewhere]);
+        self::assertTrue($half['template']['needs_remap']);
+        self::assertTrue($this->files->needsOf($half['template'])['target'] ?? false);
+
+        $done = $this->files->save($result->id, 3, ['template' => $whole]);
+        self::assertFalse($done['template']['needs_remap']);
+        self::assertNull($this->files->needsOf($done['template']));
+    }
+
+    public function test_bylines_and_translation_of_survive_an_emdash_import(): void
+    {
+        $file = self::emdashFile();
+        $bylines = ['from' => 'authors', 'match' => 'name'];
+        $translation = ['from' => 'source_id', 'locale' => 'fr'];
+        $file['template']['bylines'] = $bylines;
+        $file['template']['translationOf'] = $translation;
+
+        $waiting = $this->files->import($file, 'Waiting');
+        self::assertTrue($waiting->needsRemap);
+        $row = $this->templates->find($waiting->id);
+        self::assertSame($bylines, $row['template']['bylines'] ?? null);
+        self::assertSame($translation, $row['template']['translationOf'] ?? null);
+
+        $saved = $this->files->save($waiting->id, 1, ['remap' => self::answers()]);
+        self::assertFalse($saved['template']['needs_remap']);
+        self::assertSame($bylines, $saved['template']['template']['bylines'] ?? null);
+        self::assertSame($translation, $saved['template']['template']['translationOf'] ?? null);
+
+        $answered = $this->files->import($file, 'Answered', self::answers());
+        $template = $this->templates->find($answered->id)['template'] ?? [];
+        self::assertSame($bylines, $template['bylines'] ?? null);
+        self::assertSame($translation, $template['translationOf'] ?? null);
+    }
+
     private function schedule(string $templateId, int $revision): string
     {
         $row = $this->schedules->create([

@@ -224,6 +224,9 @@ final class TemplateFiles
         $needsRemap = false;
         if ($hasTemplate) {
             $template = $given;
+            // A row in the remap state leaves it only once the whole template has WordPress targets: a target is
+            // optional to the checks, so validating is not enough.
+            $needsRemap = true === $row['needs_remap'] && null !== Remap::needs($template, true, $this->validator);
         } elseif ($hasRemap) {
             $object = self::object($row['template']);
             $needs = $this->needsOf($row) ?? Remap::needs($row['template'], false, $this->validator);
@@ -242,8 +245,9 @@ final class TemplateFiles
         if ($hasTemplate || $hasRemap) {
             $patch['template'] = $template;
             $notes = $row['migration_notes'];
-            if (is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false) && self::hasFilter($template)) {
-                // P9: the importer's filter rules wait until the user saves a filter.
+            $filterChanged = self::filterOf($template) !== self::filterOf($row['template']);
+            if (is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false) && $filterChanged) {
+                // P9: the importer's filter rules wait until the user changes the filter, removing it included.
                 $notes['filterRewriteNeeded'] = false;
                 $patch['migration_notes'] = $notes;
             }
@@ -463,11 +467,12 @@ final class TemplateFiles
         }
     }
 
-    private static function hasFilter(mixed $template): bool
+    /** The template's `source.filter`, or null when it has none. */
+    private static function filterOf(mixed $template): ?string
     {
         $filter = self::object(self::object($template)['source'] ?? null)['filter'] ?? null;
 
-        return is_string($filter) && '' !== $filter;
+        return is_string($filter) && '' !== $filter ? $filter : null;
     }
 
     /** JavaScript's `Number.isInteger`: `1.0` is the integer 1. */
