@@ -7,7 +7,7 @@ stable from 1.0.0: a context key may be added in a later version, and none is re
 | --- | --- |
 | `flux_importer/record_written` | After a record creates or updates an entity |
 | `flux_importer/record_removed` | After an entity is trashed, unpublished or deleted by an import (reserved) |
-| `flux_importer/job_finished` | Once, when a real import ends |
+| `flux_importer/job_finished` | Once per real import, when it first ends |
 
 The constants are on `FluxImporter\Jobs\Hooks`: `Hooks::RECORD_WRITTEN`, `Hooks::RECORD_REMOVED` and
 `Hooks::JOB_FINISHED`.
@@ -16,8 +16,9 @@ The constants are on `FluxImporter\Jobs\Hooks`: `Hooks::RECORD_WRITTEN`, `Hooks:
 
 - **Dry runs fire nothing.** A dry run plans every record and writes nothing, so no hook runs.
 - **Delivery is at least once.** An import runs in steps. If PHP stops a step after a record was written and its hook
-  ran, but before the record was marked done, the next step writes that record again and fires its hook again. Write
-  listeners that are safe to run twice for the same record: check before you add, or overwrite instead of appending.
+  ran, but before the record was marked done, the next step finishes that record (writing it again only if the first
+  write didn't complete) and fires its hook again. Write listeners that are safe to run twice for the same record:
+  check before you add, or overwrite instead of appending.
 - **A listener that throws doesn't stop the import.** The record is kept as written and gets the warning
   `hook_failed` ("A listener of flux_importer/record_written failed: ..."), which the job's records show. A throwing
   `job_finished` listener is logged with `error_log()`.
@@ -71,7 +72,9 @@ Reserved for the import's missing-records phase and for rollbacks, which come in
 do_action( 'flux_importer/job_finished', int $job_id, array $summary );
 ```
 
-Runs once when a real import reaches `completed`, `failed` or `cancelled`.
+Runs once per real import, when it first reaches `completed`, `failed` or `cancelled`. A failed import that is later
+resumed to its end, or cancelled, doesn't run it again: read the job (`GET /flux-importer/v1/jobs/{id}`) for how it
+ended after that.
 
 | Key | Type | Value |
 | --- | --- | --- |

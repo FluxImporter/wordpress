@@ -10,6 +10,7 @@ use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\StepBudget;
+use FluxImporter\Schedules\LockInterface;
 use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\Readers\CsvReader;
 use FluxImporter\Sources\Readers\ReaderError;
@@ -65,6 +66,9 @@ final class JobRunner
 
     private const ORIGINS = ['wizard', 'schedule', 'cli', 'api'];
 
+    /** How long a create or a start waits for another one of the same template to finish inserting its job. */
+    private const LOCK_WAIT_SECONDS = 1.0;
+
     /** @var Closure(): float */
     private Closure $clock;
 
@@ -86,6 +90,7 @@ final class JobRunner
         private readonly FileRepository $files,
         private readonly SourceRepository $sources,
         private readonly StagedFiles $staged,
+        private readonly LockInterface $lock,
         ?Closure $clock = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
@@ -127,12 +132,8 @@ final class JobRunner
                 strtoupper($template->format()),
             ), 422);
         }
-        if (! $dryRun && null !== $this->jobs->activeReal($templateId)) {
-            throw new JobException(
-                'job_in_progress',
-                'A job of this template is already waiting, running or paused',
-                409,
-            );
+        if (! $dryRun) {
+            $this->refuseActive($templateId);
         }
 
         $warnings = $this->validator->jobWarnings($template);
@@ -148,7 +149,7 @@ final class JobRunner
         }
 
         $origin = (string) ($options['origin'] ?? 'api');
-        $id = $this->jobs->insert([
+        $insert = fn (): int => $this->jobs->insert([
             'kind' => 'import',
             'template_id' => $templateId,
             'template_revision' => (int) $row['revision'],
@@ -178,11 +179,21 @@ final class JobRunner
             ], static fn (mixed $v): bool => null !== $v),
             'created_by' => get_current_user_id(),
         ]);
-        if (0 === $id) {
+        try {
+            // One unfinished real job per template (spec J4): checked again and inserted while no other create or
+            // start of the template is between its check and its insert.
+            $id = $dryRun ? $insert() : $this->exclusive($templateId, function () use ($templateId, $insert): int {
+                $this->refuseActive($templateId);
+                return $insert();
+            });
+            if (0 === $id) {
+                throw new JobException('job_not_saved', 'The job could not be saved', 500);
+            }
+        } catch (JobException $e) {
             if ($converted && null !== $stagedId) {
                 $this->staged->delete($stagedId);
             }
-            throw new JobException('job_not_saved', 'The job could not be saved', 500);
+            throw $e;
         }
 
         return $id;
@@ -233,13 +244,25 @@ final class JobRunner
                 ['revision' => (int) $template['revision']],
             );
         }
-        if (null !== $this->jobs->activeReal((string) $dry['templateId'])) {
-            throw new JobException(
-                'job_in_progress',
-                'A job of this template is already waiting, running or paused',
-                409,
-            );
+        // The site may have changed since the dry run (a plugin's post type or taxonomy gone), as EmDash's
+        // `startFromDryRun` checks again through `createJob`.
+        $this->runnable($template);
+
+        return $this->exclusive((string) $dry['templateId'], fn (): int => $this->startLocked($dryRunId));
+    }
+
+    /**
+     * `start()`'s insert and claim, while no other create or start of the template is between its check and insert.
+     *
+     * @throws JobException When another job of the template is unfinished.
+     */
+    private function startLocked(int $dryRunId): int
+    {
+        $dry = (array) $this->jobs->find($dryRunId);
+        if (null !== ($dry['startedAs'] ?? null) && null !== $this->jobs->find((int) $dry['startedAs'])) {
+            return (int) $dry['startedAs'];
         }
+        $this->refuseActive((string) $dry['templateId']);
         $id = $this->jobs->insert([
             'kind' => 'import',
             'template_id' => $dry['templateId'],
@@ -262,7 +285,7 @@ final class JobRunner
             'record_total' => (int) $dry['cursor']['seq'],
             'counters' => JobCounters::of([]),
             'warnings' => $dry['warnings'],
-            'stats' => array_diff_key($dry['stats'], ['launch' => true]),
+            'stats' => array_diff_key($dry['stats'], ['launch' => true, 'announced' => true]),
             'created_by' => get_current_user_id(),
         ]);
         if (0 === $id) {
@@ -433,13 +456,61 @@ final class JobRunner
         $cutoff = gmdate('Y-m-d H:i:s', (int) floor($now - self::DRY_RUN_IDLE_MS / 1000));
         $cleared = 0;
         foreach ($this->jobs->idleDryRuns($cutoff, (int) floor($now), $limit) as $dry) {
+            // Checked again on the row as it is now: a step or a start may have used it since it was read.
+            if (! $this->jobs->deleteIdleDryRun((int) $dry['id'], $cutoff, (int) floor($now))) {
+                continue;
+            }
             $this->records->deleteJob((int) $dry['id']);
-            $this->jobs->delete((int) $dry['id']);
             $this->release($dry);
             ++$cleared;
         }
 
         return $cleared;
+    }
+
+    /**
+     * @throws JobException `job_in_progress` while the template has an unfinished real job.
+     */
+    private function refuseActive(string $templateId): void
+    {
+        if (null !== $this->jobs->activeReal($templateId)) {
+            throw new JobException(
+                'job_in_progress',
+                'A job of this template is already waiting, running or paused',
+                409,
+            );
+        }
+    }
+
+    /**
+     * Runs `$fn` under the template's job lock, waiting up to `LOCK_WAIT_SECONDS` for it.
+     *
+     * @template T
+     * @param  Closure(): T $fn
+     * @return T
+     * @throws JobException `job_in_progress` when the lock stays taken.
+     */
+    private function exclusive(string $templateId, Closure $fn): mixed
+    {
+        $name = 'flux_importer_job_lock_' . md5($templateId);
+        $deadline = microtime(true) + self::LOCK_WAIT_SECONDS;
+        $token = $this->lock->acquire($name);
+        while (null === $token) {
+            if (microtime(true) >= $deadline) {
+                throw new JobException(
+                    'job_in_progress',
+                    'A job of this template is being created; try again',
+                    409,
+                );
+            }
+            usleep(25000);
+            $token = $this->lock->acquire($name);
+        }
+        try {
+            return $fn();
+        } finally {
+            $this->lock->release($name, $token);
+        }
     }
 
     /**
@@ -464,7 +535,10 @@ final class JobRunner
         $id = (int) $job['id'];
         if ('created' === $job['status']) {
             $started = ['status' => 'running', 'started_at' => gmdate('Y-m-d H:i:s')];
-            $this->jobs->update($id, $started, $holder, ['created']);
+            if (! $this->jobs->update($id, $started, $holder, ['created'])) {
+                // Paused or cancelled as the step began: it writes nothing.
+                return self::progress((array) $this->jobs->find($id), false);
+            }
             $job['status'] = 'running';
         }
         try {
@@ -512,7 +586,7 @@ final class JobRunner
                 // Paused, cancelled or taken over meanwhile: the row is final, and the next step counts it.
                 return self::progress((array) $this->jobs->find($id), false);
             }
-            if (0 === ($at['seq'] % 10) && function_exists('wp_cache_flush_runtime')) {
+            if (0 === ($at['seq'] % 10) && wp_cache_supports('flush_runtime')) {
                 wp_cache_flush_runtime();
             }
             if ($budget->exhausted()) {
@@ -575,18 +649,16 @@ final class JobRunner
     ): string {
         $id = (int) $job['id'];
         if ($value instanceof ReaderError) {
-            $this->records->put($id, $seq, new RecordRow(RecordRow::FAILED, null, null, null, [], [
+            return $this->saved($id, $seq, new RecordRow(RecordRow::FAILED, null, null, null, [], [
                 ['code' => $value->code, 'message' => $value->message],
-            ]));
-            return 'failed';
+            ]), 'failed');
         }
         $mapped = $this->engine->map($template, $value, $ctx);
         if ($mapped->filtered) {
-            $this->records->put($id, $seq, new RecordRow(RecordRow::FILTERED));
-            return 'filtered';
+            return $this->saved($id, $seq, new RecordRow(RecordRow::FILTERED), 'filtered');
         }
         if ($mapped->failed()) {
-            $this->records->put($id, $seq, new RecordRow(
+            return $this->saved($id, $seq, new RecordRow(
                 RecordRow::FAILED,
                 $mapped->key,
                 null,
@@ -594,13 +666,12 @@ final class JobRunner
                 [],
                 $mapped->errors,
                 $mapped->warnings,
-            ));
-            return 'failed';
+            ), 'failed');
         }
-        $plan = $this->planner->decide($template, $mapped);
+        $plan = $this->planner->decide($template, $mapped, $prior);
         $warnings = array_merge($mapped->warnings, $plan['warnings']);
         if ('failed' === $plan['action']) {
-            $this->records->put($id, $seq, new RecordRow(
+            return $this->saved($id, $seq, new RecordRow(
                 RecordRow::FAILED,
                 $mapped->key,
                 $plan['entityId'],
@@ -608,11 +679,10 @@ final class JobRunner
                 [],
                 $plan['errors'],
                 $warnings,
-            ));
-            return 'failed';
+            ), 'failed');
         }
         if ($job['dryRun']) {
-            $this->records->put($id, $seq, new RecordRow(
+            return $this->saved($id, $seq, new RecordRow(
                 RecordRow::PLANNED,
                 $mapped->key,
                 $plan['entityId'],
@@ -620,8 +690,7 @@ final class JobRunner
                 $plan['changes'],
                 [],
                 $warnings,
-            ));
-            return (string) (new RecordRow(RecordRow::PLANNED, null, null, $plan['action']))->counter();
+            ), (string) (new RecordRow(RecordRow::PLANNED, null, null, $plan['action']))->counter());
         }
 
         $entity = $template->entity() ?? 'post';
@@ -631,7 +700,7 @@ final class JobRunner
             if ($plan['refresh'] && null !== $plan['entityId']) {
                 update_metadata($entity, $plan['entityId'], Fingerprints::META_KEY, $plan['fingerprints']);
             }
-            $this->records->put($id, $seq, new RecordRow(
+            return $this->saved($id, $seq, new RecordRow(
                 RecordRow::UNCHANGED,
                 $mapped->key,
                 $plan['entityId'],
@@ -639,8 +708,7 @@ final class JobRunner
                 [],
                 [],
                 $warnings,
-            ));
-            return 'unchanged';
+            ), 'unchanged');
         }
         $changes = $repairing ? $prior->changes : $plan['changes'];
         $entityId = $plan['entityId'];
@@ -648,23 +716,17 @@ final class JobRunner
             // The write landed and its fingerprints didn't: keep them now.
             update_metadata($entity, $entityId, Fingerprints::META_KEY, $plan['fingerprints']);
         }
-        if ('unchanged' !== $plan['action'] || null === $entityId) {
-            // Not written yet, or not wholly: mark it, then write it.
-            $this->records->put($id, $seq, new RecordRow(
-                RecordRow::WRITING,
-                $mapped->key,
-                $entityId,
-                $action,
-                $changes,
-                [],
-                $warnings,
-            ));
+        if ('unchanged' !== $plan['action'] || null === $entityId || $plan['adopted']) {
+            // Not written yet, or not wholly (an adopted entity lacks its key): mark it, then write it.
+            $marked = new RecordRow(RecordRow::WRITING, $mapped->key, $entityId, $action, $changes, [], $warnings);
+            if (RecordRow::FAILED === $this->saved($id, $seq, $marked, RecordRow::WRITING)) {
+                return RecordRow::FAILED;
+            }
             $result = $this->writer->write($template, $mapped, $entityId, $ctx, $plan['fingerprints']);
             if ('failed' === $result->status || null === $result->postId) {
-                $this->records->put($id, $seq, new RecordRow(RecordRow::FAILED, $mapped->key, $entityId, $action, [], [
+                return $this->saved($id, $seq, new RecordRow(RecordRow::FAILED, $mapped->key, $entityId, $action, [], [
                     self::error((string) $result->error),
-                ], $warnings));
-                return 'failed';
+                ], $warnings), 'failed');
             }
             $entityId = $result->postId;
             foreach ($result->warnings as $warning) {
@@ -685,7 +747,7 @@ final class JobRunner
             $warnings[] = $failed;
         }
         $status = 'create' === $action ? RecordRow::CREATED : RecordRow::UPDATED;
-        $this->records->put($id, $seq, new RecordRow(
+        return $this->saved($id, $seq, new RecordRow(
             $status,
             $mapped->key,
             $entityId,
@@ -693,9 +755,25 @@ final class JobRunner
             $changes,
             [],
             $warnings,
-        ));
+        ), $status);
+    }
 
-        return $status;
+    /**
+     * Writes the record's row and returns `$counter`; when the database refuses the row, the record fails with
+     * `record_not_saved` instead, so the counters never count a record its row doesn't show.
+     */
+    private function saved(int $id, int $seq, RecordRow $row, string $counter): string
+    {
+        if ($this->records->put($id, $seq, $row)) {
+            return $counter;
+        }
+        $error = ['code' => 'record_not_saved', 'message' => 'The record\'s row could not be saved: '
+            . $this->records->lastError()];
+        $failed = new RecordRow(RecordRow::FAILED, $row->sourceKey, $row->entityId, $row->action, [], [$error]);
+        $failed->warnings = $row->warnings;
+        $this->records->put($id, $seq, $failed);
+
+        return RecordRow::FAILED;
     }
 
     /**
@@ -721,7 +799,9 @@ final class JobRunner
     }
 
     /**
-     * What a real job's end announces (spec J13), and the files only it read go.
+     * What a real job's end announces (spec J13), once per job: a failed job that is then cancelled, or resumed to
+     * its end, announces nothing more. A completed or cancelled job lets go of the files only it read; a failed one
+     * keeps them for Resume.
      *
      * @param array<string, mixed> $job
      */
@@ -730,15 +810,19 @@ final class JobRunner
         if ($job['dryRun']) {
             return;
         }
-        Hooks::jobFinished((int) $job['id'], [
-            'status' => (string) $job['status'],
-            'counters' => $job['counters'],
-            'template_id' => (string) $job['templateId'],
-            'schedule_id' => $job['scheduleId'],
-            'origin' => (string) $job['origin'],
-            'kind' => (string) $job['kind'],
-        ]);
-        $this->release($job);
+        if ($this->jobs->announce((int) $job['id'])) {
+            Hooks::jobFinished((int) $job['id'], [
+                'status' => (string) $job['status'],
+                'counters' => $job['counters'],
+                'template_id' => (string) $job['templateId'],
+                'schedule_id' => $job['scheduleId'],
+                'origin' => (string) $job['origin'],
+                'kind' => (string) $job['kind'],
+            ]);
+        }
+        if (in_array($job['status'], ['completed', 'cancelled'], true)) {
+            $this->release($job);
+        }
     }
 
     /**
@@ -976,6 +1060,8 @@ final class JobRunner
             'counters' => $job['counters'],
             'recordTotal' => $job['recordTotal'],
             'read' => (int) $job['cursor']['seq'],
+            // Whether the file it reads is still stored: Resume or Run can only fail without it.
+            'sourceStored' => null !== $this->path($job),
             'warnings' => $job['warnings'],
             'error' => $job['error'],
             'createdAt' => $job['createdAt'],

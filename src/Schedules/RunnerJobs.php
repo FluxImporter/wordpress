@@ -44,8 +44,11 @@ final class RunnerJobs implements ScheduleJobs
     public function fetched(int $jobId): ?array
     {
         $job = $this->jobs->find($jobId);
+        if (null === $job) {
+            return null;
+        }
         $stagedId = $job['stats']['fetched'] ?? $job['stagedId'] ?? null;
-        if (null === $job || ! is_string($job['sha256']) || ! is_string($stagedId)) {
+        if (! is_string($job['sha256']) || ! is_string($stagedId)) {
             return null;
         }
 

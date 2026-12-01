@@ -103,52 +103,87 @@ final class Diff
         return true;
     }
 
+    /** The largest instant JavaScript holds, in milliseconds either side of 1970 (ECMA-262 §21.4.1.1). */
+    private const MAX_INSTANT = 8.64e15;
+
+    private const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
     /**
-     * JavaScript's `Date.parse` for the date time string format of ECMA-262 (§21.4.1.32): a date alone is UTC, a time
-     * needs its offset (`Z` or `±HH:mm`). Null where JavaScript reads `NaN`; other forms JavaScript engines guess at
-     * are not read.
+     * JavaScript's `Date.parse` as EmDash runs it on workerd, whose clock zone is UTC (spec §4). It reads the date time
+     * string format of ECMA-262 (§21.4.1.32), with a date-time without a zone as UTC, and the other forms V8 reads that
+     * imports commonly carry: a space for `T`, `UTC`, `GMT` and offsets without a colon, `2026/12/01`, `12/01/2026`
+     * (month first), English month names (`Dec 1, 2026`, `1 December 2026 06:00`) and the `toUTCString` form. A day
+     * past the month's end rolls over as in V8 (`2026-04-31` is 1 May). Null where JavaScript reads `NaN`, and for the
+     * forms V8 guesses at beyond these (two-digit years, AM and PM, zone names such as `EST`).
      */
     public static function parseDate(string $text): ?float
     {
-        $date = '(?<y>[+-]\d{6}|\d{4})(?:-(?<m>\d\d)(?:-(?<d>\d\d))?)?';
-        $time = '(?:T(?<h>\d\d):(?<i>\d\d)(?::(?<s>\d\d)(?:\.(?<f>\d{1,9}))?)?(?<z>Z|[+-]\d\d:\d\d)?)?';
-        if (1 !== preg_match('/^' . $date . $time . '$/D', $text, $m)) {
-            return null;
+        $tail = '(?:\s+(?<h>\d{1,2}):(?<i>\d{1,2})(?::(?<s>\d{1,2})(?:\.(?<f>\d+))?)?)?'
+            . '(?:\s*(?<z>[Zz]|UTC|GMT|(?:UTC|GMT)?[+-]\d\d:?\d\d))?';
+        $month = '(?<mn>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?';
+        $weekday = '(?:(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s+)?';
+        $iso = '/^(?<y>[+-]\d{6}|\d{4})(?:-(?<m>\d\d)(?:-(?<d>\d\d))?)?'
+            . '(?:[Tt](?<h>\d\d):(?<i>\d\d)(?::(?<s>\d\d)(?:\.(?<f>\d+))?)?'
+            . '(?<z>[Zz]|[+-]\d\d:?\d\d)?)?$/D';
+        $forms = [
+            '/^(?<y>\d{4})[-\/](?<m>\d{1,2})[-\/](?<d>\d{1,2})' . $tail . '$/D',
+            '/^(?<m>\d{1,2})\/(?<d>\d{1,2})\/(?<y>\d{4})' . $tail . '$/D',
+            '/^' . $weekday . $month . '\s+(?<d>\d{1,2}),?\s+(?<y>\d{4})' . $tail . '(?:\s*\([^)]*\))?$/Di',
+            '/^' . $weekday . '(?<d>\d{1,2})\s+' . $month . ',?\s+(?<y>\d{4})' . $tail . '(?:\s*\([^)]*\))?$/Di',
+        ];
+        if (1 === preg_match($iso, $text, $m)) {
+            if ('-000000' === $m['y']) {
+                return null;
+            }
+            return self::instant($m);
         }
-        if ('-000000' === $m['y']) {
-            return null;
+        foreach ($forms as $form) {
+            if (1 === preg_match($form, $text, $m)) {
+                if (isset($m['mn'])) {
+                    $m['m'] = (string) (1 + (int) array_search(strtolower($m['mn']), self::MONTHS, true));
+                }
+                return self::instant($m);
+            }
         }
-        $year = (int) $m['y'];
-        $month = '' === ($m['m'] ?? '') ? 1 : (int) $m['m'];
-        $day = '' === ($m['d'] ?? '') ? 1 : (int) $m['d'];
-        $hour = '' === ($m['h'] ?? '') ? 0 : (int) $m['h'];
-        $minute = '' === ($m['i'] ?? '') ? 0 : (int) $m['i'];
-        $second = '' === ($m['s'] ?? '') ? 0 : (int) $m['s'];
+
+        return null;
+    }
+
+    /**
+     * The instant of a parsed date: its parts, with a missing month or day as 1 and a missing time as midnight UTC.
+     *
+     * @param array<int|string, string> $m
+     */
+    private static function instant(array $m): ?float
+    {
+        $part = static fn (string $name, int $default): int => '' === ($m[$name] ?? '') ? $default : (int) $m[$name];
+        $year = $part('y', 0);
+        $month = $part('m', 1);
+        $day = $part('d', 1);
+        $hour = $part('h', 0);
+        $minute = $part('i', 0);
+        $second = $part('s', 0);
         $fraction = '' === ($m['f'] ?? '') ? 0 : (int) substr(str_pad($m['f'], 3, '0'), 0, 3);
-        $zone = $m['z'] ?? '';
-        $hasTime = '' !== ($m['h'] ?? '');
-        if ($hasTime && '' === $zone) {
-            // Local time in JavaScript: no fixed instant to compare on a server.
-            return null;
-        }
-        $valid = $month >= 1 && $month <= 12 && $day >= 1 && $day <= self::daysIn($year, $month)
+        $valid = $month >= 1 && $month <= 12 && $day >= 1 && $day <= 31
             && ($hour < 24 || (24 === $hour && 0 === $minute && 0 === $second && 0 === $fraction))
             && $minute < 60 && $second < 60;
         if (! $valid) {
             return null;
         }
         $offset = 0;
+        $zone = strtoupper(str_replace([':', 'UTC', 'GMT'], '', $m['z'] ?? ''));
         if ('' !== $zone && 'Z' !== $zone) {
             $oh = (int) substr($zone, 1, 2);
-            $om = (int) substr($zone, 4, 2);
+            $om = (int) substr($zone, 3, 2);
             if ($oh > 23 || $om > 59) {
                 return null;
             }
             $offset = ('-' === $zone[0] ? -1 : 1) * ($oh * 60 + $om);
         }
-        $days = self::daysFromCivil($year, $month, $day);
+        $days = self::daysFromCivil($year, $month, 1) + $day - 1;
+        $time = (float) ((($days * 24 + $hour) * 60 + $minute - $offset) * 60 + $second) * 1000 + $fraction;
 
-        return (float) ((($days * 24 + $hour) * 60 + $minute - $offset) * 60 + $second) * 1000 + $fraction;
+        return abs($time) > self::MAX_INSTANT ? null : $time;
     }
 
     private static function strictEqual(mixed $a, mixed $b): bool
@@ -172,16 +207,6 @@ final class Diff
         }
 
         return $out;
-    }
-
-    private static function daysIn(int $year, int $month): int
-    {
-        if (2 === $month) {
-            $leap = (0 === $year % 4 && 0 !== $year % 100) || 0 === $year % 400;
-            return $leap ? 29 : 28;
-        }
-
-        return in_array($month, [4, 6, 9, 11], true) ? 30 : 31;
     }
 
     /** Days from 1970-01-01 in the proleptic Gregorian calendar (Howard Hinnant's `days_from_civil`). */

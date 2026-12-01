@@ -200,12 +200,15 @@ final class Migrator
         ) {$charsetCollate};";
 
         dbDelta([$templates, $files, $sources, $schedules, $jobs, $records]);
+        if ($stored >= self::SCHEDULES_VERSION && $stored < self::JOBS_VERSION) {
+            $this->forgetLogIds($wpdb);
+        }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the plugin's own table
         $wpdb->query("DROP TABLE IF EXISTS {$prefix}fluximporter_logs");
 
         $failure = $this->migrateImporters($wpdb);
         if (null !== $failure) {
-            // Left at the old version, so the next request tries again; nothing was dropped. Shown on every admin
+            // Left at the old version, so the next request tries again; the importers table stays. Shown on every admin
             // screen until an attempt succeeds; logged and recorded when the reason changes, and at most once an
             // hour while it stays the same, so a failure doesn't write on every request.
             $last = get_option(self::FAILURE_OPTION);
@@ -221,6 +224,35 @@ final class Migrator
 
         delete_option(self::FAILURE_OPTION);
         update_option(self::OPTION_NAME, $this->currentVersion);
+    }
+
+    /**
+     * Version 10: a schedule's launch, last launch and last import named slice 1's job logs by id, and the new jobs
+     * table counts its ids from 1 again, so such an id could name another job. The launch in flight is dropped (no
+     * job continues a log) and the other two forget the id; what they say otherwise stays.
+     */
+    private function forgetLogIds(wpdb $wpdb): void
+    {
+        $table = $wpdb->prefix . 'fluximporter_schedules';
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is safe prefix+constant
+        $rows = $wpdb->get_results("SELECT id, launch, last_launch, last_import FROM {$table}", ARRAY_A);
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $patch = [];
+            $launch = json_decode((string) ($row['launch'] ?? ''), true);
+            if (is_array($launch) && isset($launch['jobId'])) {
+                $patch['launch'] = null;
+            }
+            foreach (['last_launch', 'last_import'] as $column) {
+                $value = json_decode((string) ($row[$column] ?? ''), true);
+                if (is_array($value) && array_key_exists('jobId', $value)) {
+                    unset($value['jobId']);
+                    $patch[$column] = JsonValue::encode($value);
+                }
+            }
+            if ([] !== $patch) {
+                $wpdb->update($table, $patch, ['id' => (string) $row['id']]);
+            }
+        }
     }
 
     /**

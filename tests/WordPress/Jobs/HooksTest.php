@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\WordPress\Jobs;
 
 use FluxImporter\Jobs\Hooks;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\RecordRow;
 use FluxImporter\Tests\WordPress\TestCase;
 use RuntimeException;
@@ -166,5 +167,35 @@ final class HooksTest extends TestCase
         self::assertSame([$prefix . '-3', $prefix . '-4', $prefix . '-5'], $keys, 'record 3 fires again; 1 and 2 do not');
         self::assertSame(5, $job['counters']['created']);
         self::assertCount(1, self::postsFor($prefix . '-3'));
+    }
+
+    public function test_job_finished_fires_once_when_a_failed_job_is_cancelled_or_resumed(): void
+    {
+        $calls = [];
+        $listen = static function (int $id, array $summary) use (&$calls): void {
+            $calls[] = [$id, $summary['status']];
+        };
+        add_action(Hooks::JOB_FINISHED, $listen, 10, 2);
+        try {
+            $templateId = $this->saveTemplate('Failed twice');
+            $csv = "sku,name,price\nD1,Lamp,12\n";
+            $path = $this->tempFile($csv);
+            $cancelled = self::runner()->create($templateId, new JobSource(JobSource::FILE, $path), ['origin' => 'cli']);
+            unlink($path);
+            self::assertSame('failed', self::runner()->step($cancelled)->status);
+            self::runner()->transition($cancelled, 'cancel');
+
+            file_put_contents($path, $csv);
+            $resumed = self::runner()->create($templateId, new JobSource(JobSource::FILE, $path), ['origin' => 'cli']);
+            unlink($path);
+            self::assertSame('failed', self::runner()->step($resumed)->status);
+            file_put_contents($path, $csv);
+            self::runner()->transition($resumed, 'resume');
+            self::assertSame('completed', self::runner()->runToEnd($resumed)['status']);
+        } finally {
+            remove_action(Hooks::JOB_FINISHED, $listen, 10);
+        }
+
+        self::assertSame([[$cancelled, 'failed'], [$resumed, 'failed']], $calls);
     }
 }

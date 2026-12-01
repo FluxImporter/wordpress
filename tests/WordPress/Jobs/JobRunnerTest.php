@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Jobs;
 
+use FluxImporter\Importer\JobException;
+use FluxImporter\Jobs\Fingerprints;
 use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\RecordRow;
+use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Tests\Support\XlsxBuilder;
 use FluxImporter\Tests\WordPress\TestCase;
 
 /**
@@ -150,5 +155,258 @@ final class JobRunnerTest extends TestCase
         self::assertSame([], self::rows((int) $dry['id']));
         self::assertNotNull(self::jobRows()->find((int) $fresh['id']), 'a dry run used within the hour stays');
         self::assertSame(3600000, JobRunner::DRY_RUN_IDLE_MS);
+    }
+
+    public function test_two_creates_of_one_template_at_once_leave_one_real_job(): void
+    {
+        global $wpdb;
+        $templateId = $this->saveTemplate('Race');
+        $file = $this->tempFile("sku,name,price\nR1,Lamp,12\n");
+        $refused = null;
+        $rival = null;
+        // The second create runs while the first is between its check and its insert.
+        $race = static function (string $query) use (&$race, &$refused, &$rival, $wpdb, $templateId, $file): string {
+            if (str_starts_with($query, 'INSERT INTO `' . $wpdb->prefix . 'fluximporter_jobs`')) {
+                remove_filter('query', $race);
+                try {
+                    $rival = self::runner()->create($templateId, new JobSource(JobSource::FILE, $file), ['origin' => 'cli']);
+                } catch (JobException $e) {
+                    $refused = $e->errorCode;
+                }
+            }
+            return $query;
+        };
+        add_filter('query', $race);
+        try {
+            $first = self::runner()->create($templateId, new JobSource(JobSource::FILE, $file), ['origin' => 'cli']);
+        } finally {
+            remove_filter('query', $race);
+        }
+
+        self::assertSame([null, 'job_in_progress'], [$rival, $refused]);
+        $unfinished = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}fluximporter_jobs WHERE template_id = %s AND dry_run = 0",
+            $templateId,
+        ));
+        self::assertSame(1, $unfinished);
+        self::assertSame($first, self::runner()->active($templateId)['id'] ?? null);
+    }
+
+    public function test_starting_a_dry_run_while_a_create_of_its_template_inserts_leaves_one_real_job(): void
+    {
+        global $wpdb;
+        $templateId = $this->saveTemplate('Start race');
+        $fileId = $this->upload("sku,name,price\nS1,Lamp,12\n");
+        $dry = $this->dryRun($templateId, $fileId);
+        $refused = null;
+        $race = static function (string $query) use (&$race, &$refused, $wpdb, $dry): string {
+            if (str_starts_with($query, 'INSERT INTO `' . $wpdb->prefix . 'fluximporter_jobs`')) {
+                remove_filter('query', $race);
+                try {
+                    self::runner()->start((int) $dry['id']);
+                } catch (JobException $e) {
+                    $refused = $e->errorCode;
+                }
+            }
+            return $query;
+        };
+        add_filter('query', $race);
+        try {
+            self::runner()->create($templateId, new JobSource(JobSource::UPLOAD, (string) $fileId), ['origin' => 'cli']);
+        } finally {
+            remove_filter('query', $race);
+        }
+
+        self::assertSame('job_in_progress', $refused);
+        self::assertNull(self::jobRows()->find((int) $dry['id'])['startedAs']);
+    }
+
+    public function test_a_failed_workbook_job_keeps_its_converted_file_so_resume_finishes_it(): void
+    {
+        global $wpdb;
+        $templateId = $this->saveTemplate('Workbook', [
+            'version' => 1,
+            'source'  => ['format' => 'xlsx'],
+            'target'  => ['entity' => 'post', 'postType' => 'post'],
+            'key'     => ['from' => 'sku'],
+            'fields'  => ['post_title' => ['type' => 'text', 'from' => 'name']],
+        ]);
+        $rows = '<row r="1">' . XlsxBuilder::text('A1', 'sku') . XlsxBuilder::text('B1', 'name') . '</row>'
+            . '<row r="2">' . XlsxBuilder::text('A2', 'W1') . XlsxBuilder::text('B2', 'Lamp') . '</row>';
+        $path = $this->tempFile(XlsxBuilder::workbook($rows));
+        $id = self::runner()->create($templateId, new JobSource(JobSource::FILE, $path), ['origin' => 'cli']);
+        $job = self::jobRows()->find($id);
+        $snapshot = (string) $job['template'];
+        $wpdb->update($wpdb->prefix . 'fluximporter_jobs', ['template' => '{'], ['id' => $id]);
+
+        self::assertSame('failed', self::runner()->step($id)->status);
+        self::assertNotNull(StagedFiles::forSite()->path((string) $job['stagedId']), 'a failed job keeps its file');
+
+        $wpdb->update($wpdb->prefix . 'fluximporter_jobs', ['template' => $snapshot], ['id' => $id]);
+        self::runner()->transition($id, 'resume');
+        self::assertSame('completed', self::runner()->runToEnd($id)['status']);
+        self::assertSame('Lamp', self::postFor('W1')->post_title);
+        self::assertNull(StagedFiles::forSite()->path((string) $job['stagedId']), 'a completed job lets go of it');
+    }
+
+    public function test_a_dry_run_used_while_it_is_cleared_stays(): void
+    {
+        global $wpdb;
+        $dry = $this->dryRun($this->saveTemplate('Touched'), $this->upload("sku,name,price\nU1,Lamp,12\n"));
+        $jobs = $wpdb->prefix . 'fluximporter_jobs';
+        $wpdb->update($jobs, ['updated_at' => gmdate('Y-m-d H:i:s', time() - 3601)], ['id' => $dry['id']]);
+        // A step touches the dry run after the sweep chose it and before the sweep deletes anything.
+        $touch = static function (string $query) use (&$touch, $wpdb, $jobs, $dry): string {
+            if (str_starts_with($query, 'DELETE') && str_contains($query, 'fluximporter_')) {
+                remove_filter('query', $touch);
+                $wpdb->update($jobs, ['updated_at' => gmdate('Y-m-d H:i:s')], ['id' => $dry['id']]);
+            }
+            return $query;
+        };
+        add_filter('query', $touch);
+        try {
+            $cleared = self::runner()->clearDryRuns();
+        } finally {
+            remove_filter('query', $touch);
+        }
+
+        self::assertSame(0, $cleared);
+        self::assertNotNull(self::jobRows()->find((int) $dry['id']));
+        self::assertCount(1, self::rows((int) $dry['id']));
+    }
+
+    public function test_start_checks_the_site_again(): void
+    {
+        register_post_type('flux_gone', ['public' => false]);
+        $template = self::postsTemplate();
+        $template['target']['postType'] = 'flux_gone';
+        $dry = $this->dryRun($this->saveTemplate('Gone type', $template), $this->upload("sku,name,price\nG1,Lamp,12\n"));
+        unregister_post_type('flux_gone');
+
+        $started = $this->call('POST', '/jobs/' . $dry['id'] . '/start');
+
+        self::assertSame([422, 'template_not_runnable'], [$started->get_status(), $started->get_data()['code']]);
+    }
+
+    public function test_rules_mode_create_and_update_skip_with_a_warning(): void
+    {
+        $existing = $this->saveTemplate('Seed');
+        $this->import($existing, $this->upload("sku,name,price\nM1,Lamp,12\n"));
+
+        $create = self::postsTemplate();
+        $create['rules'] = ['mode' => 'create'];
+        $created = $this->import($this->saveTemplate('Create only', $create), $this->upload("sku,name,price\nM1,Changed,1\nM2,Clock,7\n"));
+        self::assertSame([1, 1, 0], [$created['counters']['created'], $created['counters']['unchanged'], $created['counters']['updated']]);
+        self::assertSame('Lamp', self::postFor('M1')->post_title, 'create mode leaves an existing entry alone');
+        self::assertSame('exists', self::rows((int) $created['id'])[0]->warnings[0]['code']);
+
+        $update = self::postsTemplate();
+        $update['rules'] = ['mode' => 'update'];
+        $updated = $this->import($this->saveTemplate('Update only', $update), $this->upload("sku,name,price\nM1,Changed,1\nM3,Board,3\n"));
+        self::assertSame([0, 1, 1], [$updated['counters']['created'], $updated['counters']['unchanged'], $updated['counters']['updated']]);
+        self::assertSame('Changed', self::postFor('M1')->post_title);
+        self::assertSame([], self::postsFor('M3'), 'update mode creates nothing');
+        self::assertSame('not_found', self::rows((int) $updated['id'])[1]->warnings[0]['code']);
+    }
+
+    public function test_equal_values_with_stale_fingerprints_refresh_them_without_a_write(): void
+    {
+        $templateId = $this->saveTemplate('Refresh');
+        $csv = "sku,name,price\nF1,Lamp,12\n";
+        $this->import($templateId, $this->upload($csv));
+        $post = self::postFor('F1')->ID;
+        $kept = get_post_meta($post, Fingerprints::META_KEY, true);
+        self::assertIsArray($kept);
+        update_post_meta($post, Fingerprints::META_KEY, array_map(static fn (): string => 'stale', $kept));
+
+        $saves = 0;
+        $count = static function () use (&$saves): void {
+            ++$saves;
+        };
+        add_action('save_post', $count);
+        try {
+            $job = $this->import($templateId, $this->upload($csv));
+        } finally {
+            remove_action('save_post', $count);
+        }
+
+        self::assertSame(0, $saves, 'nothing is written');
+        self::assertSame(1, $job['counters']['unchanged']);
+        self::assertSame($kept, get_post_meta($post, Fingerprints::META_KEY, true), 'the fingerprints are kept again');
+    }
+
+    public function test_a_huge_change_is_cut_for_its_row_and_a_row_that_cannot_be_saved_fails_its_record(): void
+    {
+        global $wpdb;
+        $template = self::postsTemplate();
+        $template['fields']['post_content'] = ['type' => 'text', 'from' => 'body'];
+        $templateId = $this->saveTemplate('Huge', $template);
+        $body = str_repeat('é', 100000);
+        $dry = $this->dryRun($templateId, $this->upload("sku,name,price,body\nH1,Lamp,12,{$body}\nH2,Clock,7,short\n"));
+
+        $changes = array_column(self::rows((int) $dry['id'])[0]->changes, 'after', 'field');
+        $after = $changes['post_content'] ?? null;
+        self::assertIsString($after);
+        self::assertLessThanOrEqual(65536, strlen($after));
+        self::assertStringEndsWith('…', $after);
+
+        // The database refuses the second record's row.
+        $refuse = static function (string $query) use ($wpdb): string {
+            $records = 'INSERT INTO ' . $wpdb->prefix . 'fluximporter_records';
+            return str_starts_with($query, $records) && str_contains($query, "'H2'") && ! str_contains($query, 'record_not_saved')
+                ? 'INSERT INTO no_such_table VALUES (1)'
+                : $query;
+        };
+        add_filter('query', $refuse);
+        $wpdb->suppress_errors(true);
+        try {
+            $second = $this->dryRun($templateId, $this->upload("sku,name,price,body\nH1,Lamp,12,x\nH2,Clock,7,short\n"));
+        } finally {
+            $wpdb->suppress_errors(false);
+            remove_filter('query', $refuse);
+        }
+        self::assertSame([1, 1], [$second['counters']['created'], $second['counters']['failed']]);
+        $row = self::rows((int) $second['id'])[1];
+        self::assertSame([RecordRow::FAILED, 'record_not_saved'], [$row->status, $row->errors[0]['code']]);
+    }
+
+    public function test_messages_are_cut_to_emdash_length(): void
+    {
+        $long = str_repeat('x', 1500);
+        $row = new RecordRow(RecordRow::FAILED, null, null, null, [], [['code' => 'c', 'message' => $long]]);
+        self::runner(); // The container is up.
+        $records = \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\RecordRepository::class);
+        self::assertTrue($records->put(999999, 1, $row));
+        $read = $records->find(999999, 1);
+        self::assertNotNull($read);
+        self::assertSame(1000, mb_strlen($read->errors[0]['message']));
+        self::assertStringEndsWith('…', $read->errors[0]['message']);
+        $records->deleteJob(999999);
+    }
+
+    public function test_a_cancel_before_the_step_starts_writes_nothing(): void
+    {
+        global $wpdb;
+        $templateId = $this->saveTemplate('Early cancel');
+        $file = $this->tempFile("sku,name,price\nE1,Lamp,12\n");
+        $id = self::runner()->create($templateId, new JobSource(JobSource::FILE, $file), ['origin' => 'cli']);
+        // The cancel lands between the step taking its lease and the job turning running.
+        $cancel = static function (string $query) use (&$cancel, $wpdb, $id): string {
+            if (str_starts_with($query, 'UPDATE ' . $wpdb->prefix . 'fluximporter_jobs') && str_contains($query, "'running'")) {
+                remove_filter('query', $cancel);
+                self::runner()->transition($id, 'cancel');
+            }
+            return $query;
+        };
+        add_filter('query', $cancel);
+        try {
+            $step = self::runner()->step($id);
+        } finally {
+            remove_filter('query', $cancel);
+        }
+
+        self::assertSame(['cancelled', false], [$step->status, $step->more]);
+        self::assertSame([], self::postsFor('E1'));
+        self::assertSame([], self::rows($id));
     }
 }

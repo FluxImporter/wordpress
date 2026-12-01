@@ -219,6 +219,22 @@ trait JobFixtures
             foreach ($ids as $post) {
                 wp_delete_post((int) $post, true);
             }
+            require_once ABSPATH . 'wp-admin/includes/user.php';
+            $users = $wpdb->get_col($wpdb->prepare(
+                "SELECT ID FROM {$wpdb->users} WHERE user_login LIKE %s",
+                $wpdb->esc_like($prefix) . '%',
+            ));
+            foreach ($users as $user) {
+                wp_delete_user((int) $user);
+            }
+            $terms = $wpdb->get_results($wpdb->prepare(
+                "SELECT t.term_id, tt.taxonomy FROM {$wpdb->terms} t"
+                . " JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id WHERE t.name LIKE %s",
+                $wpdb->esc_like($prefix) . '%',
+            ));
+            foreach ($terms as $term) {
+                wp_delete_term((int) $term->term_id, (string) $term->taxonomy);
+            }
             $templates = $wpdb->get_col($wpdb->prepare(
                 "SELECT id FROM {$wpdb->prefix}fluximporter_templates WHERE name = %s",
                 $prefix,
@@ -243,17 +259,20 @@ trait JobFixtures
     }
 
     /**
-     * A real job of a new committed template over `$count` CSV records keyed `<prefix>-1`...; returns its id.
+     * A real job of a new committed template (`postsTemplate()` by default) over `$count` CSV records keyed and named
+     * `<prefix>-1`...; returns its id.
+     *
+     * @param array<string, mixed>|null $template
      */
-    private function committedJob(string $prefix, int $count): int
+    private function committedJob(string $prefix, int $count, ?array $template = null): int
     {
         $csv = "sku,name,price\n";
         for ($i = 1; $i <= $count; ++$i) {
-            $csv .= sprintf("%s-%d,Item %d,%d\n", $prefix, $i, $i, $i);
+            $csv .= sprintf("%s-%d,%s %d,%d\n", $prefix, $i, $prefix, $i, $i);
         }
 
         return self::runner()->create(
-            $this->saveTemplate($prefix),
+            $this->saveTemplate($prefix, $template),
             new \FluxImporter\Jobs\JobSource(\FluxImporter\Jobs\JobSource::FILE, $this->tempFile($csv)),
             ['origin' => 'cli'],
         );
