@@ -43,7 +43,7 @@ Runs after each create or update, once the entity, its meta, its terms and its c
 | `schedule_id` | `?string` | The schedule that started the job (a UUID), or null |
 | `owner` | `string` | The template's `owner`, or `''` |
 | `key` | `?string` | The record's key value |
-| `changes` | `list<array{field: string, before: mixed, after: mixed}>` | The fields the record changed; on a create, every field it set, with `before` null |
+| `changes` | `list<array{field: string, before: mixed, after: mixed}>` | The fields the record changed; on a create, every field it set, with `before` null. A mapped `user_pass` is never passed: its `after` is the marker `"[set]"` |
 
 A record the import finds unchanged writes nothing and fires nothing.
 

@@ -35,6 +35,9 @@ final class RecordRow
     public const MAX_CHANGE_BYTES = 65536;
 
     /**
+     * `$writeAfter` is kept on a `writing` row that creates a user or term: the highest id of its table when the write
+     * began, so a repair adopts only an entity created after it (`RecordWriter::adopt`).
+     *
      * @param list<array{field: string, before: mixed, after: mixed}>    $changes
      * @param list<array{field?: string, code: string, message: string}> $errors
      * @param list<array{field?: string, code: string, message: string}> $warnings
@@ -47,7 +50,8 @@ final class RecordRow
         public array $changes = [],
         public array $errors = [],
         public array $warnings = [],
-        public int $seq = 0
+        public int $seq = 0,
+        public ?int $writeAfter = null
     ) {
     }
 

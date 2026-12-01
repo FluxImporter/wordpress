@@ -7,6 +7,7 @@ namespace FluxImporter\Jobs;
 use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\TermResolver;
+use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MappedRecord;
 use FluxImporter\Template\Template;
@@ -45,10 +46,17 @@ final class RecordPlanner
     ) {
     }
 
+    /** What the plan, the record rows and the hooks show for a mapped `user_pass`: never the password itself. */
+    public const PASSWORD_SET = '[set]';
+
     /**
      * `$prior` is the record's own row from an earlier step: one still `writing` was killed mid-write, so the entity
      * it was writing is its own and `rules.mode: "create"` doesn't skip it (EmDash's `modeSkip`). A user or term such
-     * a write inserted before it kept the key is adopted (`RecordWriter::adopt`).
+     * a write inserted before it kept the key is adopted (`RecordWriter::adopt`), but only one created after that write
+     * began; one that existed before fails the record `entity_predates_write`.
+     *
+     * A mapped `user_pass` is write-only (Ruling 28): it is not fingerprinted and shows as `PASSWORD_SET`. A new user
+     * gets it; an existing one only when `rules.updateFields` names `user_pass` and it isn't already the password.
      *
      * @return Decision
      */
@@ -59,13 +67,21 @@ final class RecordPlanner
         $existing = $this->writer->find($t, $key);
         $writing = null !== $prior && RecordRow::WRITING === $prior->status;
         $adopted = false;
+        $predates = false;
         if (null === $existing && $writing && 'create' === $prior->action) {
-            $existing = $this->writer->adopt($t, $mapped);
+            $found = $this->writer->adopt($t, $mapped, $prior->writeAfter);
+            $predates = false === $found;
+            $existing = is_int($found) ? $found : null;
             $adopted = null !== $existing;
         }
         $own = $writing || (null !== $prior && null !== $existing && $prior->entityId === $existing);
         $mode = (string) ($t->rules()['mode'] ?? 'upsert');
         $values = self::mappedValues($t, $mapped);
+        $password = null;
+        if ('user' === $entity && array_key_exists('user_pass', $values)) {
+            $password = is_string($values['user_pass']) && '' !== $values['user_pass'] ? $values['user_pass'] : null;
+            unset($values['user_pass']);
+        }
         $fingerprints = Fingerprints::of(self::canonical($values));
         $decision = [
             'action' => 'unchanged',
@@ -77,6 +93,21 @@ final class RecordPlanner
             'refresh' => false,
             'adopted' => $adopted,
         ];
+        if ($predates) {
+            $decision['action'] = 'failed';
+            $decision['errors'][] = [
+                'field' => 'key',
+                'code' => 'entity_predates_write',
+                'message' => sprintf(
+                    'A %s matching the record "%s" existed before its write began and has no key, so it is not '
+                    . 'taken over. Give it the key %s, or change the record',
+                    $entity,
+                    $key,
+                    Migrator::META_KEY,
+                ),
+            ];
+            return $decision;
+        }
         if ('create' === $mode && null !== $existing && ! $own) {
             $decision['warnings'][] = [
                 'field' => 'key',
@@ -127,6 +158,9 @@ final class RecordPlanner
                     ];
                 }
             }
+            if (null !== $password) {
+                $decision['changes'][] = ['field' => 'user_pass', 'before' => null, 'after' => self::PASSWORD_SET];
+            }
             return $decision;
         }
 
@@ -149,9 +183,33 @@ final class RecordPlanner
                 'after' => self::shown($name, $value, $newTerms),
             ];
         }
+        if (null !== $password && self::updates($t, 'user_pass') && ! self::isPassword($existing, $password)) {
+            $decision['changes'][] = ['field' => 'user_pass', 'before' => null, 'after' => self::PASSWORD_SET];
+        }
         $decision['action'] = [] === $decision['changes'] ? 'unchanged' : 'update';
 
         return $decision;
+    }
+
+    /**
+     * Whether `rules.updateFields` names the field.
+     */
+    private static function updates(Template $t, string $field): bool
+    {
+        $listed = $t->rules()['updateFields'] ?? null;
+
+        return is_array($listed) && in_array($field, $listed, true);
+    }
+
+    /**
+     * Whether `$password` is the user's password now, checked against the stored hash without writing (no rehash: no
+     * user id is passed).
+     */
+    private static function isPassword(int $userId, string $password): bool
+    {
+        $user = get_userdata($userId);
+
+        return $user instanceof WP_User && wp_check_password($password, $user->user_pass);
     }
 
     /**

@@ -401,6 +401,10 @@ export function JobsTab( { list } ) {
 	// The pages read with Load more, and whether the last one said more follow (null: none read).
 	const [ extra, setExtra ] = useState( { items: [], hasMore: null } );
 	const extraRead = useRef( 0 );
+	// How many rows below the first page are wanted: Load more raises it, so a read of the first page meanwhile
+	// reads the new page too. `focusAt` is the first new row's place, focused once a read brings it.
+	const wanted = useRef( 0 );
+	const focusAt = useRef( null );
 	const focusAfter = useRef( null );
 	const focusNew = useRef( null );
 	const said = useRef( null );
@@ -435,34 +439,41 @@ export function JobsTab( { list } ) {
 	const hasMore =
 		null === extra.hasMore ? list.items.length < list.total : extra.hasMore;
 
-	// When the first page is read again, the pages below it are read again from its last row to
-	// the depth shown, so a job that slid between them is not lost and their statuses are new.
-	const depth = extra.items.length;
 	const firstLast = list.items[ list.items.length - 1 ]?.id;
+
+	// The rows below the first page, read from its last row until `want` of them or the end. Only the latest read
+	// counts; it resolves with the rows, or null when a later one took over.
+	const readExtra = useCallback( async ( from, want ) => {
+		const mine = ++extraRead.current;
+		let rows = [];
+		let more = true;
+		let cursor = from;
+		while ( more && rows.length < want ) {
+			const page = await moreJobs( cursor );
+			const got = page.items ?? [];
+			rows = [ ...rows, ...got ];
+			more = Boolean( page.hasMore ) && got.length > 0;
+			cursor = got[ got.length - 1 ]?.id ?? cursor;
+		}
+		if ( mine !== extraRead.current ) {
+			return null;
+		}
+		wanted.current = rows.length;
+		setExtra( { items: rows, hasMore: more } );
+		if ( null !== focusAt.current ) {
+			focusNew.current = rows[ focusAt.current ]?.id ?? null;
+			focusAt.current = null;
+		}
+		return rows;
+	}, [] );
+
+	// When the first page is read again, the pages below it are read again from its last row to the depth wanted, so
+	// a job that slid between them is not lost and their statuses are new.
 	useEffect( () => {
-		if ( 0 === depth || undefined === firstLast ) {
+		if ( 0 === wanted.current || undefined === firstLast ) {
 			return;
 		}
-		const mine = ++extraRead.current;
-		( async () => {
-			let rows = [];
-			let more = true;
-			let cursor = firstLast;
-			try {
-				while ( more && rows.length < depth ) {
-					const page = await moreJobs( cursor );
-					const got = page.items ?? [];
-					rows = [ ...rows, ...got ];
-					more = Boolean( page.hasMore ) && got.length > 0;
-					cursor = got[ got.length - 1 ]?.id ?? cursor;
-				}
-			} catch {
-				return;
-			}
-			if ( mine === extraRead.current ) {
-				setExtra( { items: rows, hasMore: more } );
-			}
-		} )();
+		readExtra( firstLast, wanted.current ).catch( () => {} );
 		// Read again only when the first page changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ list.items ] );
@@ -558,25 +569,19 @@ export function JobsTab( { list } ) {
 	};
 
 	const loadMore = async () => {
-		const last = items[ items.length - 1 ];
-		if ( ! last ) {
+		if ( undefined === firstLast ) {
 			return;
 		}
 		setLoadingMore( true );
 		setFailure( null );
-		const mine = ++extraRead.current;
+		const shown = extra.items.length;
+		wanted.current = shown + 1;
+		focusAt.current = shown;
 		try {
-			const page = await moreJobs( last.id );
-			if ( mine !== extraRead.current ) {
-				return;
-			}
-			const got = page.items ?? [];
-			focusNew.current = got[ 0 ]?.id ?? null;
-			setExtra( ( prev ) => ( {
-				items: [ ...prev.items, ...got ],
-				hasMore: Boolean( page.hasMore ) && got.length > 0,
-			} ) );
+			await readExtra( firstLast, wanted.current );
 		} catch ( e ) {
+			wanted.current = shown;
+			focusAt.current = null;
 			setFailure(
 				e?.message || __( 'Something went wrong.', 'flux-importer' )
 			);

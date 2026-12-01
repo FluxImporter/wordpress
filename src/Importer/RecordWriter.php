@@ -43,16 +43,25 @@ final class RecordWriter
      * `rules.mode` and the plan are the caller's (`RecordPlanner`); terms a taxonomy mapping may create are created
      * here.
      *
+     * An update given `$only` (the mapping names the plan found changed, Ruling 28) sends WordPress only those: an
+     * unchanged `user_pass` is never given to `wp_update_user()` (no password-change email), taxonomies that didn't
+     * change keep their terms, nothing core is saved when no core field changed, and the post fields it doesn't send
+     * keep their stored text through `wp_update_post()` instead of going through kses again.
+     *
      * @param array<string, string> $fingerprints Mapping name => fingerprint, kept in `Fingerprints::META_KEY`.
+     * @param list<string>|null     $only         The mapping names to write to `$existing`; null writes them all.
      */
     public function write(
         Template $t,
         MappedRecord $mapped,
         ?int $existing,
         MapContext $ctx,
-        array $fingerprints = []
+        array $fingerprints = [],
+        ?array $only = null
     ): ImportResult {
         $warnings = [];
+        $only = null === $existing ? null : $only;
+        $sends = static fn (string $name): bool => null === $only || in_array($name, $only, true);
         $entity = $t->entity() ?? 'post';
         $hint = self::hint($t);
         $key = (string) $mapped->key;
@@ -61,6 +70,9 @@ final class RecordWriter
         $termIds = [];
         foreach ($mapped->taxonomies as $taxonomy => $paths) {
             $taxonomy = (string) $taxonomy; // A numeric name such as "2024" is an integer key in PHP.
+            if (! $sends('taxonomies.' . $taxonomy)) {
+                continue;
+            }
             if (null === $paths) {
                 $termIds[$taxonomy] = [];
                 continue;
@@ -82,6 +94,9 @@ final class RecordWriter
         $prefixes = $this->prefixes();
         foreach ($mapped->fields as $field => $value) {
             $field = (string) $field;
+            if (! $sends($field)) {
+                continue;
+            }
             $parsed = FieldTarget::parse($field, $entity, $prefixes);
             if (! $parsed instanceof FieldTarget) {
                 return ImportResult::failed(sprintf('%s: invalid_target: %s', $field, $parsed), $warnings);
@@ -100,11 +115,25 @@ final class RecordWriter
         if (null !== $owner) {
             $keys[Migrator::META_OWNER] = $owner;
         }
-        $written = match ($entity) {
-            'user' => $this->writeUser($core, $mapped, $existing, $keys),
-            'term' => $this->writeTerm($core, $mapped, $existing, $hint, $keys),
-            default => $this->writePost($core, $mapped, $existing, $hint, $ctx, $keys),
-        };
+        $sendSlug = null !== $mapped->slug && $sends('slug');
+        $sendDate = $mapped->hasPublishAt && $sends('publishAt');
+        if (null !== $existing && null !== $only && [] === $core && ! $sendSlug && ! $sendDate) {
+            // Nothing the entity's own row holds changed: it isn't saved again.
+            $written = $existing;
+        } else {
+            $send = $mapped;
+            if (! $sendSlug || ! $sendDate) {
+                $send = clone $mapped;
+                $send->slug = $sendSlug ? $mapped->slug : null;
+                $send->hasPublishAt = $sendDate;
+                $send->publishAt = $sendDate ? $mapped->publishAt : null;
+            }
+            $written = match ($entity) {
+                'user' => $this->writeUser($core, $send, $existing, $keys),
+                'term' => $this->writeTerm($core, $send, $existing, $hint, $keys),
+                default => $this->writePost($core, $send, $existing, $hint, $ctx, $keys, null !== $only),
+            };
+        }
         if (is_string($written)) {
             return ImportResult::failed($written, $warnings);
         }
@@ -148,10 +177,11 @@ final class RecordWriter
 
     /**
      * The user or term a killed write inserted before it could keep the record's key (spec J10): the user with the
-     * record's `user_login`, or the term with its slug or name in the template's taxonomy, when it has no key. Posts
-     * get their key with the insert, so none is adopted.
+     * record's `user_login`, or the term with its slug or name in the template's taxonomy, when it has no key and its
+     * id is above `$after` (the write's `writeAfter`). False when such an entity exists but predates the write; null
+     * when there is none. Posts get their key with the insert, so none is adopted.
      */
-    public function adopt(Template $t, MappedRecord $mapped): ?int
+    public function adopt(Template $t, MappedRecord $mapped, ?int $after): int|false|null
     {
         $entity = $t->entity() ?? 'post';
         $found = null;
@@ -168,7 +198,24 @@ final class RecordWriter
             return null;
         }
 
-        return $found;
+        // Only an entity the cut-off write itself created: never one that was there before, such as the site's admin.
+        return null !== $after && $found > $after ? $found : false;
+    }
+
+    /**
+     * The highest user or term id now, kept on a create's `writing` row so a repair adopts only what that write made;
+     * null for posts, which get their key with the insert.
+     */
+    public function watermark(Template $t): ?int
+    {
+        global $wpdb;
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the highest id now, never cached
+        return match ($t->entity() ?? 'post') {
+            'user' => (int) $wpdb->get_var("SELECT MAX(ID) FROM {$wpdb->users}"),
+            'term' => (int) $wpdb->get_var("SELECT MAX(term_id) FROM {$wpdb->terms}"),
+            default => null,
+        };
+        // phpcs:enable
     }
 
     /**
@@ -233,7 +280,8 @@ final class RecordWriter
         ?int $existing,
         string $postType,
         MapContext $ctx,
-        array $keys
+        array $keys,
+        bool $partial = false
     ): int|string {
         /** @var array<string, mixed> $args What the template writes, so its keys are known only at run time. */
         $args = ['post_type' => $postType];
@@ -278,13 +326,50 @@ final class RecordWriter
             $result = wp_insert_post(wp_slash($args), true);
         } else {
             $args['ID'] = $existing;
-            $result = wp_update_post(wp_slash($args), true);
+            $kept = $partial ? self::keepStored($existing, $args) : [];
+            try {
+                $result = wp_update_post(wp_slash($args), true);
+            } finally {
+                foreach ($kept as $filter => $callback) {
+                    remove_filter($filter, $callback, PHP_INT_MAX);
+                }
+            }
         }
         if ($result instanceof WP_Error) {
             return 'post: write_failed: ' . $result->get_error_message();
         }
 
         return (int) $result > 0 ? (int) $result : 'post: write_failed: WordPress returned no post';
+    }
+
+    /**
+     * `wp_update_post()` saves the whole post again, so the text fields an update doesn't send would go through kses
+     * again (and lose what the author who imported them was allowed, such as an iframe). Until the update is done, each
+     * one's last save filter gives back its stored text.
+     *
+     * @param  array<string, mixed> $args What the update sends.
+     * @return array<string, callable> The filters added, by hook.
+     */
+    private static function keepStored(int $id, array $args): array
+    {
+        $kept = [];
+        $fields = [
+            'post_title' => 'title_save_pre',
+            'post_content' => 'content_save_pre',
+            'post_excerpt' => 'excerpt_save_pre',
+            'post_content_filtered' => 'content_filtered_save_pre',
+        ];
+        foreach ($fields as $field => $filter) {
+            if (array_key_exists($field, $args)) {
+                continue;
+            }
+            $value = get_post_field($field, $id, 'raw');
+            $stored = (string) wp_slash(is_string($value) ? $value : '');
+            $kept[$filter] = static fn (): string => $stored;
+            add_filter($filter, $kept[$filter], PHP_INT_MAX);
+        }
+
+        return $kept;
     }
 
     /**

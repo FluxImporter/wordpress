@@ -162,6 +162,40 @@ final class RepairTest extends TestCase
         self::assertSame($term->term_id, self::rows($id)[1]->entityId);
     }
 
+    public function test_a_user_that_existed_before_the_write_is_never_adopted(): void
+    {
+        $prefix = 'noadopt-' . bin2hex(random_bytes(4));
+        $this->cleanup[] = $this->commitForChildren($prefix);
+        $admin = get_user_by('login', 'admin');
+        self::assertInstanceOf(\WP_User::class, $admin);
+        $this->cleanup[] = static function () use ($admin): void {
+            delete_user_meta($admin->ID, '_flux_importer_key');
+            delete_user_meta($admin->ID, 'price');
+            delete_user_meta($admin->ID, '_flux_importer_fp');
+        };
+        $id = self::runner()->create(
+            $this->saveTemplate($prefix, self::usersTemplate()),
+            new \FluxImporter\Jobs\JobSource(\FluxImporter\Jobs\JobSource::FILE, $this->tempFile("sku,name,price\nadmin,Admin,5\n")),
+            ['origin' => 'cli'],
+        );
+
+        // The process dies inside wp_insert_user(), before it looked the login up: nothing was inserted.
+        $out = self::child(sprintf(
+            'add_filter("pre_user_login", function ($login) { echo "killed"; exit(1); });'
+            . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            $id,
+        ));
+        self::assertStringEndsWith('killed', $out);
+
+        $job = self::runner()->runToEnd($id);
+
+        self::assertSame([0, 1], [$job['counters']['created'], $job['counters']['failed']]);
+        $row = self::rows($id)[0];
+        self::assertSame('entity_predates_write', $row->errors[0]['code'] ?? null, (string) wp_json_encode($row->errors));
+        self::assertSame('', get_user_meta($admin->ID, '_flux_importer_key', true), 'the site\'s admin is left alone');
+        self::assertSame('', get_user_meta($admin->ID, 'price', true));
+    }
+
     /**
      * @return array<string, mixed>
      */

@@ -111,15 +111,16 @@ final class Diff
     /**
      * JavaScript's `Date.parse` as EmDash runs it on workerd, whose clock zone is UTC (spec §4). It reads the date time
      * string format of ECMA-262 (§21.4.1.32), with a date-time without a zone as UTC, and the other forms V8 reads that
-     * imports commonly carry: a space for `T`, `UTC`, `GMT` and offsets without a colon, `2026/12/01`, `12/01/2026`
-     * (month first), English month names (`Dec 1, 2026`, `1 December 2026 06:00`) and the `toUTCString` form. A day
-     * past the month's end rolls over as in V8 (`2026-04-31` is 1 May). Null where JavaScript reads `NaN`, and for the
-     * forms V8 guesses at beyond these (two-digit years, AM and PM, zone names such as `EST`).
+     * imports commonly carry: a space for `T`, `UTC`, `GMT` (in any case) and offsets without a colon,
+     * `2026/12/01`, `12/01/2026` (month first), English month names (`Dec 1, 2026`, `1 December 2026 06:00`) and
+     * the `toUTCString` form. A day past the month's end rolls over as in V8 (`2026-04-31` is 1 May). Null where
+     * JavaScript reads `NaN`, and for the forms V8 guesses at beyond these (two-digit years, AM and PM, zone names
+     * such as `EST`).
      */
     public static function parseDate(string $text): ?float
     {
         $tail = '(?:\s+(?<h>\d{1,2}):(?<i>\d{1,2})(?::(?<s>\d{1,2})(?:\.(?<f>\d+))?)?)?'
-            . '(?:\s*(?<z>[Zz]|UTC|GMT|(?:UTC|GMT)?[+-]\d\d:?\d\d))?';
+            . '(?:\s*(?<z>(?i:Z|UTC|GMT|(?:UTC|GMT)?[+-]\d\d:?\d\d)))?';
         $month = '(?<mn>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?';
         $weekday = '(?:(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s+)?';
         $iso = '/^(?<y>[+-]\d{6}|\d{4})(?:-(?<m>\d\d)(?:-(?<d>\d\d))?)?'
@@ -171,7 +172,8 @@ final class Diff
             return null;
         }
         $offset = 0;
-        $zone = strtoupper(str_replace([':', 'UTC', 'GMT'], '', $m['z'] ?? ''));
+        // Upper-cased first: V8 reads `gmt+0200` and `utc` as it reads `GMT+0200` and `UTC`.
+        $zone = str_replace([':', 'UTC', 'GMT'], '', strtoupper($m['z'] ?? ''));
         if ('' !== $zone && 'Z' !== $zone) {
             $oh = (int) substr($zone, 1, 2);
             $om = (int) substr($zone, 3, 2);
