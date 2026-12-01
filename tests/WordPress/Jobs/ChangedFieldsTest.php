@@ -140,6 +140,97 @@ final class ChangedFieldsTest extends TestCase
         self::assertStringContainsString('<iframe', $post->post_content, 'the content it did not change stays');
     }
 
+    public function test_a_mapped_status_is_kept_when_only_the_title_changes(): void
+    {
+        $template = self::postsTemplate();
+        $template['fields']['post_status'] = ['type' => 'text', 'from' => 'status'];
+        $templateId = $this->saveTemplate('Kept status', $template);
+        $csv = static fn (string $name): string => "sku,name,price,status\nKS1,{$name},3,private\n";
+        $this->import($templateId, $this->upload($csv('Lamp')), ['publish' => true]);
+        self::assertSame('private', self::postFor('KS1')->post_status);
+
+        $job = $this->import($templateId, $this->upload($csv('Lamp renamed')), ['publish' => true]);
+
+        self::assertSame(1, $job['counters']['updated']);
+        $post = self::postFor('KS1');
+        self::assertSame('Lamp renamed', $post->post_title);
+        self::assertSame('private', $post->post_status, 'an unchanged mapped status is not replaced by publish');
+    }
+
+    public function test_the_kept_text_is_only_the_imported_posts(): void
+    {
+        $template = self::postsTemplate();
+        $template['fields']['post_content'] = ['type' => 'text', 'from' => 'body'];
+        $templateId = $this->saveTemplate('Kept text scope', $template);
+        $csv = static fn (string $name): string => "sku,name,price,body\nKT1,{$name},3,Imported body\n";
+        $this->import($templateId, $this->upload($csv('Lamp')));
+        $imported = self::postFor('KT1')->ID;
+
+        // A listener saves another post while the imported one is being updated.
+        $side = null;
+        $listen = static function (int $postId) use (&$side, $imported): void {
+            if ($postId !== $imported || null !== $side) {
+                return;
+            }
+            $side = 0;
+            $side = wp_insert_post([
+                'post_title' => 'Side note',
+                'post_content' => 'Side body',
+                'post_excerpt' => 'Side excerpt',
+                'post_status' => 'draft',
+            ]);
+        };
+        add_action('save_post', $listen);
+        try {
+            $this->import($templateId, $this->upload($csv('Lamp renamed')));
+        } finally {
+            remove_action('save_post', $listen);
+        }
+
+        self::assertIsInt($side);
+        self::assertGreaterThan(0, $side);
+        $other = get_post($side);
+        self::assertSame('Side note', $other->post_title);
+        self::assertSame('Side body', $other->post_content, 'the other post keeps its own content');
+        self::assertSame('Side excerpt', $other->post_excerpt);
+        self::assertSame('Imported body', self::postFor('KT1')->post_content);
+        wp_delete_post($side, true);
+    }
+
+    public function test_a_password_typed_other_than_text_is_write_only_too(): void
+    {
+        global $wpdb;
+        $template = self::usersTemplate();
+        $template['fields']['user_pass'] = ['type' => 'number', 'from' => 'pass'];
+        $template['rules'] = ['updateFields' => ['user_pass', 'meta:price']];
+        $templateId = $this->saveTemplate('Number passwords', $template);
+        $csv = "sku,email,pass,price\nnp-1,np-1@example.test,Secret-Word-55,3\nnp-2,np-2@example.test,90817263,3\n";
+
+        $dry = $this->dryRun($templateId, $this->upload($csv));
+        $rows = self::rows((int) $dry['id']);
+        self::assertSame('failed', $rows[0]->status);
+        self::assertSame('user_pass', $rows[0]->errors[0]['field'] ?? null);
+        self::assertStringNotContainsString('Secret-Word', (string) wp_json_encode($rows[0]->errors), 'the error does not repeat it');
+        $changes = array_column($rows[1]->changes, 'after', 'field');
+        self::assertSame('[set]', $changes['user_pass'] ?? null, 'a number password shows as set');
+
+        $this->import($templateId, $this->upload($csv));
+        $this->import($templateId, $this->upload(str_replace('90817263', '11223344', $csv)));
+
+        $user = get_user_by('login', 'np-2');
+        self::assertInstanceOf(WP_User::class, $user);
+        self::assertTrue(wp_check_password('11223344', $user->user_pass, $user->ID), 'named in updateFields: updated');
+        $leaked = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}fluximporter_records WHERE changes LIKE %s OR errors LIKE %s"
+            . ' OR changes LIKE %s OR changes LIKE %s',
+            '%Secret-Word%',
+            '%Secret-Word%',
+            '%90817263%',
+            '%11223344%',
+        ));
+        self::assertSame(0, $leaked, 'no record row holds a password');
+    }
+
     /**
      * @return array<string, mixed>
      */

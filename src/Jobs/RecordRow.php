@@ -36,7 +36,8 @@ final class RecordRow
 
     /**
      * `$writeAfter` is kept on a `writing` row that creates a user or term: the highest id of its table when the write
-     * began, so a repair adopts only an entity created after it (`RecordWriter::adopt`).
+     * began, so a repair adopts only an entity created after it (`RecordWriter::adopt`). `$writeAt` is when the row was
+     * last saved, read back (a `writing` row is saved as its write begins), in Unix seconds.
      *
      * @param list<array{field: string, before: mixed, after: mixed}>    $changes
      * @param list<array{field?: string, code: string, message: string}> $errors
@@ -51,7 +52,8 @@ final class RecordRow
         public array $errors = [],
         public array $warnings = [],
         public int $seq = 0,
-        public ?int $writeAfter = null
+        public ?int $writeAfter = null,
+        public ?int $writeAt = null
     ) {
     }
 

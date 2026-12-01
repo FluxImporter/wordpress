@@ -473,7 +473,10 @@ export function JobsTab( { list } ) {
 		if ( 0 === wanted.current || undefined === firstLast ) {
 			return;
 		}
-		readExtra( firstLast, wanted.current ).catch( () => {} );
+		readExtra( firstLast, wanted.current ).catch( () => {
+			// A failed read may have taken over a Load more: its row is not focused by a later read.
+			focusAt.current = null;
+		} );
 		// Read again only when the first page changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ list.items ] );

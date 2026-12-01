@@ -730,10 +730,9 @@ final class JobRunner
             // Not written yet, or not wholly (an adopted entity lacks its key): mark it, then write it.
             $marked = new RecordRow(RecordRow::WRITING, $mapped->key, $entityId, $action, $changes, [], $warnings);
             if (null === $entityId) {
-                // Where the create begins: a repair adopts only a user or term made after it.
-                $marked->writeAfter = $repairing && null !== $prior->writeAfter
-                    ? $prior->writeAfter
-                    : $this->writer->watermark($template);
+                // Where this create begins: a repair adopts only a user or term made after it. A repair that gets here
+                // found no match, so it takes its own (Ruling 29).
+                $marked->writeAfter = $this->writer->watermark($template);
             }
             if (RecordRow::FAILED === $this->saved($id, $seq, $marked, RecordRow::WRITING)) {
                 return RecordRow::FAILED;

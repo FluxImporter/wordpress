@@ -196,6 +196,40 @@ final class RepairTest extends TestCase
         self::assertSame('', get_user_meta($admin->ID, 'price', true));
     }
 
+    public function test_a_user_signed_up_long_after_the_write_began_is_never_adopted(): void
+    {
+        $prefix = 'late-' . bin2hex(random_bytes(4));
+        $this->cleanup[] = $this->commitForChildren($prefix);
+        $login = $prefix . '-1';
+        $id = self::runner()->create(
+            $this->saveTemplate($prefix, self::usersTemplate()),
+            new \FluxImporter\Jobs\JobSource(\FluxImporter\Jobs\JobSource::FILE, $this->tempFile("sku,name,price\n{$login},Late,5\n")),
+            ['origin' => 'cli'],
+        );
+
+        // Killed before the insert; the job then sits while someone signs up with the feed's login an hour later.
+        $out = self::child(sprintf(
+            'add_filter("pre_user_login", function ($login) { echo "killed"; exit(1); });'
+            . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            $id,
+        ));
+        self::assertStringEndsWith('killed', $out);
+        $late = wp_insert_user([
+            'user_login' => $login,
+            'user_pass' => 'their-own-1',
+            'user_registered' => gmdate('Y-m-d H:i:s', time() + HOUR_IN_SECONDS),
+        ]);
+        self::assertIsInt($late);
+
+        $job = self::runner()->runToEnd($id);
+
+        self::assertSame([0, 1], [$job['counters']['created'], $job['counters']['failed']]);
+        $row = self::rows($id)[0];
+        self::assertSame('entity_not_from_write', $row->errors[0]['code'] ?? null, (string) wp_json_encode($row->errors));
+        self::assertSame('', get_user_meta($late, '_flux_importer_key', true), 'the later account is left alone');
+        self::assertSame('', get_user_meta($late, 'price', true));
+    }
+
     /**
      * @return array<string, mixed>
      */

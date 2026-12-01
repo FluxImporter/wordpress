@@ -53,7 +53,7 @@ final class RecordPlanner
      * `$prior` is the record's own row from an earlier step: one still `writing` was killed mid-write, so the entity
      * it was writing is its own and `rules.mode: "create"` doesn't skip it (EmDash's `modeSkip`). A user or term such
      * a write inserted before it kept the key is adopted (`RecordWriter::adopt`), but only one created after that write
-     * began; one that existed before fails the record `entity_predates_write`.
+     * began (a user also within that write's step); any other fails the record with `adopt()`'s refusal code.
      *
      * A mapped `user_pass` is write-only (Ruling 28): it is not fingerprinted and shows as `PASSWORD_SET`. A new user
      * gets it; an existing one only when `rules.updateFields` names `user_pass` and it isn't already the password.
@@ -67,10 +67,10 @@ final class RecordPlanner
         $existing = $this->writer->find($t, $key);
         $writing = null !== $prior && RecordRow::WRITING === $prior->status;
         $adopted = false;
-        $predates = false;
+        $refused = null;
         if (null === $existing && $writing && 'create' === $prior->action) {
-            $found = $this->writer->adopt($t, $mapped, $prior->writeAfter);
-            $predates = false === $found;
+            $found = $this->writer->adopt($t, $mapped, $prior->writeAfter, $prior->writeAt);
+            $refused = is_string($found) ? $found : null;
             $existing = is_int($found) ? $found : null;
             $adopted = null !== $existing;
         }
@@ -79,7 +79,9 @@ final class RecordPlanner
         $values = self::mappedValues($t, $mapped);
         $password = null;
         if ('user' === $entity && array_key_exists('user_pass', $values)) {
-            $password = is_string($values['user_pass']) && '' !== $values['user_pass'] ? $values['user_pass'] : null;
+            // Any type the template gives it is a password all the same (Ruling 29): read as text.
+            $raw = $values['user_pass'];
+            $password = is_scalar($raw) && '' !== RecordWriter::text($raw) ? RecordWriter::text($raw) : null;
             unset($values['user_pass']);
         }
         $fingerprints = Fingerprints::of(self::canonical($values));
@@ -93,14 +95,17 @@ final class RecordPlanner
             'refresh' => false,
             'adopted' => $adopted,
         ];
-        if ($predates) {
+        if (null !== $refused) {
             $decision['action'] = 'failed';
             $decision['errors'][] = [
                 'field' => 'key',
-                'code' => 'entity_predates_write',
+                'code' => $refused,
                 'message' => sprintf(
-                    'A %s matching the record "%s" existed before its write began and has no key, so it is not '
-                    . 'taken over. Give it the key %s, or change the record',
+                    RecordWriter::PREDATES_WRITE === $refused
+                        ? 'A %s matching the record "%s" existed before its write began and has no key, so it is not '
+                            . 'taken over. Give it the key %s, or change the record'
+                        : 'A %s matching the record "%s" was registered after its write began, not by it, and has no '
+                            . 'key, so it is not taken over. Give it the key %s, or change the record',
                     $entity,
                     $key,
                     Migrator::META_KEY,
