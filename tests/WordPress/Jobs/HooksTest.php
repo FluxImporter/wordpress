@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\WordPress\Jobs;
 
 use FluxImporter\Jobs\Hooks;
+use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\RecordRow;
 use FluxImporter\Tests\WordPress\TestCase;
@@ -169,7 +170,7 @@ final class HooksTest extends TestCase
         self::assertCount(1, self::postsFor($prefix . '-3'));
     }
 
-    public function test_job_finished_fires_once_when_a_failed_job_is_cancelled_or_resumed(): void
+    public function test_job_finished_fires_once_each_time_a_run_ends(): void
     {
         $calls = [];
         $listen = static function (int $id, array $summary) use (&$calls): void {
@@ -177,14 +178,17 @@ final class HooksTest extends TestCase
         };
         add_action(Hooks::JOB_FINISHED, $listen, 10, 2);
         try {
-            $templateId = $this->saveTemplate('Failed twice');
+            $templateId = $this->saveTemplate('Runs end');
             $csv = "sku,name,price\nD1,Lamp,12\n";
             $path = $this->tempFile($csv);
+
+            // Fail, then cancel: one run ended.
             $cancelled = self::runner()->create($templateId, new JobSource(JobSource::FILE, $path), ['origin' => 'cli']);
             unlink($path);
             self::assertSame('failed', self::runner()->step($cancelled)->status);
             self::runner()->transition($cancelled, 'cancel');
 
+            // Fail, resume, complete: two runs ended.
             file_put_contents($path, $csv);
             $resumed = self::runner()->create($templateId, new JobSource(JobSource::FILE, $path), ['origin' => 'cli']);
             unlink($path);
@@ -192,10 +196,22 @@ final class HooksTest extends TestCase
             file_put_contents($path, $csv);
             self::runner()->transition($resumed, 'resume');
             self::assertSame('completed', self::runner()->runToEnd($resumed)['status']);
+
+            // Complete, then the same run finalised again: one.
+            $completed = self::runner()->create($templateId, new JobSource(JobSource::FILE, $path), ['origin' => 'cli']);
+            self::assertSame('completed', self::runner()->runToEnd($completed)['status']);
+            $finished = new \ReflectionMethod(JobRunner::class, 'finished');
+            $finished->invoke(self::runner(), self::jobRows()->find($completed));
+            self::runner()->step($completed);
         } finally {
             remove_action(Hooks::JOB_FINISHED, $listen, 10);
         }
 
-        self::assertSame([[$cancelled, 'failed'], [$resumed, 'failed']], $calls);
+        self::assertSame([
+            [$cancelled, 'failed'],
+            [$resumed, 'failed'],
+            [$resumed, 'completed'],
+            [$completed, 'completed'],
+        ], $calls);
     }
 }

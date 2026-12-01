@@ -268,10 +268,10 @@ final class JobRepository
     }
 
     /**
-     * Marks the job's end as announced (`job_finished`, spec J13): true for the one call that marks it, false once it
-     * is marked, so a job announces its end once.
+     * Marks the end of the job's run `$run` as announced (`job_finished`, spec J13): true for the one call that marks
+     * it, false once that run (or a later one) is marked, so each run announces its end once.
      */
-    public function announce(int $id): bool
+    public function announce(int $id, int $run = 0): bool
     {
         $t = $this->table();
         for ($attempt = 0; $attempt < 5; ++$attempt) {
@@ -283,10 +283,12 @@ final class JobRepository
             }
             $stats = json_decode((string) $row['stats'], true);
             $stats = is_array($stats) ? $stats : [];
-            if (true === ($stats['announced'] ?? false)) {
+            $announced = $stats['announced'] ?? null;
+            $last = is_int($announced) ? $announced : (true === $announced ? 0 : -1);
+            if ($last >= $run) {
                 return false;
             }
-            $stats['announced'] = true;
+            $stats['announced'] = $run;
             $update = $this->wpdb->prepare(
                 // @phpstan-ignore argument.type
                 "UPDATE {$t} SET stats = %s, version = version + 1 WHERE id = %d AND version = %d",

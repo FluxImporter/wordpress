@@ -442,7 +442,7 @@ final class Plugin
         );
         $this->container->set(
             \FluxImporter\Jobs\JobRunner::class,
-            static function (Container $c): \FluxImporter\Jobs\JobRunner {
+            static function (Container $c) use ($wpdbRef): \FluxImporter\Jobs\JobRunner {
                 $terms = new \FluxImporter\Importer\TermResolver();
                 $writer = new \FluxImporter\Importer\RecordWriter($terms);
 
@@ -458,7 +458,11 @@ final class Plugin
                     $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
                     $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
                     $c->get(\FluxImporter\Sources\StagedFiles::class),
-                    $c->get(\FluxImporter\Schedules\OptionLock::class),
+                    new \FluxImporter\Schedules\OptionLock(
+                        $wpdbRef,
+                        null,
+                        \FluxImporter\Jobs\JobRunner::LOCK_TTL_SECONDS,
+                    ),
                 );
             },
         );

@@ -128,606 +128,653 @@ async function rest( method, route, body ) {
 	);
 }
 
-// ---------------------------------------------------------------- login
-await step( page, 'login', async () => {
-	await page.goto( `${ BASE }/wp-login.php`, { waitUntil: 'domcontentloaded' } );
-	await page.fill( '#user_login', USER );
-	await page.fill( '#user_pass', PASS );
-	await Promise.all( [
-		page.waitForURL( /wp-admin/, { timeout: 30000 } ),
-		page.click( '#wp-submit' ),
-	] );
-	return 'logged in';
-} );
-
-// AI must be off for the post walk: the site may carry a real key from the
-// predecessor plugin, and this walk never makes a live provider call.
-await step( page, 'settings-ai-off', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, { waitUntil: 'networkidle' } );
-	await settingsApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 2000 );
-	await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
-	await page.waitForTimeout( 800 );
-	await settingsApp().getByLabel( 'Provider' ).selectOption( '' );
-	await page.waitForTimeout( 500 );
-	const save = settingsApp().getByRole( 'button', { name: 'Save settings' } );
-	if ( await save.isEnabled() ) {
-		await save.click();
-		await page.waitForTimeout( 2500 );
-		const t = await settingsApp().innerText();
-		if ( ! /Settings saved/.test( t ) ) {
-			throw new Error( 'no success notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-		}
-	}
-	await shot( page, 'settings-ai-off' );
-	return 'provider set to None';
-} );
-
-// ------------------------------------------------------------------ settings
-// Chunk size drops to 2 here so the three-record job below has to split into two
-// chunks; that is the proof the setting reaches the job.
-await step( page, 'settings-page-renders', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
-		waitUntil: 'networkidle',
-	} );
-	await settingsApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 2000 );
-	await shot( page, 'settings-general' );
-	const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
-	// Scoped to the app: "Settings" appears all over wp-admin, so matching the whole
-	// body would pass on a page where the app never mounted.
-	const generalTab = settingsApp().getByRole( 'tab', { name: 'General' } );
-	if ( ( await generalTab.count() ) === 0 ) {
-		throw new Error( 'no General tab' );
-	}
-	return `chunk size shows ${ value }`;
-} );
-
-await step( page, 'settings-rejects-out-of-range', async () => {
-	await settingsApp().getByLabel( 'Chunk size' ).fill( '0' );
-	await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
-	await page.waitForTimeout( 2500 );
-	await shot( page, 'settings-range-error' );
-	const t = await settingsApp().innerText();
-	if ( ! /out of range/i.test( t ) ) {
-		throw new Error( 'no inline range error: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-	}
-	return 'inline error shown';
-} );
-
-await step( page, 'settings-save-chunk-size-2', async () => {
-	await settingsApp().getByLabel( 'Chunk size' ).fill( '2' );
-	await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
-	await page.waitForTimeout( 2500 );
-	await shot( page, 'settings-saved' );
-	const t = await settingsApp().innerText();
-	if ( ! /Settings saved/i.test( t ) ) {
-		throw new Error( 'no success notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-	}
-	if ( /out of range/i.test( t ) ) {
-		throw new Error( 'the range error did not clear after a good save' );
-	}
-	return 'saved';
-} );
-
-await step( page, 'settings-persist-after-reload', async () => {
-	await page.reload( { waitUntil: 'networkidle' } );
-	await settingsApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 2000 );
-	const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
-	if ( value !== '2' ) {
-		throw new Error( `chunk size did not persist: got "${ value }"` );
-	}
-	await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
-	await page.waitForTimeout( 800 );
-	await shot( page, 'settings-advanced' );
-	const t = await settingsApp().innerText();
-	if ( ! /Redis host/i.test( t ) || ! /No password saved/i.test( t ) ) {
-		throw new Error( 'advanced tab incomplete: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-	}
-	return 'chunk size 2 persisted; Advanced tab renders';
-} );
-
-await step( page, 'settings-ai-bad-key', async () => {
-	await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
-	await page.waitForTimeout( 800 );
-	await settingsApp().getByLabel( 'Provider' ).selectOption( 'anthropic' );
-	await settingsApp().getByLabel( 'API key' ).fill( 'sk-ant-e2e-invalid-key' );
-	await page.waitForTimeout( 500 );
-	await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
-	await page.waitForTimeout( 2500 );
-	let t = await settingsApp().innerText();
-	if ( ! /Settings saved/.test( t ) || ! /An API key is saved/.test( t ) ) {
-		throw new Error( 'AI settings did not save: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-	}
-	await settingsApp().getByRole( 'button', { name: 'Test connection' } ).click();
-	for ( let i = 0; i < 75; i++ ) {
-		t = await settingsApp().innerText();
-		if ( /answered|Connected/.test( t ) ) break;
-		await page.waitForTimeout( 1000 );
-	}
-	await shot( page, 'settings-ai-test-connection' );
-	if ( /Connected\./.test( t ) ) {
-		throw new Error( 'an invalid key was accepted' );
-	}
-	if ( ! /The AI provider answered 401/.test( t ) ) {
-		throw new Error( 'no outcome from Test connection: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-	}
-	if ( ! /\*\*\*/.test( t ) ) {
-		throw new Error(
-			'expected the stubbed provider\'s redacted 401 answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? got: '
-				+ t.replace( /\n+/g, ' | ' ).slice( 0, 240 )
-		);
-	}
-	if ( /sk-ant-e2e-invalid-key/.test( t ) ) {
-		throw new Error( 'the key appeared in the error message' );
-	}
-	return 'invalid key rejected without leaking it';
-} );
-
-// ------------------------------------------------------- template, dry run, run
-// The wizard comes with Task 15; until then a template is saved and a dry run created
-// through flux-importer/v1, and the Jobs tab shows its plan and runs the import.
 let fileId = null;
 let templateId = null;
 let jobId = null;
 
-await step( page, 'rest-upload-the-csv', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
-	await importsApp().waitFor( { timeout: 20000 } );
-	const csv = readFileSync( CSV_FIXTURE, 'utf8' );
-	const answer = await page.evaluate( async ( text ) => {
+/**
+ * Deletes the posts the walk's import created (its real job's `created` rows), through the core
+ * REST API, so the walk runs again on the same site with the same keys.
+ *
+ * @return {Promise<string>} What it removed.
+ */
+async function removeWalkPosts() {
+	if ( null === jobId ) {
+		return 'no dry run, so no posts';
+	}
+	if ( ! page.url().includes( 'page=flux-importer' ) ) {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+	}
+	const dry = await rest( 'GET', `jobs/${ jobId }` );
+	const real = dry.body?.startedAs ?? null;
+	if ( null === real ) {
+		return 'the dry run was not started, so no posts';
+	}
+	const rows = await rest( 'GET', `jobs/${ real }/records?limit=200` );
+	const ids = ( rows.body.items ?? [] )
+		.filter( ( r ) => 'created' === r.status && r.entityId )
+		.map( ( r ) => r.entityId );
+	const gone = await page.evaluate( async ( postIds ) => {
 		const { restUrl, restNonce } = window.fluxImporterMain;
-		const form = new FormData();
-		form.append( 'file', new File( [ text ], 'fixture-semicolons.csv', { type: 'text/csv' } ) );
-		const res = await fetch( restUrl + 'files', {
-			method: 'POST',
-			headers: { 'X-WP-Nonce': restNonce },
-			body: form,
-		} );
-		return { status: res.status, body: await res.json() };
-	}, csv );
-	if ( 201 !== answer.status ) {
-		throw new Error( `upload answered ${ answer.status }: ${ JSON.stringify( answer.body ).slice( 0, 200 ) }` );
-	}
-	fileId = answer.body.data.id;
-	return `file ${ fileId }`;
-} );
-
-await step( page, 'rest-save-a-template', async () => {
-	const template = {
-		version: 1,
-		source: { format: 'csv' },
-		target: { entity: 'post', postType: 'post' },
-		key: { from: 'sku' },
-		fields: {
-			post_title: { type: 'text', from: 'name' },
-			'meta:price': { type: 'number', from: 'price' },
-		},
-		rules: { mode: 'upsert', updateFields: [ 'post_title', 'meta:price' ] },
-	};
-	const bad = await rest( 'POST', 'templates', { name: NAME, template: { ...template, version: 2 } } );
-	if ( 400 !== bad.status || 'unsupported_template_version' !== bad.body.code ) {
-		throw new Error( `a version 2 template answered ${ bad.status } ${ bad.body.code }` );
-	}
-	const answer = await rest( 'POST', 'templates', { name: NAME, description: 'Browser walk', template } );
-	if ( 201 !== answer.status ) {
-		throw new Error( `save answered ${ answer.status }: ${ JSON.stringify( answer.body ).slice( 0, 200 ) }` );
-	}
-	templateId = answer.body.template.id;
-	const again = await rest( 'POST', 'templates', { name: NAME, template } );
-	if ( 409 !== again.status || 'name_taken' !== again.body.code ) {
-		throw new Error( `a second save under the name answered ${ again.status } ${ again.body.code }` );
-	}
-	return `template ${ templateId }; problems ${ answer.body.check.problems.length }; invalid and duplicate refused`;
-} );
-
-await step( page, 'rest-create-a-dry-run', async () => {
-	// Over REST a real run starts only from a finished dry run.
-	const real = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';' } );
-	if ( 409 !== real.status || 'dry_run_required' !== real.body.code ) {
-		throw new Error( `a real run without a dry run answered ${ real.status } ${ real.body.code }` );
-	}
-	const created = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';', dryRun: true } );
-	if ( 201 !== created.status ) {
-		throw new Error( `create answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
-	}
-	jobId = created.body.id;
-	if ( ! created.body.dryRun || 'created' !== created.body.status ) {
-		throw new Error( `expected a waiting dry run, got ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
-	}
-	const early = await rest( 'POST', `jobs/${ jobId }/start` );
-	if ( 409 !== early.status || 'dry_run_incomplete' !== early.body.code ) {
-		throw new Error( `starting an unfinished dry run answered ${ early.status } ${ early.body.code }` );
-	}
-	return `dry run ${ jobId } waiting; a real run without it refused`;
-} );
-
-// The Jobs tab runs the dry run from its plan, shows what it would do, and runs the import.
-await step( page, 'jobs-dry-run-plan-and-run', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
-	await importsApp().waitFor( { timeout: 20000 } );
-	await importsApp().locator( '.flux-imports-dry-runs summary' ).click();
-	await importsApp().locator( `[data-dry-run="${ jobId }"]` ).click();
-	const dialog = page.getByRole( 'dialog', { name: `Dry run of ${ NAME }` } );
-	await dialog.waitFor( { timeout: 10000 } );
-	await dialog.getByText( 'Dry run of 3 records. Nothing is written yet.' ).waitFor( { timeout: 30000 } );
-	const counts = await dialog.locator( '.flux-imports-plan__tiles' ).innerText();
-	if ( ! /3\s+to create/.test( counts ) ) {
-		throw new Error( `the plan's counts read "${ counts.replace( /\n/g, ' ' ) }"` );
-	}
-	await dialog.getByText( 'post_title: — → Semicolon Lamp' ).waitFor( { timeout: 10000 } );
-	const posts = await rest( 'GET', 'jobs?dryRun=1' );
-	const listed = posts.body.items.find( ( j ) => j.id === jobId );
-	if ( ! listed || 'completed' !== listed.status ) {
-		throw new Error( 'the dry run did not complete' );
-	}
-	await page.waitForTimeout( 400 );
-	await shot( page, 'jobs-dry-run-plan' );
-	await dialog.getByRole( 'button', { name: 'Run import' } ).click();
-	await dialog.waitFor( { state: 'detached', timeout: 10000 } );
-	const row = importsApp().locator( '.flux-imports-jobs tbody tr' ).filter( { hasText: NAME } ).first();
-	await row.getByText( 'Completed' ).waitFor( { timeout: 30000 } );
-	const text = await row.innerText();
-	if ( ! /3 created/.test( text ) ) {
-		throw new Error( `the import's row reads "${ text.replace( /\n/g, ' ' ) }"` );
-	}
-	await page.waitForTimeout( 400 );
-	await shot( page, 'jobs-after-run' );
-	const again = await rest( 'POST', `jobs/${ jobId }/start` );
-	if ( 200 !== again.status ) {
-		throw new Error( `starting the dry run again answered ${ again.status }` );
-	}
-	return `dry run ${ jobId } planned 3 creates; Run import created 3; starting it again returns job ${ again.body.id }`;
-} );
-
-await step( page, 'verify-posts-created', async () => {
-	await page.goto( `${ ADMIN }/edit.php?post_type=post&s=Semicolon`, { waitUntil: 'networkidle' } );
-	await page.waitForTimeout( 1000 );
-	await shot( page, 'posts-list' );
-	// Assert on the table rows, not the page text: the search heading echoes the term.
-	const titles = [ 'Semicolon Lamp', 'Semicolon Clock', 'Semicolon Board' ];
-	for ( const title of titles ) {
-		const row = page.locator( '#the-list tr' ).filter( { hasText: title } );
-		if ( ( await row.count() ) === 0 ) {
-			throw new Error( `no post row titled "${ title }"` );
+		const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+		const statuses = [];
+		for ( const id of postIds ) {
+			const res = await fetch( `${ core }posts/${ id }?force=true`, {
+				method: 'DELETE',
+				headers: { 'X-WP-Nonce': restNonce },
+			} );
+			statuses.push( res.status );
 		}
+		return statuses;
+	}, ids );
+	if ( gone.some( ( status ) => 200 !== status ) ) {
+		throw new Error( `deleting posts ${ ids.join( ', ' ) } answered ${ gone.join( ', ' ) }` );
 	}
-	return 'three posts, one per record';
-} );
+	return `deleted posts ${ ids.join( ', ' ) || '(none)' } of job ${ real }`;
+}
 
-// ---------------------------------------------------------- imports home
-// Jobs and Templates show what the run above made; Sources and Schedules are empty
-// until the steps below add one of each.
-const HOME_TABS = {
-	jobs: [ 'Jobs', /^\d+ imports?\b/ ],
-	templates: [ 'Templates', /^\d+ templates?\b/ ],
-	sources: [ 'Sources', 'No URL sources yet' ],
-	schedules: [ 'Schedules', 'No schedules yet' ],
-};
+// Everything from the login on runs inside `try`, so the posts the walk made go however it ends.
+try {
+	// ---------------------------------------------------------------- login
+	await step( page, 'login', async () => {
+		await page.goto( `${ BASE }/wp-login.php`, { waitUntil: 'domcontentloaded' } );
+		await page.fill( '#user_login', USER );
+		await page.fill( '#user_pass', PASS );
+		await Promise.all( [
+			page.waitForURL( /wp-admin/, { timeout: 30000 } ),
+			page.click( '#wp-submit' ),
+		] );
+		return 'logged in';
+	} );
 
-for ( const width of [ 1280, 782 ] ) {
-	await step( page, `imports-home-${ width }`, async () => {
-		await page.setViewportSize( { width, height: 900 } );
+	// AI must be off for the post walk: the site may carry a real key from the
+	// predecessor plugin, and this walk never makes a live provider call.
+	await step( page, 'settings-ai-off', async () => {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, { waitUntil: 'networkidle' } );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await page.waitForTimeout( 2000 );
+		await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
+		await page.waitForTimeout( 800 );
+		await settingsApp().getByLabel( 'Provider' ).selectOption( '' );
+		await page.waitForTimeout( 500 );
+		const save = settingsApp().getByRole( 'button', { name: 'Save settings' } );
+		if ( await save.isEnabled() ) {
+			await save.click();
+			await page.waitForTimeout( 2500 );
+			const t = await settingsApp().innerText();
+			if ( ! /Settings saved/.test( t ) ) {
+				throw new Error( 'no success notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+			}
+		}
+		await shot( page, 'settings-ai-off' );
+		return 'provider set to None';
+	} );
+
+	// ------------------------------------------------------------------ settings
+	// Chunk size drops to 2 here so the three-record job below has to split into two
+	// chunks; that is the proof the setting reaches the job.
+	await step( page, 'settings-page-renders', async () => {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
+			waitUntil: 'networkidle',
+		} );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await page.waitForTimeout( 2000 );
+		await shot( page, 'settings-general' );
+		const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
+		// Scoped to the app: "Settings" appears all over wp-admin, so matching the whole
+		// body would pass on a page where the app never mounted.
+		const generalTab = settingsApp().getByRole( 'tab', { name: 'General' } );
+		if ( ( await generalTab.count() ) === 0 ) {
+			throw new Error( 'no General tab' );
+		}
+		return `chunk size shows ${ value }`;
+	} );
+
+	await step( page, 'settings-rejects-out-of-range', async () => {
+		await settingsApp().getByLabel( 'Chunk size' ).fill( '0' );
+		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+		await page.waitForTimeout( 2500 );
+		await shot( page, 'settings-range-error' );
+		const t = await settingsApp().innerText();
+		if ( ! /out of range/i.test( t ) ) {
+			throw new Error( 'no inline range error: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+		return 'inline error shown';
+	} );
+
+	await step( page, 'settings-save-chunk-size-2', async () => {
+		await settingsApp().getByLabel( 'Chunk size' ).fill( '2' );
+		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+		await page.waitForTimeout( 2500 );
+		await shot( page, 'settings-saved' );
+		const t = await settingsApp().innerText();
+		if ( ! /Settings saved/i.test( t ) ) {
+			throw new Error( 'no success notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+		if ( /out of range/i.test( t ) ) {
+			throw new Error( 'the range error did not clear after a good save' );
+		}
+		return 'saved';
+	} );
+
+	await step( page, 'settings-persist-after-reload', async () => {
+		await page.reload( { waitUntil: 'networkidle' } );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await page.waitForTimeout( 2000 );
+		const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
+		if ( value !== '2' ) {
+			throw new Error( `chunk size did not persist: got "${ value }"` );
+		}
+		await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
+		await page.waitForTimeout( 800 );
+		await shot( page, 'settings-advanced' );
+		const t = await settingsApp().innerText();
+		if ( ! /Redis host/i.test( t ) || ! /No password saved/i.test( t ) ) {
+			throw new Error( 'advanced tab incomplete: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+		return 'chunk size 2 persisted; Advanced tab renders';
+	} );
+
+	await step( page, 'settings-ai-bad-key', async () => {
+		await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
+		await page.waitForTimeout( 800 );
+		await settingsApp().getByLabel( 'Provider' ).selectOption( 'anthropic' );
+		await settingsApp().getByLabel( 'API key' ).fill( 'sk-ant-e2e-invalid-key' );
+		await page.waitForTimeout( 500 );
+		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+		await page.waitForTimeout( 2500 );
+		let t = await settingsApp().innerText();
+		if ( ! /Settings saved/.test( t ) || ! /An API key is saved/.test( t ) ) {
+			throw new Error( 'AI settings did not save: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+		await settingsApp().getByRole( 'button', { name: 'Test connection' } ).click();
+		for ( let i = 0; i < 75; i++ ) {
+			t = await settingsApp().innerText();
+			if ( /answered|Connected/.test( t ) ) break;
+			await page.waitForTimeout( 1000 );
+		}
+		await shot( page, 'settings-ai-test-connection' );
+		if ( /Connected\./.test( t ) ) {
+			throw new Error( 'an invalid key was accepted' );
+		}
+		if ( ! /The AI provider answered 401/.test( t ) ) {
+			throw new Error( 'no outcome from Test connection: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+		if ( ! /\*\*\*/.test( t ) ) {
+			throw new Error(
+				'expected the stubbed provider\'s redacted 401 answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? got: '
+					+ t.replace( /\n+/g, ' | ' ).slice( 0, 240 )
+			);
+		}
+		if ( /sk-ant-e2e-invalid-key/.test( t ) ) {
+			throw new Error( 'the key appeared in the error message' );
+		}
+		return 'invalid key rejected without leaking it';
+	} );
+
+	// ------------------------------------------------------- template, dry run, run
+	// The wizard comes with Task 15; until then a template is saved and a dry run created
+	// through flux-importer/v1, and the Jobs tab shows its plan and runs the import.
+
+	await step( page, 'rest-upload-the-csv', async () => {
 		await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
 		await importsApp().waitFor( { timeout: 20000 } );
-		const tabs = importsApp().getByRole( 'tab' );
-		if ( ( await tabs.count() ) !== 4 ) {
-			throw new Error( `expected 4 tabs, got ${ await tabs.count() }` );
+		const csv = readFileSync( CSV_FIXTURE, 'utf8' );
+		const answer = await page.evaluate( async ( text ) => {
+			const { restUrl, restNonce } = window.fluxImporterMain;
+			const form = new FormData();
+			form.append( 'file', new File( [ text ], 'fixture-semicolons.csv', { type: 'text/csv' } ) );
+			const res = await fetch( restUrl + 'files', {
+				method: 'POST',
+				headers: { 'X-WP-Nonce': restNonce },
+				body: form,
+			} );
+			return { status: res.status, body: await res.json() };
+		}, csv );
+		if ( 201 !== answer.status ) {
+			throw new Error( `upload answered ${ answer.status }: ${ JSON.stringify( answer.body ).slice( 0, 200 ) }` );
 		}
-		// No wizard until Task 15, so no New import leading nowhere.
-		if ( ( await importsApp().getByRole( 'link', { name: 'New import' } ).count() ) > 0 ) {
-			throw new Error( 'New import is shown with no wizard to open' );
+		fileId = answer.body.data.id;
+		return `file ${ fileId }`;
+	} );
+
+	await step( page, 'rest-save-a-template', async () => {
+		const template = {
+			version: 1,
+			source: { format: 'csv' },
+			target: { entity: 'post', postType: 'post' },
+			key: { from: 'sku' },
+			fields: {
+				post_title: { type: 'text', from: 'name' },
+				'meta:price': { type: 'number', from: 'price' },
+			},
+			rules: { mode: 'upsert', updateFields: [ 'post_title', 'meta:price' ] },
+		};
+		const bad = await rest( 'POST', 'templates', { name: NAME, template: { ...template, version: 2 } } );
+		if ( 400 !== bad.status || 'unsupported_template_version' !== bad.body.code ) {
+			throw new Error( `a version 2 template answered ${ bad.status } ${ bad.body.code }` );
 		}
-		const seen = [];
-		for ( const [ id, [ label, expected ] ] of Object.entries( HOME_TABS ) ) {
-			await importsApp().getByRole( 'tab', { name: label } ).click();
-			if ( 'string' === typeof expected ) {
-				await importsApp().getByRole( 'heading', { name: expected } ).waitFor( { timeout: 10000 } );
-			} else {
-				const summary = importsApp().locator( '.flux-imports-summary' );
-				await summary.waitFor( { timeout: 10000 } );
-				if ( ! expected.test( await summary.innerText() ) ) {
-					throw new Error( `${ label } summary reads "${ await summary.innerText() }"` );
+		const answer = await rest( 'POST', 'templates', { name: NAME, description: 'Browser walk', template } );
+		if ( 201 !== answer.status ) {
+			throw new Error( `save answered ${ answer.status }: ${ JSON.stringify( answer.body ).slice( 0, 200 ) }` );
+		}
+		templateId = answer.body.template.id;
+		const again = await rest( 'POST', 'templates', { name: NAME, template } );
+		if ( 409 !== again.status || 'name_taken' !== again.body.code ) {
+			throw new Error( `a second save under the name answered ${ again.status } ${ again.body.code }` );
+		}
+		return `template ${ templateId }; problems ${ answer.body.check.problems.length }; invalid and duplicate refused`;
+	} );
+
+	await step( page, 'rest-create-a-dry-run', async () => {
+		// Over REST a real run starts only from a finished dry run.
+		const real = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';' } );
+		if ( 409 !== real.status || 'dry_run_required' !== real.body.code ) {
+			throw new Error( `a real run without a dry run answered ${ real.status } ${ real.body.code }` );
+		}
+		const created = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';', dryRun: true } );
+		if ( 201 !== created.status ) {
+			throw new Error( `create answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
+		}
+		jobId = created.body.id;
+		if ( ! created.body.dryRun || 'created' !== created.body.status ) {
+			throw new Error( `expected a waiting dry run, got ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
+		}
+		const early = await rest( 'POST', `jobs/${ jobId }/start` );
+		if ( 409 !== early.status || 'dry_run_incomplete' !== early.body.code ) {
+			throw new Error( `starting an unfinished dry run answered ${ early.status } ${ early.body.code }` );
+		}
+		return `dry run ${ jobId } waiting; a real run without it refused`;
+	} );
+
+	// The Jobs tab runs the dry run from its plan, shows what it would do, and runs the import.
+	await step( page, 'jobs-dry-run-plan-and-run', async () => {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		await importsApp().locator( '.flux-imports-dry-runs summary' ).click();
+		await importsApp().locator( `[data-dry-run="${ jobId }"]` ).click();
+		const dialog = page.getByRole( 'dialog', { name: `Dry run of ${ NAME }` } );
+		await dialog.waitFor( { timeout: 10000 } );
+		await dialog.getByText( 'Dry run of 3 records. Nothing is written yet.' ).waitFor( { timeout: 30000 } );
+		const counts = await dialog.locator( '.flux-imports-plan__tiles' ).innerText();
+		if ( ! /3\s+to create/.test( counts ) ) {
+			throw new Error( `the plan's counts read "${ counts.replace( /\n/g, ' ' ) }"` );
+		}
+		await dialog.getByText( 'post_title: — → Semicolon Lamp' ).waitFor( { timeout: 10000 } );
+		const posts = await rest( 'GET', 'jobs?dryRun=1' );
+		const listed = posts.body.items.find( ( j ) => j.id === jobId );
+		if ( ! listed || 'completed' !== listed.status ) {
+			throw new Error( 'the dry run did not complete' );
+		}
+		await page.waitForTimeout( 400 );
+		await shot( page, 'jobs-dry-run-plan' );
+		await dialog.getByRole( 'button', { name: 'Run import' } ).click();
+		await dialog.waitFor( { state: 'detached', timeout: 10000 } );
+		const row = importsApp().locator( '.flux-imports-jobs tbody tr' ).filter( { hasText: NAME } ).first();
+		await row.getByText( 'Completed' ).waitFor( { timeout: 30000 } );
+		const text = await row.innerText();
+		if ( ! /3 created/.test( text ) ) {
+			throw new Error( `the import's row reads "${ text.replace( /\n/g, ' ' ) }"` );
+		}
+		await page.waitForTimeout( 400 );
+		await shot( page, 'jobs-after-run' );
+		const again = await rest( 'POST', `jobs/${ jobId }/start` );
+		if ( 200 !== again.status ) {
+			throw new Error( `starting the dry run again answered ${ again.status }` );
+		}
+		return `dry run ${ jobId } planned 3 creates; Run import created 3; starting it again returns job ${ again.body.id }`;
+	} );
+
+	await step( page, 'verify-posts-created', async () => {
+		await page.goto( `${ ADMIN }/edit.php?post_type=post&s=Semicolon`, { waitUntil: 'networkidle' } );
+		await page.waitForTimeout( 1000 );
+		await shot( page, 'posts-list' );
+		// Assert on the table rows, not the page text: the search heading echoes the term.
+		const titles = [ 'Semicolon Lamp', 'Semicolon Clock', 'Semicolon Board' ];
+		for ( const title of titles ) {
+			const row = page.locator( '#the-list tr' ).filter( { hasText: title } );
+			if ( ( await row.count() ) === 0 ) {
+				throw new Error( `no post row titled "${ title }"` );
+			}
+		}
+		return 'three posts, one per record';
+	} );
+
+	// ---------------------------------------------------------- imports home
+	// Jobs and Templates show what the run above made; Sources and Schedules are empty
+	// until the steps below add one of each.
+	const HOME_TABS = {
+		jobs: [ 'Jobs', /^\d+ imports?\b/ ],
+		templates: [ 'Templates', /^\d+ templates?\b/ ],
+		sources: [ 'Sources', 'No URL sources yet' ],
+		schedules: [ 'Schedules', 'No schedules yet' ],
+	};
+
+	for ( const width of [ 1280, 782 ] ) {
+		await step( page, `imports-home-${ width }`, async () => {
+			await page.setViewportSize( { width, height: 900 } );
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			const tabs = importsApp().getByRole( 'tab' );
+			if ( ( await tabs.count() ) !== 4 ) {
+				throw new Error( `expected 4 tabs, got ${ await tabs.count() }` );
+			}
+			// No wizard until Task 15, so no New import leading nowhere.
+			if ( ( await importsApp().getByRole( 'link', { name: 'New import' } ).count() ) > 0 ) {
+				throw new Error( 'New import is shown with no wizard to open' );
+			}
+			const seen = [];
+			for ( const [ id, [ label, expected ] ] of Object.entries( HOME_TABS ) ) {
+				await importsApp().getByRole( 'tab', { name: label } ).click();
+				if ( 'string' === typeof expected ) {
+					await importsApp().getByRole( 'heading', { name: expected } ).waitFor( { timeout: 10000 } );
+				} else {
+					const summary = importsApp().locator( '.flux-imports-summary' );
+					await summary.waitFor( { timeout: 10000 } );
+					if ( ! expected.test( await summary.innerText() ) ) {
+						throw new Error( `${ label } summary reads "${ await summary.innerText() }"` );
+					}
+				}
+				if ( ! page.url().includes( `tab=${ id }` ) ) {
+					throw new Error( `the URL did not keep tab=${ id }: ${ page.url() }` );
+				}
+				if ( ( await importsApp().getByRole( 'alert' ).count() ) > 0 ) {
+					throw new Error( `${ label } shows the failed state` );
+				}
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				if ( overflow > 0 ) {
+					throw new Error( `${ label } scrolls sideways by ${ overflow }px at ${ width }px` );
+				}
+				// The tab underline slides for 0.1 s; let it settle before the picture.
+				await page.waitForTimeout( 400 );
+				await shot( page, `imports-home-${ id }-${ width }` );
+				seen.push( `${ label }: ${ await tabs.filter( { hasText: label } ).innerText() }`.replace( /\n/g, ' ' ) );
+			}
+			const listed = await rest( 'GET', 'templates' );
+			const count = await tabs.filter( { hasText: 'Templates' } ).innerText();
+			if ( ! count.includes( String( listed.body.total ) ) ) {
+				throw new Error( `the Templates tab shows "${ count }", the route says ${ listed.body.total }` );
+			}
+			const pro = importsApp().getByRole( 'link', { name: /Flux Importer Pro/ } );
+			await importsApp().getByRole( 'tab', { name: 'Sources' } ).click();
+			if ( ( await pro.getAttribute( 'href' ) ) !== 'https://www.fluximporter.com/pricing/' ) {
+				throw new Error( 'the Sources empty state has no pricing link' );
+			}
+			await page.reload( { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			const selected = importsApp().getByRole( 'tab', { selected: true } );
+			if ( ( await selected.innerText() ).split( '\n' )[ 0 ] !== 'Sources' ) {
+				throw new Error( 'a reload did not reopen the Sources tab' );
+			}
+			return `${ seen.join( '; ' ) }; no sideways scroll; reload keeps the tab`;
+		} );
+	}
+	await page.setViewportSize( { width: 1500, height: 1100 } );
+
+	// ---------------------------------------------------------- add a source
+	// Saving does not fetch, so the address only has to be well formed and public by its
+	// spelling. The source is deleted again through the route.
+	await step( page, 'sources-add-a-source', async () => {
+		const source = `E2E Feed ${ Date.now() }`;
+		// The source is deleted whatever fails, so the next run's Sources tab is empty again.
+		try {
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=sources`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: 'Add a source' } );
+			await dialog.waitFor( { timeout: 5000 } );
+			const save = dialog.getByRole( 'button', { name: 'Save' } );
+			if ( await save.isEnabled() ) {
+				throw new Error( 'Save is offered before a name and an address' );
+			}
+			await dialog.getByLabel( 'Name' ).fill( source );
+			await dialog.getByLabel( 'Address' ).fill( 'https://feeds.example.com/e2e.csv' );
+			await page.waitForTimeout( 500 );
+			await shot( page, 'sources-add-dialog' );
+			await save.click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Saved ${ source }.` } ).waitFor( { timeout: 10000 } );
+			if ( ( await page.getByRole( 'dialog' ).count() ) > 0 ) {
+				throw new Error( 'the dialog stayed open after a save' );
+			}
+			const listed = await rest( 'GET', 'sources' );
+			const row = listed.body.items.find( ( item ) => item.name === source );
+			if ( ! row || row.url !== 'https://feeds.example.com/e2e.csv' ) {
+				throw new Error( `the route does not list the saved source: ${ JSON.stringify( listed.body ) }` );
+			}
+			const summary = importsApp().locator( '.flux-imports-summary' );
+			await summary.waitFor( { timeout: 10000 } );
+			if ( ! ( await summary.innerText() ).startsWith( `${ listed.body.total } URL source` ) ) {
+				throw new Error( `the summary reads "${ await summary.innerText() }", the route says ${ listed.body.total }` );
+			}
+			await shot( page, 'sources-saved' );
+
+			await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
+			await dialog.waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'Name' ).fill( source );
+			await dialog.getByLabel( 'Address' ).fill( 'https://feeds.example.com/other.csv' );
+			await dialog.getByRole( 'button', { name: 'Save' } ).click();
+			await dialog.getByText( 'A source with this name already exists.' ).waitFor( { timeout: 10000 } );
+			await page.keyboard.press( 'Escape' );
+			await dialog.waitFor( { state: 'detached', timeout: 5000 } );
+			return `saved "${ source }", listed by the route (total ${ listed.body.total }), a second one by that name refused, deleted`;
+		} finally {
+			const saved = await rest( 'GET', 'sources' );
+			for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === source ) ) {
+				const removed = await rest( 'DELETE', `sources/${ item.id }` );
+				if ( 200 !== removed.status ) {
+					throw new Error( `the source could not be deleted: ${ removed.status }` );
 				}
 			}
-			if ( ! page.url().includes( `tab=${ id }` ) ) {
-				throw new Error( `the URL did not keep tab=${ id }: ${ page.url() }` );
+		}
+	} );
+
+	// ---------------------------------------------------------- create a schedule
+	// The walk's template on a source saved through the route, scheduled through the Schedules
+	// tab's dialog: daily at 06:00 UTC, so no tick is due while the walk runs. It is paused with
+	// its Active switch and deleted through its menu; the source goes in `finally`.
+	await step( page, 'schedules-create-a-schedule', async () => {
+		const name = `E2E Nightly ${ Date.now() }`;
+		const feed = `E2E Schedule Feed ${ Date.now() }`;
+		try {
+			const source = await rest( 'POST', 'sources', { name: feed, url: 'https://feeds.example.com/e2e-schedule.csv' } );
+			if ( 201 !== source.status ) {
+				throw new Error( `the source answered ${ source.status }` );
 			}
-			if ( ( await importsApp().getByRole( 'alert' ).count() ) > 0 ) {
-				throw new Error( `${ label } shows the failed state` );
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'heading', { name: 'No schedules yet' } ).waitFor( { timeout: 10000 } );
+			await importsApp().getByRole( 'button', { name: 'New schedule' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: 'New schedule' } );
+			await dialog.waitFor( { timeout: 5000 } );
+			await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+			await dialog.getByText( 'Enter a name.' ).waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'Name' ).fill( name );
+			await dialog.getByLabel( 'Template' ).selectOption( { label: NAME } );
+			await dialog.getByLabel( 'Source' ).selectOption( { label: feed } );
+			await dialog.getByLabel( 'Daily' ).check();
+			await dialog.getByLabel( 'Time (UTC)' ).fill( '06:00' );
+			await dialog.getByLabel( 'Save them as drafts' ).check();
+			await shot( page, 'schedules-new-dialog' );
+			await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Created ${ name }.` } ).waitFor( { timeout: 10000 } );
+
+			const listed = await rest( 'GET', 'schedules' );
+			const row = listed.body.items.find( ( item ) => item.name === name );
+			if ( ! row || '0 6 * * *' !== row.cron || false !== row.publish || ! /T06:00:00\.000Z$/.test( row.nextRunAt ?? '' ) ) {
+				throw new Error( `the route does not list the schedule as made: ${ JSON.stringify( listed.body ).slice( 0, 300 ) }` );
+			}
+			const tableRow = importsApp().locator( 'tbody tr' ).filter( { hasText: name } );
+			await tableRow.waitFor( { timeout: 10000 } );
+			const text = await tableRow.innerText();
+			for ( const part of [ NAME, feed, 'Every day at 06:00 UTC', 'Next:', 'Never launched' ] ) {
+				if ( ! text.includes( part ) ) {
+					throw new Error( `the row does not show "${ part }": ${ text.replace( /\s+/g, ' ' ) }` );
+				}
 			}
 			const overflow = await page.evaluate(
 				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 			);
 			if ( overflow > 0 ) {
-				throw new Error( `${ label } scrolls sideways by ${ overflow }px at ${ width }px` );
+				throw new Error( `the Schedules tab scrolls sideways by ${ overflow }px` );
 			}
-			// The tab underline slides for 0.1 s; let it settle before the picture.
-			await page.waitForTimeout( 400 );
-			await shot( page, `imports-home-${ id }-${ width }` );
-			seen.push( `${ label }: ${ await tabs.filter( { hasText: label } ).innerText() }`.replace( /\n/g, ' ' ) );
+			await shot( page, 'schedules-created' );
+
+			await importsApp().getByLabel( `Active: ${ name }` ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Paused ${ name }.` } ).waitFor( { timeout: 10000 } );
+			const paused = await rest( 'GET', `schedules/${ row.id }` );
+			if ( false !== paused.body.schedule?.enabled || null !== paused.body.schedule?.nextRunAt ) {
+				throw new Error( `the switch did not pause it: ${ JSON.stringify( paused.body ).slice( 0, 200 ) }` );
+			}
+
+			await importsApp().getByRole( 'button', { name: `Actions for ${ name }` } ).click();
+			await page.getByRole( 'menuitem', { name: 'Delete' } ).click();
+			const confirm = page.getByRole( 'dialog', { name: `Delete ${ name }?` } );
+			await confirm.getByRole( 'button', { name: 'Delete schedule' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Deleted ${ name }.` } ).waitFor( { timeout: 10000 } );
+			const after = await rest( 'GET', 'schedules' );
+			if ( after.body.items.some( ( item ) => item.name === name ) ) {
+				throw new Error( 'the schedule is still listed after Delete' );
+			}
+			return `created "${ name }" (0 6 * * *, drafts, next ${ row.nextRunAt }), paused with its switch, deleted`;
+		} finally {
+			const left = await rest( 'GET', 'schedules' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === name ) ) {
+				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+			}
+			const saved = await rest( 'GET', 'sources' );
+			for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
+				const removed = await rest( 'DELETE', `sources/${ item.id }` );
+				if ( 200 !== removed.status ) {
+					throw new Error( `the source could not be deleted: ${ removed.status }` );
+				}
+			}
 		}
-		const listed = await rest( 'GET', 'templates' );
-		const count = await tabs.filter( { hasText: 'Templates' } ).innerText();
-		if ( ! count.includes( String( listed.body.total ) ) ) {
-			throw new Error( `the Templates tab shows "${ count }", the route says ${ listed.body.total }` );
+	} );
+
+	// ------------------------------------------------------------ templates as files
+	// The walk's template is exported through its menu (the download is read back), then the
+	// shared EmDash file is imported through the dialog: it waits to be re-mapped (parity slice 5,
+	// T5) and is deleted through its menu; anything left goes in `finally`.
+	await step( page, 'templates-export-import-delete', async () => {
+		const imported = `E2E From EmDash ${ Date.now() }`;
+		const emdash = readFileSync( `${ HERE }/../Fixtures/shared/templates/emdash-posts-csv.json` );
+		try {
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=templates`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: `Actions for ${ NAME }` } ).click();
+			const [ download ] = await Promise.all( [
+				page.waitForEvent( 'download' ),
+				page.getByRole( 'menuitem', { name: 'Export' } ).click(),
+			] );
+			const file = JSON.parse( readFileSync( await download.path(), 'utf8' ) );
+			if ( 'flux-importer' !== file.generator?.plugin || NAME !== file.name || ! file.template?.target ) {
+				throw new Error( `the export is not this template's file: ${ JSON.stringify( file ).slice( 0, 200 ) }` );
+			}
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Exported ${ NAME }.` } ).waitFor( { timeout: 10000 } );
+
+			await importsApp().getByRole( 'button', { name: 'Import a template' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: 'Import a template' } );
+			await dialog.waitFor( { timeout: 5000 } );
+			await dialog.locator( 'input[type="file"]' ).setInputFiles( {
+				name: 'emdash-posts-csv.json',
+				mimeType: 'application/json',
+				buffer: emdash,
+			} );
+			await dialog.getByText( 'Chosen file: emdash-posts-csv.json' ).waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'New name (optional)' ).fill( imported );
+			await page.waitForTimeout( 500 );
+			await shot( page, 'templates-import-dialog' );
+			await dialog.getByRole( 'button', { name: 'Import', exact: true } ).click();
+			await importsApp()
+				.getByRole( 'status' )
+				.filter( { hasText: `Imported ${ imported }. It needs re-mapping before it runs.` } )
+				.waitFor( { timeout: 10000 } );
+			const tableRow = importsApp().locator( 'tbody tr' ).filter( { hasText: imported } );
+			await tableRow.waitFor( { timeout: 10000 } );
+			const text = await tableRow.innerText();
+			for ( const part of [ 'Needs re-mapping', 'No target yet', 'Posts with categories, tags and publish times.' ] ) {
+				if ( ! text.includes( part ) ) {
+					throw new Error( `the row does not show "${ part }": ${ text.replace( /\s+/g, ' ' ) }` );
+				}
+			}
+			const overflow = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( overflow > 0 ) {
+				throw new Error( `the Templates tab scrolls sideways by ${ overflow }px` );
+			}
+			await shot( page, 'templates-imported' );
+
+			await importsApp().getByRole( 'button', { name: `Actions for ${ imported }` } ).click();
+			await page.getByRole( 'menuitem', { name: 'Delete' } ).click();
+			const confirm = page.getByRole( 'dialog', { name: `Delete ${ imported }`, exact: true } );
+			await confirm.getByRole( 'button', { name: 'Delete template' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Deleted ${ imported }.` } ).waitFor( { timeout: 10000 } );
+			const after = await rest( 'GET', 'templates' );
+			if ( after.body.items.some( ( item ) => item.name === imported ) ) {
+				throw new Error( 'the imported template is still listed after Delete' );
+			}
+			return `exported "${ NAME }" (${ download.suggestedFilename() }); imported the EmDash file as "${ imported }", waiting to be re-mapped; deleted it`;
+		} finally {
+			const left = await rest( 'GET', 'templates' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === imported ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
 		}
-		const pro = importsApp().getByRole( 'link', { name: /Flux Importer Pro/ } );
-		await importsApp().getByRole( 'tab', { name: 'Sources' } ).click();
-		if ( ( await pro.getAttribute( 'href' ) ) !== 'https://www.fluximporter.com/pricing/' ) {
-			throw new Error( 'the Sources empty state has no pricing link' );
+	} );
+
+	// ---------------------------------------------------------- retired screens
+	await step( page, 'retired-screens-are-gone', async () => {
+		const menu = await page.locator( '#adminmenu a[href*="page=flux-importer"]' ).allInnerTexts();
+		for ( const slug of [ 'flux-importer-create', 'flux-importer-run', 'flux-importer-edit' ] ) {
+			await page.goto( `${ ADMIN }/admin.php?page=${ slug }`, { waitUntil: 'domcontentloaded' } );
+			if ( ( await page.locator( `#${ slug }` ).count() ) > 0 ) {
+				throw new Error( `${ slug } still mounts an app` );
+			}
+		}
+		return `menu: ${ menu.join( ', ' ) }`;
+	} );
+
+	// ------------------------------------------------------------ settings reset
+	await step( page, 'settings-reset-to-defaults', async () => {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
+			waitUntil: 'networkidle',
+		} );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await page.waitForTimeout( 2000 );
+		await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
+		await page.waitForTimeout( 800 );
+		await settingsApp().getByRole( 'button', { name: 'Reset to defaults' } ).click();
+		const dialog = page.getByRole( 'dialog', { name: 'Reset settings?' } );
+		await dialog.waitFor( { timeout: 5000 } );
+		// The Modal fades in, so waiting for it to attach is not waiting for it to be
+		// visible; without this the screenshot catches it mid-fade.
+		await page.waitForTimeout( 500 );
+		await shot( page, 'settings-reset-dialog' );
+		await dialog.getByRole( 'button', { name: 'Reset to defaults' } ).click();
+		await page.waitForTimeout( 2500 );
+		// Match the notice, not the "Reset to defaults" button that is still on screen.
+		const t = await settingsApp().innerText();
+		if ( ! /Settings reset to defaults/.test( t ) ) {
+			throw new Error( 'no reset notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
 		}
 		await page.reload( { waitUntil: 'networkidle' } );
-		await importsApp().waitFor( { timeout: 20000 } );
-		const selected = importsApp().getByRole( 'tab', { selected: true } );
-		if ( ( await selected.innerText() ).split( '\n' )[ 0 ] !== 'Sources' ) {
-			throw new Error( 'a reload did not reopen the Sources tab' );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await page.waitForTimeout( 2000 );
+		await shot( page, 'settings-after-reset' );
+		const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
+		if ( value !== '50' ) {
+			throw new Error( `chunk size after reset: got "${ value }", expected 50` );
 		}
-		return `${ seen.join( '; ' ) }; no sideways scroll; reload keeps the tab`;
+		return 'defaults restored';
 	} );
+
+} finally {
+	await step( page, 'remove-the-walk-posts', removeWalkPosts );
+	await browser.close();
 }
-await page.setViewportSize( { width: 1500, height: 1100 } );
-
-// ---------------------------------------------------------- add a source
-// Saving does not fetch, so the address only has to be well formed and public by its
-// spelling. The source is deleted again through the route.
-await step( page, 'sources-add-a-source', async () => {
-	const source = `E2E Feed ${ Date.now() }`;
-	// The source is deleted whatever fails, so the next run's Sources tab is empty again.
-	try {
-		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=sources`, { waitUntil: 'networkidle' } );
-		await importsApp().waitFor( { timeout: 20000 } );
-		await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
-		const dialog = page.getByRole( 'dialog', { name: 'Add a source' } );
-		await dialog.waitFor( { timeout: 5000 } );
-		const save = dialog.getByRole( 'button', { name: 'Save' } );
-		if ( await save.isEnabled() ) {
-			throw new Error( 'Save is offered before a name and an address' );
-		}
-		await dialog.getByLabel( 'Name' ).fill( source );
-		await dialog.getByLabel( 'Address' ).fill( 'https://feeds.example.com/e2e.csv' );
-		await page.waitForTimeout( 500 );
-		await shot( page, 'sources-add-dialog' );
-		await save.click();
-		await importsApp().getByRole( 'status' ).filter( { hasText: `Saved ${ source }.` } ).waitFor( { timeout: 10000 } );
-		if ( ( await page.getByRole( 'dialog' ).count() ) > 0 ) {
-			throw new Error( 'the dialog stayed open after a save' );
-		}
-		const listed = await rest( 'GET', 'sources' );
-		const row = listed.body.items.find( ( item ) => item.name === source );
-		if ( ! row || row.url !== 'https://feeds.example.com/e2e.csv' ) {
-			throw new Error( `the route does not list the saved source: ${ JSON.stringify( listed.body ) }` );
-		}
-		const summary = importsApp().locator( '.flux-imports-summary' );
-		await summary.waitFor( { timeout: 10000 } );
-		if ( ! ( await summary.innerText() ).startsWith( `${ listed.body.total } URL source` ) ) {
-			throw new Error( `the summary reads "${ await summary.innerText() }", the route says ${ listed.body.total }` );
-		}
-		await shot( page, 'sources-saved' );
-
-		await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
-		await dialog.waitFor( { timeout: 5000 } );
-		await dialog.getByLabel( 'Name' ).fill( source );
-		await dialog.getByLabel( 'Address' ).fill( 'https://feeds.example.com/other.csv' );
-		await dialog.getByRole( 'button', { name: 'Save' } ).click();
-		await dialog.getByText( 'A source with this name already exists.' ).waitFor( { timeout: 10000 } );
-		await page.keyboard.press( 'Escape' );
-		await dialog.waitFor( { state: 'detached', timeout: 5000 } );
-		return `saved "${ source }", listed by the route (total ${ listed.body.total }), a second one by that name refused, deleted`;
-	} finally {
-		const saved = await rest( 'GET', 'sources' );
-		for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === source ) ) {
-			const removed = await rest( 'DELETE', `sources/${ item.id }` );
-			if ( 200 !== removed.status ) {
-				throw new Error( `the source could not be deleted: ${ removed.status }` );
-			}
-		}
-	}
-} );
-
-// ---------------------------------------------------------- create a schedule
-// The walk's template on a source saved through the route, scheduled through the Schedules
-// tab's dialog: daily at 06:00 UTC, so no tick is due while the walk runs. It is paused with
-// its Active switch and deleted through its menu; the source goes in `finally`.
-await step( page, 'schedules-create-a-schedule', async () => {
-	const name = `E2E Nightly ${ Date.now() }`;
-	const feed = `E2E Schedule Feed ${ Date.now() }`;
-	try {
-		const source = await rest( 'POST', 'sources', { name: feed, url: 'https://feeds.example.com/e2e-schedule.csv' } );
-		if ( 201 !== source.status ) {
-			throw new Error( `the source answered ${ source.status }` );
-		}
-		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
-		await importsApp().waitFor( { timeout: 20000 } );
-		await importsApp().getByRole( 'heading', { name: 'No schedules yet' } ).waitFor( { timeout: 10000 } );
-		await importsApp().getByRole( 'button', { name: 'New schedule' } ).click();
-		const dialog = page.getByRole( 'dialog', { name: 'New schedule' } );
-		await dialog.waitFor( { timeout: 5000 } );
-		await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
-		await dialog.getByText( 'Enter a name.' ).waitFor( { timeout: 5000 } );
-		await dialog.getByLabel( 'Name' ).fill( name );
-		await dialog.getByLabel( 'Template' ).selectOption( { label: NAME } );
-		await dialog.getByLabel( 'Source' ).selectOption( { label: feed } );
-		await dialog.getByLabel( 'Daily' ).check();
-		await dialog.getByLabel( 'Time (UTC)' ).fill( '06:00' );
-		await dialog.getByLabel( 'Save them as drafts' ).check();
-		await shot( page, 'schedules-new-dialog' );
-		await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
-		await importsApp().getByRole( 'status' ).filter( { hasText: `Created ${ name }.` } ).waitFor( { timeout: 10000 } );
-
-		const listed = await rest( 'GET', 'schedules' );
-		const row = listed.body.items.find( ( item ) => item.name === name );
-		if ( ! row || '0 6 * * *' !== row.cron || false !== row.publish || ! /T06:00:00\.000Z$/.test( row.nextRunAt ?? '' ) ) {
-			throw new Error( `the route does not list the schedule as made: ${ JSON.stringify( listed.body ).slice( 0, 300 ) }` );
-		}
-		const tableRow = importsApp().locator( 'tbody tr' ).filter( { hasText: name } );
-		await tableRow.waitFor( { timeout: 10000 } );
-		const text = await tableRow.innerText();
-		for ( const part of [ NAME, feed, 'Every day at 06:00 UTC', 'Next:', 'Never launched' ] ) {
-			if ( ! text.includes( part ) ) {
-				throw new Error( `the row does not show "${ part }": ${ text.replace( /\s+/g, ' ' ) }` );
-			}
-		}
-		const overflow = await page.evaluate(
-			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
-		);
-		if ( overflow > 0 ) {
-			throw new Error( `the Schedules tab scrolls sideways by ${ overflow }px` );
-		}
-		await shot( page, 'schedules-created' );
-
-		await importsApp().getByLabel( `Active: ${ name }` ).click();
-		await importsApp().getByRole( 'status' ).filter( { hasText: `Paused ${ name }.` } ).waitFor( { timeout: 10000 } );
-		const paused = await rest( 'GET', `schedules/${ row.id }` );
-		if ( false !== paused.body.schedule?.enabled || null !== paused.body.schedule?.nextRunAt ) {
-			throw new Error( `the switch did not pause it: ${ JSON.stringify( paused.body ).slice( 0, 200 ) }` );
-		}
-
-		await importsApp().getByRole( 'button', { name: `Actions for ${ name }` } ).click();
-		await page.getByRole( 'menuitem', { name: 'Delete' } ).click();
-		const confirm = page.getByRole( 'dialog', { name: `Delete ${ name }?` } );
-		await confirm.getByRole( 'button', { name: 'Delete schedule' } ).click();
-		await importsApp().getByRole( 'status' ).filter( { hasText: `Deleted ${ name }.` } ).waitFor( { timeout: 10000 } );
-		const after = await rest( 'GET', 'schedules' );
-		if ( after.body.items.some( ( item ) => item.name === name ) ) {
-			throw new Error( 'the schedule is still listed after Delete' );
-		}
-		return `created "${ name }" (0 6 * * *, drafts, next ${ row.nextRunAt }), paused with its switch, deleted`;
-	} finally {
-		const left = await rest( 'GET', 'schedules' );
-		for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === name ) ) {
-			await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
-		}
-		const saved = await rest( 'GET', 'sources' );
-		for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
-			const removed = await rest( 'DELETE', `sources/${ item.id }` );
-			if ( 200 !== removed.status ) {
-				throw new Error( `the source could not be deleted: ${ removed.status }` );
-			}
-		}
-	}
-} );
-
-// ------------------------------------------------------------ templates as files
-// The walk's template is exported through its menu (the download is read back), then the
-// shared EmDash file is imported through the dialog: it waits to be re-mapped (parity slice 5,
-// T5) and is deleted through its menu; anything left goes in `finally`.
-await step( page, 'templates-export-import-delete', async () => {
-	const imported = `E2E From EmDash ${ Date.now() }`;
-	const emdash = readFileSync( `${ HERE }/../Fixtures/shared/templates/emdash-posts-csv.json` );
-	try {
-		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=templates`, { waitUntil: 'networkidle' } );
-		await importsApp().waitFor( { timeout: 20000 } );
-		await importsApp().getByRole( 'button', { name: `Actions for ${ NAME }` } ).click();
-		const [ download ] = await Promise.all( [
-			page.waitForEvent( 'download' ),
-			page.getByRole( 'menuitem', { name: 'Export' } ).click(),
-		] );
-		const file = JSON.parse( readFileSync( await download.path(), 'utf8' ) );
-		if ( 'flux-importer' !== file.generator?.plugin || NAME !== file.name || ! file.template?.target ) {
-			throw new Error( `the export is not this template's file: ${ JSON.stringify( file ).slice( 0, 200 ) }` );
-		}
-		await importsApp().getByRole( 'status' ).filter( { hasText: `Exported ${ NAME }.` } ).waitFor( { timeout: 10000 } );
-
-		await importsApp().getByRole( 'button', { name: 'Import a template' } ).click();
-		const dialog = page.getByRole( 'dialog', { name: 'Import a template' } );
-		await dialog.waitFor( { timeout: 5000 } );
-		await dialog.locator( 'input[type="file"]' ).setInputFiles( {
-			name: 'emdash-posts-csv.json',
-			mimeType: 'application/json',
-			buffer: emdash,
-		} );
-		await dialog.getByText( 'Chosen file: emdash-posts-csv.json' ).waitFor( { timeout: 5000 } );
-		await dialog.getByLabel( 'New name (optional)' ).fill( imported );
-		await page.waitForTimeout( 500 );
-		await shot( page, 'templates-import-dialog' );
-		await dialog.getByRole( 'button', { name: 'Import', exact: true } ).click();
-		await importsApp()
-			.getByRole( 'status' )
-			.filter( { hasText: `Imported ${ imported }. It needs re-mapping before it runs.` } )
-			.waitFor( { timeout: 10000 } );
-		const tableRow = importsApp().locator( 'tbody tr' ).filter( { hasText: imported } );
-		await tableRow.waitFor( { timeout: 10000 } );
-		const text = await tableRow.innerText();
-		for ( const part of [ 'Needs re-mapping', 'No target yet', 'Posts with categories, tags and publish times.' ] ) {
-			if ( ! text.includes( part ) ) {
-				throw new Error( `the row does not show "${ part }": ${ text.replace( /\s+/g, ' ' ) }` );
-			}
-		}
-		const overflow = await page.evaluate(
-			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
-		);
-		if ( overflow > 0 ) {
-			throw new Error( `the Templates tab scrolls sideways by ${ overflow }px` );
-		}
-		await shot( page, 'templates-imported' );
-
-		await importsApp().getByRole( 'button', { name: `Actions for ${ imported }` } ).click();
-		await page.getByRole( 'menuitem', { name: 'Delete' } ).click();
-		const confirm = page.getByRole( 'dialog', { name: `Delete ${ imported }`, exact: true } );
-		await confirm.getByRole( 'button', { name: 'Delete template' } ).click();
-		await importsApp().getByRole( 'status' ).filter( { hasText: `Deleted ${ imported }.` } ).waitFor( { timeout: 10000 } );
-		const after = await rest( 'GET', 'templates' );
-		if ( after.body.items.some( ( item ) => item.name === imported ) ) {
-			throw new Error( 'the imported template is still listed after Delete' );
-		}
-		return `exported "${ NAME }" (${ download.suggestedFilename() }); imported the EmDash file as "${ imported }", waiting to be re-mapped; deleted it`;
-	} finally {
-		const left = await rest( 'GET', 'templates' );
-		for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === imported ) ) {
-			await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
-		}
-	}
-} );
-
-// ---------------------------------------------------------- retired screens
-await step( page, 'retired-screens-are-gone', async () => {
-	const menu = await page.locator( '#adminmenu a[href*="page=flux-importer"]' ).allInnerTexts();
-	for ( const slug of [ 'flux-importer-create', 'flux-importer-run', 'flux-importer-edit' ] ) {
-		await page.goto( `${ ADMIN }/admin.php?page=${ slug }`, { waitUntil: 'domcontentloaded' } );
-		if ( ( await page.locator( `#${ slug }` ).count() ) > 0 ) {
-			throw new Error( `${ slug } still mounts an app` );
-		}
-	}
-	return `menu: ${ menu.join( ', ' ) }`;
-} );
-
-// ------------------------------------------------------------ settings reset
-await step( page, 'settings-reset-to-defaults', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
-		waitUntil: 'networkidle',
-	} );
-	await settingsApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 2000 );
-	await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
-	await page.waitForTimeout( 800 );
-	await settingsApp().getByRole( 'button', { name: 'Reset to defaults' } ).click();
-	const dialog = page.getByRole( 'dialog', { name: 'Reset settings?' } );
-	await dialog.waitFor( { timeout: 5000 } );
-	// The Modal fades in, so waiting for it to attach is not waiting for it to be
-	// visible; without this the screenshot catches it mid-fade.
-	await page.waitForTimeout( 500 );
-	await shot( page, 'settings-reset-dialog' );
-	await dialog.getByRole( 'button', { name: 'Reset to defaults' } ).click();
-	await page.waitForTimeout( 2500 );
-	// Match the notice, not the "Reset to defaults" button that is still on screen.
-	const t = await settingsApp().innerText();
-	if ( ! /Settings reset to defaults/.test( t ) ) {
-		throw new Error( 'no reset notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-	}
-	await page.reload( { waitUntil: 'networkidle' } );
-	await settingsApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 2000 );
-	await shot( page, 'settings-after-reset' );
-	const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
-	if ( value !== '50' ) {
-		throw new Error( `chunk size after reset: got "${ value }", expected 50` );
-	}
-	return 'defaults restored';
-} );
-
-await browser.close();
 
 const report = {
 	templateName: NAME,
