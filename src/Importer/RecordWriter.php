@@ -16,6 +16,7 @@ use FluxImporter\Template\Template;
 use FluxImporter\Vendor\Jsonata\JsNumber;
 use stdClass;
 use WP_Error;
+use WP_User;
 
 // phpcs:disable Generic.Metrics.CyclomaticComplexity.MaxExceeded
 
@@ -92,10 +93,17 @@ final class RecordWriter
             }
         }
 
+        // A new entity gets its key (and owner) as it is inserted, so a step killed straight after finds it again
+        // (spec J10).
+        $keys = [Migrator::META_KEY => $key];
+        $owner = $t->owner();
+        if (null !== $owner) {
+            $keys[Migrator::META_OWNER] = $owner;
+        }
         $written = match ($entity) {
-            'user' => $this->writeUser($core, $mapped, $existing),
-            'term' => $this->writeTerm($core, $mapped, $existing, $hint),
-            default => $this->writePost($core, $mapped, $existing, $hint, $ctx, $key),
+            'user' => $this->writeUser($core, $mapped, $existing, $keys),
+            'term' => $this->writeTerm($core, $mapped, $existing, $hint, $keys),
+            default => $this->writePost($core, $mapped, $existing, $hint, $ctx, $keys),
         };
         if (is_string($written)) {
             return ImportResult::failed($written, $warnings);
@@ -104,10 +112,8 @@ final class RecordWriter
         foreach ($extra as [$parsed, $value]) {
             $this->writeField($entity, $written, $parsed, $value);
         }
-        update_metadata($entity, $written, Migrator::META_KEY, $key);
-        $owner = $t->owner();
-        if (null !== $owner) {
-            update_metadata($entity, $written, Migrator::META_OWNER, $owner);
+        foreach ($keys as $name => $value) {
+            update_metadata($entity, $written, $name, wp_slash($value));
         }
         foreach ($termIds as $taxonomy => $ids) {
             $set = wp_set_object_terms($written, $ids, (string) $taxonomy, false);
@@ -138,6 +144,31 @@ final class RecordWriter
         $keyField = is_string($t->key()['from'] ?? null) ? (string) $t->key()['from'] : 'key';
 
         return FindExistingPostFilter::filter($this->lookup($entity, $hint, $key), $key, $keyField, $hint);
+    }
+
+    /**
+     * The user or term a killed write inserted before it could keep the record's key (spec J10): the user with the
+     * record's `user_login`, or the term with its slug or name in the template's taxonomy, when it has no key. Posts
+     * get their key with the insert, so none is adopted.
+     */
+    public function adopt(Template $t, MappedRecord $mapped): ?int
+    {
+        $entity = $t->entity() ?? 'post';
+        $found = null;
+        if ('user' === $entity) {
+            $login = $mapped->fields['user_login'] ?? null;
+            $user = is_string($login) && '' !== $login ? get_user_by('login', $login) : false;
+            $found = $user instanceof WP_User ? $user->ID : null;
+        } elseif ('term' === $entity) {
+            $name = $mapped->slug ?? $mapped->fields['name'] ?? null;
+            $term = is_string($name) && '' !== $name ? term_exists($name, self::hint($t)) : null;
+            $found = is_array($term) ? (int) $term['term_id'] : null;
+        }
+        if (null === $found || '' !== (string) get_metadata($entity, $found, Migrator::META_KEY, true)) {
+            return null;
+        }
+
+        return $found;
     }
 
     /**
@@ -192,7 +223,8 @@ final class RecordWriter
     }
 
     /**
-     * @param  array<string, mixed> $core
+     * @param  array<string, mixed>  $core
+     * @param  array<string, string> $keys The key and owner meta a new post is inserted with.
      * @return int|string The post id, or the error.
      */
     private function writePost(
@@ -201,7 +233,7 @@ final class RecordWriter
         ?int $existing,
         string $postType,
         MapContext $ctx,
-        string $key
+        array $keys
     ): int|string {
         /** @var array<string, mixed> $args What the template writes, so its keys are known only at run time. */
         $args = ['post_type' => $postType];
@@ -242,8 +274,7 @@ final class RecordWriter
             $args['edit_date'] = true;
         }
         if (null === $existing) {
-            // The key goes in with the post, so a step killed during the insert finds it again (spec J10).
-            $args += ['post_title' => '', 'post_content' => '', 'meta_input' => [Migrator::META_KEY => $key]];
+            $args += ['post_title' => '', 'post_content' => '', 'meta_input' => $keys];
             $result = wp_insert_post(wp_slash($args), true);
         } else {
             $args['ID'] = $existing;
@@ -257,10 +288,11 @@ final class RecordWriter
     }
 
     /**
-     * @param  array<string, mixed> $core
+     * @param  array<string, mixed>  $core
+     * @param  array<string, string> $keys The key and owner meta a new user is inserted with.
      * @return int|string The user id, or the error.
      */
-    private function writeUser(array $core, MappedRecord $mapped, ?int $existing): int|string
+    private function writeUser(array $core, MappedRecord $mapped, ?int $existing, array $keys): int|string
     {
         /** @var array<string, mixed> $args What the template writes, so its keys are known only at run time. */
         $args = [];
@@ -278,6 +310,7 @@ final class RecordWriter
                 return 'user_login: required: A new user needs a user_login';
             }
             $args['user_pass'] ??= wp_generate_password(24);
+            $args['meta_input'] = wp_slash($keys);
             $result = wp_insert_user($args);
         } else {
             unset($args['user_login']);
@@ -292,11 +325,17 @@ final class RecordWriter
     }
 
     /**
-     * @param  array<string, mixed> $core
+     * @param  array<string, mixed>  $core
+     * @param  array<string, string> $keys The key and owner meta a new term is given as it is inserted.
      * @return int|string The term id, or the error.
      */
-    private function writeTerm(array $core, MappedRecord $mapped, ?int $existing, string $taxonomy): int|string
-    {
+    private function writeTerm(
+        array $core,
+        MappedRecord $mapped,
+        ?int $existing,
+        string $taxonomy,
+        array $keys
+    ): int|string {
         /** @var array<string, mixed> $args */
         $args = [];
         foreach (['description', 'parent'] as $name) {
@@ -312,7 +351,20 @@ final class RecordWriter
             if ('' === $name) {
                 return 'name: required: A new term needs a name';
             }
-            $result = wp_insert_term($name, $taxonomy, $args);
+            // wp_insert_term() takes no meta: the key goes in the first thing WordPress runs once the term exists.
+            $keep = static function (int $termId, int $ttId, string $inserted) use ($taxonomy, $keys): void {
+                if ($inserted === $taxonomy) {
+                    foreach ($keys as $meta => $value) {
+                        update_term_meta($termId, $meta, wp_slash($value));
+                    }
+                }
+            };
+            add_action('create_term', $keep, PHP_INT_MIN, 3);
+            try {
+                $result = wp_insert_term($name, $taxonomy, $args);
+            } finally {
+                remove_action('create_term', $keep, PHP_INT_MIN);
+            }
         } else {
             if ('' !== $name) {
                 $args['name'] = $name;

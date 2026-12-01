@@ -227,8 +227,8 @@ final class JobRepository
     }
 
     /**
-     * Whether a job other than `$except` still reads the staged file: a dry run (a real run may start from it) or a
-     * job that has not ended.
+     * Whether a job other than `$except` still reads the staged file: a dry run (a real run may start from it), a job
+     * that has not ended, or a failed one (it may be resumed).
      *
      * @phpstan-impure
      */
@@ -238,13 +238,68 @@ final class JobRepository
         // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- spread statuses.
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
-            "SELECT COUNT(*) FROM {$t} WHERE staged_id = %s AND id <> %d AND (dry_run = 1 OR status IN (%s, %s, %s))",
+            "SELECT COUNT(*) FROM {$t} WHERE staged_id = %s AND id <> %d"
+            . " AND (dry_run = 1 OR status IN (%s, %s, %s, 'failed'))",
             $stagedId,
             $except,
             ...self::UNFINISHED,
         );
 
         return (int) $this->wpdb->get_var((string) $sql) > 0;
+    }
+
+    /**
+     * Deletes the dry run when it is still idle as `idleDryRuns()` chose it: last touched before `$cutoff`, its lease
+     * not live at `$now`, and not started. True when it was deleted.
+     */
+    public function deleteIdleDryRun(int $id, string $cutoff, int $now): bool
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "DELETE FROM {$t} WHERE id = %d AND dry_run = 1 AND started_as IS NULL AND updated_at < %s"
+            . ' AND (lease_expires IS NULL OR lease_expires < %d)',
+            $id,
+            $cutoff,
+            $now,
+        );
+
+        return 1 === $this->wpdb->query((string) $sql);
+    }
+
+    /**
+     * Marks the job's end as announced (`job_finished`, spec J13): true for the one call that marks it, false once it
+     * is marked, so a job announces its end once.
+     */
+    public function announce(int $id): bool
+    {
+        $t = $this->table();
+        for ($attempt = 0; $attempt < 5; ++$attempt) {
+            // @phpstan-ignore argument.type
+            $sql = (string) $this->wpdb->prepare("SELECT stats, version FROM {$t} WHERE id = %d", $id);
+            $row = $this->wpdb->get_row($sql, ARRAY_A);
+            if (! is_array($row)) {
+                return false;
+            }
+            $stats = json_decode((string) $row['stats'], true);
+            $stats = is_array($stats) ? $stats : [];
+            if (true === ($stats['announced'] ?? false)) {
+                return false;
+            }
+            $stats['announced'] = true;
+            $update = $this->wpdb->prepare(
+                // @phpstan-ignore argument.type
+                "UPDATE {$t} SET stats = %s, version = version + 1 WHERE id = %d AND version = %d",
+                JsonValue::encode($stats),
+                $id,
+                (int) $row['version'],
+            );
+            if (1 === $this->wpdb->query((string) $update)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function delete(int $id): void

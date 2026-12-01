@@ -27,9 +27,11 @@ final class RecordRepository
 
     /**
      * Writes the record's row; a second write of the same `(job, seq)` replaces the first, so a step that runs a
-     * record again leaves one row.
+     * record again leaves one row. Each change's `before` and `after` is cut to `RecordRow::MAX_CHANGE_BYTES` and each
+     * message to `RecordRow::MAX_MESSAGE_LENGTH`, so one huge field can't make the row too large for the database.
+     * False when the database refused the row (`lastError()` says why).
      */
-    public function put(int $jobId, int $seq, RecordRow $row): void
+    public function put(int $jobId, int $seq, RecordRow $row): bool
     {
         $t = $this->table();
         $entity = null === $row->entityId ? 'NULL' : (string) (int) $row->entityId;
@@ -46,12 +48,21 @@ final class RecordRepository
             $row->status,
             $row->sourceKey ?? '',
             $row->action ?? '',
-            JsonValue::encode($row->changes),
+            JsonValue::encode(array_map([self::class, 'cutChange'], $row->changes)),
             JsonValue::encode(self::capped($row->errors, RecordRow::MAX_ERRORS, 'errors')),
             JsonValue::encode(self::capped($row->warnings, RecordRow::MAX_WARNINGS, 'warnings')),
             gmdate('Y-m-d H:i:s'),
         );
-        $this->wpdb->query((string) $sql);
+
+        return false !== $this->wpdb->query((string) $sql);
+    }
+
+    /**
+     * Why the last `put()` failed, as the database said it.
+     */
+    public function lastError(): string
+    {
+        return (string) $this->wpdb->last_error;
     }
 
     /**
@@ -140,6 +151,10 @@ final class RecordRepository
      */
     private static function capped(array $items, int $max, string $what): array
     {
+        $items = array_map(static function (array $item): array {
+            $item['message'] = self::cut((string) $item['message']);
+            return $item;
+        }, $items);
         if (count($items) <= $max) {
             return $items;
         }
@@ -150,6 +165,37 @@ final class RecordRepository
         ];
 
         return $kept;
+    }
+
+    /**
+     * EmDash's `MAX_RECORD_MESSAGE_LENGTH`: a longer message keeps its first characters and an ellipsis.
+     */
+    private static function cut(string $message): string
+    {
+        return mb_strlen($message) <= RecordRow::MAX_MESSAGE_LENGTH
+            ? $message
+            : mb_substr($message, 0, RecordRow::MAX_MESSAGE_LENGTH - 1) . '…';
+    }
+
+    /**
+     * The change with a `before` or `after` whose JSON is over `RecordRow::MAX_CHANGE_BYTES` cut to that many bytes of
+     * its text, ending in an ellipsis.
+     *
+     * @param  array{field: string, before: mixed, after: mixed} $change
+     * @return array{field: string, before: mixed, after: mixed}
+     */
+    private static function cutChange(array $change): array
+    {
+        foreach (['before', 'after'] as $side) {
+            $value = $change[$side];
+            if (null === $value || strlen(JsonValue::encode($value)) <= RecordRow::MAX_CHANGE_BYTES) {
+                continue;
+            }
+            $text = is_string($value) ? $value : JsonValue::encode($value);
+            $change[$side] = mb_strcut($text, 0, RecordRow::MAX_CHANGE_BYTES - 3) . '…';
+        }
+
+        return $change;
     }
 
     /**

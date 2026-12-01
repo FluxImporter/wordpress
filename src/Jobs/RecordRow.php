@@ -25,6 +25,15 @@ final class RecordRow
     public const MAX_ERRORS = 50;
     public const MAX_WARNINGS = 20;
 
+    /** A row's message keeps at most this many characters (EmDash's `MAX_RECORD_MESSAGE_LENGTH`). */
+    public const MAX_MESSAGE_LENGTH = 1000;
+
+    /**
+     * A change's `before` or `after` keeps at most this many bytes of its text (WordPress only: EmDash keeps them
+     * whole), so a row stays well under MySQL's `max_allowed_packet`.
+     */
+    public const MAX_CHANGE_BYTES = 65536;
+
     /**
      * @param list<array{field: string, before: mixed, after: mixed}>    $changes
      * @param list<array{field?: string, code: string, message: string}> $errors

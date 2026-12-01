@@ -458,6 +458,7 @@ final class Plugin
                     $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
                     $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
                     $c->get(\FluxImporter\Sources\StagedFiles::class),
+                    $c->get(\FluxImporter\Schedules\OptionLock::class),
                 );
             },
         );

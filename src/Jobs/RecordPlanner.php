@@ -29,7 +29,8 @@ use WP_User;
  *     warnings: list<Issue>,
  *     errors: list<Issue>,
  *     fingerprints: array<string, string>,
- *     refresh: bool
+ *     refresh: bool,
+ *     adopted: bool
  * }
  */
 final class RecordPlanner
@@ -45,13 +46,24 @@ final class RecordPlanner
     }
 
     /**
+     * `$prior` is the record's own row from an earlier step: one still `writing` was killed mid-write, so the entity
+     * it was writing is its own and `rules.mode: "create"` doesn't skip it (EmDash's `modeSkip`). A user or term such
+     * a write inserted before it kept the key is adopted (`RecordWriter::adopt`).
+     *
      * @return Decision
      */
-    public function decide(Template $t, MappedRecord $mapped): array
+    public function decide(Template $t, MappedRecord $mapped, ?RecordRow $prior = null): array
     {
         $entity = $t->entity() ?? 'post';
         $key = (string) $mapped->key;
         $existing = $this->writer->find($t, $key);
+        $writing = null !== $prior && RecordRow::WRITING === $prior->status;
+        $adopted = false;
+        if (null === $existing && $writing && 'create' === $prior->action) {
+            $existing = $this->writer->adopt($t, $mapped);
+            $adopted = null !== $existing;
+        }
+        $own = $writing || (null !== $prior && null !== $existing && $prior->entityId === $existing);
         $mode = (string) ($t->rules()['mode'] ?? 'upsert');
         $values = self::mappedValues($t, $mapped);
         $fingerprints = Fingerprints::of(self::canonical($values));
@@ -63,8 +75,9 @@ final class RecordPlanner
             'errors' => [],
             'fingerprints' => $fingerprints,
             'refresh' => false,
+            'adopted' => $adopted,
         ];
-        if ('create' === $mode && null !== $existing) {
+        if ('create' === $mode && null !== $existing && ! $own) {
             $decision['warnings'][] = [
                 'field' => 'key',
                 'code' => 'exists',
