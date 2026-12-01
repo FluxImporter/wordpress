@@ -15,6 +15,7 @@ use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\TermResolver;
 use FluxImporter\Plugin;
 use FluxImporter\Queue\ChunkQueueInterface;
+use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Storage\Repositories\FileRepository;
@@ -22,6 +23,7 @@ use FluxImporter\Storage\Repositories\LogRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\SiteInterface;
 use FluxImporter\Template\TemplateEngine;
+use FluxImporter\Template\TemplateFiles;
 use FluxImporter\Template\TemplateValidator;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -58,7 +60,7 @@ final class JobsApiTest extends TestCase
         self::assertSame(400, $bad->get_status());
         self::assertSame('invalid_name', $bad->get_data()['code']);
 
-        $invalid = $this->call('POST', '/templates', ['name' => 'Products', 'template' => ['version' => 2]]);
+        $invalid = $this->call('POST', '/templates', ['name' => 'Products', 'template' => ['version' => 1]]);
         self::assertSame(400, $invalid->get_status());
         self::assertSame('invalid_template', $invalid->get_data()['code']);
         self::assertNotSame([], $invalid->get_data()['data']['problems']);
@@ -312,7 +314,9 @@ final class JobsApiTest extends TestCase
             }
         };
         $repository = Plugin::getInstance()->container()->get(TemplateRepository::class);
-        $endpoint = new TemplatesEndpoint($repository, new TemplateValidator($site));
+        $validator = new TemplateValidator($site);
+        $schedules = Plugin::getInstance()->container()->get(ScheduleRepository::class);
+        $endpoint = new TemplatesEndpoint($repository, $validator, new TemplateFiles($repository, $schedules, $validator));
         $request = new WP_REST_Request('POST', '/flux-importer/v1/templates');
         $request->set_header('Content-Type', 'application/json');
         $request->set_body((string) wp_json_encode(['name' => 'Site check throws', 'template' => self::template()]));

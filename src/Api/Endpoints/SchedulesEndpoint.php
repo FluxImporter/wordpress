@@ -6,6 +6,7 @@ namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Importer\JobRunner;
 use FluxImporter\Schedules\CronSyntax;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
@@ -381,6 +382,9 @@ final class SchedulesEndpoint extends BaseEndpoint
                 $row['revision'],
                 is_scalar($revision) ? (string) $revision : 'none',
             ), 409, ['revision' => $row['revision']]);
+        }
+        if (true === $row['needs_remap']) {
+            return $this->error('template_needs_remap', JobRunner::needsRemapMessage((string) $row['name']), 409);
         }
         $problems = $this->validator->validate($row['template']);
         if ([] === $problems) {

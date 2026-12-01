@@ -21,3 +21,4 @@ languages/*.mo
 tests/e2e/shots/
 tests/e2e/report.json
 .claude/settings.local.json
+tests/Fixtures/out/

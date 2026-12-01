@@ -159,6 +159,17 @@ final class ScheduleRepository
     }
 
     /**
+     * The schedules that run the template, whatever revision they pin.
+     *
+     * @phpstan-impure
+     * @return list<array<string, mixed>>
+     */
+    public function usingTemplate(string $templateId): array
+    {
+        return $this->where('template_id', $templateId);
+    }
+
+    /**
      * Compare-and-set on `version`: applies `$patch` (camelCase fields; null clears a JSON or time field) when the
      * stored version is `$version`, and returns the row with the next version; null when the row is gone or another
      * write got there first. `revision` and `updatedAt` change only when the patch names them.

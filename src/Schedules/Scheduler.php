@@ -57,6 +57,8 @@ final class Scheduler
         'INVALID_TEMPLATE'      => 'invalid_template',
         'TEMPLATE_NOT_RUNNABLE' => 'invalid_template',
         'FILTER_REWRITE_NEEDED' => 'invalid_template',
+        // WordPress only (parity slice 5, T6): a template still waiting to be re-mapped.
+        'TEMPLATE_NEEDS_REMAP'  => 'invalid_template',
         'UNSUPPORTED_FORMAT'    => 'invalid_template',
         'INVALID_OPTIONS'       => 'invalid_template',
         'TEMPLATE_NOT_FOUND'    => 'template_gone',

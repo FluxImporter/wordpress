@@ -186,6 +186,31 @@ final class TemplateValidator
         return $warnings;
     }
 
+    /**
+     * Why `$key` is no field target of `$entity` on this site (`FieldTarget::parse`), or null when it is one.
+     */
+    public function fieldTargetProblem(string $key, string $entity): ?string
+    {
+        $parsed = FieldTarget::parse($key, $entity, $this->prefixes());
+
+        return is_string($parsed) ? $parsed : null;
+    }
+
+    /**
+     * Whether this site has what a target names: the post type of a `post` target, the taxonomy of a `term` one.
+     *
+     * @param array<int|string, mixed> $target
+     */
+    public function siteHasTarget(array $target): bool
+    {
+        return match ($target['entity'] ?? null) {
+            'post' => is_string($target['postType'] ?? null) && $this->site->postTypeExists($target['postType']),
+            'term' => is_string($target['taxonomy'] ?? null) && $this->site->taxonomyExists($target['taxonomy']),
+            'user' => true,
+            default => false,
+        };
+    }
+
     private function siteZoneValid(): bool
     {
         return null !== Zone::named($this->site->timezone());

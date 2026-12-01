@@ -11,10 +11,11 @@ use wpdb;
 /**
  * Saved templates (`fluximporter_templates`, spec S14): a name, a description, the template as JSON in
  * `JsonValue::decodeTemplate` form (so `{}`, `{"0": …}` and `[]` survive), a revision for compare-and-set updates,
- * and the migration notes of a template made from an importer.
+ * the migration notes of a template made from an importer, and whether an imported template waits to be re-mapped
+ * (parity slice 5, T5).
  *
- * A row is `{id, name, description, template, revision, migration_notes, created_at, updated_at}`, with `template`
- * decoded and `migration_notes` decoded or null.
+ * A row is `{id, name, description, template, revision, migration_notes, needs_remap, created_at, updated_at}`, with
+ * `template` decoded, `migration_notes` decoded or null, and `needs_remap` a boolean.
  */
 final class TemplateRepository
 {
@@ -22,6 +23,23 @@ final class TemplateRepository
 
     /** A template name's longest, in characters, wherever it comes from (REST, the CLI, the migration). */
     public const NAME_MAX = 100;
+
+    /** EmDash's `TEMPLATE_NAME_RULE`. */
+    public const NAME_RULE = 'A template name is 1-100 characters, with no leading or trailing whitespace and no '
+        . 'control or format characters';
+
+    /**
+     * Whether `$name` follows NAME_RULE: 1 to NAME_MAX characters, no whitespace at either end, and no control or
+     * format characters.
+     */
+    public static function validName(string $name): bool
+    {
+        $length = mb_strlen($name);
+
+        return $length >= 1 && $length <= self::NAME_MAX
+            && 1 !== preg_match('/^\s|\s$/u', $name)
+            && 1 !== preg_match('/[\p{Cc}\p{Cf}]/u', $name);
+    }
 
     /**
      * `$name`, or `$name (n)` for `$n` above 1, cut to fit NAME_MAX characters with its number.
@@ -38,7 +56,8 @@ final class TemplateRepository
     }
 
     /**
-     * Saves a new template and returns its row; null when the name or id is taken.
+     * Saves a new template and returns its row; null when the name or id is taken. `$needsRemap` saves an imported
+     * template in the remap state.
      *
      * @param  array<string, mixed>|null $notes
      * @return array<string, mixed>|null
@@ -48,7 +67,8 @@ final class TemplateRepository
         string $description,
         mixed $template,
         ?string $id = null,
-        ?array $notes = null
+        ?array $notes = null,
+        bool $needsRemap = false
     ): ?array {
         if (null !== $this->findByName($name)) {
             return null;
@@ -65,6 +85,7 @@ final class TemplateRepository
             'template'        => JsonValue::encode($template),
             'revision'        => 1,
             'migration_notes' => null === $notes ? null : JsonValue::encode($notes),
+            'needs_remap'     => $needsRemap ? 1 : 0,
             'created_at'      => $now,
             'updated_at'      => $now,
         ]);
@@ -128,9 +149,10 @@ final class TemplateRepository
     }
 
     /**
-     * Compare-and-set: applies `$patch` (`name`, `description`, `template`, `migration_notes`) when the stored
-     * revision is `$revision`, and returns the row with the next revision; null when the row is gone or another
-     * write got there first.
+     * Compare-and-set: applies `$patch` (`name`, `description`, `template`, `migration_notes`, `needs_remap`) when the
+     * stored
+     * revision is `$revision`, and returns the row with the next revision; null when the row is gone or another write
+     * got there first.
      *
      * @param  array<string, mixed> $patch
      * @return array<string, mixed>|null
@@ -150,6 +172,9 @@ final class TemplateRepository
             $set['migration_notes'] = null === $patch['migration_notes']
                 ? null
                 : JsonValue::encode($patch['migration_notes']);
+        }
+        if (array_key_exists('needs_remap', $patch)) {
+            $set['needs_remap'] = true === $patch['needs_remap'] ? 1 : 0;
         }
         $set['revision'] = $revision + 1;
         $set['updated_at'] = gmdate('Y-m-d H:i:s');
@@ -181,6 +206,7 @@ final class TemplateRepository
             'template'        => JsonValue::decodeTemplate((string) ($row['template'] ?? '{}')),
             'revision'        => (int) ($row['revision'] ?? 1),
             'migration_notes' => is_string($notes) && '' !== $notes ? json_decode($notes, true) : null,
+            'needs_remap'     => 1 === (int) ($row['needs_remap'] ?? 0),
             'created_at'      => (string) ($row['created_at'] ?? ''),
             'updated_at'      => (string) ($row['updated_at'] ?? ''),
         ];

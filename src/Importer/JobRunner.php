@@ -260,11 +260,26 @@ final class JobRunner
     }
 
     /**
+     * Why a template in the remap state (parity slice 5, T6) can't run: a WordPress-only refusal, since EmDash saves
+     * no such template.
+     */
+    public static function needsRemapMessage(string $name): string
+    {
+        return sprintf(
+            'Template %s needs re-mapping: choose its target and where each field goes, then save it',
+            $name,
+        );
+    }
+
+    /**
      * @param  array<string, mixed> $row A template row.
      * @throws JobException When the template is invalid, doesn't fit this site, or waits for a filter rewrite.
      */
     private function runnable(array $row): Template
     {
+        if (true === ($row['needs_remap'] ?? false)) {
+            throw new JobException('template_needs_remap', self::needsRemapMessage((string) $row['name']), 409);
+        }
         $problems = $this->validator->validate($row['template']);
         if ([] !== $problems) {
             throw new JobException('invalid_template', 'The template is invalid', 422, [

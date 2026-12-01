@@ -24,6 +24,9 @@ final class Migrator
     /** The version that adds `fluximporter_schedules` (parity slice 4). */
     public const SCHEDULES_VERSION = 8;
 
+    /** The version that adds `needs_remap` to `fluximporter_templates` (parity slice 5). */
+    public const TEMPLATE_REMAP_VERSION = 9;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -64,6 +67,7 @@ final class Migrator
             template longtext NOT NULL,
             revision int NOT NULL DEFAULT 1,
             migration_notes longtext,
+            needs_remap tinyint(1) NOT NULL DEFAULT 0,
             created_at datetime NOT NULL,
             updated_at datetime NOT NULL,
             PRIMARY KEY  (id),
