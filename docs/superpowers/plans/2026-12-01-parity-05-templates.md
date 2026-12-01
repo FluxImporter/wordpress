@@ -76,7 +76,8 @@ ScheduleRepository::usingTemplate(string $templateId): array;
 final class Remap {
     /** @return array{target: bool, fields: list<array{key: string, type: string, reason: string}>,
      *                taxonomies: list<string>, updateFields: list<string>|null}|null */
-    public static function needs(mixed $body, bool $foreign, array $prefixes, SiteInterface $site): ?array;
+    // The validator answers which targets and field keys the site has (fieldTargetProblem, siteHasTarget).
+    public static function needs(mixed $body, bool $foreign, TemplateValidator $validator): ?array;
     public static function apply(array $body, mixed $remap, ?array $needs): array; // throws TemplateError
     public static function problems(array $needs): array; // list<Problem>, code 'remap'
 }
@@ -95,8 +96,7 @@ final class TemplateError extends RuntimeException { public function __construct
 ```php
 final class TemplateFiles {
     public function __construct(TemplateRepository $templates, ScheduleRepository $schedules,
-        TemplateValidator $validator, ?Closure $clock = null, ?string $version = null, ?array $prefixes = null,
-        ?SiteInterface $site = null);
+        TemplateValidator $validator, ?Closure $clock = null, ?string $version = null);
     /** @return array{filename: string, file: array<string, mixed>} */
     public function export(string $id): array;
     public function import(mixed $file, ?string $name, mixed $remap = null): ImportResult;

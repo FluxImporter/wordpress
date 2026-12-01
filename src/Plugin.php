@@ -144,7 +144,7 @@ final class Plugin
 
     private function registerCoreServices(): void
     {
-        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 8;
+        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 9;
 
         $this->container->set(
             Migrator::class,
@@ -471,11 +471,20 @@ final class Plugin
                 ),
         );
         $this->container->set(
+            \FluxImporter\Template\TemplateFiles::class,
+            static fn (Container $c): \FluxImporter\Template\TemplateFiles => new \FluxImporter\Template\TemplateFiles(
+                $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
+                $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
+                $c->get(\FluxImporter\Template\TemplateValidator::class),
+            ),
+        );
+        $this->container->set(
             \FluxImporter\Api\Endpoints\TemplatesEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\TemplatesEndpoint =>
                 new \FluxImporter\Api\Endpoints\TemplatesEndpoint(
                     $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
                     $c->get(\FluxImporter\Template\TemplateValidator::class),
+                    $c->get(\FluxImporter\Template\TemplateFiles::class),
                 ),
         );
         $this->container->set(

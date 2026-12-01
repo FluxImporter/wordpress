@@ -136,7 +136,7 @@ final class RemapTest extends TestCase
         self::assertSame(['invalid_template', 400], [$error->errorCode(), $error->status()]);
         self::assertSame(['fields.post_title: the re-map maps "title" and "excerpt" here'], $error->data()['problems']);
 
-        $error = self::refusal(static fn () => Remap::apply($body, ['fields' => []], $needs));
+        $error = self::refusal(static fn () => Remap::apply($body, ['fields' => ['title' => 'post_title']], $needs));
         self::assertSame('validation_error', $error->errorCode());
         self::assertSame(['remap.target: Invalid input: expected object, received undefined'], $error->data()['problems']);
         $error = self::refusal(static fn () => Remap::apply($body, ['target' => [], 'fields' => ['title' => 5]], $needs));

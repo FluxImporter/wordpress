@@ -20,8 +20,6 @@ use WP_REST_Response;
  */
 final class TemplateRoundTripTest extends TestCase
 {
-    private const FIXTURES = __DIR__ . '/../../Fixtures/';
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -156,7 +154,7 @@ final class TemplateRoundTripTest extends TestCase
         );
 
         $file = $files->export((string) $row['id'])['file'];
-        $out = self::FIXTURES . 'out/wordpress-posts-csv.json';
+        $out = self::fixtures() . 'out/wordpress-posts-csv.json';
         wp_mkdir_p(dirname($out));
         $pretty = (string) json_encode(
             json_decode(JsonValue::encode($file)),
@@ -174,12 +172,18 @@ final class TemplateRoundTripTest extends TestCase
         self::assertSame('2026-11-30T12:00:00.000Z', $read['exportedAt']);
 
         // And it is the file the emdash repo pins for EmDash's re-map test.
-        $shared = self::FIXTURES . 'shared/templates/wordpress-posts-csv.json';
+        $shared = self::fixtures() . 'shared/templates/wordpress-posts-csv.json';
         self::assertFileExists($shared, 'sync the emdash fixture that holds this export');
         self::assertSame(
             JsonValue::encode(JsonValue::decodeTemplate((string) file_get_contents($shared))),
             JsonValue::encode($read),
         );
+    }
+
+    /** `tests/Fixtures/`, without `..`, which `wp_mkdir_p()` refuses. */
+    private static function fixtures(): string
+    {
+        return dirname(__DIR__, 2) . '/Fixtures/';
     }
 
     /**
@@ -221,7 +225,7 @@ final class TemplateRoundTripTest extends TestCase
      */
     private static function emdashFile(): array
     {
-        $file = JsonValue::decodeTemplate((string) file_get_contents(self::FIXTURES . 'shared/templates/emdash-posts-csv.json'));
+        $file = JsonValue::decodeTemplate((string) file_get_contents(self::fixtures() . 'shared/templates/emdash-posts-csv.json'));
         self::assertIsArray($file);
 
         return $file;

@@ -58,6 +58,9 @@
     <rule ref="Squiz.Commenting.FunctionCommentThrowTag">
         <exclude-pattern>src/Sources/Readers/*</exclude-pattern>
         <exclude-pattern>src/Sources/Provider/*</exclude-pattern>
+        <!-- Templates as files (parity slice 5) throw TemplateError through private helpers too. -->
+        <exclude-pattern>src/Template/Remap.php</exclude-pattern>
+        <exclude-pattern>src/Template/TemplateFiles.php</exclude-pattern>
     </rule>
 
     <config name="minimum_supported_wp_version" value="6.5"/>

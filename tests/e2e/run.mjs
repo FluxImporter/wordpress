@@ -307,8 +307,8 @@ await step( page, 'rest-save-a-template', async () => {
 		rules: { mode: 'upsert', updateFields: [ 'post_title', 'meta:price' ] },
 	};
 	const bad = await rest( 'POST', 'templates', { name: NAME, template: { ...template, version: 2 } } );
-	if ( 400 !== bad.status || 'invalid_template' !== bad.body.code ) {
-		throw new Error( `an invalid template answered ${ bad.status } ${ bad.body.code }` );
+	if ( 400 !== bad.status || 'unsupported_template_version' !== bad.body.code ) {
+		throw new Error( `a version 2 template answered ${ bad.status } ${ bad.body.code }` );
 	}
 	const answer = await rest( 'POST', 'templates', { name: NAME, description: 'Browser walk', template } );
 	if ( 201 !== answer.status ) {

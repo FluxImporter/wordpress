@@ -8,7 +8,8 @@ use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\Template;
-use FluxImporter\Template\TemplateSize;
+use FluxImporter\Template\TemplateError;
+use FluxImporter\Template\TemplateFiles;
 use FluxImporter\Template\TemplateValidator;
 use JsonException;
 use WP_Error;
@@ -16,8 +17,9 @@ use WP_REST_Request;
 use WP_REST_Response;
 
 /**
- * `flux-importer/v1/templates` (spec S16): the list in EmDash's paged shape, one template, and saving a new one with
- * the problems this site finds in it (`createTemplate`, plugin/templates.ts).
+ * `flux-importer/v1/templates` (slice 1 S16, slice 5 T10): the list in EmDash's paged shape, one template, saving a
+ * new one with the problems this site finds in it (`createTemplate`, plugin/templates.ts), saving and deleting at a
+ * revision, and the template as a file (export, import). The rules live in `TemplateFiles`.
  */
 final class TemplatesEndpoint extends BaseEndpoint
 {
@@ -27,7 +29,8 @@ final class TemplatesEndpoint extends BaseEndpoint
 
     public function __construct(
         private readonly TemplateRepository $templates,
-        private readonly TemplateValidator $validator
+        private readonly TemplateValidator $validator,
+        private readonly TemplateFiles $files
     ) {
     }
 
@@ -36,7 +39,12 @@ final class TemplatesEndpoint extends BaseEndpoint
         // Two calls for one route: WordPress adds the second method's handler to the first.
         $this->registerRoute('templates', ['methods' => 'GET', 'callback' => [$this, 'list']]);
         $this->registerRoute('templates', ['methods' => 'POST', 'callback' => [$this, 'create']]);
-        $this->registerRoute('templates/(?P<id>[A-Za-z0-9-]+)', ['methods' => 'GET', 'callback' => [$this, 'get']]);
+        $this->registerRoute('templates/import', ['methods' => 'POST', 'callback' => [$this, 'import']]);
+        $one = 'templates/(?P<id>[A-Za-z0-9-]+)';
+        $this->registerRoute($one, ['methods' => 'GET', 'callback' => [$this, 'get']]);
+        $this->registerRoute($one, ['methods' => 'PATCH', 'callback' => [$this, 'update']]);
+        $this->registerRoute($one, ['methods' => 'DELETE', 'callback' => [$this, 'delete']]);
+        $this->registerRoute($one . '/export', ['methods' => 'GET', 'callback' => [$this, 'export']]);
     }
 
     public function list(): WP_REST_Response
@@ -48,23 +56,20 @@ final class TemplatesEndpoint extends BaseEndpoint
 
     public function get(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $row = $this->templates->find((string) $request->get_param('id'));
+        $row = $this->templates->find($this->routeParam($request, 'id'));
         if (null === $row) {
             return $this->error('template_not_found', 'Template not found', 404);
         }
 
-        return new WP_REST_Response(self::full($row));
+        return new WP_REST_Response($this->full($row));
     }
 
     public function create(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $body = self::body($request);
         $name = is_string($body['name'] ?? null) ? $body['name'] : '';
-        if (! self::validName($name)) {
-            return $this->error('invalid_name', sprintf(
-                'A template name is 1-%d characters, with no leading or trailing whitespace and no control characters',
-                self::NAME_MAX,
-            ), 400);
+        if (! TemplateRepository::validName($name)) {
+            return $this->error('invalid_name', TemplateRepository::NAME_RULE, 400);
         }
         $description = $body['description'] ?? '';
         if (! is_string($description) || mb_strlen($description) > self::DESCRIPTION_MAX) {
@@ -76,15 +81,10 @@ final class TemplatesEndpoint extends BaseEndpoint
         if (! array_key_exists('template', $body)) {
             return $this->error('invalid_template', 'The template is missing', 400, ['problems' => []]);
         }
-        $problems = $this->validator->validate($body['template']);
-        if ([] !== $problems) {
-            return $this->error('invalid_template', 'The template is invalid', 400, [
-                'problems' => array_map('strval', $problems),
-            ]);
-        }
-        $tooLarge = TemplateSize::problem($body['template']);
-        if (null !== $tooLarge) {
-            return $this->error(TemplateSize::CODE, $tooLarge, TemplateSize::STATUS);
+        try {
+            $this->files->forSave($body['template']);
+        } catch (TemplateError $e) {
+            return $this->refused($e);
         }
         if (null !== $this->templates->findByName($name)) {
             return $this->error('name_taken', 'A template with this name exists', 409);
@@ -100,7 +100,89 @@ final class TemplatesEndpoint extends BaseEndpoint
             return $this->error('name_taken', 'A template with this name exists', 409);
         }
 
-        return new WP_REST_Response(['template' => self::full($row), 'check' => $check], 201);
+        return new WP_REST_Response(['template' => $this->full($row), 'check' => $check], 201);
+    }
+
+    /**
+     * `templates/import` (spec T2, T5): `{file, name?, remap?}`; 201 with the saved template and its check.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function import(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $body = self::body($request);
+        $name = $body['name'] ?? null;
+        if (null !== $name && ! is_string($name)) {
+            return $this->error('invalid_name', TemplateRepository::NAME_RULE, 400);
+        }
+        try {
+            $result = $this->files->import($body['file'] ?? null, $name, $body['remap'] ?? null);
+        } catch (TemplateError $e) {
+            return $this->refused($e);
+        }
+
+        return new WP_REST_Response([
+            'template' => $this->full($result->row),
+            'check'    => [
+                'problems' => array_map('strval', $result->problems),
+                'warnings' => $result->warnings,
+            ],
+        ], 201);
+    }
+
+    /**
+     * `templates/update` (spec T7): `{revision, name?, description?, template?, remap?}`.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function update(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $body = self::body($request);
+        $changes = array_intersect_key($body, array_flip(['name', 'description', 'template', 'remap']));
+        try {
+            $saved = $this->files->save($this->routeParam($request, 'id'), $body['revision'] ?? null, $changes);
+        } catch (TemplateError $e) {
+            return $this->refused($e);
+        }
+
+        return new WP_REST_Response(['template' => $this->full($saved['template']), 'check' => $saved['check']]);
+    }
+
+    /**
+     * `templates/delete` (spec T8): `?revision=n`.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $given = $request->get_param('revision');
+        $revision = is_numeric($given) && (string) (int) $given === (string) $given ? (int) $given : $given;
+        try {
+            $this->files->delete($this->routeParam($request, 'id'), $revision);
+        } catch (TemplateError $e) {
+            return $this->refused($e);
+        }
+
+        return new WP_REST_Response(['deleted' => true]);
+    }
+
+    /**
+     * `templates/export` (spec T1): `{filename, file}`.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function export(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        try {
+            return new WP_REST_Response($this->files->export($this->routeParam($request, 'id')));
+        } catch (TemplateError $e) {
+            return $this->refused($e);
+        }
+    }
+
+    private function refused(TemplateError $e): WP_Error
+    {
+        return $this->error($e->errorCode(), $e->getMessage(), $e->status(), $e->data());
     }
 
     /**
@@ -117,15 +199,6 @@ final class TemplatesEndpoint extends BaseEndpoint
         }
 
         return is_array($body) && ! array_is_list($body) ? $body : [];
-    }
-
-    private static function validName(string $name): bool
-    {
-        $length = mb_strlen($name);
-
-        return $length >= 1 && $length <= self::NAME_MAX
-            && 1 !== preg_match('/^\s|\s$/u', $name)
-            && 1 !== preg_match('/[\p{Cc}\p{Cf}]/u', $name);
     }
 
     /**
@@ -148,6 +221,7 @@ final class TemplatesEndpoint extends BaseEndpoint
             'target'      => $template->target(),
             'owner'       => $template->owner(),
             'needsRewrite' => is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false),
+            'needsRemap'  => true === $row['needs_remap'],
             'notes'       => is_array($notes) ? count((array) ($notes['notes'] ?? [])) : 0,
             'createdAt'   => $row['created_at'],
             'updatedAt'   => $row['updated_at'],
@@ -155,10 +229,12 @@ final class TemplatesEndpoint extends BaseEndpoint
     }
 
     /**
+     * The row as the routes show it: `remap` is what the re-map step asks while it waits in the remap state.
+     *
      * @param  array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private static function full(array $row): array
+    private function full(array $row): array
     {
         return [
             'id'             => $row['id'],
@@ -167,6 +243,8 @@ final class TemplatesEndpoint extends BaseEndpoint
             'template'       => $row['template'],
             'revision'       => $row['revision'],
             'migrationNotes' => $row['migration_notes'],
+            'needsRemap'     => true === $row['needs_remap'],
+            'remap'          => $this->files->needsOf($row),
             'createdAt'      => $row['created_at'],
             'updatedAt'      => $row['updated_at'],
         ];
