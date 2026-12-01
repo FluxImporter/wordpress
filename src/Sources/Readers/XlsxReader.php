@@ -33,6 +33,11 @@ final class XlsxReader implements ReaderInterface
     /** @var list<string> */
     private array $warnings = [];
 
+    /** @var array{offset: int, seq: int} */
+    private array $position = ['offset' => 0, 'seq' => 0];
+
+    private int $rows = 0;
+
     /**
      * @param int|null $maxBytes       The workbook limit; `maxBytes()` by default.
      * @param int|null $maxSourceBytes The limit on the converted records; `wp_max_upload_size()` by default.
@@ -74,24 +79,112 @@ final class XlsxReader implements ReaderInterface
     }
 
     /**
+     * The workbook's records; with the option `converted`, the records of a sheet `convert()` wrote, read as JSON
+     * Lines from `startOffset` (spec J6). A direct read's `position()` counts the converted bytes, so it is where the
+     * same record ends in the converted file.
+     *
      * @param array<string, mixed> $source
      * @param array<string, mixed> $options
      * @return Generator<int, mixed>
      */
     public function records(string $path, array $source, array $options): Generator
     {
-        unset($options);
+        if (true === ($options['converted'] ?? false)) {
+            $lines = new JsonlReader();
+            foreach ($lines->records($path, [], $options) as $seq => $value) {
+                $this->position = $lines->position();
+                yield $seq => is_array($value) ? self::jsOrder($value) : $value;
+            }
+            return;
+        }
+        $this->position = ['offset' => 0, 'seq' => 0];
+        $seq = 0;
+        $offset = 0;
+        foreach ($this->convertedLines($path, $source) as $line) {
+            if ($line instanceof ReaderError) {
+                yield $seq => new ReaderError($seq, $line->code, $line->message, true);
+                return;
+            }
+            $offset += strlen($line) + 1;
+            $this->position = ['offset' => $offset, 'seq' => $seq + 1];
+            $value = JsonReader::value(['seq' => $seq] + JsonScanner::parseRecord($line));
+            yield $seq => is_array($value) ? self::jsOrder($value) : $value;
+            ++$seq;
+        }
+    }
+
+    public function position(): array
+    {
+        return $this->position;
+    }
+
+    /**
+     * Converts the sheet into a JSON Lines file at `$to`, one record a line, holding one row at a time (spec J6).
+     * Null once written (`columns()`, `warnings()` and `converted()` then describe it); the source error otherwise,
+     * with `$to` left empty.
+     *
+     * @param array<string, mixed> $source
+     */
+    public function convert(string $path, array $source, string $to): ?ReaderError
+    {
+        $this->rows = 0;
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_fopen, Generic.PHP.ForbiddenFunctions.Found
+        $out = fopen($to, 'wb');
+        if (false === $out) {
+            return new ReaderError(0, 'invalid_source', 'The converted sheet could not be written', true);
+        }
+        $error = null;
+        try {
+            foreach ($this->convertedLines($path, $source) as $line) {
+                if ($line instanceof ReaderError) {
+                    $error = new ReaderError($this->rows, $line->code, $line->message, true);
+                    break;
+                }
+                // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_fwrite
+                if (false === fwrite($out, $line . "\n")) {
+                    $message = 'The converted sheet could not be written';
+                    $error = new ReaderError($this->rows, 'invalid_source', $message, true);
+                    break;
+                }
+                ++$this->rows;
+            }
+        } finally {
+            if (null !== $error) {
+                ftruncate($out, 0);
+            }
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_fclose
+            fclose($out);
+        }
+
+        return $error;
+    }
+
+    /**
+     * The records the last `convert()` wrote.
+     */
+    public function converted(): int
+    {
+        return $this->rows;
+    }
+
+    /**
+     * The sheet's JSON lines, checked against the limits; a fatal error ends them.
+     *
+     * @param  array<string, mixed> $source
+     * @return Generator<int, string|ReaderError>
+     */
+    private function convertedLines(string $path, array $source): Generator
+    {
         $this->columns = [];
         $this->warnings = [];
-        $seq = 0;
         $limit = $this->maxBytes ?? self::maxBytes();
         $size = is_file($path) ? filesize($path) : false;
         if (false === $size) {
-            yield 0 => new ReaderError(0, 'invalid_source', 'The source file could not be read', true);
+            yield new ReaderError(0, 'invalid_source', 'The source file could not be read', true);
             return;
         }
         if ($size > $limit) {
-            yield 0 => new ReaderError(0, 'too_large', sprintf('XLSX files are limited to %d bytes', $limit), true);
+            yield new ReaderError(0, 'too_large', sprintf('XLSX files are limited to %d bytes', $limit), true);
             return;
         }
         try {
@@ -103,8 +196,8 @@ final class XlsxReader implements ReaderInterface
             foreach ($this->lines($bytes, $path, $source) as $line) {
                 $converted += strlen($line) + 1;
                 if ($converted > $sourceLimit) {
-                    yield $seq => new ReaderError(
-                        $seq,
+                    yield new ReaderError(
+                        0,
                         'too_large',
                         sprintf('The converted sheet exceeds the limit of %d bytes', $sourceLimit),
                         true,
@@ -113,15 +206,13 @@ final class XlsxReader implements ReaderInterface
                 }
                 if (strlen($line) > ByteSource::MAX_RECORD_BYTES) {
                     $message = sprintf('A record is larger than %d bytes', ByteSource::MAX_RECORD_BYTES);
-                    yield $seq => new ReaderError($seq, 'source_syntax', $message, true);
+                    yield new ReaderError(0, 'source_syntax', $message, true);
                     return;
                 }
-                $value = JsonReader::value(['seq' => $seq] + JsonScanner::parseRecord($line));
-                yield $seq => is_array($value) ? self::jsOrder($value) : $value;
-                ++$seq;
+                yield $line;
             }
         } catch (XlsxError $e) {
-            yield $seq => new ReaderError($seq, 'invalid_source', $e->getMessage(), true);
+            yield new ReaderError(0, 'invalid_source', $e->getMessage(), true);
         }
     }
 

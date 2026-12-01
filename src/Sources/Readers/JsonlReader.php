@@ -12,6 +12,9 @@ use Generator;
  */
 final class JsonlReader implements ReaderInterface
 {
+    /** @var array{offset: int, seq: int} */
+    private array $position = ['offset' => 0, 'seq' => 0];
+
     /**
      * @param array<string, mixed> $source
      * @param array<string, mixed> $options
@@ -19,14 +22,17 @@ final class JsonlReader implements ReaderInterface
      */
     public function records(string $path, array $source, array $options): Generator
     {
-        unset($source, $options);
-        $seq = 0;
+        unset($source);
+        [$from, $seq] = CsvReader::start($options);
+        $this->position = ['offset' => $from, 'seq' => $seq];
         $line = '';
         $start = -1;
+        $fileEnd = $from;
         try {
-            foreach (ByteSource::chunks($path) as $offset => $bytes) {
+            foreach (ByteSource::chunks($path, true, $from) as $offset => $bytes) {
                 $at = 0;
                 $length = strlen($bytes);
+                $fileEnd = $offset + $length;
                 while ($at < $length) {
                     if ($start < 0) {
                         $start = $offset + $at;
@@ -45,6 +51,7 @@ final class JsonlReader implements ReaderInterface
                     if (false !== $newline) {
                         ++$at;
                         if ('' !== trim($line, " \t\r\n")) {
+                            $this->position = ['offset' => $offset + $at, 'seq' => $seq + 1];
                             yield $seq => JsonReader::value(['seq' => $seq] + JsonScanner::parseRecord($line));
                             ++$seq;
                         }
@@ -54,10 +61,16 @@ final class JsonlReader implements ReaderInterface
                 }
             }
             if ('' !== trim($line, " \t\r\n")) {
+                $this->position = ['offset' => $fileEnd, 'seq' => $seq + 1];
                 yield $seq => JsonReader::value(['seq' => $seq] + JsonScanner::parseRecord($line));
             }
         } catch (SourceError $e) {
             yield $seq => new ReaderError($seq, $e->sourceCode, $e->getMessage(), true);
         }
+    }
+
+    public function position(): array
+    {
+        return $this->position;
     }
 }

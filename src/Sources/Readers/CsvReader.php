@@ -17,6 +17,9 @@ final class CsvReader implements ReaderInterface
 {
     private const QUOTE = '"';
 
+    /** @var array{offset: int, seq: int} */
+    private array $position = ['offset' => 0, 'seq' => 0];
+
     /**
      * @param array<string, mixed> $source
      * @param array<string, mixed> $options
@@ -24,14 +27,28 @@ final class CsvReader implements ReaderInterface
      */
     public function records(string $path, array $source, array $options): Generator
     {
+        unset($source);
+        [$start, $seq] = self::start($options);
+        $this->position = ['offset' => $start, 'seq' => $seq];
+        $delimiter = self::delimiter($options);
         $headers = null;
-        $seq = 0;
         try {
-            foreach ($this->rows($path, self::delimiter($options)) as $fields) {
+            if ($start > 0) {
+                // Resuming at a row: the header is the file's first row, read again.
+                $header = $this->header($path, $options);
+                if ($header instanceof ReaderError) {
+                    yield $seq => new ReaderError($seq, $header->code, $header->message, true);
+                    return;
+                }
+                $headers = $header;
+            }
+            foreach ($this->rows($path, $delimiter, $start) as [$fields, $end]) {
                 if (null === $headers) {
                     $headers = self::normalizeHeaders($fields);
+                    $this->position = ['offset' => $end, 'seq' => $seq];
                     continue;
                 }
+                $this->position = ['offset' => $end, 'seq' => $seq + 1];
                 if (count($fields) !== count($headers)) {
                     $message = sprintf('Expected %d columns', count($headers));
                     yield $seq => new ReaderError($seq, 'column_count', $message, false);
@@ -53,6 +70,25 @@ final class CsvReader implements ReaderInterface
         }
     }
 
+    public function position(): array
+    {
+        return $this->position;
+    }
+
+    /**
+     * The resume options (`startOffset`, `startSeq`), each 0 when absent.
+     *
+     * @param  array<string, mixed> $options
+     * @return array{0: int, 1: int}
+     */
+    public static function start(array $options): array
+    {
+        $offset = $options['startOffset'] ?? 0;
+        $seq = $options['startSeq'] ?? 0;
+
+        return [is_int($offset) && $offset > 0 ? $offset : 0, is_int($seq) && $seq > 0 ? $seq : 0];
+    }
+
     /**
      * The header's column names, as records name them, or the error that refuses the file.
      *
@@ -62,7 +98,7 @@ final class CsvReader implements ReaderInterface
     public function header(string $path, array $options): array|ReaderError
     {
         try {
-            foreach ($this->rows($path, self::delimiter($options)) as $fields) {
+            foreach ($this->rows($path, self::delimiter($options)) as [$fields]) {
                 return self::normalizeHeaders($fields);
             }
         } catch (SourceError $e) {
@@ -116,21 +152,23 @@ final class CsvReader implements ReaderInterface
     }
 
     /**
-     * `parseCsvRows`: each row with content, as its decoded fields.
+     * `parseCsvRows`: each row with content, as its decoded fields and the offset just past it, from `$start` (a row's
+     * start) on.
      *
-     * @return Generator<int, list<string>>
+     * @return Generator<int, array{0: list<string>, 1: int}>
      * @throws SourceError On an unterminated quote or a record over 4 MiB.
      */
-    private function rows(string $path, string $delimiter): Generator
+    private function rows(string $path, string $delimiter, int $start = 0): Generator
     {
         $field = '';
         $fields = [];
         $state = 'start';
-        $rowStart = 0;
+        $rowStart = $start;
         $hasContent = false;
-        $first = true;
+        $first = 0 === $start;
         $stops = $delimiter . "\n\r";
-        foreach (ByteSource::chunks($path, false) as $offset => $bytes) {
+        $fileEnd = $start;
+        foreach (ByteSource::chunks($path, false, $start) as $offset => $bytes) {
             if ($first) {
                 $first = false;
                 if (str_starts_with($bytes, "\xEF\xBB\xBF")) {
@@ -140,6 +178,7 @@ final class CsvReader implements ReaderInterface
                 }
             }
             $length = strlen($bytes);
+            $fileEnd = $offset + $length;
             $i = 0;
             while ($i < $length) {
                 $b = $bytes[$i];
@@ -170,7 +209,7 @@ final class CsvReader implements ReaderInterface
                     $fields[] = ByteSource::scrub($field);
                     $field = '';
                     if ($hasContent) {
-                        yield $fields;
+                        yield [$fields, $offset + $i + 1];
                     }
                     $fields = [];
                     $rowStart = $offset + $i + 1;
@@ -200,7 +239,7 @@ final class CsvReader implements ReaderInterface
         }
         $fields[] = ByteSource::scrub($field);
         if ($hasContent) {
-            yield $fields;
+            yield [$fields, $fileEnd];
         }
     }
 }
