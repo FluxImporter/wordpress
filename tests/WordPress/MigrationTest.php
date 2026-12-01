@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress;
 
+use FluxImporter\Importer\JobRunner;
+use FluxImporter\Plugin;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\Template;
@@ -20,8 +22,15 @@ final class MigrationTest extends TestCase
 
     private const REGEX = '0b6e1f8e-2222-4c4e-9a52-6c1b2f0d9a02';
 
+    private const SHOP = '0b6e1f8e-3333-4c4e-9a52-6c1b2f0d9a03';
+
+    private const PAGES = '0b6e1f8e-4444-4c4e-9a52-6c1b2f0d9a04';
+
     /** @var list<int> */
     private array $posts = [];
+
+    /** @var list<string> */
+    private array $files = [];
 
     protected function tearDown(): void
     {
@@ -29,13 +38,26 @@ final class MigrationTest extends TestCase
         foreach ($this->posts as $id) {
             wp_delete_post($id, true);
         }
+        foreach ($this->files as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+        remove_all_filters('query');
         $wpdb->query($wpdb->prepare(
-            "DELETE FROM {$wpdb->prefix}fluximporter_templates WHERE id IN (%s, %s)",
+            "DELETE FROM {$wpdb->prefix}fluximporter_templates WHERE id IN (%s, %s, %s, %s)",
             self::BOOKS,
             self::REGEX,
+            self::SHOP,
+            self::PAGES,
+        ));
+        $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$wpdb->prefix}fluximporter_logs WHERE importer_id = %s",
+            self::SHOP,
         ));
         $wpdb->query("DROP TABLE IF EXISTS {$wpdb->prefix}fluximporter_importers");
         update_option(Migrator::OPTION_NAME, Migrator::TEMPLATES_VERSION);
+        delete_option(Migrator::FAILURE_OPTION);
         parent::tearDown();
     }
 
@@ -124,6 +146,220 @@ final class MigrationTest extends TestCase
         update_option(Migrator::OPTION_NAME, 5);
         (new Migrator(Migrator::TEMPLATES_VERSION))->run();
         self::assertCount(1, get_post_meta($post, Migrator::META_KEY));
+    }
+
+    public function test_composite_keys_are_rewritten_so_the_first_run_updates(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $this->importer(self::SHOP, 'Shop', [
+            'unique_fields' => ['sku', 'region'],
+            'title_source'  => 'name',
+        ]);
+        $kept = $this->post('Widget', self::SHOP, "sku=A1\x1fregion=eu");
+        $odd = $this->post('Odd', self::SHOP, "sku=A2\x1fcolour=red");
+        update_option(Migrator::OPTION_NAME, 5);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        self::assertSame('A1|eu', get_post_meta($kept, Migrator::META_KEY, true));
+        // A part that doesn't start with its field: the old key is kept, and a note says so.
+        self::assertSame("sku=A2\x1fcolour=red", get_post_meta($odd, Migrator::META_KEY, true));
+        $row = (new TemplateRepository($wpdb))->find(self::SHOP);
+        self::assertNotNull($row);
+        $notes = self::notes($row);
+        self::assertStringContainsString('rewrote', $notes['composite_key']);
+        self::assertStringNotContainsString('next import', $notes['composite_key']);
+        self::assertStringContainsString('1 entry', $notes['composite_key_kept']);
+
+        // The template's first run finds the entry by its rewritten key and updates it.
+        $csv = (string) tempnam(get_temp_dir(), 'shop-');
+        $this->files[] = $csv;
+        file_put_contents($csv, "sku,region,name\nA1,eu,Widget v2\n");
+        $runner = Plugin::getInstance()->container()->get(JobRunner::class);
+        $job = $runner->runToEnd((int) $runner->create(self::SHOP, $csv)['id']);
+        self::assertSame(['created' => 0, 'updated' => 1], [
+            'created' => $job['stats']['created'],
+            'updated' => $job['stats']['updated'],
+        ]);
+        self::assertSame('Widget v2', get_post($kept)->post_title ?? null);
+    }
+
+    public function test_importers_sharing_a_target_are_told_of_each_other(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $this->importer(self::BOOKS, 'Books', ['unique_field' => 'isbn', 'title_source' => 'title']);
+        $this->importer(self::SHOP, 'Shop', ['unique_field' => 'sku', 'title_source' => 'name']);
+        $this->importer(self::PAGES, 'Pages', ['unique_field' => 'slug', 'title_source' => 'title'], 'page');
+        update_option(Migrator::OPTION_NAME, 5);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        $repository = new TemplateRepository($wpdb);
+        $books = self::notes((array) $repository->find(self::BOOKS));
+        $shop = self::notes((array) $repository->find(self::SHOP));
+        self::assertStringContainsString('"Shop"', $books['shared_target']);
+        self::assertStringContainsString('"Books"', $shop['shared_target']);
+        self::assertArrayNotHasKey('shared_target', self::notes((array) $repository->find(self::PAGES)));
+    }
+
+    public function test_removed_posts_become_drafts_with_their_key(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $this->importer(self::BOOKS, 'Books', ['unique_field' => 'isbn', 'title_source' => 'title']);
+        $gone = $this->post('Gone', self::BOOKS, 'isbn=1');
+        $wpdb->update($wpdb->posts, ['post_status' => 'removed'], ['ID' => $gone]);
+        clean_post_cache($gone);
+        $live = $this->post('Live', self::BOOKS, 'isbn=2');
+        update_option(Migrator::OPTION_NAME, 5);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        self::assertSame('draft', get_post_status($gone));
+        self::assertSame('publish', get_post_status($live));
+        self::assertSame('1', get_post_meta($gone, Migrator::META_KEY, true));
+        self::assertSame(self::BOOKS, get_post_meta($gone, Migrator::META_OWNER, true));
+        $notes = self::notes((array) (new TemplateRepository($wpdb))->find(self::BOOKS));
+        self::assertStringContainsString('1 post', $notes['removed_posts']);
+    }
+
+    public function test_an_importer_whose_template_exists_is_not_converted_again(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $this->importer(self::BOOKS, 'Books', ['unique_field' => 'isbn', 'title_source' => 'title']);
+        $post = $this->post('Dune', self::BOOKS, 'isbn=9780441013593');
+        $repository = new TemplateRepository($wpdb);
+        $mine = [
+            'version' => 1,
+            'key'     => ['from' => 'code'],
+            'fields'  => ['post_title' => ['type' => 'text', 'from' => 'name']],
+        ];
+        self::assertNotNull($repository->create('Mine', 'Kept', $mine, self::BOOKS));
+        update_option(Migrator::OPTION_NAME, 5);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        $row = $repository->find(self::BOOKS);
+        self::assertNotNull($row);
+        self::assertSame(['Mine', 'Kept', 1, null], [$row['name'], $row['description'], $row['revision'], $row['migration_notes']]);
+        self::assertSame(['from' => 'code'], json_decode((string) wp_json_encode($row['template']), true)['key']);
+        // Its entries still get their keys, and the table still goes.
+        self::assertSame('9780441013593', get_post_meta($post, Migrator::META_KEY, true));
+        self::assertSame(6, (int) get_option(Migrator::OPTION_NAME));
+        self::assertNull($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', "{$wpdb->prefix}fluximporter_importers")));
+    }
+
+    public function test_a_failed_save_keeps_the_table_and_the_version_and_says_so(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $this->importer(self::BOOKS, 'Books', ['unique_field' => 'isbn', 'title_source' => 'title']);
+        update_option(Migrator::OPTION_NAME, 5);
+        $table = $wpdb->prefix . 'fluximporter_templates';
+        add_filter('query', static fn (string $q): string => str_starts_with($q, "INSERT INTO `{$table}`") ? 'SELECT nope FROM nowhere' : $q);
+        $suppress = $wpdb->suppress_errors(true);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        $wpdb->suppress_errors($suppress);
+        remove_all_filters('query');
+        self::assertSame(5, (int) get_option(Migrator::OPTION_NAME));
+        self::assertSame(
+            "{$wpdb->prefix}fluximporter_importers",
+            $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', "{$wpdb->prefix}fluximporter_importers")),
+        );
+        self::assertNull((new TemplateRepository($wpdb))->find(self::BOOKS));
+        $failure = get_option(Migrator::FAILURE_OPTION);
+        self::assertIsArray($failure);
+        self::assertStringContainsString('"Books"', (string) $failure['message']);
+
+        // Administrators see why on every admin screen until a retry succeeds.
+        wp_set_current_user(1);
+        ob_start();
+        do_action('admin_notices');
+        $notice = (string) ob_get_clean();
+        self::assertStringContainsString('notice-error', $notice);
+        self::assertStringContainsString('Books', $notice);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        self::assertSame(6, (int) get_option(Migrator::OPTION_NAME));
+        self::assertFalse(get_option(Migrator::FAILURE_OPTION));
+        ob_start();
+        do_action('admin_notices');
+        self::assertStringNotContainsString('Books', (string) ob_get_clean());
+    }
+
+    public function test_a_long_name_is_shortened_to_fit(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $long = str_repeat('Abcdefghij', 25);
+        $this->importer(self::BOOKS, $long, ['unique_field' => 'isbn', 'title_source' => 'title']);
+        $this->importer(self::SHOP, $long, ['unique_field' => 'sku', 'title_source' => 'name']);
+        update_option(Migrator::OPTION_NAME, 5);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        self::assertSame(6, (int) get_option(Migrator::OPTION_NAME));
+        $repository = new TemplateRepository($wpdb);
+        $first = (string) ($repository->find(self::BOOKS)['name'] ?? '');
+        $second = (string) ($repository->find(self::SHOP)['name'] ?? '');
+        self::assertSame(100, mb_strlen($first));
+        self::assertStringEndsWith(' (2)', $second);
+        self::assertSame(100, mb_strlen($second));
+        self::assertArrayHasKey('name_shortened', self::notes((array) $repository->find(self::BOOKS)));
+    }
+
+    /**
+     * @param array<string, mixed> $mapping
+     */
+    private function importer(string $id, string $name, array $mapping, string $postType = 'post'): void
+    {
+        global $wpdb;
+        $now = gmdate('Y-m-d H:i:s');
+        $wpdb->insert("{$wpdb->prefix}fluximporter_importers", [
+            'id'            => $id,
+            'name'          => $name,
+            'source_type'   => 'file',
+            'source_config' => wp_json_encode(['file_type' => 'csv', 'file_id' => 1]),
+            'field_mapping' => wp_json_encode($mapping),
+            'post_type'     => $postType,
+            'entity_type'   => 'post',
+            'status'        => 'published',
+            'created_at'    => $now,
+            'updated_at'    => $now,
+        ]);
+    }
+
+    private function post(string $title, string $owner, string $identity): int
+    {
+        $post = wp_insert_post(['post_title' => $title, 'post_status' => 'publish']);
+        self::assertIsInt($post);
+        $this->posts[] = $post;
+        update_post_meta($post, '_flux_importer_id', $owner);
+        update_post_meta($post, '_flux_unique_value', wp_slash($identity));
+
+        return $post;
+    }
+
+    /**
+     * The template's migration notes by code.
+     *
+     * @param  array<string, mixed> $row
+     * @return array<string, string>
+     */
+    private static function notes(array $row): array
+    {
+        $out = [];
+        foreach ((array) ($row['migration_notes']['notes'] ?? []) as $note) {
+            $out[(string) $note['code']] = (string) $note['message'];
+        }
+
+        return $out;
     }
 
     private function createImportersTable(): void

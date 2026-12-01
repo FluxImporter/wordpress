@@ -8,6 +8,7 @@ use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\JobRunner;
 use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\TemplateSize;
 use FluxImporter\Template\TemplateValidator;
 use JsonException;
 
@@ -16,8 +17,9 @@ use JsonException;
  * runs a template over a file to the end, in one process.
  *
  * `--template` is a saved template's id, or a JSON file: a template file (`"format": "fluximporter.template"`) or a
- * bare template. A file's template is saved under its name (the file name for a bare template), and saved again
- * when it changed, so running the same file twice runs the same template.
+ * bare template. A file never overwrites a saved template: a template under the file's name (the file name for a
+ * bare template), or under "name (2)", "name (3)", …, with the same JSON is the one that runs; otherwise the file is
+ * saved under the first free one of those names. Running the same file twice runs the same template.
  */
 final class ImportCommand
 {
@@ -34,7 +36,8 @@ final class ImportCommand
      * ## OPTIONS
      *
      * --template=<template>
-     * : A saved template's id, or a template file.
+     * : A saved template's id, or a template file. A file never overwrites a saved template: it runs the template of
+     * its name with the same JSON, or is saved as "name (2)", "name (3)" and so on.
      *
      * --file=<path>
      * : The file to import.
@@ -159,22 +162,29 @@ final class ImportCommand
             ]);
         }
 
-        $saved = $this->templates->findByName($name);
-        if (null === $saved) {
-            $saved = $this->templates->create($name, $description, $body);
+        $tooLarge = TemplateSize::problem($body);
+        if (null !== $tooLarge) {
+            throw new JobException(TemplateSize::CODE, $tooLarge, TemplateSize::STATUS);
+        }
+
+        // A file never overwrites a saved template. Under its name, or the first free "name (2)", "name (3)", …,
+        // a template with the same JSON is the one to run; otherwise the file is saved under the first free name.
+        $json = JsonValue::encode($body);
+        $candidate = $name;
+        for ($n = 2;; ++$n) {
+            $saved = $this->templates->findByName($candidate);
             if (null === $saved) {
-                throw new JobException('template_not_saved', 'The template could not be saved', 500);
+                $saved = $this->templates->create($candidate, $description, $body);
+                if (null === $saved) {
+                    throw new JobException('template_not_saved', 'The template could not be saved', 500);
+                }
+                $log(sprintf('Saved the template "%s".', $candidate));
+                break;
             }
-            $log(sprintf('Saved the template "%s".', $name));
-        } elseif (JsonValue::encode($saved['template']) !== JsonValue::encode($body)) {
-            $saved = $this->templates->update((string) $saved['id'], (int) $saved['revision'], [
-                'template'    => $body,
-                'description' => $description,
-            ]);
-            if (null === $saved) {
-                throw new JobException('template_not_saved', 'The template changed while it was being saved', 409);
+            if (JsonValue::encode($saved['template']) === $json) {
+                break;
             }
-            $log(sprintf('Updated the template "%s".', $name));
+            $candidate = sprintf('%s (%d)', $name, $n);
         }
 
         return (string) $saved['id'];

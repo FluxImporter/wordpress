@@ -46,7 +46,10 @@ final class RoundTripTest extends TestCase
         self::assertIsArray($file);
         $file['template'] = self::remap($file['template']);
         $templateFile = $this->temp('template-', (string) wp_json_encode($file));
-        $csv = $this->temp('posts-', (string) file_get_contents($fixtures . 'posts.csv'));
+        // The second post's date moves from 2026-12-24 to 2099-12-24 so it stays to come: WordPress publishes a
+        // `future` post whose date has passed by its own clock, which a test can't pin.
+        $rows = str_replace(',2026-12-24 18:00,', ',2099-12-24 18:00,', (string) file_get_contents($fixtures . 'posts.csv'));
+        $csv = $this->temp('posts-', $rows);
 
         $command = Plugin::getInstance()->container()->get(ImportCommand::class);
         $lines = [];
@@ -77,9 +80,9 @@ final class RoundTripTest extends TestCase
         self::assertSame(['intro', 'welcome'], self::termNames($hello->ID, 'post_tag'));
 
         $second = self::post('102');
-        $future = strtotime('2026-12-24 16:00:00 UTC') > time();
-        self::assertSame($future ? 'future' : 'publish', $second->post_status);
-        self::assertSame('2026-12-24 18:00:00', $second->post_date);
+        self::assertSame('future', $second->post_status);
+        self::assertSame('2099-12-24 18:00:00', $second->post_date);
+        self::assertSame('2099-12-24 16:00:00', $second->post_date_gmt);
         self::assertSame('0', get_post_meta($second->ID, 'featured', true));
         self::assertSame(['Local'], self::termNames($second->ID, 'category'));
         self::assertSame([], self::termNames($second->ID, 'post_tag'));

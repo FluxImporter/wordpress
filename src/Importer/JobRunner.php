@@ -8,6 +8,7 @@ use FluxImporter\Core\Exceptions\ChunkFailedException;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Queue\ChunkQueueInterface;
 use FluxImporter\Settings\SettingsStore;
+use FluxImporter\Sources\Readers\CsvReader;
 use FluxImporter\Sources\Readers\ReaderError;
 use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Storage\Repositories\LogRepository;
@@ -70,6 +71,10 @@ final class JobRunner
         }
 
         $delimiter = $options['delimiter'] ?? null;
+        $problem = null === $delimiter ? null : CsvReader::delimiterProblem($delimiter);
+        if (null !== $problem) {
+            throw new JobException('invalid_options', 'The options are invalid', 400, ['problems' => [$problem]]);
+        }
         $items = $this->read($template, $path, null === $delimiter ? [] : ['delimiter' => $delimiter]);
 
         $this->queue->purge($templateId);

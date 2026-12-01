@@ -72,6 +72,16 @@ final class CsvReader implements ReaderInterface
         return new ReaderError(0, 'csv_syntax', 'CSV has no header row', true);
     }
 
+    /** Why `$delimiter` can't split a CSV file, or null: one byte, not a line break or the quote. */
+    public static function delimiterProblem(mixed $delimiter): ?string
+    {
+        if (! is_string($delimiter) || 1 !== strlen($delimiter) || in_array($delimiter, ["\n", "\r", '"'], true)) {
+            return 'delimiter: The delimiter is one character, not a line break or a double quote';
+        }
+
+        return null;
+    }
+
     /**
      * @param array<string, mixed> $options
      */

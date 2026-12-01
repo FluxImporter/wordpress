@@ -41,6 +41,7 @@ final class Plugin
         add_action('rest_api_init', [$this, 'registerRestRoutes']);
         add_action('admin_menu', [$this, 'registerAdminMenu']);
         add_action('admin_enqueue_scripts', [$this, 'enqueueAdminAssets']);
+        add_action('admin_notices', [$this, 'migrationNotice']);
         if (defined('WP_CLI') && WP_CLI && class_exists(\WP_CLI::class)) {
             \WP_CLI::add_command('flux-importer import', $this->container->get(\FluxImporter\Cli\ImportCommand::class));
         }
@@ -57,6 +58,26 @@ final class Plugin
     public function upgradeSchema(): void
     {
         $this->container->get(Migrator::class)->run();
+    }
+
+    /**
+     * Says why the last database update stopped (Migrator::FAILURE_OPTION), on every admin screen, to those who can
+     * act on it, until an attempt succeeds. Each request tries again.
+     */
+    public function migrationNotice(): void
+    {
+        $failure = get_option(Migrator::FAILURE_OPTION);
+        if (! is_array($failure) || ! current_user_can('manage_options')) {
+            return;
+        }
+        printf(
+            '<div class="notice notice-error"><p>%s</p></div>',
+            esc_html(sprintf(
+                /* translators: %s: why the update stopped. */
+                __('Flux Importer could not finish updating its database and will try again: %s', 'flux-importer'),
+                (string) ($failure['message'] ?? ''),
+            )),
+        );
     }
 
     public function registerRestRoutes(): void
