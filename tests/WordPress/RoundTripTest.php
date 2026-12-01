@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\WordPress;
 
 use FluxImporter\Cli\ImportCommand;
+use FluxImporter\Importer\ChunkedProcessor;
+use FluxImporter\Importer\JobRunner;
 use FluxImporter\Plugin;
+use FluxImporter\Queue\ChunkQueueInterface;
+use FluxImporter\Settings\SettingsStore;
+use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Storage\Database\Migrator;
+use FluxImporter\Storage\Repositories\LogRepository;
+use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\TemplateValidator;
 use WP_Post;
 
 /**
@@ -15,6 +23,8 @@ use WP_Post;
  */
 final class RoundTripTest extends TestCase
 {
+    private const NOW_MS = 1780272000000;
+
     /** @var list<string> */
     private array $files = [];
 
@@ -48,7 +58,7 @@ final class RoundTripTest extends TestCase
         $templateFile = $this->temp('template-', (string) wp_json_encode($file));
         $csv = $this->temp('posts-', (string) file_get_contents($fixtures . 'posts.csv'));
 
-        $command = Plugin::getInstance()->container()->get(ImportCommand::class);
+        $command = self::command();
         $lines = [];
         $first = $command->run(['template' => $templateFile, 'file' => $csv], static function (string $line) use (&$lines): void {
             $lines[] = $line;
@@ -77,8 +87,8 @@ final class RoundTripTest extends TestCase
         self::assertSame(['intro', 'welcome'], self::termNames($hello->ID, 'post_tag'));
 
         $second = self::post('102');
-        $future = strtotime('2026-12-24 16:00:00 UTC') > time();
-        self::assertSame($future ? 'future' : 'publish', $second->post_status);
+        // Now is pinned to 2026-06-01, so 2026-12-24 is always to come.
+        self::assertSame('future', $second->post_status);
         self::assertSame('2026-12-24 18:00:00', $second->post_date);
         self::assertSame('0', get_post_meta($second->ID, 'featured', true));
         self::assertSame(['Local'], self::termNames($second->ID, 'category'));
@@ -131,6 +141,26 @@ final class RoundTripTest extends TestCase
         $template['bylines'] = ['from' => 'author'];
 
         return $template;
+    }
+
+    /**
+     * `wp flux-importer import` with now pinned to 2026-06-01T00:00:00Z.
+     */
+    private static function command(): ImportCommand
+    {
+        $c = Plugin::getInstance()->container();
+        $runner = new JobRunner(
+            $c->get(TemplateRepository::class),
+            $c->get(LogRepository::class),
+            $c->get(ChunkQueueInterface::class),
+            $c->get(ChunkedProcessor::class),
+            new ReaderFactory(),
+            $c->get(TemplateValidator::class),
+            $c->get(SettingsStore::class),
+            static fn (): int => self::NOW_MS,
+        );
+
+        return new ImportCommand($c->get(TemplateRepository::class), $runner, $c->get(TemplateValidator::class));
     }
 
     private static function post(string $key): WP_Post

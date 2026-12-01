@@ -62,6 +62,28 @@ final class ImporterMigration
     }
 
     /**
+     * The importer's unique fields, in the order its identity joined them: `unique_fields`, else the one
+     * `unique_field` of the row or of the mapping.
+     *
+     * @param  array<string, mixed> $row
+     * @return list<string>
+     */
+    public static function keyFields(array $row): array
+    {
+        $mapping = self::map($row['field_mapping'] ?? null);
+        if (is_array($mapping['unique_fields'] ?? null) && [] !== $mapping['unique_fields']) {
+            return array_values(array_map('strval', $mapping['unique_fields']));
+        }
+        foreach ([$row['unique_field'] ?? '', $mapping['unique_field'] ?? ''] as $field) {
+            if ('' !== (string) $field) {
+                return [(string) $field];
+            }
+        }
+
+        return [];
+    }
+
+    /**
      * @param  array<string, mixed> $row
      * @return array{
      *     name: string,
@@ -95,7 +117,7 @@ final class ImporterMigration
             'target'  => $this->target($entity, $row, $mapping, $settings),
         ];
 
-        $key = $this->key($row, $mapping, $format);
+        $key = $this->key($row, $format);
         if (null !== $key) {
             $template['key'] = $key;
         }
@@ -280,19 +302,11 @@ final class ImporterMigration
 
     /**
      * @param  array<string, mixed> $row
-     * @param  array<string, mixed> $mapping
      * @return array<string, string>|null
      */
-    private function key(array $row, array $mapping, string $format): ?array
+    private function key(array $row, string $format): ?array
     {
-        $fields = [];
-        if (is_array($mapping['unique_fields'] ?? null) && [] !== $mapping['unique_fields']) {
-            $fields = array_values(array_map('strval', $mapping['unique_fields']));
-        } elseif ('' !== (string) ($row['unique_field'] ?? '')) {
-            $fields = [(string) $row['unique_field']];
-        } elseif ('' !== (string) ($mapping['unique_field'] ?? '')) {
-            $fields = [(string) $mapping['unique_field']];
-        }
+        $fields = self::keyFields($row);
         if ([] === $fields) {
             $this->note('key', 'key_required', 'The importer had no unique field; set key');
             return null;
@@ -307,8 +321,7 @@ final class ImporterMigration
             return null;
         }
         $this->note('key', 'composite_key', sprintf(
-            'The key joins %s with "|"; entries written before keep their old key and are matched again only after '
-            . 'their next import with this template',
+            'The key joins %s with "|"; the migration rewrote the keys of the entries this importer wrote to that form',
             implode(', ', $fields),
         ));
 

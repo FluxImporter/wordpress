@@ -255,6 +255,21 @@ can't convert becomes a note; nothing is dropped silently. `migration_notes` hol
 `{ "importer": "<id>", "notes": [{ "path", "code", "message" }], "filterRewriteNeeded": bool, "original": { …the
 importer row… } }`.
 
+While it runs it also:
+
+- Rewrites the keys of the entries a composite-key importer wrote (`a=1`, `b=2` joined by `\x1f`) to the form the
+  template's key computes (`1|2`), so the next run finds them. An identity whose parts don't name the key fields in
+  order keeps its old form, and a `composite_key_kept` note counts them.
+- Notes `shared_target` on each template whose importer shared its target with others, naming the others
+  (`"Name" (id)`). Their behaviour is EmDash's: keys are looked up within the target, so the later run updates.
+- Moves the importer's posts in the retired `removed` status to `draft`, keeping the key and owner meta, with a
+  `removed_posts` note counting them.
+- Gives a template whose name is taken the next free `Name (n)`, its name cut to 100 characters (`name_shortened`).
+
+When a template can't be saved, the run stops with the importers table and the DB version untouched: it logs the
+reason, keeps it in the `flux_importer_migration_failure` option and shows it in an admin notice to users who can
+`manage_options`, and tries again on the next load. A run that finishes clears the option.
+
 ### S15. What part 2 removes
 
 The old importer screens (main list, create, edit, run: P3), their PHP controllers and JS bundles, the importer REST
@@ -280,15 +295,19 @@ classes stay for the destination and field routes the wizard helpers read; nothi
 - `GET flux-importer/v1/templates`: `{ items, hasMore: false }`, each item the row without `template` (EmDash's
   `TemplateSummary`, `plugin/templates.ts:56`), plus `total`.
 - `GET flux-importer/v1/templates/<id>`: the row. `POST flux-importer/v1/templates`: `{ name, description?, template }`,
-  refused `invalid_template` (400) with `problems`, `name_taken` (409); saved with `check: { problems, warnings }` from
+  refused `invalid_template` (400) with `problems`, `template_too_large` (413, EmDash's `TEMPLATE_TOO_LARGE`: over
+  262,144 bytes of JSON, "The template is N bytes of JSON; at most 262144 are allowed"), `name_taken` (409); saved with `check: { problems, warnings }` from
   `checkSite`, as EmDash saves with site problems (`createTemplate`, `plugin/templates.ts:399`).
 - `POST flux-importer/v1/jobs`: `{ templateId, fileId, delimiter?, publish? }`. Refused when the template is invalid,
   `checkSite` has problems, its migration notes ask for a filter rewrite (`filter_rewrite_needed`, P9) or the options
-  conflict (`invalid_options`). Reads the file, queues the records in chunks and creates the run row.
+  conflict (`invalid_options`, also a `delimiter` that isn't one byte, or is a line break or `"`). Reads the file, queues the records in chunks and creates the run row.
   `POST flux-importer/v1/jobs/<id>/run` processes the next chunk within the step budget; `GET
   flux-importer/v1/jobs/<id>` reads the row. Slice 6 replaces these with EmDash's jobs.
 - `wp flux-importer import --template=<id|file.json> --file=<path> [--delimiter=<c>] [--publish=<bool>]`: a template
-  id, a template file (`"format": "fluximporter.template"`) or a bare template, run to the end in one process.
+  id, a template file (`"format": "fluximporter.template"`) or a bare template, run to the end in one process. A
+  template from a file is refused over 262,144 bytes of JSON, and it never overwrites a saved template: it reuses
+  the template saved under its name (or `Name (2)`, `Name (3)`, …) only when that holds the same JSON, otherwise it
+  saves under the first free one of those names.
 - The Imports home's `listOrNone` reads the paged shape (Ruling 9) and counts from `total` when given.
 
 ## 3. The importer conversion
@@ -322,7 +341,7 @@ classes stay for the destination and field routes the wizard helpers read; nothi
 | `title_source: "p"` | `fields.post_title` (`name` for terms, `display_name` for users) `{ "type": "text", "from": "p" }`, unless a rule maps that field |
 | `content_template` | `fields.post_content` (`description` for terms and users) `{ "type": "text", "expr": … }`: the text between placeholders as string literals, each `{{p}}` as the path of §7.1, joined with `&` (a missing value inserts nothing, as before) |
 | `unique_fields: ["a"]`, `unique_field: "a"`, column `unique_field` | `key: { "from": "a" }` |
-| `unique_fields: ["a", "b"]` | `key: { "expr": "a & '|' & b" }` and a note: entries written before keep their old composite key |
+| `unique_fields: ["a", "b"]` | `key: { "expr": "a & '|' & b" }` and a note; the migration rewrites the keys of the entries written before to that form (S14) |
 | `filters`, `filter_logic` | `source.filter` by `FilterMigration` (§7); a `regex` rule or an expression over 4,096 bytes leaves no filter, keeps the rules, and sets `filterRewriteNeeded` (P9, D1) |
 | `importer_id` | dropped (it was always the row's own id) |
 | `"src": "post_title"`, other core names (`post_*`, `user_*`, `term_*`) | `fields.<core> { "type": "text", "from": "src" }`; `term_name` is `name`, `term_description` `description`, `term_parent` `parent`, `user_*` as listed in §3 |

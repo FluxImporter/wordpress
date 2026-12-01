@@ -8,6 +8,7 @@ use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\Template;
+use FluxImporter\Template\TemplateSize;
 use FluxImporter\Template\TemplateValidator;
 use JsonException;
 use WP_Error;
@@ -80,6 +81,10 @@ final class TemplatesEndpoint extends BaseEndpoint
             return $this->error('invalid_template', 'The template is invalid', 400, [
                 'problems' => array_map('strval', $problems),
             ]);
+        }
+        $tooLarge = TemplateSize::problem($body['template']);
+        if (null !== $tooLarge) {
+            return $this->error(TemplateSize::CODE, $tooLarge, TemplateSize::STATUS);
         }
         if (null !== $this->templates->findByName($name)) {
             return $this->error('name_taken', 'A template with this name exists', 409);

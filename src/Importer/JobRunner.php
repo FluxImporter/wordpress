@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace FluxImporter\Importer;
 
+use Closure;
 use FluxImporter\Core\Exceptions\ChunkFailedException;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Queue\ChunkQueueInterface;
 use FluxImporter\Settings\SettingsStore;
+use FluxImporter\Sources\Readers\CsvReader;
 use FluxImporter\Sources\Readers\ReaderError;
 use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Storage\Repositories\LogRepository;
@@ -35,7 +37,8 @@ final class JobRunner
         private readonly ChunkedProcessor $processor,
         private readonly ReaderFactory $readers,
         private readonly TemplateValidator $validator,
-        private readonly SettingsStore $settings
+        private readonly SettingsStore $settings,
+        private readonly ?Closure $nowMs = null
     ) {
     }
 
@@ -70,6 +73,10 @@ final class JobRunner
         }
 
         $delimiter = $options['delimiter'] ?? null;
+        $problem = null === $delimiter ? null : CsvReader::delimiterProblem($delimiter);
+        if (null !== $problem) {
+            throw new JobException('invalid_options', 'The options are invalid', 400, ['problems' => [$problem]]);
+        }
         $items = $this->read($template, $path, null === $delimiter ? [] : ['delimiter' => $delimiter]);
 
         $this->queue->purge($templateId);
@@ -309,7 +316,7 @@ final class JobRunner
 
         return new MapContext(
             (new WordPressSite())->timezone(),
-            (int) floor(microtime(true) * 1000),
+            null === $this->nowMs ? (int) floor(microtime(true) * 1000) : (int) ($this->nowMs)(),
             $publish,
             $hierarchical,
         );

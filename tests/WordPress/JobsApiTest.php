@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress;
 
+use FluxImporter\Cli\ImportCommand;
 use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\JobException;
@@ -88,6 +89,69 @@ final class JobsApiTest extends TestCase
         self::assertSame(404, $this->call('GET', '/templates/nope')->get_status());
     }
 
+    public function test_a_template_over_262144_bytes_of_json_is_refused(): void
+    {
+        $big = self::big();
+        $refused = $this->call('POST', '/templates', ['name' => 'Big', 'template' => $big]);
+        self::assertSame(413, $refused->get_status());
+        self::assertSame('template_too_large', $refused->get_data()['code']);
+        self::assertMatchesRegularExpression(
+            '/^The template is [0-9]+ bytes of JSON; at most 262144 are allowed$/',
+            $refused->get_data()['message'],
+        );
+
+        // The CLI refuses a template file the same way, before saving anything.
+        $file = (string) tempnam(get_temp_dir(), 'big-');
+        file_put_contents($file, (string) wp_json_encode($big));
+        try {
+            Plugin::getInstance()->container()->get(ImportCommand::class)->run(['template' => $file, 'file' => $this->csv]);
+            self::fail('The CLI saved a template over the limit');
+        } catch (JobException $e) {
+            self::assertSame('template_too_large', $e->errorCode);
+        } finally {
+            unlink($file);
+        }
+        self::assertNull(Plugin::getInstance()->container()->get(TemplateRepository::class)->findByName('Big'));
+    }
+
+    public function test_the_cli_never_overwrites_a_saved_template_of_the_same_name(): void
+    {
+        $repository = Plugin::getInstance()->container()->get(TemplateRepository::class);
+        $theirs = $repository->create('posts', 'Saved by hand', self::template());
+        self::assertIsArray($theirs);
+        $dir = get_temp_dir() . 'flux-cli-' . wp_generate_password(8, false);
+        wp_mkdir_p($dir);
+        $file = $dir . '/posts.json';
+        $mine = self::template();
+        $mine['fields']['post_excerpt'] = ['type' => 'text', 'from' => 'name'];
+        file_put_contents($file, (string) wp_json_encode($mine));
+        $command = Plugin::getInstance()->container()->get(ImportCommand::class);
+        $names = static fn (array $job): string => (string) $repository->find((string) $job['templateId'])['name'];
+
+        try {
+            $first = $command->run(['template' => $file, 'file' => $this->csv]);
+            $again = $command->run(['template' => $file, 'file' => $this->csv]);
+            $mine['fields']['post_excerpt']['from'] = 'sku';
+            file_put_contents($file, (string) wp_json_encode($mine));
+            $changed = $command->run(['template' => $file, 'file' => $this->csv]);
+            // The same JSON under the name is the same template: a file equal to theirs runs theirs.
+            file_put_contents($file, (string) wp_json_encode(self::template()));
+            $same = $command->run(['template' => $file, 'file' => $this->csv]);
+        } finally {
+            unlink($file);
+            rmdir($dir);
+        }
+
+        self::assertSame(['posts (2)', 'posts (2)', 'posts (3)', 'posts'], [
+            $names($first),
+            $names($again),
+            $names($changed),
+            $names($same),
+        ]);
+        $kept = $repository->find((string) $theirs['id']);
+        self::assertSame(['Saved by hand', 1], [$kept['description'] ?? null, $kept['revision'] ?? null]);
+    }
+
     public function test_jobs_routes_create_run_and_read(): void
     {
         $templateId = $this->save('Jobs route');
@@ -159,6 +223,20 @@ final class JobsApiTest extends TestCase
             self::refusal(fn () => $runner->create($id, $this->csv, ['publish' => false])),
         );
 
+        $id = $this->save('Delimiters');
+        foreach (['', ';;', '\\t', "\n", '"'] as $bad) {
+            try {
+                $runner->create($id, $this->csv, ['delimiter' => $bad]);
+                self::fail('Delimiter ' . json_encode($bad) . ' was taken');
+            } catch (JobException $e) {
+                self::assertSame('invalid_options', $e->errorCode);
+                self::assertStringStartsWith('delimiter: ', (string) $e->data['problems'][0]);
+            }
+        }
+        $tab = $runner->create($id, $this->csv, ['delimiter' => "\t"]);
+        self::assertSame('pending', $tab['status']);
+        $runner->runToEnd((int) $tab['id']);
+
         $id = $this->save('Missing file');
         self::assertSame('file_not_found', self::refusal(fn () => $runner->create($id, $this->csv . '.gone')));
     }
@@ -225,6 +303,21 @@ final class JobsApiTest extends TestCase
                 'meta:price' => ['type' => 'number', 'from' => 'price'],
             ],
         ];
+    }
+
+    /**
+     * A valid template just over the limit: 70 fields, each a 4,000-character string expression.
+     *
+     * @return array<string, mixed>
+     */
+    private static function big(): array
+    {
+        $template = self::template();
+        for ($i = 0; $i < 70; ++$i) {
+            $template['fields']['meta:f' . $i] = ['type' => 'text', 'expr' => "'" . str_repeat('a', 4000) . "'"];
+        }
+
+        return $template;
     }
 
     /**
