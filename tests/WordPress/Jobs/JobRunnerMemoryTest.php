@@ -47,7 +47,7 @@ final class JobRunnerMemoryTest extends TestCase
     public function test_a_20_mb_csv_runs_in_bounded_memory(): void
     {
         $prefix = 'mem-csv-' . bin2hex(random_bytes(4));
-        $this->cleanup[] = self::commitForChildren($prefix);
+        $this->cleanup[] = $this->commitForChildren($prefix);
         $template = self::postsTemplate();
         $template['fields']['meta:notes'] = ['type' => 'text', 'from' => 'notes'];
         $templateId = $this->saveTemplate($prefix, $template);
@@ -72,7 +72,7 @@ final class JobRunnerMemoryTest extends TestCase
     public function test_a_workbook_near_its_limit_runs_in_bounded_memory(): void
     {
         $prefix = 'mem-xlsx-' . bin2hex(random_bytes(4));
-        $this->cleanup[] = self::commitForChildren($prefix);
+        $this->cleanup[] = $this->commitForChildren($prefix);
         $template = self::postsTemplate();
         $template['source'] = ['format' => 'xlsx'];
         $template['fields']['meta:notes'] = ['type' => 'text', 'from' => 'notes'];

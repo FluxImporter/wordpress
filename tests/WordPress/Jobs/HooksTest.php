@@ -139,7 +139,7 @@ final class HooksTest extends TestCase
     public function test_killed_step_fires_again_only_for_the_unfinished_record(): void
     {
         $prefix = 'hook-' . bin2hex(random_bytes(4));
-        $this->cleanup[] = self::commitForChildren($prefix);
+        $this->cleanup[] = $this->commitForChildren($prefix);
         $id = $this->committedJob($prefix, 5);
 
         // The process dies inside the third record's listener: after the write, before its row turned final.

@@ -38,7 +38,7 @@ final class JobRunnerTest extends TestCase
     {
         $prefix = 'kill-' . bin2hex(random_bytes(4));
         // The step runs in another process, which sees only what is committed.
-        $this->cleanup[] = self::commitForChildren($prefix);
+        $this->cleanup[] = $this->commitForChildren($prefix);
         $id = $this->committedJob($prefix, 10);
 
         // The process dies inside the third record's write, after WordPress saved the post.

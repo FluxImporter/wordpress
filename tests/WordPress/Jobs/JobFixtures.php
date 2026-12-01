@@ -195,18 +195,22 @@ trait JobFixtures
 
     /**
      * Ends the test's transaction so other processes see what it writes, and registers the undoing of all it commits:
-     * the posts whose keys start with `$prefix`, the templates named `$prefix`, and their jobs and rows.
+     * the posts whose keys start with `$prefix`, the templates named `$prefix`, their jobs and rows, and the uploads of
+     * the test's temporary files.
      *
      * @return callable(): void
      */
-    private static function commitForChildren(string $prefix): callable
+    private function commitForChildren(string $prefix): callable
     {
         global $wpdb;
         $wpdb->query('COMMIT');
         $wpdb->query('SET autocommit = 1');
 
-        return static function () use ($prefix): void {
+        return function () use ($prefix): void {
             global $wpdb;
+            foreach ($this->tempFiles as $file) {
+                $wpdb->delete($wpdb->prefix . 'fluximporter_files', ['path' => $file]);
+            }
             $ids = $wpdb->get_col($wpdb->prepare(
                 "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value LIKE %s",
                 '_flux_importer_key',
@@ -261,11 +265,17 @@ trait JobFixtures
     }
 
     /**
-     * Runs PHP code in a fresh process with WordPress loaded, and returns what it printed.
+     * Runs PHP code in a fresh process with WordPress loaded (after `$before`, run before WordPress loads), and
+     * returns what it printed.
      */
-    private static function child(string $code): string
+    private static function child(string $code, string $before = ''): string
     {
-        $script = sprintf('$_SERVER["HTTP_HOST"] = "localhost"; require %s; %s', var_export(self::wpLoad(), true), $code);
+        $script = sprintf(
+            '%s $_SERVER["HTTP_HOST"] = "localhost"; require %s; %s',
+            $before,
+            var_export(self::wpLoad(), true),
+            $code,
+        );
         $process = proc_open([PHP_BINARY, '-r', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         self::assertIsResource($process);
         $out = (string) stream_get_contents($pipes[1]);

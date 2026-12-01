@@ -143,44 +143,58 @@ final class DryRunTest extends TestCase
 
     public function test_unchanged_source_is_unchanged_from_cron_as_from_wizard(): void
     {
-        $template = self::postsTemplate();
-        // Content WordPress filters for a user without unfiltered_html, and a slug it renames on a clash.
-        $template['fields']['post_content'] = ['type' => 'text', 'from' => 'body'];
-        $template['slug'] = ['from' => 'slug'];
-        $templateId = $this->saveTemplate('Cron and wizard', $template);
-        wp_insert_post(['post_title' => 'Taken', 'post_name' => 'lamp', 'post_status' => 'publish']);
-        $csv = "sku,name,price,body,slug\n"
-            . "C1,Lamp,12,\"<p>Hi</p><iframe src=\"\"https://example.com/\"\"></iframe>\",lamp\n"
-            . "C2,Clock,7,<p>Plain</p>,clock\n";
-
-        $first = $this->import($templateId, $this->upload($csv));
-        self::assertSame(['completed', 2, 0], [$first['status'], $first['counters']['created'], $first['counters']['failed']]);
-        self::assertNotSame('lamp', self::postFor('C1')->post_name, 'WordPress renamed the clashing slug');
-        self::assertIsArray(get_post_meta(self::postFor('C1')->ID, Fingerprints::META_KEY, true));
-
-        // The same file from a schedule: cron, with no user.
-        wp_set_current_user(0);
-        $cron = static fn (): bool => true;
-        add_filter('wp_doing_cron', $cron);
+        $prefix = 'cron-' . bin2hex(random_bytes(4));
+        // The cron run is another process, with DOING_CRON defined, which sees only what is committed.
+        $undo = $this->commitForChildren($prefix);
+        $taken = 0;
         try {
-            $id = self::runner()->create($templateId, new \FluxImporter\Jobs\JobSource(
-                \FluxImporter\Jobs\JobSource::FILE,
-                $this->tempFile($csv),
-            ), ['origin' => 'schedule']);
-            $job = self::runner()->runToEnd($id);
-        } finally {
-            remove_filter('wp_doing_cron', $cron);
-            wp_set_current_user(1);
-        }
-        self::assertSame('completed', $job['status']);
-        self::assertSame(
-            ['created' => 0, 'updated' => 0, 'unchanged' => 2, 'failed' => 0],
-            array_intersect_key($job['counters'], ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'failed' => 0]),
-            (string) wp_json_encode(self::rows($id)),
-        );
+            $template = self::postsTemplate();
+            // Content WordPress filters for a user without unfiltered_html, and a slug it renames on a clash.
+            $template['fields']['post_content'] = ['type' => 'text', 'from' => 'body'];
+            $template['slug'] = ['from' => 'slug'];
+            $templateId = $this->saveTemplate($prefix, $template);
+            $taken = (int) wp_insert_post(['post_title' => 'Taken', 'post_name' => $prefix, 'post_status' => 'publish']);
+            $csv = "sku,name,price,body,slug\n"
+                . "{$prefix}-1,Lamp,12,\"<p>Hi</p><iframe src=\"\"https://example.com/\"\"></iframe>\",{$prefix}\n"
+                . "{$prefix}-2,Clock,7,<p>Plain</p>,{$prefix}-clock\n";
 
-        // And a dry run from the wizard plans nothing either.
-        $dry = $this->dryRun($templateId, $this->upload($csv));
-        self::assertSame(2, $dry['counters']['unchanged']);
+            $first = $this->import($templateId, $this->upload($csv));
+            self::assertSame(['completed', 2, 0], [$first['status'], $first['counters']['created'], $first['counters']['failed']]);
+            $lamp = self::postFor($prefix . '-1');
+            self::assertNotSame($prefix, $lamp->post_name, 'WordPress renamed the clashing slug');
+            self::assertStringContainsString('<iframe', $lamp->post_content, 'the administrator may post an iframe');
+            self::assertIsArray(get_post_meta($lamp->ID, Fingerprints::META_KEY, true));
+
+            // The same file from a schedule: WP-Cron, with no user, in a process of its own.
+            $out = self::child(
+                sprintf(
+                    'wp_set_current_user(0); $r = \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class);'
+                    . ' $id = $r->create(%s, new \FluxImporter\Jobs\JobSource("file", %s), ["origin" => "schedule"]);'
+                    . ' $job = $r->runToEnd($id); echo json_encode([wp_doing_cron(), current_user_can("unfiltered_html"),'
+                    . ' $job["status"], $job["counters"]]);',
+                    var_export($templateId, true),
+                    var_export($this->tempFile($csv), true),
+                ),
+                'define("DOING_CRON", true);',
+            );
+            $cron = json_decode($out, true);
+            self::assertIsArray($cron, $out);
+            [$doingCron, $unfiltered, $status, $counters] = $cron;
+            self::assertSame([true, false, 'completed'], [$doingCron, $unfiltered, $status]);
+            self::assertSame(
+                ['created' => 0, 'updated' => 0, 'unchanged' => 2, 'failed' => 0],
+                array_intersect_key($counters, ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'failed' => 0]),
+            );
+            self::assertSame($lamp->post_content, get_post($lamp->ID)->post_content);
+
+            // And a dry run from the wizard plans nothing either.
+            $dry = $this->dryRun($templateId, $this->upload($csv));
+            self::assertSame(2, $dry['counters']['unchanged']);
+        } finally {
+            if ($taken > 0) {
+                wp_delete_post($taken, true);
+            }
+            $undo();
+        }
     }
 }
