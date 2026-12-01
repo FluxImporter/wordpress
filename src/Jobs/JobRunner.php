@@ -1,0 +1,1011 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Jobs;
+
+use Closure;
+use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Importer\ImportBudget;
+use FluxImporter\Importer\JobException;
+use FluxImporter\Importer\RecordWriter;
+use FluxImporter\Importer\StepBudget;
+use FluxImporter\Sources\Provider\LastFetch;
+use FluxImporter\Sources\Readers\CsvReader;
+use FluxImporter\Sources\Readers\ReaderError;
+use FluxImporter\Sources\Readers\ReaderFactory;
+use FluxImporter\Sources\Readers\XlsxReader;
+use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Storage\Repositories\FileRepository;
+use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\MapContext;
+use FluxImporter\Template\Problem;
+use FluxImporter\Template\Template;
+use FluxImporter\Template\TemplateEngine;
+use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Template\WordPressSite;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
+
+// phpcs:disable Generic.Metrics.CyclomaticComplexity.MaxExceeded
+
+/**
+ * EmDash's jobs on WordPress (spec J1-J12): `create()` checks a template against this site and its source and keeps
+ * a snapshot of it; `step()` reads the source from the job's cursor, one record at a time within the step budget,
+ * under the job's lease, and writes each record's row and the cursor after every record; `start()` turns a finished
+ * dry run into its real run. A dry run plans every record and writes nothing.
+ *
+ * @phpstan-type CreateOptions array{
+ *     dryRun?: bool,
+ *     publish?: bool,
+ *     force?: bool,
+ *     delimiter?: string|null,
+ *     origin?: string,
+ *     scheduleId?: string|null,
+ *     launch?: string|null,
+ *     dryRunOf?: int
+ * }
+ */
+final class JobRunner
+{
+    /** A dry run untouched this long is cleared (EmDash's `DRY_RUN_IDLE_MS`, spec J12). */
+    public const DRY_RUN_IDLE_MS = 3600000;
+
+    /** A step's lease outlives its budget by this much, for a request PHP stopped without the shutdown running. */
+    public const LEASE_GRACE_SECONDS = 30;
+
+    /** The transitions and the statuses each is allowed from (EmDash's `ALLOWED`). */
+    private const ALLOWED = [
+        'pause' => ['created', 'running'],
+        'resume' => ['paused', 'failed'],
+        'cancel' => ['created', 'running', 'paused', 'failed'],
+    ];
+
+    private const ORIGINS = ['wizard', 'schedule', 'cli', 'api'];
+
+    /** @var Closure(): float */
+    private Closure $clock;
+
+    /** @var array<string, string> Template names by id, for the job view. */
+    private array $names = [];
+
+    /**
+     * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
+     */
+    public function __construct(
+        private readonly TemplateRepository $templates,
+        private readonly JobRepository $jobs,
+        private readonly RecordRepository $records,
+        private readonly RecordPlanner $planner,
+        private readonly RecordWriter $writer,
+        private readonly TemplateEngine $engine,
+        private readonly ReaderFactory $readers,
+        private readonly TemplateValidator $validator,
+        private readonly FileRepository $files,
+        private readonly SourceRepository $sources,
+        private readonly StagedFiles $staged,
+        ?Closure $clock = null
+    ) {
+        $this->clock = $clock ?? static fn (): float => microtime(true);
+    }
+
+    /**
+     * Creates a job of the template over the source and returns its id (spec J4).
+     *
+     * @param CreateOptions $options
+     * @throws JobException When the template, the options or the source can't be used.
+     */
+    public function create(string $templateId, JobSource $source, array $options = []): int
+    {
+        $row = $this->templates->find($templateId);
+        if (null === $row) {
+            throw new JobException('template_not_found', 'Template not found', 404);
+        }
+        $template = $this->runnable($row);
+        $dryRun = true === ($options['dryRun'] ?? false);
+        $publish = $options['publish'] ?? true;
+        if (! $publish && null !== $template->publishAt()) {
+            throw new JobException(
+                'invalid_options',
+                'publish: false would write drafts, but the template schedules posts with publishAt',
+                400,
+            );
+        }
+        $delimiter = $options['delimiter'] ?? null;
+        $problem = null === $delimiter ? null : CsvReader::delimiterProblem($delimiter);
+        if (null !== $problem) {
+            throw new JobException('invalid_options', 'The options are invalid', 400, ['problems' => [$problem]]);
+        }
+        [$path, $stagedId, $sha256, $sourceDelimiter] = $this->resolve($source);
+        $fetchedId = $stagedId;
+        $delimiter ??= $sourceDelimiter;
+        if (! $this->readers->has($template->format())) {
+            throw new JobException('unsupported_format', sprintf(
+                '%s files arrive in a later version of Flux Importer for WordPress',
+                strtoupper($template->format()),
+            ), 422);
+        }
+        if (! $dryRun && null !== $this->jobs->activeReal($templateId)) {
+            throw new JobException(
+                'job_in_progress',
+                'A job of this template is already waiting, running or paused',
+                409,
+            );
+        }
+
+        $warnings = $this->validator->jobWarnings($template);
+        $converted = false;
+        $recordTotal = null;
+        if ('xlsx' === $template->format()) {
+            [$stagedId, $columnsWarnings, $recordTotal] = $this->convert($path, $template);
+            $warnings = array_merge($warnings, $columnsWarnings);
+            $path = null;
+            $converted = true;
+        } else {
+            $this->checkSource($template, (string) $path, null === $delimiter ? [] : ['delimiter' => $delimiter]);
+        }
+
+        $origin = (string) ($options['origin'] ?? 'api');
+        $id = $this->jobs->insert([
+            'kind' => 'import',
+            'template_id' => $templateId,
+            'template_revision' => (int) $row['revision'],
+            'template' => $row['template'],
+            'origin' => in_array($origin, self::ORIGINS, true) ? $origin : 'api',
+            'schedule_id' => $options['scheduleId'] ?? null,
+            'dry_run' => $dryRun,
+            'dry_run_of' => $options['dryRunOf'] ?? null,
+            'publish' => (bool) $publish,
+            'force_run' => true === ($options['force'] ?? false),
+            'source_kind' => $source->kind,
+            'source_ref' => JobSource::FILE === $source->kind ? '' : $source->id,
+            'path' => $path,
+            'staged_id' => $stagedId,
+            'sha256' => $sha256,
+            'converted' => $converted,
+            'format' => $template->format(),
+            'status' => 'created',
+            'record_total' => $recordTotal,
+            'counters' => JobCounters::of([]),
+            'warnings' => $warnings,
+            'stats' => array_filter([
+                'launch' => is_string($options['launch'] ?? null) ? $options['launch'] : null,
+                'delimiter' => $delimiter,
+                // The fetched file a converted workbook came from (a schedule's `lastImport`).
+                'fetched' => $converted && JobSource::SOURCE === $source->kind ? $fetchedId : null,
+            ], static fn (mixed $v): bool => null !== $v),
+            'created_by' => get_current_user_id(),
+        ]);
+        if (0 === $id) {
+            if ($converted && null !== $stagedId) {
+                $this->staged->delete($stagedId);
+            }
+            throw new JobException('job_not_saved', 'The job could not be saved', 500);
+        }
+
+        return $id;
+    }
+
+    /**
+     * The real run of a finished dry run (spec J11, EmDash's `startFromDryRun`): it claims the dry run, so a repeated
+     * call returns the same job.
+     *
+     * @throws JobException When the dry run can't be started.
+     */
+    public function start(int $dryRunId): int
+    {
+        $dry = $this->jobs->find($dryRunId);
+        if (null === $dry) {
+            throw new JobException('job_not_found', 'Job not found', 404);
+        }
+        if (! $dry['dryRun']) {
+            throw new JobException('not_a_dry_run', sprintf('Job %d is not a dry run', $dryRunId), 400);
+        }
+        if (null !== $dry['startedAs'] && null !== $this->jobs->find((int) $dry['startedAs'])) {
+            return (int) $dry['startedAs'];
+        }
+        if ('completed' !== $dry['status']) {
+            throw new JobException(
+                'dry_run_incomplete',
+                sprintf('Dry run %d is %s; only a completed dry run can be started', $dryRunId, $dry['status']),
+                409,
+                ['jobStatus' => $dry['status']],
+            );
+        }
+        if (0 === (int) $dry['cursor']['seq']) {
+            throw new JobException(
+                'dry_run_empty',
+                sprintf('Dry run %d read no record; there is nothing to import', $dryRunId),
+                409,
+            );
+        }
+        $template = $this->templates->find((string) $dry['templateId']);
+        if (null === $template) {
+            throw new JobException('template_not_found', 'The dry run\'s template was deleted', 404);
+        }
+        if ((int) $template['revision'] !== (int) $dry['templateRevision']) {
+            throw new JobException(
+                'template_changed',
+                'The template changed after the dry run; run the dry run again',
+                409,
+                ['revision' => (int) $template['revision']],
+            );
+        }
+        if (null !== $this->jobs->activeReal((string) $dry['templateId'])) {
+            throw new JobException(
+                'job_in_progress',
+                'A job of this template is already waiting, running or paused',
+                409,
+            );
+        }
+        $id = $this->jobs->insert([
+            'kind' => 'import',
+            'template_id' => $dry['templateId'],
+            'template_revision' => $dry['templateRevision'],
+            'template' => JsonValue::decodeTemplate((string) $dry['template']),
+            'origin' => $dry['origin'],
+            'schedule_id' => $dry['scheduleId'],
+            'dry_run' => false,
+            'dry_run_of' => $dryRunId,
+            'publish' => $dry['publish'],
+            'force_run' => $dry['force'],
+            'source_kind' => $dry['sourceKind'],
+            'source_ref' => $dry['sourceRef'],
+            'path' => $dry['path'],
+            'staged_id' => $dry['stagedId'],
+            'sha256' => $dry['sha256'],
+            'converted' => $dry['converted'],
+            'format' => $dry['format'],
+            'status' => 'created',
+            'record_total' => (int) $dry['cursor']['seq'],
+            'counters' => JobCounters::of([]),
+            'warnings' => $dry['warnings'],
+            'stats' => array_diff_key($dry['stats'], ['launch' => true]),
+            'created_by' => get_current_user_id(),
+        ]);
+        if (0 === $id) {
+            throw new JobException('job_not_saved', 'The job could not be saved', 500);
+        }
+        if (! $this->jobs->claim($dryRunId, $id)) {
+            // Another call started it first: keep its job.
+            $this->jobs->delete($id);
+            $winner = $this->jobs->find($dryRunId)['startedAs'] ?? null;
+            if (null === $winner) {
+                throw new JobException('conflict', 'The dry run kept changing; try again', 409);
+            }
+            return (int) $winner;
+        }
+
+        return $id;
+    }
+
+    /**
+     * One step of the job (spec J7): at most `StepBudget::seconds()`, or `$seconds` when less (a scheduler tick's
+     * time left). A job another step is running, or one that isn't waiting or running, is returned as it is.
+     *
+     * @throws JobException When the job doesn't exist.
+     */
+    public function step(int $jobId, ?float $seconds = null): JobProgress
+    {
+        $job = $this->jobs->find($jobId);
+        if (null === $job) {
+            throw new JobException('job_not_found', 'Job not found', 404);
+        }
+        if (! in_array($job['status'], ['created', 'running'], true)) {
+            return self::progress($job, false);
+        }
+        $budgetSeconds = null === $seconds ? StepBudget::seconds() : min(StepBudget::seconds(), max(0.0, $seconds));
+        $now = (int) floor(($this->clock)());
+        $holder = bin2hex(random_bytes(8));
+        $expires = $now + (int) ceil($budgetSeconds) + self::LEASE_GRACE_SECONDS;
+        if (! $this->jobs->acquireLease($jobId, $holder, $expires, $now)) {
+            return self::progress($job, true);
+        }
+        $lease = new \ArrayObject(['held' => true]);
+        $jobs = $this->jobs;
+        register_shutdown_function(static function () use ($lease, $jobs, $jobId, $holder): void {
+            // PHP stopped the request mid-step (max_execution_time, exit): the next step needn't wait for expiry.
+            if (true === $lease['held']) {
+                $jobs->releaseLease($jobId, $holder);
+            }
+        });
+        try {
+            return $this->run($job, $holder, $budgetSeconds);
+        } finally {
+            $lease['held'] = false;
+            $this->jobs->releaseLease($jobId, $holder);
+        }
+    }
+
+    /**
+     * Steps the job until it ends (WP-CLI).
+     *
+     * @param  (callable(array<string, mixed>): void)|null $progress Called after each step with the job.
+     * @return array<string, mixed>
+     * @throws JobException When the job doesn't exist.
+     */
+    public function runToEnd(int $jobId, ?callable $progress = null): array
+    {
+        do {
+            $step = $this->step($jobId);
+            $job = (array) $this->get($jobId);
+            if (null !== $progress) {
+                $progress($job);
+            }
+        } while ($step->more);
+
+        return $job;
+    }
+
+    /**
+     * Pauses, resumes or cancels the job (EmDash's transitions, spec J3), and returns it.
+     *
+     * @return array<string, mixed>
+     * @throws JobException `job_not_found`, or `invalid_transition` from a status the action isn't allowed from.
+     */
+    public function transition(int $jobId, string $action): array
+    {
+        $job = $this->jobs->find($jobId);
+        if (null === $job) {
+            throw new JobException('job_not_found', 'Job not found', 404);
+        }
+        $allowed = self::ALLOWED[$action] ?? [];
+        $to = match ($action) {
+            'pause' => 'paused',
+            'resume' => 'running',
+            default => 'cancelled',
+        };
+        $patch = ['status' => $to];
+        if ('resume' === $action) {
+            $patch['error'] = null;
+        }
+        if ('cancel' === $action) {
+            $patch['finished_at'] = gmdate('Y-m-d H:i:s');
+        }
+        if (! in_array($job['status'], $allowed, true) || ! $this->jobs->update($jobId, $patch, null, $allowed)) {
+            $now = $this->jobs->find($jobId) ?? $job;
+            throw new JobException(
+                'invalid_transition',
+                sprintf('Cannot %s a %s%s job', $action, $now['status'], $now['dryRun'] ? ' dry-run' : ''),
+                409,
+                ['jobStatus' => $now['status']],
+            );
+        }
+        $after = (array) $this->jobs->find($jobId);
+        if ('cancel' === $action) {
+            $this->finished($after);
+        }
+
+        return $this->view($after);
+    }
+
+    /**
+     * The job as the routes show it (spec J16), or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function get(int $jobId): ?array
+    {
+        $job = $this->jobs->find($jobId);
+
+        return null === $job ? null : $this->view($job);
+    }
+
+    /**
+     * Real jobs or dry runs, newest first.
+     *
+     * @return array{items: list<array<string, mixed>>, hasMore: bool, total: int}
+     */
+    public function page(bool $dryRun, int $before, int $limit): array
+    {
+        $page = $this->jobs->page($dryRun, $before, $limit);
+        $page['items'] = array_map([$this, 'view'], $page['items']);
+
+        return $page;
+    }
+
+    /**
+     * The template's unfinished real job, if any: its id, when it was created, and the schedule launch's marker it
+     * was created with (spec J15).
+     *
+     * @return array{id: int, createdAt: string, launch: ?string}|null
+     */
+    public function active(string $templateId): ?array
+    {
+        $job = $this->jobs->activeReal($templateId);
+
+        return null === $job ? null : [
+            'id' => (int) $job['id'],
+            'createdAt' => (string) $job['createdAt'],
+            'launch' => is_string($job['stats']['launch'] ?? null) ? $job['stats']['launch'] : null,
+        ];
+    }
+
+    /**
+     * Deletes the dry runs untouched for `DRY_RUN_IDLE_MS`, with their rows and the files only they read (spec J12).
+     * Returns how many went.
+     */
+    public function clearDryRuns(int $limit = 20): int
+    {
+        $now = ($this->clock)();
+        $cutoff = gmdate('Y-m-d H:i:s', (int) floor($now - self::DRY_RUN_IDLE_MS / 1000));
+        $cleared = 0;
+        foreach ($this->jobs->idleDryRuns($cutoff, (int) floor($now), $limit) as $dry) {
+            $this->records->deleteJob((int) $dry['id']);
+            $this->jobs->delete((int) $dry['id']);
+            $this->release($dry);
+            ++$cleared;
+        }
+
+        return $cleared;
+    }
+
+    /**
+     * Why a template in the remap state (parity slice 5, T6) can't run: a WordPress-only refusal, since EmDash saves
+     * no such template.
+     */
+    public static function needsRemapMessage(string $name): string
+    {
+        return sprintf(
+            'Template %s needs re-mapping: choose its target and where each field goes, then save it',
+            $name,
+        );
+    }
+
+    /**
+     * The step under the lease: the records from the cursor until the budget is spent or the source ends.
+     *
+     * @param array<string, mixed> $job
+     */
+    private function run(array $job, string $holder, float $seconds): JobProgress
+    {
+        $id = (int) $job['id'];
+        if ('created' === $job['status']) {
+            $started = ['status' => 'running', 'started_at' => gmdate('Y-m-d H:i:s')];
+            $this->jobs->update($id, $started, $holder, ['created']);
+            $job['status'] = 'running';
+        }
+        try {
+            $template = Template::fromValidated(self::object(JsonValue::decodeTemplate((string) $job['template'])));
+        } catch (Throwable $e) {
+            $message = 'The job\'s template can\'t be read: ' . $e->getMessage();
+            return $this->fail($job, $holder, 'invalid_template', $message);
+        }
+        $path = $this->path($job);
+        if (null === $path) {
+            return $this->fail($job, $holder, 'source_missing', 'The file this job reads is no longer stored');
+        }
+        $options = [
+            'startOffset' => (int) $job['cursor']['offset'],
+            'startSeq' => (int) $job['cursor']['seq'],
+        ];
+        if (is_string($job['stats']['delimiter'] ?? null)) {
+            $options['delimiter'] = $job['stats']['delimiter'];
+        }
+        if ($job['converted']) {
+            $options['converted'] = true;
+        }
+        $reader = $this->readers->for((string) $job['format']);
+        $ctx = self::context($template, (bool) $job['publish']);
+        $budget = new ImportBudget($this->clock, null, null, $seconds);
+        $budget->start($seconds);
+        $counters = $job['counters'];
+
+        foreach ($reader->records($path, $template->source(), $options) as $seq => $value) {
+            if ($value instanceof ReaderError && $value->fatal) {
+                $job['counters'] = $counters;
+                return $this->fail($job, $holder, $value->code, $value->message);
+            }
+            $counter = $this->record($job, $template, $ctx, (int) $seq, $value);
+            if (null !== $counter) {
+                $counters[$counter] = ($counters[$counter] ?? 0) + 1;
+            }
+            $at = $reader->position();
+            $saved = $this->jobs->update($id, [
+                'cursor_offset' => $at['offset'],
+                'cursor_seq' => $at['seq'],
+                'counters' => $counters,
+            ], $holder, ['running']);
+            if (! $saved) {
+                // Paused, cancelled or taken over meanwhile: the row is final, and the next step counts it.
+                return self::progress((array) $this->jobs->find($id), false);
+            }
+            if (0 === ($at['seq'] % 10) && function_exists('wp_cache_flush_runtime')) {
+                wp_cache_flush_runtime();
+            }
+            if ($budget->exhausted()) {
+                $job = (array) $this->jobs->find($id);
+                return self::progress($job, 'running' === $job['status']);
+            }
+        }
+
+        $done = $this->jobs->update($id, [
+            'status' => 'completed',
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ], $holder, ['running']);
+        $job = (array) $this->jobs->find($id);
+        if ($done) {
+            $this->finished($job);
+        }
+
+        return self::progress($job, false);
+    }
+
+    /**
+     * One record (spec J8, J10): its row, and the counter it counts toward.
+     *
+     * @param array<string, mixed> $job
+     */
+    private function record(array $job, Template $template, MapContext $ctx, int $seq, mixed $value): ?string
+    {
+        $id = (int) $job['id'];
+        $prior = $this->records->find($id, $seq);
+        if (null !== $prior && RecordRow::WRITING !== $prior->status) {
+            // Finished before a step was killed, its counter not saved yet.
+            return $prior->counter();
+        }
+        try {
+            return $this->decide($job, $template, $ctx, $seq, $value, $prior);
+        } catch (Throwable $e) {
+            $error = ['code' => 'internal', 'message' => $e->getMessage()];
+            $this->records->put($id, $seq, new RecordRow(
+                RecordRow::FAILED,
+                $prior?->sourceKey,
+                $prior?->entityId,
+                $prior?->action,
+                [],
+                [$error],
+            ));
+            return 'failed';
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     */
+    private function decide(
+        array $job,
+        Template $template,
+        MapContext $ctx,
+        int $seq,
+        mixed $value,
+        ?RecordRow $prior
+    ): string {
+        $id = (int) $job['id'];
+        if ($value instanceof ReaderError) {
+            $this->records->put($id, $seq, new RecordRow(RecordRow::FAILED, null, null, null, [], [
+                ['code' => $value->code, 'message' => $value->message],
+            ]));
+            return 'failed';
+        }
+        $mapped = $this->engine->map($template, $value, $ctx);
+        if ($mapped->filtered) {
+            $this->records->put($id, $seq, new RecordRow(RecordRow::FILTERED));
+            return 'filtered';
+        }
+        if ($mapped->failed()) {
+            $this->records->put($id, $seq, new RecordRow(
+                RecordRow::FAILED,
+                $mapped->key,
+                null,
+                null,
+                [],
+                $mapped->errors,
+                $mapped->warnings,
+            ));
+            return 'failed';
+        }
+        $plan = $this->planner->decide($template, $mapped);
+        $warnings = array_merge($mapped->warnings, $plan['warnings']);
+        if ('failed' === $plan['action']) {
+            $this->records->put($id, $seq, new RecordRow(
+                RecordRow::FAILED,
+                $mapped->key,
+                $plan['entityId'],
+                null,
+                [],
+                $plan['errors'],
+                $warnings,
+            ));
+            return 'failed';
+        }
+        if ($job['dryRun']) {
+            $this->records->put($id, $seq, new RecordRow(
+                RecordRow::PLANNED,
+                $mapped->key,
+                $plan['entityId'],
+                $plan['action'],
+                $plan['changes'],
+                [],
+                $warnings,
+            ));
+            return (string) (new RecordRow(RecordRow::PLANNED, null, null, $plan['action']))->counter();
+        }
+
+        $entity = $template->entity() ?? 'post';
+        $repairing = null !== $prior && RecordRow::WRITING === $prior->status;
+        $action = $repairing ? (string) $prior->action : $plan['action'];
+        if ('unchanged' === $plan['action'] && ! $repairing) {
+            if ($plan['refresh'] && null !== $plan['entityId']) {
+                update_metadata($entity, $plan['entityId'], Fingerprints::META_KEY, $plan['fingerprints']);
+            }
+            $this->records->put($id, $seq, new RecordRow(
+                RecordRow::UNCHANGED,
+                $mapped->key,
+                $plan['entityId'],
+                'unchanged',
+                [],
+                [],
+                $warnings,
+            ));
+            return 'unchanged';
+        }
+        $changes = $repairing ? $prior->changes : $plan['changes'];
+        $entityId = $plan['entityId'];
+        if ($repairing && 'unchanged' === $plan['action'] && $plan['refresh'] && null !== $entityId) {
+            // The write landed and its fingerprints didn't: keep them now.
+            update_metadata($entity, $entityId, Fingerprints::META_KEY, $plan['fingerprints']);
+        }
+        if ('unchanged' !== $plan['action'] || null === $entityId) {
+            // Not written yet, or not wholly: mark it, then write it.
+            $this->records->put($id, $seq, new RecordRow(
+                RecordRow::WRITING,
+                $mapped->key,
+                $entityId,
+                $action,
+                $changes,
+                [],
+                $warnings,
+            ));
+            $result = $this->writer->write($template, $mapped, $entityId, $ctx, $plan['fingerprints']);
+            if ('failed' === $result->status || null === $result->postId) {
+                $this->records->put($id, $seq, new RecordRow(RecordRow::FAILED, $mapped->key, $entityId, $action, [], [
+                    self::error((string) $result->error),
+                ], $warnings));
+                return 'failed';
+            }
+            $entityId = $result->postId;
+            foreach ($result->warnings as $warning) {
+                $warnings[] = self::error($warning);
+            }
+        }
+        $failed = Hooks::recordWritten($entityId, [
+            'entity' => $entity,
+            'action' => 'create' === $action ? 'create' : 'update',
+            'job_id' => $id,
+            'template_id' => (string) $job['templateId'],
+            'schedule_id' => $job['scheduleId'],
+            'owner' => (string) ($template->owner() ?? ''),
+            'key' => $mapped->key,
+            'changes' => $changes,
+        ]);
+        if (null !== $failed) {
+            $warnings[] = $failed;
+        }
+        $status = 'create' === $action ? RecordRow::CREATED : RecordRow::UPDATED;
+        $this->records->put($id, $seq, new RecordRow(
+            $status,
+            $mapped->key,
+            $entityId,
+            $action,
+            $changes,
+            [],
+            $warnings,
+        ));
+
+        return $status;
+    }
+
+    /**
+     * Ends the job `failed` with the error, while the step still holds it.
+     *
+     * @param array<string, mixed> $job
+     */
+    private function fail(array $job, string $holder, string $code, string $message): JobProgress
+    {
+        $id = (int) $job['id'];
+        $done = $this->jobs->update($id, [
+            'status' => 'failed',
+            'error' => ['code' => $code, 'message' => $message],
+            'counters' => $job['counters'],
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ], $holder, ['running']);
+        $after = (array) $this->jobs->find($id);
+        if ($done) {
+            $this->finished($after);
+        }
+
+        return self::progress($after, false);
+    }
+
+    /**
+     * What a real job's end announces (spec J13), and the files only it read go.
+     *
+     * @param array<string, mixed> $job
+     */
+    private function finished(array $job): void
+    {
+        if ($job['dryRun']) {
+            return;
+        }
+        Hooks::jobFinished((int) $job['id'], [
+            'status' => (string) $job['status'],
+            'counters' => $job['counters'],
+            'template_id' => (string) $job['templateId'],
+            'schedule_id' => $job['scheduleId'],
+            'origin' => (string) $job['origin'],
+            'kind' => (string) $job['kind'],
+        ]);
+        $this->release($job);
+    }
+
+    /**
+     * Deletes a converted file no other job reads; a fetched file goes once neither a source nor another job names it.
+     *
+     * @param array<string, mixed> $job
+     */
+    private function release(array $job): void
+    {
+        $stagedId = $job['stagedId'] ?? null;
+        if (! is_string($stagedId) || $this->jobs->usesStaged($stagedId, (int) $job['id'])) {
+            return;
+        }
+        if ($job['converted'] || ! $this->sources->usesStaged($stagedId)) {
+            $this->staged->delete($stagedId);
+        }
+    }
+
+    /**
+     * The file the job reads, or null when it is gone.
+     *
+     * @param array<string, mixed> $job
+     */
+    private function path(array $job): ?string
+    {
+        if (is_string($job['stagedId'] ?? null)) {
+            return $this->staged->path($job['stagedId']);
+        }
+        $path = $job['path'] ?? null;
+
+        return is_string($path) && is_file($path) && is_readable($path) ? $path : null;
+    }
+
+    /**
+     * The file a source names, its staged id and hash, and its CSV delimiter.
+     *
+     * @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string}
+     * @throws JobException When it names nothing readable.
+     */
+    private function resolve(JobSource $source): array
+    {
+        switch ($source->kind) {
+            case JobSource::SOURCE:
+                $row = $this->sources->find($source->id);
+                if (null === $row) {
+                    throw new JobException('source_not_found', 'sourceId names no source', 404);
+                }
+                $fetch = $row['lastFetch'];
+                $path = $fetch instanceof LastFetch ? $this->staged->path($fetch->stagedId) : null;
+                if (! $fetch instanceof LastFetch || null === $path) {
+                    throw new JobException('not_fetched', 'The source has no fetched file; fetch it first', 409);
+                }
+                $delimiter = is_string($row['delimiter']) ? $row['delimiter'] : null;
+                return [$path, $fetch->stagedId, $fetch->sha256, $delimiter];
+            case JobSource::UPLOAD:
+                $file = $this->files->find((int) $source->id);
+                if (null === $file || ! is_file((string) $file['path'])) {
+                    throw new JobException('file_not_found', 'fileId names no uploaded file', 404);
+                }
+                return [(string) $file['path'], null, null, null];
+            case JobSource::FILE:
+                if (! is_file($source->id) || ! is_readable($source->id)) {
+                    throw new JobException('file_not_found', 'The file could not be read', 404);
+                }
+                return [$source->id, null, null, null];
+            default:
+                throw new JobException('invalid_options', 'A job reads an upload or a source', 400);
+        }
+    }
+
+    /**
+     * Converts the workbook into a staged JSON Lines file (spec J6).
+     *
+     * @return array{0: string, 1: list<string>, 2: int} The staged id, the conversion's warnings and its row count.
+     * @throws JobException When the workbook can't be converted.
+     */
+    private function convert(?string $path, Template $template): array
+    {
+        $reader = new XlsxReader();
+        try {
+            $part = $this->staged->partPath($this->staged->newPartName());
+        } catch (RuntimeException $e) {
+            throw new JobException('source_error', $e->getMessage(), 500);
+        }
+        $error = $reader->convert((string) $path, $template->source(), $part);
+        if (null !== $error) {
+            wp_delete_file($part);
+            self::refuse($error);
+        }
+        try {
+            $stagedId = $this->staged->stage($part);
+        } catch (RuntimeException $e) {
+            wp_delete_file($part);
+            throw new JobException('source_error', $e->getMessage(), 500);
+        }
+
+        return [$stagedId, $reader->warnings(), $reader->converted()];
+    }
+
+    /**
+     * Reads the source's first record, so a file that can't be read at all is refused now, as EmDash's `locate`
+     * refuses it.
+     *
+     * @param array<string, mixed> $options
+     * @throws JobException When the source can't be read.
+     */
+    private function checkSource(Template $template, string $path, array $options): void
+    {
+        try {
+            $reader = $this->readers->for($template->format());
+        } catch (InvalidArgumentException) {
+            throw new JobException('unsupported_format', 'No reader for the format', 422);
+        }
+        foreach ($reader->records($path, $template->source(), $options) as $value) {
+            if ($value instanceof ReaderError && $value->fatal) {
+                self::refuse($value);
+            }
+            return;
+        }
+    }
+
+    /**
+     * @throws JobException Always.
+     */
+    private static function refuse(ReaderError $error): never
+    {
+        if ('too_large' === $error->code) {
+            throw new JobException('too_large', $error->message, 413);
+        }
+        throw new JobException('source_error', $error->message, 422, ['code' => $error->code]);
+    }
+
+    /**
+     * @param  array<string, mixed> $row A template row.
+     * @throws JobException When the template is invalid, doesn't fit this site, or waits for a remap or a rewrite.
+     */
+    private function runnable(array $row): Template
+    {
+        if (true === ($row['needs_remap'] ?? false)) {
+            throw new JobException('template_needs_remap', self::needsRemapMessage((string) $row['name']), 409);
+        }
+        $problems = $this->validator->validate($row['template']);
+        if ([] !== $problems) {
+            throw new JobException('invalid_template', 'The template is invalid', 422, [
+                'problems' => self::problems($problems),
+            ]);
+        }
+        $template = Template::fromValidated(self::object($row['template']));
+        $site = $this->validator->checkSite($template);
+        if ([] !== $site) {
+            throw new JobException('template_not_runnable', 'The template can\'t run on this site', 422, [
+                'problems' => self::problems($site),
+            ]);
+        }
+        $notes = $row['migration_notes'] ?? null;
+        if (is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false)) {
+            throw new JobException(
+                'filter_rewrite_needed',
+                'The importer this template came from had filter rules templates can\'t express; rewrite '
+                . 'source.filter, then clear the migration note',
+                409,
+            );
+        }
+
+        return $template;
+    }
+
+    private static function context(Template $template, bool $publish): MapContext
+    {
+        $hierarchical = [];
+        foreach (array_keys($template->taxonomies()) as $taxonomy) {
+            $hierarchical[$taxonomy] = is_taxonomy_hierarchical((string) $taxonomy);
+        }
+
+        return new MapContext(
+            (new WordPressSite())->timezone(),
+            (int) floor(microtime(true) * 1000),
+            $publish,
+            $hierarchical,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     */
+    private static function progress(array $job, bool $more): JobProgress
+    {
+        return new JobProgress((string) $job['status'], $more, JobCounters::of((array) $job['counters']));
+    }
+
+    /**
+     * A writer's `field: code: message` as a row error.
+     *
+     * @return array{field?: string, code: string, message: string}
+     */
+    private static function error(string $text): array
+    {
+        $parts = explode(': ', $text, 3);
+        if (3 === count($parts)) {
+            return ['field' => $parts[0], 'code' => $parts[1], 'message' => $parts[2]];
+        }
+
+        return ['code' => 'write_failed', 'message' => $text];
+    }
+
+    /**
+     * The job as the routes show it (spec J16).
+     *
+     * @param  array<string, mixed> $job
+     * @return array<string, mixed>
+     */
+    private function view(array $job): array
+    {
+        $templateId = (string) $job['templateId'];
+        if (! isset($this->names[$templateId])) {
+            $this->names[$templateId] = (string) ($this->templates->find($templateId)['name'] ?? '');
+        }
+
+        return [
+            'id' => (int) $job['id'],
+            'kind' => $job['kind'],
+            'status' => $job['status'],
+            'dryRun' => $job['dryRun'],
+            'dryRunOf' => $job['dryRunOf'],
+            'startedAs' => $job['startedAs'],
+            'templateId' => $templateId,
+            'templateRevision' => $job['templateRevision'],
+            'templateName' => '' === $this->names[$templateId] ? null : $this->names[$templateId],
+            'origin' => $job['origin'],
+            'scheduleId' => $job['scheduleId'],
+            'publish' => $job['publish'],
+            'force' => $job['force'],
+            'source' => ['kind' => $job['sourceKind'], 'id' => '' === $job['sourceRef'] ? null : $job['sourceRef']],
+            'format' => $job['format'],
+            'counters' => $job['counters'],
+            'recordTotal' => $job['recordTotal'],
+            'read' => (int) $job['cursor']['seq'],
+            'warnings' => $job['warnings'],
+            'error' => $job['error'],
+            'createdAt' => $job['createdAt'],
+            'updatedAt' => $job['updatedAt'],
+            'startedAt' => $job['startedAt'],
+            'finishedAt' => $job['finishedAt'],
+        ];
+    }
+
+    /**
+     * @param  list<Problem> $problems
+     * @return list<array{path: string, message: string, code: ?string}>
+     */
+    private static function problems(array $problems): array
+    {
+        return array_map(
+            static fn (Problem $p): array => ['path' => $p->path, 'message' => (string) $p, 'code' => $p->code],
+            $problems,
+        );
+    }
+
+    /**
+     * The stored template as plain PHP arrays, as the engine reads it.
+     *
+     * @return array<string, mixed>
+     */
+    private static function object(mixed $template): array
+    {
+        $plain = json_decode(JsonValue::encode($template), true);
+
+        return is_array($plain) ? $plain : [];
+    }
+}

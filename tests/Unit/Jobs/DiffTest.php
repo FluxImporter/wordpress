@@ -65,6 +65,7 @@ final class DiffTest extends TestCase
         self::assertSame('instant', Diff::comparisonOf(['type' => 'date']));
         self::assertSame('boolean', Diff::comparisonOf(['type' => 'boolean']));
         self::assertSame('deep', Diff::comparisonOf(['type' => 'json']));
+        self::assertSame('deep', Diff::comparisonOf(['type' => 'multiSelect']));
         self::assertSame('plain', Diff::comparisonOf(['type' => 'string']));
         self::assertSame('plain', Diff::comparisonOf([]));
     }

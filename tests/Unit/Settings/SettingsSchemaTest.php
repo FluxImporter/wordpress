@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Settings;
 
-use FluxImporter\Importer\ChunkedProcessor;
 use FluxImporter\Settings\SettingsSchema;
 use PHPUnit\Framework\TestCase;
 
@@ -17,13 +16,6 @@ final class SettingsSchemaTest extends TestCase
             'queue'          => ['redis_host' => '', 'redis_port' => 6379, 'redis_password' => ''],
             'ai'             => ['provider' => '', 'api_key' => '', 'model' => '', 'instructions' => ''],
         ], (new SettingsSchema())->defaults());
-    }
-
-    public function test_chunk_size_default_is_the_processor_default(): void
-    {
-        $field = (new SettingsSchema())->field('general.chunk_size');
-
-        self::assertSame(ChunkedProcessor::DEFAULT_CHUNK_SIZE, $field['default']);
     }
 
     public function test_has_and_field(): void

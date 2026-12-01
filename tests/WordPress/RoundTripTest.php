@@ -58,7 +58,7 @@ final class RoundTripTest extends TestCase
         });
 
         self::assertSame('completed', $first['status'], implode("\n", $lines));
-        self::assertSame(['created' => 3, 'updated' => 0, 'skipped' => 0, 'failed' => 0], self::counts($first));
+        self::assertSame(['created' => 3, 'updated' => 0, 'unchanged' => 0, 'failed' => 0], self::counts($first));
         self::assertNotSame([], array_filter($lines, static fn (string $l): bool => str_contains($l, 'bylines')
             || str_contains($l, 'translationOf') || str_contains($l, 'Created')));
 
@@ -95,10 +95,10 @@ final class RoundTripTest extends TestCase
         self::assertSame(['Notes'], self::termNames($quotes->ID, 'category'));
         self::assertSame(['welcome'], self::termNames($quotes->ID, 'post_tag'));
 
-        // Running it again updates the same three posts.
+        // Running it again finds the same three posts, and nothing to change in them.
         $again = $command->run(['template' => $templateFile, 'file' => $csv], static function (): void {
         });
-        self::assertSame(['created' => 0, 'updated' => 3, 'skipped' => 0, 'failed' => 0], self::counts($again));
+        self::assertSame(['created' => 0, 'updated' => 0, 'unchanged' => 3, 'failed' => 0], self::counts($again));
         self::assertSame($hello->ID, self::post('101')->ID);
     }
 
@@ -167,13 +167,13 @@ final class RoundTripTest extends TestCase
      */
     private static function counts(array $result): array
     {
-        $stats = $result['stats'] ?? [];
+        $counters = $result['counters'] ?? [];
 
         return [
-            'created' => (int) ($stats['created'] ?? -1),
-            'updated' => (int) ($stats['updated'] ?? -1),
-            'skipped' => (int) ($stats['skipped'] ?? -1),
-            'failed'  => (int) ($stats['failed'] ?? -1),
+            'created'   => (int) ($counters['created'] ?? -1),
+            'updated'   => (int) ($counters['updated'] ?? -1),
+            'unchanged' => (int) ($counters['unchanged'] ?? -1),
+            'failed'    => (int) ($counters['failed'] ?? -1),
         ];
     }
 

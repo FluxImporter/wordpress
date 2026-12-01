@@ -95,8 +95,10 @@ final class RecordRepository { public function put(int $jobId, int $seq, RecordR
 ## Task 5: The runner and hooks
 
 **Files:** `src/Jobs/{JobRunner,RecordPlanner,Hooks}.php`, `src/Importer/{RecordWriter,TermResolver}.php`,
-`docs/hooks.md`; removed: `src/Importer/{JobRunner,ChunkedProcessor,ChunkResult,ImportBudget,ImportResult}.php`,
-`src/Queue/*`, `src/Storage/Repositories/LogRepository.php`, `src/Schedules/SliceOneJobs.php`.
+`docs/hooks.md`; removed: `src/Importer/{JobRunner,ChunkedProcessor,ChunkResult}.php`,
+`src/Core/Exceptions/ChunkFailedException.php`, `src/Queue/*`, `src/Storage/Repositories/LogRepository.php`,
+`src/Schedules/SliceOneJobs.php`. `ImportBudget` and `Importer\ImportResult` stay: the new step checks the budget, and
+the destinations return `ImportResult`.
 
 **Interfaces:**
 ```php
@@ -116,12 +118,14 @@ final class Hooks { public static function recordWritten(int $objectId, array $c
 
 ## Task 7: Admin
 
-**Files:** `assets/admin/js/imports/home/jobs/*`, `assets/admin/css/imports.css`, `tests/e2e/run.mjs`.
+**Files:** `assets/admin/js/imports/home/jobs/*`, `assets/admin/css/imports.css`, `tests/e2e/run.mjs`; the Settings
+screen's General and Advanced tabs, `src/Settings/{SettingsSchema,SettingsStore}.php`.
 
-- [x] J17: the imports table, Run, Resume, Cancel, the dry runs and the plan with Run import; the browser walk makes a
+- [ ] J17: the imports table, Run, Resume, Cancel, the dry runs and the plan with Run import; the browser walk makes a
   dry run, opens its plan and runs the import.
+- [ ] The Chunk size and Redis queue settings go: nothing reads them once the chunk queue is removed (part 2).
 
 ## Task 8: Verify
 
-- [x] Definition of done, the filter, the browser walk, screenshots of the plan and the Jobs tab in the Default and
+- [ ] Definition of done, the filter, the browser walk, screenshots of the plan and the Jobs tab in the Default and
   Midnight colour schemes at 1280 and 390 px.

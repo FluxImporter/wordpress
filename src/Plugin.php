@@ -144,7 +144,7 @@ final class Plugin
 
     private function registerCoreServices(): void
     {
-        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 9;
+        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 10;
 
         $this->container->set(
             Migrator::class,
@@ -230,11 +230,6 @@ final class Plugin
                 new \FluxImporter\Storage\Repositories\FileRepository($wpdbRef),
         );
         $this->container->set(
-            \FluxImporter\Storage\Repositories\LogRepository::class,
-            static fn (): \FluxImporter\Storage\Repositories\LogRepository =>
-                new \FluxImporter\Storage\Repositories\LogRepository($wpdbRef),
-        );
-        $this->container->set(
             \FluxImporter\Storage\FileResolver::class,
             static fn (Container $c): \FluxImporter\Storage\FileResolver =>
                 new \FluxImporter\Storage\FileResolver(
@@ -305,16 +300,6 @@ final class Plugin
                 ),
         );
 
-        $this->container->set(
-            \FluxImporter\Queue\ChunkQueueFactory::class,
-            static fn (Container $c): \FluxImporter\Queue\ChunkQueueFactory =>
-                new \FluxImporter\Queue\ChunkQueueFactory($c->get(\FluxImporter\Settings\SettingsStore::class)),
-        );
-        $this->container->set(
-            \FluxImporter\Queue\ChunkQueueInterface::class,
-            static fn (Container $c): \FluxImporter\Queue\ChunkQueueInterface =>
-                $c->get(\FluxImporter\Queue\ChunkQueueFactory::class)->create(),
-        );
         $this->container->set(
             \FluxImporter\Importer\ImportBudget::class,
             static fn (): \FluxImporter\Importer\ImportBudget =>
@@ -448,27 +433,33 @@ final class Plugin
             static fn (): \FluxImporter\Template\TemplateValidator => new \FluxImporter\Template\TemplateValidator(),
         );
         $this->container->set(
-            \FluxImporter\Importer\ChunkedProcessor::class,
-            static fn (Container $c): \FluxImporter\Importer\ChunkedProcessor =>
-                new \FluxImporter\Importer\ChunkedProcessor(
-                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
-                    new \FluxImporter\Template\TemplateEngine(),
-                    new \FluxImporter\Importer\RecordWriter(new \FluxImporter\Importer\TermResolver()),
-                    $c->get(\FluxImporter\Importer\ImportBudget::class),
-                ),
+            \FluxImporter\Jobs\JobRepository::class,
+            static fn (): \FluxImporter\Jobs\JobRepository => new \FluxImporter\Jobs\JobRepository($wpdbRef),
         );
         $this->container->set(
-            \FluxImporter\Importer\JobRunner::class,
-            static fn (Container $c): \FluxImporter\Importer\JobRunner =>
-                new \FluxImporter\Importer\JobRunner(
+            \FluxImporter\Jobs\RecordRepository::class,
+            static fn (): \FluxImporter\Jobs\RecordRepository => new \FluxImporter\Jobs\RecordRepository($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Jobs\JobRunner::class,
+            static function (Container $c): \FluxImporter\Jobs\JobRunner {
+                $terms = new \FluxImporter\Importer\TermResolver();
+                $writer = new \FluxImporter\Importer\RecordWriter($terms);
+
+                return new \FluxImporter\Jobs\JobRunner(
                     $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
-                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
-                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
-                    $c->get(\FluxImporter\Importer\ChunkedProcessor::class),
+                    $c->get(\FluxImporter\Jobs\JobRepository::class),
+                    $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                    new \FluxImporter\Jobs\RecordPlanner($writer, $terms),
+                    $writer,
+                    new \FluxImporter\Template\TemplateEngine(),
                     new \FluxImporter\Sources\Readers\ReaderFactory(),
                     $c->get(\FluxImporter\Template\TemplateValidator::class),
-                    $c->get(\FluxImporter\Settings\SettingsStore::class),
-                ),
+                    $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                    $c->get(\FluxImporter\Sources\StagedFiles::class),
+                );
+            },
         );
         $this->container->set(
             \FluxImporter\Template\TemplateFiles::class,
@@ -491,10 +482,8 @@ final class Plugin
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\JobsEndpoint =>
                 new \FluxImporter\Api\Endpoints\JobsEndpoint(
-                    $c->get(\FluxImporter\Importer\JobRunner::class),
-                    $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
-                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
-                    $c->get(\FluxImporter\Sources\StagedFiles::class),
+                    $c->get(\FluxImporter\Jobs\JobRunner::class),
+                    $c->get(\FluxImporter\Jobs\RecordRepository::class),
                 ),
         );
         $this->registerSourceServices();
@@ -504,8 +493,9 @@ final class Plugin
             static fn (Container $c): \FluxImporter\Cli\ImportCommand =>
                 new \FluxImporter\Cli\ImportCommand(
                     $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
-                    $c->get(\FluxImporter\Importer\JobRunner::class),
+                    $c->get(\FluxImporter\Jobs\JobRunner::class),
                     $c->get(\FluxImporter\Template\TemplateValidator::class),
+                    $c->get(\FluxImporter\Jobs\RecordRepository::class),
                 ),
         );
 
@@ -657,7 +647,10 @@ final class Plugin
                 $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
                 $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
                 $c->get(\FluxImporter\Sources\StagedFiles::class),
-                new \FluxImporter\Schedules\SliceOneJobs($c->get(\FluxImporter\Importer\JobRunner::class)),
+                new \FluxImporter\Schedules\RunnerJobs(
+                    $c->get(\FluxImporter\Jobs\JobRunner::class),
+                    $c->get(\FluxImporter\Jobs\JobRepository::class),
+                ),
                 $c->get(\FluxImporter\Schedules\OptionLock::class),
             ),
         );

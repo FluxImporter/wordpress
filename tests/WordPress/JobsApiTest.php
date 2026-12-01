@@ -7,22 +7,14 @@ namespace FluxImporter\Tests\WordPress;
 use FluxImporter\Api\Endpoints\TemplatesEndpoint;
 use FluxImporter\Cli\ImportCommand;
 use FluxImporter\Expressions\JsonValue;
-use FluxImporter\Importer\ChunkedProcessor;
-use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\JobException;
-use FluxImporter\Importer\JobRunner;
-use FluxImporter\Importer\RecordWriter;
-use FluxImporter\Importer\TermResolver;
+use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Plugin;
-use FluxImporter\Queue\ChunkQueueInterface;
 use FluxImporter\Schedules\ScheduleRepository;
-use FluxImporter\Settings\SettingsStore;
-use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Storage\Repositories\FileRepository;
-use FluxImporter\Storage\Repositories\LogRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\SiteInterface;
-use FluxImporter\Template\TemplateEngine;
 use FluxImporter\Template\TemplateFiles;
 use FluxImporter\Template\TemplateValidator;
 use WP_REST_Request;
@@ -207,9 +199,8 @@ final class JobsApiTest extends TestCase
         $template['fields']['meta:one']['map'] = (object) ['1' => 'uno'];
         file_put_contents($file, (string) wp_json_encode($template));
         try {
-            $job = $this->call('POST', '/jobs', ['templateId' => $id, 'fileId' => $fileId])->get_data();
-            $ran = $this->call('POST', '/jobs/' . $job['id'] . '/run')->get_data();
-            self::assertSame(['completed', 2, 0], [$ran['status'], $ran['stats']['created'], $ran['stats']['failed']], (string) wp_json_encode($ran['stats']));
+            $ran = $this->import($id, $fileId);
+            self::assertSame(['completed', 2, 0], [$ran['status'], $ran['counters']['created'], $ran['counters']['failed']], (string) wp_json_encode($ran['counters']));
             self::assertSame(['on', 'one'], [
                 get_post_meta(self::postFor('F1')->ID, 'flag', true),
                 get_post_meta(self::postFor('F1')->ID, 'one', true),
@@ -241,7 +232,7 @@ final class JobsApiTest extends TestCase
         self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
         self::assertSame(['taxonomies.0: Taxonomy "0" does not exist'], $created->get_data()['check']['problems']);
         $fileId = $this->file($this->csv);
-        $job = $this->call('POST', '/jobs', ['templateId' => $created->get_data()['template']['id'], 'fileId' => $fileId]);
+        $job = $this->call('POST', '/jobs', ['templateId' => $created->get_data()['template']['id'], 'fileId' => $fileId, 'dryRun' => true]);
         self::assertSame([422, 'template_not_runnable'], [$job->get_status(), $job->get_data()['code']]);
         $file = get_temp_dir() . 'flux-tax-' . wp_generate_password(8, false) . '.json';
         file_put_contents($file, (string) wp_json_encode($template));
@@ -268,11 +259,9 @@ final class JobsApiTest extends TestCase
         try {
             $template['taxonomies'] = (object) ['2024' => ['from' => 'name', 'create' => true]];
             $id = $this->save('Taxonomy 2024', $template);
-            $job = $this->call('POST', '/jobs', ['templateId' => $id, 'fileId' => $fileId]);
-            self::assertSame(201, $job->get_status(), (string) wp_json_encode($job->get_data()));
-            $ran = $this->call('POST', '/jobs/' . $job->get_data()['id'] . '/run')->get_data();
+            $ran = $this->import($id, $fileId);
             self::assertSame('completed', $ran['status'] ?? null, (string) wp_json_encode($ran));
-            self::assertSame([2, 1], [$ran['stats']['created'], $ran['stats']['failed']], (string) wp_json_encode($ran['stats']));
+            self::assertSame([2, 1], [$ran['counters']['created'], $ran['counters']['failed']], (string) wp_json_encode($ran['counters']));
             self::assertSame(['Lamp'], wp_get_object_terms(self::postFor('A1')->ID, '2024', ['fields' => 'names']));
         } finally {
             restore_error_handler();
@@ -333,52 +322,52 @@ final class JobsApiTest extends TestCase
     public function test_jobs_routes_create_run_and_read(): void
     {
         $templateId = $this->save('Jobs route');
-        $fileId = Plugin::getInstance()->container()->get(FileRepository::class)->create([
-            'name'     => 'products.csv',
-            'filename' => basename($this->csv),
-            'path'     => $this->csv,
-            'type'     => 'text/csv',
-            'size'     => strlen(self::CSV),
-        ]);
+        $fileId = $this->file($this->csv);
 
-        self::assertSame(400, $this->call('POST', '/jobs', ['fileId' => $fileId])->get_status());
-        $noFile = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => 999999]);
-        self::assertSame(404, $noFile->get_status());
+        self::assertSame(400, $this->call('POST', '/jobs', ['fileId' => $fileId, 'dryRun' => true])->get_status());
+        $noFile = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => 999999, 'dryRun' => true]);
+        self::assertSame([404, 'file_not_found'], [$noFile->get_status(), $noFile->get_data()['code']]);
 
-        $created = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $fileId, 'publish' => 'false']);
-        self::assertSame(201, $created->get_status());
-        $job = $created->get_data();
-        self::assertSame('pending', $job['status']);
-        self::assertSame(3, $job['total']);
-        self::assertFalse($job['stats']['options']['publish']);
-
-        $again = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $fileId]);
-        self::assertSame(409, $again->get_status());
-        self::assertSame('job_in_progress', $again->get_data()['code']);
-
-        $ran = $this->call('POST', '/jobs/' . $job['id'] . '/run')->get_data();
+        $ran = $this->import($templateId, $fileId, ['publish' => 'false']);
         self::assertSame('completed', $ran['status']);
-        self::assertSame(2, $ran['stats']['created']);
-        self::assertSame(1, $ran['stats']['failed']);
-        self::assertStringStartsWith('Record 2, meta:price: ', $ran['stats']['errors'][0]);
+        self::assertFalse($ran['publish']);
+        self::assertSame([2, 1], [$ran['counters']['created'], $ran['counters']['failed']]);
+        $failed = $this->call('GET', '/jobs/' . $ran['id'] . '/records?status=failed')->get_data()['items'];
+        self::assertSame([1], array_column($failed, 'seq'));
+        self::assertSame('meta:price', $failed[0]['errors'][0]['field'] ?? null, (string) wp_json_encode($failed));
         self::assertSame('draft', self::postFor('A1')->post_status, 'publish: false writes new posts as drafts');
 
-        self::assertSame('completed', $this->call('GET', '/jobs/' . $job['id'])->get_data()['status']);
+        self::assertSame('completed', $this->call('GET', '/jobs/' . $ran['id'])->get_data()['status']);
         self::assertSame(404, $this->call('GET', '/jobs/999999')->get_status());
-        $ended = $this->call('POST', '/jobs/' . $job['id'] . '/run');
-        self::assertSame(409, $ended->get_status());
-        self::assertSame('not_runnable', $ended->get_data()['code']);
+        $ended = $this->call('POST', '/jobs/' . $ran['id'] . '/run');
+        self::assertSame([200, false, 'completed'], [$ended->get_status(), $ended->get_data()['more'], $ended->get_data()['status']]);
 
         $list = $this->call('GET', '/jobs')->get_data();
-        self::assertSame(count($list['items']), $list['total']);
-        self::assertContains($job['id'], array_column($list['items'], 'id'));
+        self::assertSame(count($list['items']), min($list['total'], 20));
+        self::assertContains($ran['id'], array_column($list['items'], 'id'));
+    }
+
+    public function test_a_second_real_run_of_a_template_waits_for_the_first(): void
+    {
+        $templateId = $this->save('One at a time');
+        $fileId = $this->file($this->csv);
+        $first = $this->dry($templateId, $fileId);
+        $second = $this->dry($templateId, $fileId);
+        self::assertSame(201, $this->call('POST', '/jobs/' . $first['id'] . '/start')->get_status());
+
+        $busy = $this->call('POST', '/jobs/' . $second['id'] . '/start');
+        self::assertSame([409, 'job_in_progress'], [$busy->get_status(), $busy->get_data()['code']]);
+        $file = new JobSource(JobSource::FILE, $this->csv);
+        self::assertSame('job_in_progress', self::refusal(fn () => self::runner()->create($templateId, $file)));
+        self::assertIsInt(self::runner()->create($templateId, $file, ['dryRun' => true]), 'dry runs are never busy');
     }
 
     public function test_the_runner_refuses_what_it_cannot_run(): void
     {
-        $runner = Plugin::getInstance()->container()->get(JobRunner::class);
+        $runner = self::runner();
+        $file = new JobSource(JobSource::FILE, $this->csv);
 
-        self::assertSame('template_not_found', self::refusal(fn () => $runner->create('nope', $this->csv)));
+        self::assertSame('template_not_found', self::refusal(fn () => $runner->create('nope', $file)));
 
         $migrated = Plugin::getInstance()->container()->get(TemplateRepository::class)->create(
             'Needs a rewrite',
@@ -390,7 +379,7 @@ final class JobsApiTest extends TestCase
         self::assertIsArray($migrated);
         self::assertSame(
             'filter_rewrite_needed',
-            self::refusal(fn () => $runner->create((string) $migrated['id'], $this->csv)),
+            self::refusal(fn () => $runner->create((string) $migrated['id'], $file)),
         );
 
         $scheduled = self::template();
@@ -398,72 +387,42 @@ final class JobsApiTest extends TestCase
         $id = $this->save('Scheduled', $scheduled);
         self::assertSame(
             'invalid_options',
-            self::refusal(fn () => $runner->create($id, $this->csv, ['publish' => false])),
+            self::refusal(fn () => $runner->create($id, $file, ['publish' => false])),
         );
 
         $id = $this->save('Delimiters');
         foreach (['', ';;', '\\t', "\n", '"'] as $bad) {
             try {
-                $runner->create($id, $this->csv, ['delimiter' => $bad]);
+                $runner->create($id, $file, ['delimiter' => $bad]);
                 self::fail('Delimiter ' . json_encode($bad) . ' was taken');
             } catch (JobException $e) {
                 self::assertSame('invalid_options', $e->errorCode);
                 self::assertStringStartsWith('delimiter: ', (string) $e->data['problems'][0]);
             }
         }
-        $tab = $runner->create($id, $this->csv, ['delimiter' => "\t"]);
-        self::assertSame('pending', $tab['status']);
-        $runner->runToEnd((int) $tab['id']);
+        $tab = $runner->create($id, $file, ['delimiter' => "\t", 'dryRun' => true]);
+        self::assertSame('created', $runner->get($tab)['status'] ?? null);
+        $runner->runToEnd($tab);
 
         $id = $this->save('Missing file');
-        self::assertSame('file_not_found', self::refusal(fn () => $runner->create($id, $this->csv . '.gone')));
+        self::assertSame(
+            'file_not_found',
+            self::refusal(fn () => $runner->create($id, new JobSource(JobSource::FILE, $this->csv . '.gone'))),
+        );
     }
 
     public function test_the_filter_counts_what_it_leaves_out(): void
     {
         $template = self::template();
         $template['source']['filter'] = "sku != 'A3'";
-        $runner = Plugin::getInstance()->container()->get(JobRunner::class);
-        $job = $runner->runToEnd((int) $runner->create($this->save('Filtered', $template), $this->csv)['id']);
+        $runner = self::runner();
+        $job = $runner->runToEnd($runner->create($this->save('Filtered', $template), new JobSource(JobSource::FILE, $this->csv)));
 
         self::assertSame('completed', $job['status']);
-        self::assertSame(3, $job['stats']['processed']);
-        self::assertSame(1, $job['stats']['created']);
-        self::assertSame(1, $job['stats']['filtered']);
-        self::assertSame(1, $job['stats']['failed']);
-    }
-
-    public function test_a_spent_budget_pauses_after_each_record_and_resumes_where_it_stopped(): void
-    {
-        $c = Plugin::getInstance()->container();
-        $runner = new JobRunner(
-            $c->get(TemplateRepository::class),
-            $c->get(LogRepository::class),
-            $c->get(ChunkQueueInterface::class),
-            new ChunkedProcessor(
-                $c->get(ChunkQueueInterface::class),
-                new TemplateEngine(),
-                new RecordWriter(new TermResolver()),
-                new ImportBudget(seconds: 0.0),
-            ),
-            new ReaderFactory(),
-            $c->get(TemplateValidator::class),
-            $c->get(SettingsStore::class),
-        );
-        $template = self::template();
-        $template['fields']['meta:price'] = ['type' => 'text', 'from' => 'price'];
-        $job = $runner->create($this->save('Paused', $template), $this->csv);
-
-        $statuses = [];
-        do {
-            $job = $runner->run((int) $job['id']);
-            $statuses[] = $job['status'];
-        } while ('completed' !== $job['status'] && count($statuses) < 10);
-
-        self::assertSame(['paused', 'paused', 'completed'], $statuses);
-        self::assertSame(3, $job['stats']['processed']);
-        self::assertSame(3, $job['stats']['created']);
-        self::assertSame('abc', get_post_meta(self::postFor('A2')->ID, 'price', true));
+        self::assertSame(3, $job['read']);
+        self::assertSame(1, $job['counters']['created']);
+        self::assertSame(1, $job['counters']['filtered']);
+        self::assertSame(1, $job['counters']['failed']);
     }
 
     /**
@@ -515,7 +474,13 @@ final class JobsApiTest extends TestCase
      */
     private function call(string $method, string $route, array $body = []): WP_REST_Response
     {
+        $query = [];
+        if (str_contains($route, '?')) {
+            [$route, $search] = explode('?', $route, 2);
+            parse_str($search, $query);
+        }
         $request = new WP_REST_Request($method, '/flux-importer/v1' . $route);
+        $request->set_query_params($query);
         if ([] !== $body) {
             $request->set_header('Content-Type', 'application/json');
             $request->set_body((string) wp_json_encode($body));
@@ -533,6 +498,54 @@ final class JobsApiTest extends TestCase
             'type'     => 'text/csv',
             'size'     => (int) filesize($path),
         ]);
+    }
+
+    /**
+     * A dry run over REST, run to its end.
+     *
+     * @param  array<string, mixed> $extra
+     * @return array<string, mixed>
+     */
+    private function dry(string $templateId, int $fileId, array $extra = []): array
+    {
+        $created = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $fileId, 'dryRun' => true] + $extra);
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+
+        return $this->drive((int) $created->get_data()['id']);
+    }
+
+    /**
+     * The import as the admin makes it: a dry run, then its real run.
+     *
+     * @param  array<string, mixed> $extra
+     * @return array<string, mixed>
+     */
+    private function import(string $templateId, int $fileId, array $extra = []): array
+    {
+        $dry = $this->dry($templateId, $fileId, $extra);
+        $started = $this->call('POST', '/jobs/' . $dry['id'] . '/start');
+        self::assertSame(201, $started->get_status(), (string) wp_json_encode($started->get_data()));
+
+        return $this->drive((int) $started->get_data()['id']);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function drive(int $id): array
+    {
+        for ($i = 0; $i < 100; ++$i) {
+            $ran = $this->call('POST', '/jobs/' . $id . '/run')->get_data();
+            if (! $ran['more']) {
+                return $ran;
+            }
+        }
+        self::fail('The job never ended');
+    }
+
+    private static function runner(): JobRunner
+    {
+        return Plugin::getInstance()->container()->get(JobRunner::class);
     }
 
     private static function refusal(callable $create): string

@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Support;
 
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
+use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use RuntimeException;
 
 /**
  * The scheduler wired as `Plugin` wires it, over `SourcesHarness` (the stub `wpdb`, `FakeServer`, `FakeClock`), with
- * `FakeScheduleJobs` for slice 1's jobs and `MemoryLock` for the options-row lock.
+ * `FakeScheduleJobs` for the runner's jobs and `MemoryLock` for the options-row lock.
  */
 final class ScheduleHarness
 {
@@ -39,7 +41,14 @@ final class ScheduleHarness
         $this->s = new SourcesHarness();
         $this->templates = new TemplateRepository($GLOBALS['wpdb']);
         $this->schedules = new ScheduleRepository($GLOBALS['wpdb']);
-        $this->jobs = new FakeScheduleJobs($this->s->clock);
+        $this->jobs = new FakeScheduleJobs($this->s->clock, 1, 1.0, function (JobSource $source): ?array {
+            $fetch = $this->s->sources->find($source->id)['lastFetch'] ?? null;
+            $path = $fetch instanceof LastFetch ? $this->s->staged->path($fetch->stagedId) : null;
+
+            return null === $path || ! $fetch instanceof LastFetch
+                ? null
+                : ['path' => $path, 'sha256' => $fetch->sha256, 'stagedId' => $fetch->stagedId];
+        });
         $this->lock = new MemoryLock();
         $this->scheduler = new Scheduler(
             $this->schedules,

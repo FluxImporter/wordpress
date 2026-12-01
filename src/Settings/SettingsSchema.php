@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace FluxImporter\Settings;
 
-use FluxImporter\Importer\ChunkedProcessor;
-
 /**
  * The single source of truth for plugin settings: every field's key, type,
  * default, range, secret flag and the wp-config constant that can lock it.
@@ -22,7 +20,7 @@ final class SettingsSchema
     private const FIELDS = [
         'general.chunk_size' => [
             'type'    => 'int',
-            'default' => ChunkedProcessor::DEFAULT_CHUNK_SIZE,
+            'default' => 50,
             'min'     => 1,
             'max'     => 1000,
         ],

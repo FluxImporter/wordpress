@@ -64,19 +64,23 @@ final class XlsxImportTest extends TestCase
             ],
         ]);
 
-        $job = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $fileId]);
+        $job = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $fileId, 'dryRun' => true]);
         self::assertSame(201, $job->get_status(), (string) wp_json_encode($job->get_data()));
-        self::assertSame(2, $job->get_data()['total']);
+        self::assertSame(2, $job->get_data()['recordTotal'], 'the workbook is converted when the job is created');
         self::assertSame(
             [
                 'The header "Name" in column E repeats; it is named "Name_2"',
                 '1 cell right of the last header column (E) was ignored',
             ],
-            $job->get_data()['stats']['warnings'],
+            $job->get_data()['warnings'],
         );
-        $ran = $this->call('POST', '/jobs/' . $job->get_data()['id'] . '/run')->get_data();
+        $dry = $this->call('POST', '/jobs/' . $job->get_data()['id'] . '/run')->get_data();
+        self::assertSame(['completed', 2], [$dry['status'], $dry['counters']['created']], (string) wp_json_encode($dry));
+        $real = $this->call('POST', '/jobs/' . $job->get_data()['id'] . '/start')->get_data();
+        self::assertSame($job->get_data()['warnings'], $real['warnings']);
+        $ran = $this->call('POST', '/jobs/' . $real['id'] . '/run')->get_data();
         self::assertSame('completed', $ran['status'], (string) wp_json_encode($ran));
-        self::assertSame(2, $ran['stats']['created']);
+        self::assertSame(2, $ran['counters']['created']);
 
         $lamp = $this->postFor('X-1');
         self::assertSame('Lamp', $lamp->post_title);
@@ -108,12 +112,12 @@ final class XlsxImportTest extends TestCase
         ]);
 
         $encrypted = $this->upload("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" . str_repeat("\0", 504));
-        $job = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $encrypted]);
+        $job = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $encrypted, 'dryRun' => true]);
         self::assertSame([422, 'source_error'], [$job->get_status(), $job->get_data()['code']]);
         self::assertSame('invalid_source', $job->get_data()['data']['code']);
 
         $large = $this->upload('PK' . str_repeat("\0", XlsxReader::maxBytes() - 1));
-        $job = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $large]);
+        $job = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $large, 'dryRun' => true]);
         self::assertSame([413, 'too_large'], [$job->get_status(), $job->get_data()['code']]);
     }
 

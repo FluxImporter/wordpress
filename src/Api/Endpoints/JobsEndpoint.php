@@ -6,28 +6,28 @@ namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Importer\JobException;
-use FluxImporter\Importer\JobRunner;
-use FluxImporter\Sources\Provider\LastFetch;
-use FluxImporter\Sources\StagedFiles;
-use FluxImporter\Storage\Repositories\FileRepository;
-use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\JobSource;
+use FluxImporter\Jobs\RecordRepository;
+use FluxImporter\Jobs\RecordRow;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
 
 /**
- * `flux-importer/v1/jobs` (spec S16): the list in EmDash's paged shape, creating a job from a template and an
- * uploaded file or a source's last fetch (parity slice 3, spec U24), running its next chunk, and reading it. Slice 6
- * replaces these with EmDash's jobs.
+ * `flux-importer/v1/jobs` (parity slice 6, spec J16): the paged lists of imports and dry runs, creating a dry run, one
+ * step of a job, the real run of a dry run, pause, resume and cancel, and a job's record rows. A real run starts only
+ * from a dry run here (spec J11): `POST jobs` makes dry runs.
  */
 final class JobsEndpoint extends BaseEndpoint
 {
-    public function __construct(
-        private readonly JobRunner $jobs,
-        private readonly FileRepository $files,
-        private readonly SourceRepository $sources,
-        private readonly StagedFiles $staged
-    ) {
+    private const LIST_LIMIT = 20;
+    private const LIST_MAX = 100;
+    private const RECORDS_LIMIT = 50;
+    private const RECORDS_MAX = 200;
+
+    public function __construct(private readonly JobRunner $jobs, private readonly RecordRepository $records)
+    {
     }
 
     public function register(): void
@@ -37,49 +37,58 @@ final class JobsEndpoint extends BaseEndpoint
         $this->registerRoute('jobs', ['methods' => 'POST', 'callback' => [$this, 'create']]);
         $this->registerRoute('jobs/(?P<id>\d+)', ['methods' => 'GET', 'callback' => [$this, 'get']]);
         $this->registerRoute('jobs/(?P<id>\d+)/run', ['methods' => 'POST', 'callback' => [$this, 'run']]);
+        $this->registerRoute('jobs/(?P<id>\d+)/start', ['methods' => 'POST', 'callback' => [$this, 'start']]);
+        $this->registerRoute(
+            'jobs/(?P<id>\d+)/(?P<action>pause|resume|cancel)',
+            ['methods' => 'POST', 'callback' => [$this, 'transition']],
+        );
+        $this->registerRoute('jobs/(?P<id>\d+)/records', ['methods' => 'GET', 'callback' => [$this, 'listRecords']]);
     }
 
-    public function list(): WP_REST_Response
+    public function list(WP_REST_Request $request): WP_REST_Response
     {
-        $items = $this->jobs->recent();
+        $dryRun = rest_sanitize_boolean((string) ($request->get_param('dryRun') ?? ''));
+        $limit = self::bounded($request->get_param('limit'), self::LIST_LIMIT, self::LIST_MAX);
+        $cursor = $request->get_param('cursor');
+        $before = is_numeric($cursor) ? max(0, (int) $cursor) : 0;
+        $page = $this->jobs->page($dryRun, $before, $limit);
+        $last = end($page['items']);
+        $answer = ['items' => $page['items'], 'hasMore' => $page['hasMore'], 'total' => $page['total']];
+        if ($page['hasMore'] && is_array($last)) {
+            $answer['cursor'] = (string) $last['id'];
+        }
 
-        return new WP_REST_Response(['items' => $items, 'hasMore' => false, 'total' => count($items)]);
+        return new WP_REST_Response($answer);
     }
 
     public function create(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $templateId = (string) ($request->get_param('templateId') ?? '');
-        if ('' === $templateId) {
+        $templateId = $request->get_param('templateId');
+        if (! is_string($templateId) || '' === $templateId) {
             return $this->error('invalid_options', 'templateId names the template to run', 400);
         }
         $sourceId = $request->get_param('sourceId');
-        $options = [];
-        if (null !== $sourceId && null !== $request->get_param('fileId')) {
+        $fileId = $request->get_param('fileId');
+        if (null !== $sourceId && null !== $fileId) {
             return $this->error('invalid_options', 'Give fileId or sourceId, not both', 400);
         }
         if (null !== $sourceId && ! is_string($sourceId)) {
             return $this->error('invalid_options', 'sourceId is the id of a source', 400);
         }
-        if (null !== $sourceId) {
-            $source = $this->sources->find($sourceId);
-            if (null === $source) {
-                return $this->error('source_not_found', 'sourceId names no source', 404);
-            }
-            $fetch = $source['lastFetch'];
-            $path = $fetch instanceof LastFetch ? $this->staged->path($fetch->stagedId) : null;
-            if (null === $path) {
-                return $this->error('not_fetched', 'The source has no fetched file; fetch it first', 409);
-            }
-            if (is_string($source['delimiter'])) {
-                $options['delimiter'] = $source['delimiter'];
-            }
-        } else {
-            $file = $this->files->find((int) ($request->get_param('fileId') ?? 0));
-            if (null === $file) {
-                return $this->error('file_not_found', 'fileId names no uploaded file', 404);
-            }
-            $path = (string) $file['path'];
+        if (null === $sourceId && ! is_numeric($fileId)) {
+            return $this->error('invalid_options', 'fileId or sourceId names what to read', 400);
         }
+        if (true !== rest_sanitize_boolean((string) ($request->get_param('dryRun') ?? ''))) {
+            return $this->error(
+                'dry_run_required',
+                'A real run starts from a finished dry run: create a dry run, then POST jobs/{id}/start',
+                409,
+            );
+        }
+        $source = null !== $sourceId
+            ? new JobSource(JobSource::SOURCE, $sourceId)
+            : new JobSource(JobSource::UPLOAD, (string) (int) $fileId);
+        $options = ['dryRun' => true, 'origin' => 'wizard' === $request->get_param('origin') ? 'wizard' : 'api'];
         $delimiter = $request->get_param('delimiter');
         if (is_string($delimiter) && '' !== $delimiter) {
             $options['delimiter'] = $delimiter;
@@ -91,10 +100,12 @@ final class JobsEndpoint extends BaseEndpoint
             $options['publish'] = rest_sanitize_boolean((string) $publish);
         }
         try {
-            return new WP_REST_Response($this->jobs->create($templateId, $path, $options), 201);
+            $id = $this->jobs->create($templateId, $source, $options);
         } catch (JobException $e) {
             return $this->fromException($e);
         }
+
+        return new WP_REST_Response($this->jobs->get($id), 201);
     }
 
     public function get(WP_REST_Request $request): WP_REST_Response|WP_Error
@@ -106,11 +117,71 @@ final class JobsEndpoint extends BaseEndpoint
 
     public function run(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
+        $id = (int) $request->get_param('id');
         try {
-            return new WP_REST_Response($this->jobs->run((int) $request->get_param('id')));
+            $progress = $this->jobs->step($id);
         } catch (JobException $e) {
             return $this->fromException($e);
         }
+
+        return new WP_REST_Response(['more' => $progress->more] + (array) $this->jobs->get($id));
+    }
+
+    public function start(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $dryRunId = (int) $request->get_param('id');
+        $before = $this->jobs->get($dryRunId);
+        try {
+            $id = $this->jobs->start($dryRunId);
+        } catch (JobException $e) {
+            return $this->fromException($e);
+        }
+
+        return new WP_REST_Response($this->jobs->get($id), $id === ($before['startedAs'] ?? null) ? 200 : 201);
+    }
+
+    public function transition(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        try {
+            $job = $this->jobs->transition((int) $request->get_param('id'), (string) $request->get_param('action'));
+        } catch (JobException $e) {
+            return $this->fromException($e);
+        }
+
+        return new WP_REST_Response($job);
+    }
+
+    public function listRecords(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = (int) $request->get_param('id');
+        if (null === $this->jobs->get($id)) {
+            return $this->error('job_not_found', 'Job not found', 404);
+        }
+        $after = $request->get_param('after');
+        $afterSeq = is_numeric($after) ? (int) $after : -1;
+        $limit = self::bounded($request->get_param('limit'), self::RECORDS_LIMIT, self::RECORDS_MAX);
+        $status = $request->get_param('status');
+        $filter = 'change' === $request->get_param('filter') ? RecordRepository::CHANGE : null;
+        if (is_string($status) && '' !== $status) {
+            $filter = $status;
+        }
+        $rows = $this->records->page($id, $afterSeq, $limit + 1, $filter);
+        $items = array_map(static fn (RecordRow $r): array => $r->toArray(), array_slice($rows, 0, $limit));
+        $answer = [
+            'items' => $items,
+            'hasMore' => count($rows) > $limit,
+            'total' => $this->records->count($id, $filter),
+        ];
+        if ($answer['hasMore'] && [] !== $items) {
+            $answer['cursor'] = (string) $items[count($items) - 1]['seq'];
+        }
+
+        return new WP_REST_Response($answer);
+    }
+
+    private static function bounded(mixed $value, int $default, int $max): int
+    {
+        return is_numeric($value) ? max(1, min($max, (int) $value)) : $default;
     }
 
     private function fromException(JobException $e): WP_Error

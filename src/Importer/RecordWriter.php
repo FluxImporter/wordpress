@@ -7,6 +7,7 @@ namespace FluxImporter\Importer;
 use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Destination\FindExistingPostFilter;
 use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Jobs\Fingerprints;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MapContext;
@@ -20,8 +21,8 @@ use WP_Error;
 
 /**
  * Writes one mapped record into a post, a user or a term (spec S9-S12): finds the entry by its key within the target,
- * applies `rules.mode`, writes the core fields, meta (template-format.md §3 "Values written to meta"), `acf:` fields,
- * prefixed fields and terms, and stores the key and the owner on the entry.
+ * writes the core fields, meta (template-format.md §3 "Values written to meta"), `acf:` fields, prefixed fields and
+ * terms, and stores the key, the owner and the fingerprints on the entry. What to write is `RecordPlanner`'s.
  */
 final class RecordWriter
 {
@@ -36,34 +37,24 @@ final class RecordWriter
         $this->prefixes = $prefixes;
     }
 
-    public function write(Template $t, MappedRecord $mapped, mixed $record, MapContext $ctx): ImportResult
-    {
-        $warnings = array_map(
-            static fn (array $w): string => sprintf('%s: %s: %s', $w['field'], $w['code'], $w['message']),
-            $mapped->warnings,
-        );
+    /**
+     * Writes the record into `$existing` (null: a new entity), with the fingerprints of what it mapped (spec J8, J9).
+     * `rules.mode` and the plan are the caller's (`RecordPlanner`); terms a taxonomy mapping may create are created
+     * here.
+     *
+     * @param array<string, string> $fingerprints Mapping name => fingerprint, kept in `Fingerprints::META_KEY`.
+     */
+    public function write(
+        Template $t,
+        MappedRecord $mapped,
+        ?int $existing,
+        MapContext $ctx,
+        array $fingerprints = []
+    ): ImportResult {
+        $warnings = [];
         $entity = $t->entity() ?? 'post';
-        $target = $t->target() ?? [];
-        $hint = match ($entity) {
-            'post' => (string) ($target['postType'] ?? 'post'),
-            'term' => (string) ($target['taxonomy'] ?? ''),
-            default => 'user',
-        };
+        $hint = self::hint($t);
         $key = (string) $mapped->key;
-        $keyField = is_string($t->key()['from'] ?? null) ? (string) $t->key()['from'] : 'key';
-
-        $existing = FindExistingPostFilter::filter($this->find($entity, $hint, $key), $key, $keyField, $hint);
-        $mode = (string) ($t->rules()['mode'] ?? 'upsert');
-        if ('create' === $mode && null !== $existing) {
-            return ImportResult::skipped('exists', array_merge($warnings, [
-                sprintf('key: exists: An entry with the key "%s" exists; rules.mode is create', $key),
-            ]));
-        }
-        if ('update' === $mode && null === $existing) {
-            return ImportResult::skipped('not_found', array_merge($warnings, [
-                sprintf('key: not_found: No entry has the key "%s"; rules.mode is update', $key),
-            ]));
-        }
 
         // Terms first: a record that names a term it can't find writes nothing.
         $termIds = [];
@@ -85,11 +76,6 @@ final class RecordWriter
             $termIds[$taxonomy] = $resolved['ids'];
         }
 
-        $templateArray = self::plain($t->toArray());
-        $plainRecord = self::plain($record);
-        $plainRecord = is_array($plainRecord) ? $plainRecord : ['value' => $plainRecord];
-        do_action('flux_importer/before_import', $plainRecord, $templateArray, $hint);
-
         $core = [];
         $extra = [];
         $prefixes = $this->prefixes();
@@ -109,7 +95,7 @@ final class RecordWriter
         $written = match ($entity) {
             'user' => $this->writeUser($core, $mapped, $existing),
             'term' => $this->writeTerm($core, $mapped, $existing, $hint),
-            default => $this->writePost($core, $mapped, $existing, $hint, $ctx),
+            default => $this->writePost($core, $mapped, $existing, $hint, $ctx, $key),
         };
         if (is_string($written)) {
             return ImportResult::failed($written, $warnings);
@@ -133,19 +119,45 @@ final class RecordWriter
                 );
             }
         }
+        if ([] !== $fingerprints) {
+            update_metadata($entity, $written, Fingerprints::META_KEY, $fingerprints);
+        }
 
-        $status = null === $existing ? 'created' : 'updated';
-        do_action('flux_importer/after_import', $written, $status, $plainRecord, $templateArray);
-
-        return 'created' === $status
+        return null === $existing
             ? ImportResult::created($written, $warnings)
             : ImportResult::updated($written, $warnings);
     }
 
     /**
+     * The entity whose key is `$key` within the template's target, after the `find_existing_post` filter.
+     */
+    public function find(Template $t, string $key): ?int
+    {
+        $entity = $t->entity() ?? 'post';
+        $hint = self::hint($t);
+        $keyField = is_string($t->key()['from'] ?? null) ? (string) $t->key()['from'] : 'key';
+
+        return FindExistingPostFilter::filter($this->lookup($entity, $hint, $key), $key, $keyField, $hint);
+    }
+
+    /**
+     * The post type, the taxonomy, or `user`.
+     */
+    public static function hint(Template $t): string
+    {
+        $target = $t->target() ?? [];
+
+        return match ($t->entity() ?? 'post') {
+            'post' => (string) ($target['postType'] ?? 'post'),
+            'term' => (string) ($target['taxonomy'] ?? ''),
+            default => 'user',
+        };
+    }
+
+    /**
      * The entry of `$entity` whose key is `$key`: within one post type, among users, or within one taxonomy.
      */
-    private function find(string $entity, string $hint, string $key): ?int
+    private function lookup(string $entity, string $hint, string $key): ?int
     {
         // phpcs:disable WordPress.DB.SlowDBQuery.slow_db_query_meta_key, WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- the key lookup
         $ids = match ($entity) {
@@ -188,7 +200,8 @@ final class RecordWriter
         MappedRecord $mapped,
         ?int $existing,
         string $postType,
-        MapContext $ctx
+        MapContext $ctx,
+        string $key
     ): int|string {
         /** @var array<string, mixed> $args What the template writes, so its keys are known only at run time. */
         $args = ['post_type' => $postType];
@@ -229,7 +242,8 @@ final class RecordWriter
             $args['edit_date'] = true;
         }
         if (null === $existing) {
-            $args += ['post_title' => '', 'post_content' => ''];
+            // The key goes in with the post, so a step killed during the insert finds it again (spec J10).
+            $args += ['post_title' => '', 'post_content' => '', 'meta_input' => [Migrator::META_KEY => $key]];
             $result = wp_insert_post(wp_slash($args), true);
         } else {
             $args['ID'] = $existing;
@@ -380,7 +394,11 @@ final class RecordWriter
         return ['post_date' => $value];
     }
 
-    private static function text(mixed $value): string
+    /**
+     * A value as WordPress stores it in a text column: a boolean "1" or "0", a number as JavaScript writes it, JSON
+     * for the rest.
+     */
+    public static function text(mixed $value): string
     {
         if (is_bool($value)) {
             return $value ? '1' : '0';
@@ -398,7 +416,7 @@ final class RecordWriter
     /**
      * A value in `JsonValue::decode` form as plain PHP: objects become associative arrays.
      */
-    private static function plain(mixed $value): mixed
+    public static function plain(mixed $value): mixed
     {
         if ($value instanceof stdClass) {
             $value = get_object_vars($value);

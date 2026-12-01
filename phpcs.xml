@@ -34,9 +34,7 @@
         <exclude-pattern>src/Template/*</exclude-pattern>
         <exclude-pattern>src/Sources/Readers/*</exclude-pattern>
         <exclude-pattern>src/Cli/*</exclude-pattern>
-        <exclude-pattern>src/Importer/ChunkedProcessor.php</exclude-pattern>
         <exclude-pattern>src/Importer/JobException.php</exclude-pattern>
-        <exclude-pattern>src/Importer/JobRunner.php</exclude-pattern>
         <exclude-pattern>src/Importer/RecordWriter.php</exclude-pattern>
         <exclude-pattern>src/Importer/TermResolver.php</exclude-pattern>
         <exclude-pattern>src/Storage/Database/ImporterMigration.php</exclude-pattern>
@@ -47,6 +45,8 @@
         <exclude-pattern>src/Security/*</exclude-pattern>
         <exclude-pattern>src/Storage/Repositories/SourceRepository.php</exclude-pattern>
         <exclude-pattern>src/Api/Endpoints/SourcesEndpoint.php</exclude-pattern>
+        <!-- Jobs, records and the dry run (parity slice 6) port EmDash's jobs the same way. -->
+        <exclude-pattern>src/Jobs/*</exclude-pattern>
     </rule>
     <rule ref="Squiz.Commenting.FunctionComment.MissingParamName">
         <exclude-pattern>src/Template/*</exclude-pattern>

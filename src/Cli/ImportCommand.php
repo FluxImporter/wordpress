@@ -6,7 +6,9 @@ namespace FluxImporter\Cli;
 
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\JobException;
-use FluxImporter\Importer\JobRunner;
+use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\JobSource;
+use FluxImporter\Jobs\RecordRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\TemplateSize;
 use FluxImporter\Template\TemplateValidator;
@@ -14,8 +16,9 @@ use JsonException;
 use stdClass;
 
 /**
- * `wp flux-importer import --template=<id|file.json> --file=<path> [--delimiter=<c>] [--publish=<bool>]` (spec S16):
- * runs a template over a file to the end, in one process.
+ * `wp flux-importer import --template=<id|file.json> --file=<path> [--delimiter=<c>] [--publish=<bool>] [--dry-run]`
+ * (spec S16; parity slice 6, J11): runs a template over a file to the end, in one process. The real run is created
+ * directly, without a dry run first; `--dry-run` plans every record and writes nothing.
  *
  * `--template` is a saved template's id, or a JSON file: a template file (`"format": "fluximporter.template"`) or a
  * bare template. A file never overwrites a saved template: a template under the file's name (the file name for a
@@ -27,7 +30,8 @@ final class ImportCommand
     public function __construct(
         private readonly TemplateRepository $templates,
         private readonly JobRunner $jobs,
-        private readonly TemplateValidator $validator
+        private readonly TemplateValidator $validator,
+        private readonly RecordRepository $records
     ) {
     }
 
@@ -49,6 +53,9 @@ final class ImportCommand
      * [--publish=<bool>]
      * : Write new posts as drafts with false. Default: true
      *
+     * [--dry-run]
+     * : Plan every record and write nothing.
+     *
      * @param list<string>          $args
      * @param array<string, string> $assoc
      */
@@ -65,7 +72,7 @@ final class ImportCommand
             return;
         }
         if ('completed' === $job['status']) {
-            \WP_CLI::success('Import complete.');
+            \WP_CLI::success($job['dryRun'] ? 'Dry run complete.' : 'Import complete.');
         } else {
             \WP_CLI::error(sprintf('The job ended %s.', (string) $job['status']));
         }
@@ -90,30 +97,46 @@ final class ImportCommand
         }
         $templateId = $this->templateId((string) ($assoc['template'] ?? ''), $log);
 
-        $options = ['publish' => self::bool($assoc['publish'] ?? true)];
+        $dryRun = isset($assoc['dry-run']) && self::bool($assoc['dry-run'] ?? true);
+        $options = ['publish' => self::bool($assoc['publish'] ?? true), 'dryRun' => $dryRun, 'origin' => 'cli'];
         if (isset($assoc['delimiter']) && '' !== (string) $assoc['delimiter']) {
             $options['delimiter'] = (string) $assoc['delimiter'];
         }
-        $job = $this->jobs->create($templateId, $file, $options);
-        foreach ((array) ($job['stats']['warnings'] ?? []) as $warning) {
+        $id = $this->jobs->create($templateId, new JobSource(JobSource::FILE, $file), $options);
+        $job = (array) $this->jobs->get($id);
+        foreach ((array) $job['warnings'] as $warning) {
             $log('Warning: ' . (string) $warning);
         }
-        $log(sprintf('Importing %d records.', (int) $job['total']));
+        $log($dryRun ? 'Dry run: nothing is written.' : 'Importing.');
 
-        $job = $this->jobs->runToEnd((int) $job['id'], static function (array $step) use ($log): void {
-            $log(sprintf('Processed %d of %d.', (int) ($step['stats']['processed'] ?? 0), (int) $step['total']));
+        $job = $this->jobs->runToEnd($id, static function (array $step) use ($log): void {
+            $log(sprintf('Read %d records.', (int) $step['read']));
         });
-        $stats = (array) $job['stats'];
+        $counters = (array) $job['counters'];
         $log(sprintf(
-            'Created %d, updated %d, skipped %d, filtered %d, failed %d.',
-            (int) ($stats['created'] ?? 0),
-            (int) ($stats['updated'] ?? 0),
-            (int) ($stats['skipped'] ?? 0),
-            (int) ($stats['filtered'] ?? 0),
-            (int) ($stats['failed'] ?? 0),
+            '%s %d, %s %d, unchanged %d, filtered %d, failed %d.',
+            $dryRun ? 'Would create' : 'Created',
+            (int) ($counters['created'] ?? 0),
+            $dryRun ? 'would update' : 'updated',
+            (int) ($counters['updated'] ?? 0),
+            (int) ($counters['unchanged'] ?? 0),
+            (int) ($counters['filtered'] ?? 0),
+            (int) ($counters['failed'] ?? 0),
         ));
-        foreach ((array) ($stats['errors'] ?? []) as $error) {
-            $log('Error: ' . (string) $error);
+        if (is_array($job['error'])) {
+            $error = $job['error'];
+            $log(sprintf('Error: %s (%s)', (string) ($error['message'] ?? ''), (string) ($error['code'] ?? '')));
+        }
+        foreach ($this->records->page($id, -1, 100, 'failed') as $row) {
+            foreach ($row->errors as $error) {
+                $log(sprintf(
+                    'Record %d%s: %s: %s',
+                    $row->seq + 1,
+                    isset($error['field']) ? ', ' . $error['field'] : '',
+                    (string) $error['code'],
+                    (string) $error['message'],
+                ));
+            }
         }
 
         return $job;

@@ -15,17 +15,19 @@ use WP_Term;
 final class TermResolver
 {
     /**
-     * The term ids for `$paths`, or the first problem.
+     * The term ids for `$paths`, or the first problem. With `$dryRun` (a dry run, spec J8) nothing is created: a
+     * term `create` would make is listed in `new` as its path ("Parent > Child"), and its path's ids are left out.
      *
      * @param  list<list<string>>   $paths
      * @param  array<string, mixed> $mapping The taxonomy mapping: `match`, `create`.
-     * @return array{ids: list<int>}|array{code: string, message: string}
+     * @return array{ids: list<int>, new: list<string>}|array{code: string, message: string}
      */
-    public function resolve(string $taxonomy, array $paths, array $mapping): array
+    public function resolve(string $taxonomy, array $paths, array $mapping, bool $dryRun = false): array
     {
         $bySlug = 'label' !== ($mapping['match'] ?? 'slug');
         $create = true === ($mapping['create'] ?? false);
         $ids = [];
+        $new = [];
         foreach ($paths as $path) {
             $parent = 0;
             $walked = [];
@@ -45,6 +47,11 @@ final class TermResolver
                             implode(' / ', $walked),
                         ));
                     }
+                    if ($dryRun) {
+                        $new[] = implode(' > ', $path);
+                        $parent = -1;
+                        break;
+                    }
                     $args = ['parent' => $parent];
                     if ($bySlug) {
                         $args['slug'] = $segment;
@@ -62,12 +69,12 @@ final class TermResolver
                 }
                 $parent = $found;
             }
-            if (! in_array($parent, $ids, true)) {
+            if ($parent > 0 && ! in_array($parent, $ids, true)) {
                 $ids[] = $parent;
             }
         }
 
-        return ['ids' => $ids];
+        return ['ids' => $ids, 'new' => $new];
     }
 
     /**

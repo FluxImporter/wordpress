@@ -6,7 +6,7 @@ namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
-use FluxImporter\Importer\JobRunner;
+use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Schedules\CronSyntax;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;

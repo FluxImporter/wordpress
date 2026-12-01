@@ -7,6 +7,7 @@ namespace FluxImporter\Schedules;
 use Closure;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\StepBudget;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\StagedFiles;
@@ -81,7 +82,7 @@ final class Scheduler
      * @param SourceRepository           $sources   The saved sources.
      * @param FetchRunner                $fetches   Fetch steps.
      * @param StagedFiles                $staged    The staged and part files.
-     * @param ScheduleJobs               $jobs      Slice 1's jobs, until Task 9.
+     * @param ScheduleJobs               $jobs      The launches' jobs (`RunnerJobs`).
      * @param LockInterface              $lock      One lock per schedule.
      * @param Closure(): float|null      $now    The clock, in seconds.
      * @param Closure(): float|null      $budget A tick's budget; `StepBudget::seconds()` by default.
@@ -329,6 +330,12 @@ final class Scheduler
             }
         }
         $this->staged->sweepParts(self::PART_MAX_AGE, $named, $now);
+        try {
+            // Dry runs idle for an hour go too (parity slice 6, spec J12).
+            $this->jobs->clearDryRuns();
+        } catch (Throwable $e) {
+            ($this->log)('Flux Importer: clearing dry runs: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -507,17 +514,17 @@ final class Scheduler
             $this->end($row, ['lastLaunch' => ['at' => self::iso($this->clock()), 'outcome' => 'unchanged']]);
             return false;
         }
-        $options = ['publish' => (bool) $row['publish']];
+        $options = ['publish' => (bool) $row['publish'], 'force' => $force, 'scheduleId' => (string) $row['id']];
         $marker = self::launchMarker($row);
         if (null !== $marker) {
             $options['launch'] = $marker;
         }
-        $source = $this->sources->find((string) $row['sourceId']);
-        if (is_string($source['delimiter'] ?? null)) {
-            $options['delimiter'] = $source['delimiter'];
-        }
         try {
-            $jobId = $this->jobs->create((string) $row['templateId'], $path, $options);
+            $jobId = $this->jobs->create(
+                (string) $row['templateId'],
+                new JobSource(JobSource::SOURCE, (string) $row['sourceId']),
+                $options,
+            );
         } catch (JobException $e) {
             $code = strtoupper($e->errorCode);
             if ('JOB_IN_PROGRESS' !== $code) {
@@ -525,7 +532,7 @@ final class Scheduler
                 $this->failed($row, $code, self::PAUSES[$code] ?? null);
                 return false;
             }
-            // Slice 1 runs one job of a template at a time. One carrying this launch's marker is its own, made by a
+            // A template runs one real job at a time. One carrying this launch's marker is its own, made by a
             // request that died before recording it: adopt it. Any other (another schedule's, the wizard's, the
             // CLI's) is another import's, whenever it was made, and the launch is busy.
             $active = $this->jobs->active((string) $row['templateId']);
@@ -597,10 +604,23 @@ final class Scheduler
             $this->logFailure($row, 'JOB_FAILED', $e->getMessage());
             $status = 'failed';
         }
-        if (in_array($status, ['pending', 'running', 'paused'], true)) {
+        if (in_array($status, ['created', 'running', 'paused'], true)) {
             return true;
         }
         $patch = [];
+        $last = $row['lastImport'];
+        if ('completed' === $status && $jobId !== (int) ($last['jobId'] ?? 0)) {
+            // A launch that kept its job after a crash never recorded what it imported: record it now (spec J15).
+            $fetched = $this->jobs->fetched($jobId);
+            if (null !== $fetched) {
+                $patch['lastImport'] = $fetched + [
+                    'templateId'       => $row['templateId'],
+                    'templateRevision' => (int) $row['templateRevision'],
+                    'jobId'            => $jobId,
+                    'at'               => self::iso($this->clock()),
+                ];
+            }
+        }
         $reason = match ($status) {
             'failed'    => 'job_failed',
             'cancelled' => 'cancelled',
