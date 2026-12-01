@@ -38,6 +38,7 @@ final class PartXml
         bool $optional = false,
         ?int $maxBytes = null
     ): Generator {
+        self::requireXmlReader();
         $segments = explode('/', $path);
         $parents = count($segments) - 1;
         $url = PartStream::open(self::checked($parts->chunks($part, $maxBytes)));
@@ -132,6 +133,19 @@ final class PartXml
             PartStream::release($url);
             libxml_clear_errors();
             libxml_use_internal_errors($previous);
+        }
+    }
+
+    /**
+     * Refuses the workbook when `ext-xmlreader` isn't loaded, as `ZipParts` does without zip or zlib.
+     *
+     * @param  string $class The reader class, which tests replace.
+     * @throws XlsxError
+     */
+    public static function requireXmlReader(string $class = XMLReader::class): void
+    {
+        if (! class_exists($class)) {
+            throw new XlsxError('Reading .xlsx files needs the PHP extension xmlreader');
         }
     }
 

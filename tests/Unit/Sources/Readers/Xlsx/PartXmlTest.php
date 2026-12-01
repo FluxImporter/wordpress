@@ -76,6 +76,15 @@ final class PartXmlTest extends TestCase
         $this->elements('<w><d><row>&nbsp;</row></d></w>', 'w/d/row');
     }
 
+    public function test_a_missing_xmlreader_extension_is_a_workbook_problem(): void
+    {
+        PartXml::requireXmlReader();
+
+        $this->expectException(XlsxError::class);
+        $this->expectExceptionMessage('Reading .xlsx files needs the PHP extension xmlreader');
+        PartXml::requireXmlReader('FluxImporter\\Tests\\NoSuchXMLReader');
+    }
+
     /**
      * @return list<array<string, mixed>>
      */

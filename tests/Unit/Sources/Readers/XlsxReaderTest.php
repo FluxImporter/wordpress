@@ -132,14 +132,104 @@ final class XlsxReaderTest extends TestCase
         ];
         self::assertGreaterThanOrEqual(self::MIB, 200 * strlen($body));
 
-        if (function_exists('memory_reset_peak_usage')) {
-            memory_reset_peak_usage();
-        }
-        $before = memory_get_usage();
-        $read = $this->read(new XlsxReader(null, null, $zipArchive), $this->file(XlsxBuilder::zip($entries)));
+        $file = $this->file(XlsxBuilder::zip($entries));
+        $read = $this->read(new XlsxReader(null, null, $zipArchive), $file);
         self::assertSame('invalid_source', $read['error'] ?? null);
         self::assertStringContainsString('larger than it declares', (string) $read['message']);
-        self::assertLessThan(16 * self::MIB, memory_get_peak_usage() - $before);
+
+        // The peak is measured in a fresh process: on PHP 8.1 there is no memory_reset_peak_usage(), and this
+        // process's peak depends on which tests ran before.
+        $script = $this->file('<?php require ' . var_export(dirname(__DIR__, 4) . '/vendor/autoload.php', true) . ';'
+            . '$before = memory_get_usage();'
+            . '$reader = new FluxImporter\Sources\Readers\XlsxReader(null, PHP_INT_MAX, '
+            . var_export($zipArchive, true) . ');'
+            . 'foreach ($reader->records(' . var_export($file, true) . ', ["format" => "xlsx"], []) as $r) {}'
+            . 'echo json_encode(["peak" => memory_get_peak_usage() - $before, "code" => $r->code ?? null]);');
+        $out = shell_exec(escapeshellarg(PHP_BINARY) . ' -d memory_limit=256M ' . escapeshellarg($script));
+        $measured = json_decode((string) $out, true);
+        self::assertIsArray($measured, (string) $out);
+        self::assertSame('invalid_source', $measured['code']);
+        self::assertLessThan(16 * self::MIB, $measured['peak']);
+    }
+
+    /**
+     * Workbook-level lists are capped (spec X11): past a cap a small file would otherwise exhaust PHP's memory. Each
+     * case names the entry it adds to, the items already there, the item, the cap and the refusal.
+     *
+     * @return array<string, array{0: int, 1: int, 2: string, 3: int, 4: string}>
+     */
+    public static function listCaps(): array
+    {
+        return [
+            'cell styles' => [4, 1, '<xf numFmtId="0"/>', 65536, 'cell styles'],
+            'number formats' => [4, 0, '<numFmt numFmtId="%d" formatCode="0.0"/>', 65536, 'custom number formats'],
+            'sheets' => [1, 1, '<sheet name="S%d" sheetId="%d" r:id="rId1"/>', 65536, 'sheets'],
+            'relationships' => [
+                2,
+                2,
+                '<Relationship Id="rX%d" Type="x/other" Target="o%d.xml"/>',
+                131072,
+                'relationships',
+            ],
+        ];
+    }
+
+    #[DataProvider('listCaps')]
+    public function test_workbook_lists_past_their_caps_are_invalid_source(
+        int $entry,
+        int $present,
+        string $item,
+        int $cap,
+        string $what
+    ): void {
+        $refusal = sprintf('The workbook has more than %s %s', number_format($cap), $what);
+        foreach ([$cap - $present => null, $cap - $present + 1 => $refusal] as $count => $expected) {
+            $items = '';
+            for ($i = 0; $i < $count; ++$i) {
+                $items .= sprintf($item, $i + 200, $i + 200);
+            }
+            $entries = XlsxBuilder::entries('<row r="1">' . XlsxBuilder::text('A1', 'a') . '</row>'
+                . '<row r="2">' . XlsxBuilder::text('A2', 'b') . '</row>');
+            $data = (string) $entries[$entry]['data'];
+            $entries[$entry]['data'] = match (true) {
+                str_starts_with($item, '<sheet ') => str_replace('</sheets>', $items . '</sheets>', $data),
+                str_starts_with($item, '<Rel') => str_replace('</Relationships>', $items . '</Relationships>', $data),
+                str_starts_with($item, '<xf') => str_replace('</cellXfs>', $items . '</cellXfs>', $data),
+                default => str_replace('<cellXfs', '<numFmts>' . $items . '</numFmts><cellXfs', $data),
+            };
+            $entries[$entry]['method'] = 0;
+            $read = $this->read(new XlsxReader(64 * self::MIB, null, false), $this->file(XlsxBuilder::zip($entries)));
+
+            self::assertSame($expected, $read['message'] ?? null, $count . ' ' . $what);
+            if (null !== $expected) {
+                self::assertSame('invalid_source', $read['error']);
+            }
+        }
+    }
+
+    /**
+     * A template that was never saved may hold `2.0` or `3e0`, which the validator accepts as whole numbers.
+     */
+    public function test_whole_number_floats_choose_the_sheet_and_header_row(): void
+    {
+        foreach (
+            [
+                'xlsx-sheet-number' => ['format' => 'xlsx', 'sheet' => 2.0],
+                'xlsx-header-row-3' => ['format' => 'xlsx', 'headerRow' => 3e0],
+            ] as $name => $source
+        ) {
+            $json = file_get_contents(self::DIR . $name . '.expected.json');
+            self::assertIsString($json);
+            /** @var array<string, mixed> $expected */
+            $expected = JsonValue::decode($json);
+
+            $read = $this->read(new XlsxReader(), self::DIR . $name . '.xlsx', $source);
+            self::assertSame(
+                JsonValue::encode($expected['records']),
+                JsonValue::encode($read['records'] ?? null),
+                $name,
+            );
+        }
     }
 
     #[DataProvider('inflaters')]

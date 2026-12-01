@@ -135,15 +135,15 @@ final class XlsxReader implements ReaderInterface
     private function lines(string $bytes, string $path, array $source): Generator
     {
         $zip = ZipParts::open($bytes, $path, $this->zipArchive);
-        unset($bytes);
         $workbook = Workbook::read($zip);
-        $wanted = $source['sheet'] ?? null;
+        $wanted = self::whole($source['sheet'] ?? null);
         $sheet = $workbook->choose(is_int($wanted) || is_string($wanted) ? $wanted : null);
         $strings = null === $workbook->sharedStrings ? new SharedStrings()
             : Workbook::sharedStrings($zip, $workbook->sharedStrings);
         $dateStyles = null === $workbook->styles ? [] : Workbook::dateStyles($zip, $workbook->styles);
         $converter = new SheetConverter($sheet['part'], $strings, $dateStyles, $workbook->date1904);
-        $headerRow = is_int($source['headerRow'] ?? null) ? $source['headerRow'] : 1;
+        $headerRow = self::whole($source['headerRow'] ?? null);
+        $headerRow = is_int($headerRow) ? $headerRow : 1;
         $quoted = ByteSource::shortName($sheet['name']);
 
         $rows = $converter->rows($zip);
@@ -320,6 +320,16 @@ final class XlsxReader implements ReaderInterface
         ksort($indexes, SORT_NUMERIC);
 
         return $indexes + $rest;
+    }
+
+    /**
+     * A whole-number float (`2.0`, `3e0`, which the validator accepts) as an int; anything else as it is.
+     */
+    private static function whole(mixed $value): mixed
+    {
+        return is_float($value) && is_finite($value) && floor($value) === $value && abs($value) <= PHP_INT_MAX
+            ? (int) $value
+            : $value;
     }
 
     private static function trim(string $text): string
