@@ -145,10 +145,12 @@ final class Scheduler
         $this->sweep($start);
         $this->markDue($start);
         $skip = [];
+        $units = 0;
         while (true) {
             $left = $deadline - $this->clock();
-            if ($left < StepBudget::MIN_SECONDS) {
-                // Too little for a unit: it would run past the tick's budget (spec C6).
+            if ($units > 0 && $left < StepBudget::MIN_SECONDS) {
+                // Too little for another unit: it would run past the tick's budget (spec C6). The first always runs,
+                // so a host whose budget is the 5 s minimum still makes progress.
                 break;
             }
             $row = $this->nextUnit($skip);
@@ -162,6 +164,7 @@ final class Scheduler
                 $skip[$id] = true;
                 continue;
             }
+            ++$units;
             self::allowTime($left);
             try {
                 $again = $this->advance($id, $left);
@@ -187,11 +190,25 @@ final class Scheduler
      */
     private static function allowTime(float $seconds): void
     {
-        $limit = (int) ini_get('max_execution_time');
-        if ($limit > 0 && function_exists('set_time_limit')) {
+        $limit = self::timeLimitFor((int) ini_get('max_execution_time'), $seconds);
+        if (null !== $limit && function_exists('set_time_limit')) {
             // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a host may disable it.
-            @set_time_limit((int) ceil($seconds) + StepBudget::RESERVE_SECONDS);
+            @set_time_limit($limit);
         }
+    }
+
+    /**
+     * The limit to set before a unit of `$seconds` where PHP's is `$current` (0: none, so null): the unit and
+     * `StepBudget::RESERVE_SECONDS`, but never below `$current`. `set_time_limit()` restarts PHP's count, so
+     * this only ever adds time, for the tick and for whatever runs after it in the same request.
+     */
+    public static function timeLimitFor(int $current, float $seconds): ?int
+    {
+        if ($current <= 0) {
+            return null;
+        }
+
+        return max($current, (int) ceil($seconds) + StepBudget::RESERVE_SECONDS);
     }
 
     /**
@@ -205,10 +222,83 @@ final class Scheduler
                 return;
             }
             $this->logFailure($row, 'INTERNAL_ERROR', $e->getMessage());
-            $this->failed($row, 'INTERNAL_ERROR', null);
+            $jobId = $this->launchJob($row);
+            if (null === $jobId) {
+                $this->failed($row, 'INTERNAL_ERROR', null);
+                return;
+            }
+            // The launch has a job: ending it would leave the job to nobody. The failure is recorded and the launch
+            // keeps the job, which the next tick drives to its end.
+            $this->keepJob($row, $jobId);
         } catch (Throwable $again) {
             ($this->log)(sprintf('Flux Importer: schedule %s: %s', $id, $again->getMessage()));
         }
+    }
+
+    /**
+     * The job the schedule's launch created: the one on its row, or the template's unfinished job made under this
+     * launch's marker. Null when it has none.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function launchJob(array $row): ?int
+    {
+        if (null === $row['current']) {
+            return null;
+        }
+        if (isset($row['current']['jobId'])) {
+            return (int) $row['current']['jobId'];
+        }
+        $marker = self::launchMarker($row);
+        $active = null === $marker ? null : $this->jobs->active((string) $row['templateId']);
+
+        return null !== $active && $marker === ($active['launch'] ?? null) ? (int) $active['id'] : null;
+    }
+
+    /**
+     * Records a crashed unit as a failed launch while the launch keeps its job (spec C6).
+     *
+     * @param array<string, mixed> $row
+     */
+    private function keepJob(array $row, int $jobId): void
+    {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $now = $this->clock();
+            $failures = (int) $row['launchFailures'] + 1;
+            $patch = [
+                'current'        => ['phase' => 'job', 'jobId' => $jobId] + (array) $row['current'],
+                'lastLaunch'     => [
+                    'at'        => self::iso($now),
+                    'outcome'   => 'failed',
+                    'errorCode' => 'INTERNAL_ERROR',
+                    'jobId'     => $jobId,
+                ],
+                'launchFailures' => $failures,
+            ];
+            if ($failures >= self::LAUNCH_FAILURES_TO_PAUSE) {
+                $patch += self::pausing($row, 'fetch_failed', $now, $jobId);
+            }
+            if (null !== $this->schedules->write((string) $row['id'], (int) $row['version'], $patch)) {
+                return;
+            }
+            $row = $this->schedules->find((string) $row['id']);
+            if (null === $row) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * The marker a launch's job carries (`<schedule id>:<claim token>`), so the launch adopts its own job and no
+     * other; null for a claim made before markers.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function launchMarker(array $row): ?string
+    {
+        $token = $row['current']['launch'] ?? null;
+
+        return is_string($token) && '' !== $token ? $row['id'] . ':' . $token : null;
     }
 
     /**
@@ -364,8 +454,11 @@ final class Scheduler
 
         return $this->schedules->write((string) $row['id'], (int) $row['version'], [
             'due'     => null,
-            'current' => ['phase' => 'fetch', 'claimedAt' => self::iso($this->clock())]
-                + ($force ? ['force' => true] : []),
+            'current' => [
+                'phase'     => 'fetch',
+                'claimedAt' => self::iso($this->clock()),
+                'launch'    => bin2hex(random_bytes(8)),
+            ] + ($force ? ['force' => true] : []),
         ]);
     }
 
@@ -413,6 +506,10 @@ final class Scheduler
             return false;
         }
         $options = ['publish' => (bool) $row['publish']];
+        $marker = self::launchMarker($row);
+        if (null !== $marker) {
+            $options['launch'] = $marker;
+        }
         $source = $this->sources->find((string) $row['sourceId']);
         if (is_string($source['delimiter'] ?? null)) {
             $options['delimiter'] = $source['delimiter'];
@@ -426,11 +523,11 @@ final class Scheduler
                 $this->failed($row, $code, self::PAUSES[$code] ?? null);
                 return false;
             }
-            // Slice 1 runs one job of a template at a time. One created after this launch's claim is this launch's
-            // own, made by a request that died before recording it: adopt it. Any other is another import's.
+            // Slice 1 runs one job of a template at a time. One carrying this launch's marker is its own, made by a
+            // request that died before recording it: adopt it. Any other (another schedule's, the wizard's, the
+            // CLI's) is another import's, whenever it was made, and the launch is busy.
             $active = $this->jobs->active((string) $row['templateId']);
-            $claimedAt = (string) ($row['current']['claimedAt'] ?? '');
-            if (null === $active || '' === $claimedAt || strcmp($active['createdAt'], $claimedAt) < 0) {
+            if (null === $active || null === $marker || $marker !== ($active['launch'] ?? null)) {
                 $this->end($row, ['lastLaunch' => ['at' => self::iso($this->clock()), 'outcome' => 'busy']
                     + (null === $active ? [] : ['jobId' => $active['id']])]);
                 return false;

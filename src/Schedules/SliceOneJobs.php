@@ -50,6 +50,7 @@ final class SliceOneJobs implements ScheduleJobs
         return null === $job ? null : [
             'id'        => (int) $job['id'],
             'createdAt' => gmdate('Y-m-d\TH:i:s.000\Z', false === $at ? 0 : $at),
+            'launch'    => is_string($job['stats']['launch'] ?? null) ? $job['stats']['launch'] : null,
         ];
     }
 }

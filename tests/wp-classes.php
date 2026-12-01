@@ -125,6 +125,9 @@ if (! class_exists('wpdb')) {
     {
         public string $prefix = 'wp_';
         public string $options = 'wp_options';
+
+        /** @var (\Closure(string, array<string, mixed>): void)|null Runs before each update; a test may throw. */
+        public ?\Closure $onUpdate = null;
         public int $insert_id = 0;
         public string $last_error = '';
 
@@ -201,6 +204,9 @@ if (! class_exists('wpdb')) {
          */
         public function update(string $table, array $data, array $where, mixed $format = null, mixed $whereFormat = null): int
         {
+            if (null !== $this->onUpdate) {
+                ($this->onUpdate)($table, $data);
+            }
             $affected = 0;
             foreach ($this->tables[$table] ?? [] as $i => $row) {
                 if ($this->matches($row, $where)) {
