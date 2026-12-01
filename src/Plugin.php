@@ -44,6 +44,7 @@ final class Plugin
         add_action('admin_notices', [$this, 'migrationNotice']);
         if (defined('WP_CLI') && WP_CLI && class_exists(\WP_CLI::class)) {
             \WP_CLI::add_command('flux-importer import', $this->container->get(\FluxImporter\Cli\ImportCommand::class));
+            \WP_CLI::add_command('flux-importer fetch', $this->container->get(\FluxImporter\Cli\FetchCommand::class));
         }
     }
 
@@ -437,6 +438,8 @@ final class Plugin
                 new \FluxImporter\Api\Endpoints\JobsEndpoint(
                     $c->get(\FluxImporter\Importer\JobRunner::class),
                     $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                    $c->get(\FluxImporter\Sources\StagedFiles::class),
                 ),
         );
         $this->registerSourceServices();
@@ -453,6 +456,8 @@ final class Plugin
         $endpoints = [
             \FluxImporter\Api\Endpoints\TemplatesEndpoint::class,
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
+            \FluxImporter\Api\Endpoints\SourcesEndpoint::class,
+            \FluxImporter\Api\Endpoints\CredentialsEndpoint::class,
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
             \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
             \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
@@ -534,6 +539,32 @@ final class Plugin
                     $c->get(\FluxImporter\Sources\Provider\ProviderRegistry::class),
                     $c->get(\FluxImporter\Security\CredentialStore::class),
                     $c->get(\FluxImporter\Sources\StagedFiles::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\SourcesEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\SourcesEndpoint =>
+                new \FluxImporter\Api\Endpoints\SourcesEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                    $c->get(\FluxImporter\Sources\Provider\ProviderRegistry::class),
+                    $c->get(\FluxImporter\Security\CredentialStore::class),
+                    $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\CredentialsEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\CredentialsEndpoint =>
+                new \FluxImporter\Api\Endpoints\CredentialsEndpoint(
+                    $c->get(\FluxImporter\Security\CredentialStore::class),
+                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Cli\FetchCommand::class,
+            static fn (Container $c): \FluxImporter\Cli\FetchCommand =>
+                new \FluxImporter\Cli\FetchCommand(
+                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                    $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
                 ),
         );
     }

@@ -7,20 +7,26 @@ namespace FluxImporter\Api\Endpoints;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\JobRunner;
+use FluxImporter\Sources\Provider\LastFetch;
+use FluxImporter\Sources\StagedFiles;
 use FluxImporter\Storage\Repositories\FileRepository;
+use FluxImporter\Storage\Repositories\SourceRepository;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
 
 /**
  * `flux-importer/v1/jobs` (spec S16): the list in EmDash's paged shape, creating a job from a template and an
- * uploaded file, running its next chunk, and reading it. Slice 6 replaces these with EmDash's jobs.
+ * uploaded file or a source's last fetch (parity slice 3, spec U24), running its next chunk, and reading it. Slice 6
+ * replaces these with EmDash's jobs.
  */
 final class JobsEndpoint extends BaseEndpoint
 {
     public function __construct(
         private readonly JobRunner $jobs,
-        private readonly FileRepository $files
+        private readonly FileRepository $files,
+        private readonly SourceRepository $sources,
+        private readonly StagedFiles $staged
     ) {
     }
 
@@ -46,11 +52,31 @@ final class JobsEndpoint extends BaseEndpoint
         if ('' === $templateId) {
             return $this->error('invalid_options', 'templateId names the template to run', 400);
         }
-        $file = $this->files->find((int) ($request->get_param('fileId') ?? 0));
-        if (null === $file) {
-            return $this->error('file_not_found', 'fileId names no uploaded file', 404);
-        }
+        $sourceId = $request->get_param('sourceId');
         $options = [];
+        if (null !== $sourceId && null !== $request->get_param('fileId')) {
+            return $this->error('invalid_options', 'Give fileId or sourceId, not both', 400);
+        }
+        if (null !== $sourceId) {
+            $source = $this->sources->find((string) $sourceId);
+            if (null === $source) {
+                return $this->error('source_not_found', 'sourceId names no source', 404);
+            }
+            $fetch = $source['lastFetch'];
+            $path = $fetch instanceof LastFetch ? $this->staged->path($fetch->stagedId) : null;
+            if (null === $path) {
+                return $this->error('not_fetched', 'The source has no fetched file; fetch it first', 409);
+            }
+            if (is_string($source['delimiter'])) {
+                $options['delimiter'] = $source['delimiter'];
+            }
+        } else {
+            $file = $this->files->find((int) ($request->get_param('fileId') ?? 0));
+            if (null === $file) {
+                return $this->error('file_not_found', 'fileId names no uploaded file', 404);
+            }
+            $path = (string) $file['path'];
+        }
         $delimiter = $request->get_param('delimiter');
         if (is_string($delimiter) && '' !== $delimiter) {
             $options['delimiter'] = $delimiter;
@@ -62,7 +88,7 @@ final class JobsEndpoint extends BaseEndpoint
             $options['publish'] = rest_sanitize_boolean((string) $publish);
         }
         try {
-            return new WP_REST_Response($this->jobs->create($templateId, (string) $file['path'], $options), 201);
+            return new WP_REST_Response($this->jobs->create($templateId, $path, $options), 201);
         } catch (JobException $e) {
             return $this->fromException($e);
         }

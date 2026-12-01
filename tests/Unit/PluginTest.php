@@ -355,6 +355,11 @@ final class PluginTest extends TestCase
         self::assertContains('/jobs', $routes);
         self::assertContains('/jobs/(?P<id>\\d+)', $routes);
         self::assertContains('/jobs/(?P<id>\\d+)/run', $routes);
+        self::assertContains('/sources', $routes);
+        self::assertContains('/sources/(?P<id>[A-Za-z0-9-]+)', $routes);
+        self::assertContains('/sources/(?P<id>[A-Za-z0-9-]+)/fetch', $routes);
+        self::assertContains('/credentials', $routes);
+        self::assertContains('/credentials/(?P<name>[^/]+)', $routes);
         self::assertNotContains('/importers', $routes);
         self::assertNotContains('/import/prepare/(?P<id>[a-z0-9-]+)', $routes);
     }

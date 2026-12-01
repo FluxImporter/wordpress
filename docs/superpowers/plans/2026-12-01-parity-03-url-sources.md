@@ -46,7 +46,7 @@ Itineris PHPCS, React with `@wordpress/components`, `@wordpress/env` for the Wor
 `tests/Unit/Security/{UrlGuardTest,CredentialStoreTest}.php`, `tests/WordPress/Sources/StagedFilesTest.php`,
 `tests/Support/FakeTransport.php`.
 
-- [ ] Write the brief's tests, plus `UrlProviderTest`'s 503 `CONNECT_FAILED` case (Ruling 28), and run them: all fail.
+- [x] Write the brief's tests, plus `UrlProviderTest`'s 503 `CONNECT_FAILED` case (Ruling 28), and run them: all fail.
 
 ## Task 2: Secrets
 
@@ -61,7 +61,7 @@ final class CredentialStore { public function set(string $name, string $value, s
     public function delete(string $name): bool; /** @return list<array{name,kind,header?,needsValue?}> */ public function list(): array; }
 ```
 
-- [ ] `SecretBox` (spec U5), `CredentialStore` (U4, U6, U7).
+- [x] `SecretBox` (spec U5), `CredentialStore` (U4, U6, U7).
 
 ## Task 3: The guard and the transport
 
@@ -76,7 +76,7 @@ interface HttpTransport { public function get(ResolvedUrl $target, array $header
     Closure $onHead, Closure $onBody): TransportResult; }
 ```
 
-- [ ] `UrlGuard` (U8-U11), `CurlTransport` (U10, U12) with a test against PHP's built-in server.
+- [x] `UrlGuard` (U8-U11), `CurlTransport` (U10, U12) with a test against PHP's built-in server.
 
 ## Task 4: Providers, staging and the runner
 
@@ -91,7 +91,7 @@ final class FetchRunner { public function step(string $sourceId, bool $force = f
     public function run(string $sourceId, bool $force = false, ?Closure $progress = null): FetchOutcome; }
 ```
 
-- [ ] `UrlProvider` (U13, U14, U16, U19, U21), `StagedFiles` (U18), `SourceRepository` (U1, U3), `FetchRunner`
+- [x] `UrlProvider` (U13, U14, U16, U19, U21), `StagedFiles` (U18), `SourceRepository` (U1, U3), `FetchRunner`
   (U15, U17, U22).
 
 ## Task 5: Routes, CLI and admin
@@ -99,8 +99,8 @@ final class FetchRunner { public function step(string $sourceId, bool $force = f
 **Files:** `src/Api/Endpoints/{SourcesEndpoint,CredentialsEndpoint,JobsEndpoint}.php`, `src/Cli/FetchCommand.php`,
 `src/Plugin.php`, `uninstall.php`, `assets/admin/js/imports/home/sources/*`.
 
-- [ ] Routes (U1, U3, U6, U23, U24), `wp flux-importer fetch`, the Add a source dialog.
+- [x] Routes (U1, U3, U6, U23, U24), `wp flux-importer fetch`, the Add a source dialog.
 
 ## Task 6: Verify
 
-- [ ] Definition of done, the filter, the browser walk.
+- [x] Definition of done, the filter, the browser walk.

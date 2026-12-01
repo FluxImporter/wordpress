@@ -9,8 +9,11 @@ run chunk by chunk through `flux-importer/v1` the way the wizard will call it
 It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
 px wide: each tab, its count against the route's `total`, no New import while
 there is no wizard, and no sideways scroll. Jobs and Templates show what the run
-made; Sources and Schedules have no route yet and show their empty states. The
-retired Create, Run and Edit screens must no longer mount.
+made; Sources is empty and Schedules has no route yet, so both show their empty
+states. It then adds a URL source through the Sources tab's dialog, checks the
+route lists it and the summary counts it, checks a second source by the same
+name is refused, and deletes it through the route. The retired Create, Run and
+Edit screens must no longer mount.
 
 It exists because the unit suites cannot see a whole class of defect. Everything
 here was green in Jest and PHPUnit while the product was broken:
