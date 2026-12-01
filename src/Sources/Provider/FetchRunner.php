@@ -1,0 +1,428 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Sources\Provider;
+
+use Closure;
+use FluxImporter\Importer\StepBudget;
+use FluxImporter\Security\CredentialError;
+use FluxImporter\Security\CredentialStore;
+use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Sources\Url\UrlProvider;
+use FluxImporter\Storage\Repositories\SourceRepository;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Fetches a source in steps (plan P5, spec U15-U17; EmDash `fetchSource`, `plugin/sources.ts:785-845`).
+ *
+ * Each `step()` takes a lease on the source row (compare-and-set on its revision), runs one provider step within the
+ * step budget, and records where the fetch stands on the row (`fetchState`: the step, the time used, the provider's
+ * cursor and the part file). A step that is killed (PHP's time limit) leaves its lease to run out; the next call
+ * counts that step's time and resumes from the part file. A complete fetch is checked (`checkResult`,
+ * `plugin/sources.ts:596-626`), moved into the staged store and saved as `lastFetch`; a failure is saved as
+ * `lastError`, deletes the part file and leaves `lastFetch` as it was.
+ */
+final class FetchRunner
+{
+    /** Added to a step's length for the lease, for the request's own work around it. */
+    public const LEASE_GRACE_SECONDS = 30.0;
+
+    /** A host whose limit can be raised to this runs the whole fetch in one step (P5). */
+    public const ONE_STEP_LIMIT = 150;
+
+    private const CAS_ATTEMPTS = 5;
+
+    /** @var Closure(): float */
+    private readonly Closure $now;
+
+    /** @var Closure(): float */
+    private readonly Closure $stepSeconds;
+
+    /** @var Closure(): int */
+    private readonly Closure $maxBytes;
+
+    /**
+     * @param Closure(): float|null $now         The clock, in seconds.
+     * @param Closure(): float|null $stepSeconds One step's length; `defaultStepSeconds()` by default.
+     * @param Closure(): int|null   $maxBytes    The size limit; `wp_max_upload_size()` by default.
+     */
+    public function __construct(
+        private readonly SourceRepository $sources,
+        private readonly ProviderRegistry $providers,
+        private readonly CredentialStore $credentials,
+        private readonly StagedFiles $staged,
+        ?Closure $now = null,
+        ?Closure $stepSeconds = null,
+        ?Closure $maxBytes = null
+    ) {
+        $this->now = $now ?? static fn (): float => microtime(true);
+        $this->stepSeconds = $stepSeconds ?? static fn (): float => self::defaultStepSeconds();
+        $this->maxBytes = $maxBytes ?? static fn (): int => (int) wp_max_upload_size();
+    }
+
+    /**
+     * One step's length (P5): the whole fetch (120 s) where PHP has no time limit, or `set_time_limit()` can raise it
+     * to 150 s; otherwise `StepBudget::seconds()`.
+     */
+    public static function defaultStepSeconds(): float
+    {
+        $limit = (int) ini_get('max_execution_time');
+        if ($limit > 0 && $limit < self::ONE_STEP_LIMIT && function_exists('set_time_limit')) {
+            // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a host may disable it.
+            if (false !== @set_time_limit(self::ONE_STEP_LIMIT)) {
+                $limit = (int) ini_get('max_execution_time');
+            }
+        }
+        if (0 === $limit || $limit >= self::ONE_STEP_LIMIT) {
+            return (float) FetchLimits::TOTAL_SECONDS;
+        }
+
+        return StepBudget::seconds($limit);
+    }
+
+    /**
+     * Runs the next step of the source's fetch, starting one when none is under way.
+     *
+     * @throws ProviderError When the fetch fails (saved as `lastError`), the source is missing (`NOT_FOUND`), or
+     *                       another request holds the lease (`FETCH_IN_PROGRESS`).
+     */
+    public function step(string $sourceId, bool $force = false): FetchOutcome
+    {
+        $now = $this->clock();
+        $row = $this->sources->find($sourceId);
+        if (null === $row) {
+            throw new ProviderError('NOT_FOUND', sprintf('Source %s not found', $sourceId), 404);
+        }
+        $state = $row['fetchState'];
+        if (is_array($state) && (float) ($state['lockUntil'] ?? 0) > $now) {
+            throw self::busy();
+        }
+        $stepSeconds = (float) ($this->stepSeconds)();
+        if (! is_array($state)) {
+            $state = [
+                'step'        => 0,
+                'startedAt'   => $now,
+                'force'       => $force,
+                'usedSeconds' => 0.0,
+                'cursor'      => null,
+                'part'        => $this->staged->newPartName(),
+            ];
+        } elseif (isset($state['stepStartedAt'])) {
+            // The last step was killed: its time counts, up to a whole step.
+            $state['usedSeconds'] = (float) $state['usedSeconds'] + min(
+                max(0.0, $now - (float) $state['stepStartedAt']),
+                (float) ($state['stepSeconds'] ?? $stepSeconds),
+            );
+        }
+        $state['step'] = (int) $state['step'] + 1;
+        $state['stepStartedAt'] = $now;
+        $state['stepSeconds'] = $stepSeconds;
+        $state['lockUntil'] = $now + $stepSeconds + self::LEASE_GRACE_SECONDS;
+        $leased = $this->sources->update($sourceId, (int) $row['revision'], ['fetchState' => $state]);
+        if (null === $leased) {
+            throw self::busy();
+        }
+
+        try {
+            return $this->run1($leased, $state);
+        } catch (ProviderError $e) {
+            $this->fail($leased, (string) $state['part'], $e);
+            throw $e;
+        }
+    }
+
+    /**
+     * Runs steps until the fetch ends (WP-CLI, tests).
+     *
+     * @param  (Closure(FetchOutcome): void)|null $progress Called after each step that leaves work.
+     * @throws ProviderError As step() does.
+     */
+    public function run(string $sourceId, bool $force = false, ?Closure $progress = null): FetchOutcome
+    {
+        do {
+            $outcome = $this->step($sourceId, $force);
+            if (! $outcome->done && null !== $progress) {
+                $progress($outcome);
+            }
+        } while (! $outcome->done);
+
+        return $outcome;
+    }
+
+    /**
+     * Forgets the fetch under way, deleting its part file (a source that was reconfigured or deleted).
+     *
+     * @param array<string, mixed>|null $state The row's `fetchState`.
+     */
+    public function discard(?array $state): void
+    {
+        if (is_string($state['part'] ?? null)) {
+            $this->staged->deletePart($state['part']);
+        }
+    }
+
+    /**
+     * Deletes a staged file unless a source still names it.
+     */
+    public function deleteIfUnused(string $stagedId): void
+    {
+        if (! $this->sources->usesStaged($stagedId)) {
+            $this->staged->delete($stagedId);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed> $row   The row, leased.
+     * @param  array<string, mixed> $state Its fetch state.
+     * @throws ProviderError When the step fails.
+     */
+    private function run1(array $row, array $state): FetchOutcome
+    {
+        $kind = (string) $row['kind'];
+        $provider = $this->providers->get($kind);
+        if (null === $provider) {
+            throw new ProviderError(
+                'PROVIDER_MISSING',
+                sprintf('No source provider is registered for kind "%s"', $kind),
+                409,
+            );
+        }
+        [$config, $secrets] = $this->inputs($row, $provider);
+        $force = true === $state['force'];
+        $last = $row['lastFetch'];
+        $previous = $last instanceof LastFetch && ! $force && $this->staged->exists($last->stagedId) ? $last : null;
+        $limits = new FetchLimits(($this->maxBytes)(), (float) $state['stepSeconds'], (float) $state['usedSeconds']);
+        if ($limits->remainingSeconds() <= 0.0) {
+            throw ProviderError::fetchFailed(sprintf('The download did not finish within %d s', $limits->totalSeconds));
+        }
+        try {
+            $partPath = $this->staged->partPath((string) $state['part']);
+        } catch (RuntimeException $e) {
+            throw ProviderError::fetchFailed($e->getMessage());
+        }
+        $input = new FetchStepInput(
+            $config,
+            $secrets,
+            $previous,
+            $force,
+            is_array($state['cursor'] ?? null) ? $state['cursor'] : null,
+            $partPath,
+            $limits,
+            $this->now,
+        );
+        try {
+            $result = $provider->fetchStep($input);
+        } catch (ProviderError $e) {
+            throw $e->httpStatus >= 400 && $e->httpStatus <= 599
+                ? $e
+                : new ProviderError($e->errorCode, $e->getMessage(), 503, $e->responseStatus, $e->remote);
+        } catch (Throwable) {
+            // Its message could quote a secret.
+            throw new ProviderError('PROVIDER_FAILED', 'The source provider failed');
+        }
+        $elapsed = max(0.0, $this->clock() - (float) $state['stepStartedAt']);
+        $state['usedSeconds'] = (float) $state['usedSeconds'] + $elapsed;
+
+        if (FetchStepResult::MORE === $result->kind) {
+            unset($state['stepStartedAt'], $state['lockUntil']);
+            $state['cursor'] = $result->cursor;
+            $this->save($row, ['fetchState' => $state]);
+            clearstatcache(true, $partPath);
+            return new FetchOutcome(false, (int) $state['step'], is_file($partPath) ? (int) filesize($partPath) : 0);
+        }
+
+        $fetch = $this->checked($result, $previous, $partPath);
+        if (FetchStepResult::UNCHANGED === $result->kind) {
+            $this->staged->deletePart((string) $state['part']);
+            $this->save($row, ['lastFetch' => $fetch, 'lastError' => null, 'fetchState' => null]);
+            return new FetchOutcome(true, (int) $state['step'], $fetch->bytes, false, $fetch);
+        }
+
+        try {
+            $stagedId = $this->staged->stage($partPath);
+        } catch (RuntimeException $e) {
+            throw ProviderError::fetchFailed($e->getMessage());
+        }
+        $fetch = $fetch->with(['stagedId' => $stagedId, 'records' => null]);
+        try {
+            $this->save($row, ['lastFetch' => $fetch, 'lastError' => null, 'fetchState' => null]);
+        } catch (ProviderError $e) {
+            $this->staged->delete($stagedId);
+            throw $e;
+        }
+        if ($last instanceof LastFetch && $last->stagedId !== $stagedId) {
+            $this->deleteIfUnused($last->stagedId);
+        }
+
+        return new FetchOutcome(true, (int) $state['step'], $fetch->bytes, true, $fetch);
+    }
+
+    /**
+     * The provider's config and secrets: for a URL source, its URL and its header credential; for another kind, its
+     * config and each credential `config.credentials` names (`plugin/sources.ts:527-546`, `:718-722`).
+     *
+     * @param  array<string, mixed> $row
+     * @return array{array<string, mixed>, array<string, string>}
+     * @throws ProviderError CREDENTIAL_MISSING, CREDENTIALS_UNAVAILABLE.
+     */
+    private function inputs(array $row, SourceProviderInterface $provider): array
+    {
+        if (UrlProvider::KIND === $provider->kind()) {
+            $config = ['url' => (string) $row['url']];
+            $secrets = [];
+            if (is_string($row['credential'])) {
+                $credential = $this->credential($row['credential']);
+                if (CredentialStore::HEADER !== $credential['kind']) {
+                    throw new ProviderError('CREDENTIAL_MISSING', sprintf(
+                        'Credential "%s" is a secret, not a header credential',
+                        $row['credential'],
+                    ), 409);
+                }
+                $config['credentialHeader'] = (string) ($credential['header'] ?? '');
+                $secrets['credential'] = $credential['value'];
+            }
+            return [$config, $secrets];
+        }
+        $config = is_array($row['config']) ? $row['config'] : [];
+        $secrets = [];
+        foreach (is_array($config['credentials'] ?? null) ? $config['credentials'] : [] as $secret => $name) {
+            $secrets[(string) $secret] = $this->credential((string) $name)['value'];
+        }
+
+        return [$config, $secrets];
+    }
+
+    /**
+     * @return array{kind: string, header?: string, value: string}
+     * @throws ProviderError CREDENTIAL_MISSING when it is gone or can't be decrypted; CREDENTIALS_UNAVAILABLE.
+     */
+    private function credential(string $name): array
+    {
+        try {
+            $credential = $this->credentials->credential($name);
+        } catch (CredentialError $e) {
+            throw new ProviderError($e->errorCode, $e->getMessage(), $e->status);
+        }
+        if (null === $credential) {
+            throw new ProviderError('CREDENTIAL_MISSING', $this->credentials->has($name)
+                ? sprintf('Credential "%s" can\'t be read, as the site\'s keys changed; set its value again', $name)
+                : sprintf('Credential "%s" does not exist', $name), 409);
+        }
+
+        return $credential;
+    }
+
+    /**
+     * The provider's result, checked against what this fetch wrote (`checkResult`): changed, the part file with its
+     * exact size and SHA-256; unchanged, the previous fetch's file, hash and size. Anything else could point the row at
+     * another file or skip new content as already imported.
+     *
+     * @throws ProviderError PROVIDER_BAD_RESULT.
+     */
+    private function checked(FetchStepResult $result, ?LastFetch $previous, string $partPath): LastFetch
+    {
+        $fetch = $result->fetch;
+        $bad = new ProviderError(
+            'PROVIDER_BAD_RESULT',
+            'The source provider returned a fetch result that does not match what it fetched',
+        );
+        if (null === $fetch || ! LastFetch::validState($fetch->state)) {
+            throw $bad;
+        }
+        if (FetchStepResult::UNCHANGED === $result->kind) {
+            if (
+                null === $previous || $fetch->stagedId !== $previous->stagedId
+                || $fetch->sha256 !== $previous->sha256 || $fetch->bytes !== $previous->bytes
+            ) {
+                throw $bad;
+            }
+            return null === $fetch->records && null !== $previous->records
+                ? $fetch->with(['records' => $previous->records])
+                : $fetch;
+        }
+        clearstatcache(true, $partPath);
+        if (
+            ! is_file($partPath) || (int) filesize($partPath) !== $fetch->bytes
+            || hash_file('sha256', $partPath) !== $fetch->sha256
+        ) {
+            throw $bad;
+        }
+
+        return $fetch;
+    }
+
+    /**
+     * Writes onto the newest row while it is the same source with the same fetch: another write (a rename) only
+     * moves the revision. A source deleted or reconfigured meanwhile is `CONFLICT`.
+     *
+     * @param  array<string, mixed> $read  The row the step leased.
+     * @param  array<string, mixed> $patch
+     * @throws ProviderError CONFLICT.
+     */
+    private function save(array $read, array $patch): void
+    {
+        for ($attempt = 0; $attempt < self::CAS_ATTEMPTS; $attempt++) {
+            $current = $this->sources->find((string) $read['id']);
+            if (null === $current || ! self::sameFetch($current, $read)) {
+                throw new ProviderError('CONFLICT', 'The source was deleted or reconfigured during the fetch', 409);
+            }
+            if (null !== $this->sources->update((string) $read['id'], (int) $current['revision'], $patch)) {
+                return;
+            }
+        }
+        throw new ProviderError('CONFLICT', 'The source kept changing during the fetch; try again', 409);
+    }
+
+    /**
+     * Saves a failure as `lastError` and ends the fetch. Best effort: a source deleted or reconfigured meanwhile is
+     * left alone.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function fail(array $row, string $part, ProviderError $e): void
+    {
+        $this->staged->deletePart($part);
+        $error = ['at' => LastFetch::iso($this->clock()), 'code' => $e->errorCode, 'message' => $e->getMessage()];
+        if (null !== $e->responseStatus) {
+            $error['status'] = $e->responseStatus;
+        }
+        if (null !== $e->remote) {
+            $error['remote'] = $e->remote;
+        }
+        try {
+            $this->save($row, ['lastError' => $error, 'fetchState' => null]);
+        } catch (ProviderError $conflict) {
+            // Reconfigured or deleted: the error belongs to the old setup.
+            unset($conflict);
+        }
+    }
+
+    /**
+     * Whether two rows are the same source in the same fetch: kind, URL, credential, config and part file.
+     *
+     * @param array<string, mixed> $a
+     * @param array<string, mixed> $b
+     */
+    private static function sameFetch(array $a, array $b): bool
+    {
+        return $a['kind'] === $b['kind'] && $a['url'] === $b['url'] && $a['credential'] === $b['credential']
+            && wp_json_encode($a['config']) === wp_json_encode($b['config'])
+            && ($a['fetchState']['part'] ?? null) === ($b['fetchState']['part'] ?? null);
+    }
+
+    private static function busy(): ProviderError
+    {
+        return new ProviderError(
+            'FETCH_IN_PROGRESS',
+            'A step of this source\'s fetch is running; try again in a few seconds',
+            409,
+        );
+    }
+
+    private function clock(): float
+    {
+        return (float) ($this->now)();
+    }
+}

@@ -18,6 +18,9 @@ final class Migrator
     /** The version that turns importers into templates (spec S14). */
     public const TEMPLATES_VERSION = 6;
 
+    /** The version that adds `fluximporter_sources` (parity slice 3). */
+    public const SOURCES_VERSION = 7;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -91,7 +94,28 @@ final class Migrator
             KEY idx_uploaded (uploaded_at)
         ) {$charsetCollate};";
 
-        dbDelta([$templates, $logs, $files]);
+        // Version 7 (parity slice 3): saved sources, with the fetch a source is in the middle of.
+        $sources = "CREATE TABLE {$prefix}fluximporter_sources (
+            id varchar(36) NOT NULL,
+            name varchar(255) NOT NULL,
+            kind varchar(64) NOT NULL DEFAULT 'url',
+            url text,
+            credential varchar(64),
+            config longtext,
+            delimiter varchar(8),
+            last_fetch longtext,
+            last_error longtext,
+            staged_id varchar(32),
+            fetch_state longtext,
+            revision int NOT NULL DEFAULT 1,
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (id),
+            KEY idx_name (name(191)),
+            KEY idx_staged (staged_id)
+        ) {$charsetCollate};";
+
+        dbDelta([$templates, $logs, $files, $sources]);
 
         $failure = $this->migrateImporters($wpdb);
         if (null !== $failure) {

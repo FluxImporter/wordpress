@@ -20,6 +20,7 @@ global $wpdb;
 
 $tables = [
     $wpdb->prefix . 'fluximporter_templates',
+    $wpdb->prefix . 'fluximporter_sources',
     // Left by a site that never upgraded to database version 6.
     $wpdb->prefix . 'fluximporter_importers',
     $wpdb->prefix . 'fluximporter_logs',
@@ -31,6 +32,24 @@ foreach ($tables as $table) {
 }
 
 delete_option('flux_importer_db_version');
+delete_option(\FluxImporter\Security\CredentialStore::OPTION);
+
+// Fetched source files, and the parts of fetches that never finished.
+$fluxImporterFiles = rtrim((string) wp_upload_dir()['basedir'], '/') . '/flux-importer';
+$fluxImporterEmpty = static function (string $dir): void {
+    if (is_dir($dir) && [] === array_diff(scandir($dir) ?: [], ['.', '..'])) {
+        rmdir($dir); // phpcs:ignore WordPress.WP.AlternativeFunctions
+    }
+};
+foreach (['staged', 'parts'] as $fluxImporterDir) {
+    foreach (glob($fluxImporterFiles . '/' . $fluxImporterDir . '/{,.}*', GLOB_BRACE) ?: [] as $fluxImporterFile) {
+        if (is_file($fluxImporterFile)) {
+            wp_delete_file($fluxImporterFile);
+        }
+    }
+    $fluxImporterEmpty($fluxImporterFiles . '/' . $fluxImporterDir);
+}
+$fluxImporterEmpty($fluxImporterFiles);
 
 // flux_importer_settings is shared with the predecessor plugin. Every section this plugin
 // declares is removed — the ai section included, whose key names it shares with the
