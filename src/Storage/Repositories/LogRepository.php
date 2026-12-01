@@ -82,6 +82,25 @@ final class LogRepository
         return array_values(array_map(fn (array $r): array => $this->decodeStats($r), $rows));
     }
 
+    /**
+     * The newest rows first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function recent(int $limit): array
+    {
+        $table = $this->table();
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is safe prefix+constant
+        $query = "SELECT * FROM {$table} ORDER BY id DESC LIMIT %d";
+        // @phpstan-ignore-next-line argument.type -- table name is safe prefix+constant
+        $sql = $this->wpdb->prepare($query, max(1, $limit)); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        $rows = $this->wpdb->get_results($sql, ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        if (! is_array($rows)) {
+            return [];
+        }
+        return array_values(array_map(fn (array $r): array => $this->decodeStats($r), $rows));
+    }
+
     public function delete(int $id): bool
     {
         return $this->wpdb->delete($this->table(), ['id' => $id], ['%d']) > 0;

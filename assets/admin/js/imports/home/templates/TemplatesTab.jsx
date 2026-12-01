@@ -15,7 +15,7 @@ import { TabContent, TabSummary } from '../TabContent.jsx';
  * @return {JSX.Element} The tab.
  */
 export function TemplatesTab( { list } ) {
-	const n = list.items.length;
+	const n = list.total;
 	return (
 		<TabContent
 			list={ list }
@@ -33,9 +33,11 @@ export function TemplatesTab( { list } ) {
 						'flux-importer'
 					) }
 				>
-					<Button variant="secondary" href={ WIZARD_URL }>
-						{ __( 'Open the wizard', 'flux-importer' ) }
-					</Button>
+					{ WIZARD_URL ? (
+						<Button variant="secondary" href={ WIZARD_URL }>
+							{ __( 'Open the wizard', 'flux-importer' ) }
+						</Button>
+					) : null }
 				</EmptyState>
 			}
 			summary={

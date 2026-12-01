@@ -28,10 +28,19 @@
     </rule>
 
     <!-- The template engine and the readers port EmDash's TypeScript: their PHPStan types document only the
-         parameters that need them, and SourceError is thrown through private helpers. -->
+         parameters that need them, and SourceError is thrown through private helpers. The template runner, its
+         storage and the importer migration (parity slice 1) follow the same rule. -->
     <rule ref="Squiz.Commenting.FunctionComment.ParamNameNoMatch">
         <exclude-pattern>src/Template/*</exclude-pattern>
         <exclude-pattern>src/Sources/Readers/*</exclude-pattern>
+        <exclude-pattern>src/Cli/*</exclude-pattern>
+        <exclude-pattern>src/Importer/ChunkedProcessor.php</exclude-pattern>
+        <exclude-pattern>src/Importer/JobException.php</exclude-pattern>
+        <exclude-pattern>src/Importer/JobRunner.php</exclude-pattern>
+        <exclude-pattern>src/Importer/RecordWriter.php</exclude-pattern>
+        <exclude-pattern>src/Importer/TermResolver.php</exclude-pattern>
+        <exclude-pattern>src/Storage/Database/ImporterMigration.php</exclude-pattern>
+        <exclude-pattern>src/Storage/Repositories/TemplateRepository.php</exclude-pattern>
     </rule>
     <rule ref="Squiz.Commenting.FunctionComment.MissingParamName">
         <exclude-pattern>src/Template/*</exclude-pattern>

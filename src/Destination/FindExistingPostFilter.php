@@ -91,6 +91,15 @@ final class FindExistingPostFilter
     {
         [$value, $field] = self::lookupArguments($payload);
 
+        return self::filter($existingId, $value, $field, $postType);
+    }
+
+    /**
+     * The hook for a template's key (spec S15): `$value` is the record's key and `$field` the key's `from` path, or
+     * `key` for a key read with an expression. The answer is cast as apply() describes.
+     */
+    public static function filter(?int $existingId, mixed $value, string $field, string $postType): ?int
+    {
         /** @var mixed $filtered */
         $filtered = apply_filters(
             'flux_importer/find_existing_post',

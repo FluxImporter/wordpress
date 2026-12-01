@@ -39,6 +39,15 @@ const rows = ( n, extra = {} ) =>
 	Array.from( { length: n }, ( _, i ) => ( { id: `id-${ i }`, ...extra } ) );
 
 /**
+ * A list route's answer in EmDash's paged shape (Ruling 9).
+ *
+ * @param {Object[]} items The page's rows.
+ * @param {Object}   more  Other keys: `hasMore`, `cursor`, `total`.
+ * @return {Object} The answer.
+ */
+const page = ( items, more = {} ) => ( { items, hasMore: false, ...more } );
+
+/**
  * Answers each list route from `routes`, keyed by the route after the namespace.
  * A value under `reject` rejects as apiFetch does; anything missing is the
  * "route does not exist yet" 404.
@@ -59,7 +68,12 @@ function answer( routes ) {
 	} );
 }
 
-const EMPTY = { jobs: [], templates: [], sources: [], schedules: [] };
+const EMPTY = {
+	jobs: page( [] ),
+	templates: page( [] ),
+	sources: page( [] ),
+	schedules: page( [] ),
+};
 
 function openAt( search ) {
 	window.history.replaceState( null, '', `/wp-admin/admin.php${ search }` );
@@ -73,14 +87,14 @@ beforeEach( () => {
 describe( 'Home', () => {
 	it( 'renders four tabs with counts', async () => {
 		answer( {
-			jobs: [
+			jobs: page( [
 				...rows( 21, { status: 'completed' } ),
 				{ id: 'r', status: 'running' },
 				{ id: 'f', status: 'failed' },
-			],
-			templates: rows( 3 ),
-			sources: rows( 2 ),
-			schedules: rows( 1 ),
+			] ),
+			templates: page( rows( 3 ) ),
+			sources: page( rows( 2 ) ),
+			schedules: page( rows( 1 ) ),
 		} );
 		render( <Home /> );
 
@@ -98,9 +112,10 @@ describe( 'Home', () => {
 		expect(
 			screen.getByRole( 'heading', { level: 1, name: 'Imports' } )
 		).toBeInTheDocument();
+		// No wizard until Task 15, so no New import that leads nowhere.
 		expect(
-			screen.getByRole( 'link', { name: 'New import' } )
-		).toHaveAttribute( 'href', 'admin.php?page=flux-importer-create' );
+			screen.queryByRole( 'link', { name: 'New import' } )
+		).not.toBeInTheDocument();
 		// The summary line says the count in words, zero parts dropped.
 		expect(
 			await screen.findByText(
@@ -151,10 +166,9 @@ describe( 'Home', () => {
 				'Bring in a CSV, JSON, XML or Excel file, or a URL feed. Every run shows up here.'
 			)
 		).toBeInTheDocument();
-		// No second New import: the header already has it.
 		expect(
-			screen.getAllByRole( 'link', { name: 'New import' } )
-		).toHaveLength( 1 );
+			screen.queryByRole( 'link', { name: 'New import' } )
+		).not.toBeInTheDocument();
 	} );
 
 	it( 'shows the empty state when the route does not exist yet', async () => {
@@ -267,7 +281,7 @@ describe( 'Home', () => {
 	} );
 
 	it( 'mentions Pro nowhere but the Sources empty state', async () => {
-		answer( { ...EMPTY, sources: rows( 2 ) } );
+		answer( { ...EMPTY, sources: page( rows( 2 ) ) } );
 		openAt( '?page=flux-importer&tab=sources' );
 		const { container } = render( <Home /> );
 
@@ -289,7 +303,7 @@ describe( 'Home', () => {
 	} );
 
 	it( 'lists what a schedule still needs', async () => {
-		answer( { ...EMPTY, templates: rows( 1 ) } );
+		answer( { ...EMPTY, templates: page( rows( 1 ) ) } );
 		openAt( '?page=flux-importer&tab=schedules' );
 		render( <Home /> );
 
@@ -300,5 +314,65 @@ describe( 'Home', () => {
 			await screen.findByText( '1 template saved' )
 		).toBeInTheDocument();
 		expect( screen.getByText( 'No URL source yet' ) ).toBeInTheDocument();
+	} );
+
+	it( 'counts from total when the answer gives one', async () => {
+		answer( {
+			...EMPTY,
+			templates: page( rows( 2 ), {
+				hasMore: true,
+				cursor: 'c2',
+				total: 40,
+			} ),
+		} );
+		openAt( '?page=flux-importer&tab=templates' );
+		render( <Home /> );
+
+		expect(
+			await screen.findByText(
+				whole(
+					'P',
+					'40 templates · saved mappings you can reuse or share'
+				)
+			)
+		).toBeInTheDocument();
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'tab', { name: 'Templates' } )
+			).toHaveTextContent( '40' )
+		);
+	} );
+
+	it( 'counts the page when the answer has no total', async () => {
+		answer( { ...EMPTY, templates: page( rows( 2 ), { hasMore: true } ) } );
+		render( <Home /> );
+
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'tab', { name: 'Templates' } )
+			).toHaveTextContent( '2' )
+		);
+	} );
+
+	it( 'fails a list answered in the old bare-array shape', async () => {
+		answer( { ...EMPTY, jobs: rows( 2 ) } );
+		render( <Home /> );
+
+		expect( await screen.findByRole( 'alert' ) ).toHaveTextContent(
+			'Imports could not be loaded.'
+		);
+	} );
+
+	it( 'offers no wizard from the Templates empty state yet', async () => {
+		answer( EMPTY );
+		openAt( '?page=flux-importer&tab=templates' );
+		render( <Home /> );
+
+		expect(
+			await screen.findByRole( 'heading', { name: 'No templates yet' } )
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'link', { name: 'Open the wizard' } )
+		).not.toBeInTheDocument();
 	} );
 } );

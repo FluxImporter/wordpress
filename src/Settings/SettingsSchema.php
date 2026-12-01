@@ -26,10 +26,6 @@ final class SettingsSchema
             'min'     => 1,
             'max'     => 1000,
         ],
-        'reconciliation.enabled' => [
-            'type'    => 'bool',
-            'default' => true,
-        ],
         'queue.redis_host' => [
             'type'       => 'string',
             'default'    => '',

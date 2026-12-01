@@ -15,13 +15,7 @@ final class ActivatorTest extends TestCase
     {
         $GLOBALS['wp_test_calls'] = [];
         $GLOBALS['wp_test_options'] = [];
-        $GLOBALS['wpdb'] = new class {
-            public string $prefix = 'wp_';
-            public function get_charset_collate(): string
-            {
-                return '';
-            }
-        };
+        $GLOBALS['wpdb'] = new \wpdb();
     }
 
     public function test_activate_runs_migrator(): void

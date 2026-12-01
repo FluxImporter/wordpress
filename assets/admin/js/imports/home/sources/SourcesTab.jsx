@@ -47,7 +47,7 @@ function ProLine() {
  * @return {JSX.Element} The tab.
  */
 export function SourcesTab( { list } ) {
-	const n = list.items.length;
+	const n = list.total;
 	return (
 		<TabContent
 			list={ list }

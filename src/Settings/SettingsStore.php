@@ -133,11 +133,6 @@ final class SettingsStore
         return max(1, (int) ($this->all()['general']['chunk_size'] ?? 1));
     }
 
-    public function reconciliationEnabled(): bool
-    {
-        return (bool) ($this->all()['reconciliation']['enabled'] ?? true);
-    }
-
     /**
      * @return array{host: string, port: int, password: string}
      */

@@ -1,9 +1,9 @@
-// End-to-end walk of the FluxImporter admin against the local WordPress at test.test.
+// End-to-end walk of the FluxImporter admin against a local WordPress (wp-env or test.test).
 // Every locator is scoped to the plugin's React root so WordPress admin chrome
 // (sidebar "Posts", "Editor", ...) can never be matched by accident.
 
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,9 +43,8 @@ if ( '1' !== process.env.FLUX_E2E_ACK_SETTINGS_RESET ) {
 	process.exit( 2 );
 }
 
-const FIXTURE = `${ HERE }/fixture-products.json`;
 const CSV_FIXTURE = `${ HERE }/fixture-semicolons.csv`;
-const NAME = `E2E Products ${ Date.now() }`;
+const NAME = `E2E Semicolons ${ Date.now() }`;
 
 const consoleErrors = [];
 const pageErrors = [];
@@ -100,17 +99,33 @@ page.on( 'response', async ( r ) => {
 	}
 } );
 
-const wiz = () => page.locator( '#flux-importer-create' );
 const importsApp = () => page.locator( '#flux-importer-imports' );
-const runApp = () => page.locator( '#flux-importer-run' );
 const settingsApp = () => page.locator( '#flux-importer-settings' );
 
-const card = ( root, description ) =>
-	root.locator( 'button[data-selected]' ).filter( { hasText: description } );
-
-async function next( root ) {
-	await root.getByRole( 'button', { name: 'Next', exact: true } ).click();
-	await page.waitForTimeout( 900 );
+/**
+ * Calls the plugin's REST API from the admin page, with the nonce the page was given.
+ *
+ * @param {string} method The HTTP method.
+ * @param {string} route  The route after the namespace ("jobs").
+ * @param {Object} [body] A JSON body.
+ * @return {Promise<{status: number, body: Object}>} The answer.
+ */
+async function rest( method, route, body ) {
+	return page.evaluate(
+		async ( [ m, r, b ] ) => {
+			const { restUrl, restNonce } = window.fluxImporterMain;
+			const res = await fetch( restUrl + r, {
+				method: m,
+				headers: {
+					'X-WP-Nonce': restNonce,
+					...( b ? { 'Content-Type': 'application/json' } : {} ),
+				},
+				body: b ? JSON.stringify( b ) : undefined,
+			} );
+			return { status: res.status, body: await res.json() };
+		},
+		[ method, route, body ]
+	);
 }
 
 // ---------------------------------------------------------------- login
@@ -124,84 +139,6 @@ await step( page, 'login', async () => {
 	] );
 	return 'logged in';
 } );
-
-// ---------------------------------------------------------- imports home
-// Until each slice adds its list route, every tab is empty: a missing route
-// (404 rest_no_route) shows the empty state, never the failed one.
-const HOME_TABS = {
-	jobs: [ 'Jobs', 'No imports yet' ],
-	templates: [ 'Templates', 'No templates yet' ],
-	sources: [ 'Sources', 'No URL sources yet' ],
-	schedules: [ 'Schedules', 'No schedules yet' ],
-};
-
-for ( const width of [ 1280, 782 ] ) {
-	await step( page, `imports-home-${ width }`, async () => {
-		await page.setViewportSize( { width, height: 900 } );
-		await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
-		await importsApp().waitFor( { timeout: 20000 } );
-		const tabs = importsApp().getByRole( 'tab' );
-		if ( ( await tabs.count() ) !== 4 ) {
-			throw new Error( `expected 4 tabs, got ${ await tabs.count() }` );
-		}
-		const newImport = importsApp().getByRole( 'link', { name: 'New import' } );
-		if ( ( await newImport.getAttribute( 'href' ) ) !== 'admin.php?page=flux-importer-create' ) {
-			throw new Error( 'New import does not lead to the wizard' );
-		}
-		const seen = [];
-		for ( const [ id, [ label, empty ] ] of Object.entries( HOME_TABS ) ) {
-			await importsApp().getByRole( 'tab', { name: label } ).click();
-			await importsApp().getByRole( 'heading', { name: empty } ).waitFor( { timeout: 10000 } );
-			if ( ! page.url().includes( `tab=${ id }` ) ) {
-				throw new Error( `the URL did not keep tab=${ id }: ${ page.url() }` );
-			}
-			if ( ( await importsApp().getByRole( 'alert' ).count() ) > 0 ) {
-				throw new Error( `${ label } shows the failed state` );
-			}
-			const overflow = await page.evaluate(
-				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
-			);
-			if ( overflow > 0 ) {
-				throw new Error( `${ label } scrolls sideways by ${ overflow }px at ${ width }px` );
-			}
-			// The tab underline slides for 0.1 s; let it settle before the picture.
-			await page.waitForTimeout( 400 );
-			await shot( page, `imports-home-${ id }-${ width }` );
-			seen.push( `${ label }: ${ await tabs.filter( { hasText: label } ).innerText() }`.replace( /\n/g, ' ' ) );
-		}
-		const pro = importsApp().getByRole( 'link', { name: /Flux Importer Pro/ } );
-		await importsApp().getByRole( 'tab', { name: 'Sources' } ).click();
-		if ( ( await pro.getAttribute( 'href' ) ) !== 'https://www.fluximporter.com/pricing/' ) {
-			throw new Error( 'the Sources empty state has no pricing link' );
-		}
-		await page.reload( { waitUntil: 'networkidle' } );
-		await importsApp().waitFor( { timeout: 20000 } );
-		const selected = importsApp().getByRole( 'tab', { selected: true } );
-		if ( ( await selected.innerText() ).split( '\n' )[ 0 ] !== 'Sources' ) {
-			throw new Error( 'a reload did not reopen the Sources tab' );
-		}
-		return `${ seen.join( '; ' ) }; no sideways scroll; reload keeps the tab`;
-	} );
-}
-await page.setViewportSize( { width: 1500, height: 1100 } );
-
-/**
- * The Run link for an importer, from the Run Import screen's picker: the old
- * importer list is gone, and the Imports home's Templates tab lands with slice 1.
- *
- * @param {string} name The importer's name.
- * @return {Promise<string>} The href.
- */
-async function runHrefFor( name ) {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-run`, { waitUntil: 'networkidle' } );
-	await runApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 2000 );
-	const link = runApp().getByRole( 'link', { name, exact: true } );
-	if ( ( await link.count() ) === 0 ) {
-		throw new Error( `"${ name }" is not in the Run Import picker` );
-	}
-	return link.first().getAttribute( 'href' );
-}
 
 // AI must be off for the post walk: the site may carry a real key from the
 // predecessor plugin, and this walk never makes a live provider call.
@@ -226,201 +163,9 @@ await step( page, 'settings-ai-off', async () => {
 	return 'provider set to None';
 } );
 
-// -------------------------------------------------------- wizard step 1
-await step( page, 'step1-choose-source', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, { waitUntil: 'networkidle' } );
-	await wiz().waitFor( { timeout: 20000 } );
-	await wiz().getByLabel( 'Importer name' ).fill( NAME );
-	const cards = await wiz().locator( 'button[data-selected]' ).count();
-	await shot( page, 'wizard-1-choose-source' );
-	await card( wiz(), 'Upload a JSON, CSV, or XML file' ).click();
-	await page.waitForTimeout( 500 );
-	return `${ cards } source cards; selected File`;
-} );
-
-await step( page, 'step2-upload-file', async () => {
-	await next( wiz() );
-	await wiz().getByText( 'Configure file source' ).waitFor( { timeout: 15000 } );
-	await wiz().locator( 'input[type="file"]' ).setInputFiles( FIXTURE );
-	await page.waitForTimeout( 6000 );
-	await shot( page, 'wizard-2-configure-source' );
-	const t = await wiz().innerText();
-	if ( /Upload failed|Drag a file here/i.test( t ) && ! /fixture-products\.json/.test( t ) ) {
-		throw new Error( 'upload did not attach: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 200 ) );
-	}
-	// AI is off (settings-ai-off, above): the button must exist but stay disabled,
-	// and the hint must point the user at Settings rather than silently doing nothing.
-	const detectBtn = wiz().getByRole( 'button', { name: 'Detect setup' } );
-	if ( ( await detectBtn.count() ) === 0 ) {
-		throw new Error( 'no Detect setup button on Step 2' );
-	}
-	if ( await detectBtn.isEnabled() ) {
-		throw new Error( 'Detect setup is enabled although AI is off' );
-	}
-	if ( ! /Connect a provider under Settings/.test( t ) ) {
-		throw new Error( 'no hint about connecting a provider under Settings' );
-	}
-	return t.replace( /\n+/g, ' | ' ).slice( 0, 260 );
-} );
-
-await step( page, 'step3-add-a-filter', async () => {
-	await next( wiz() );
-	await page.waitForTimeout( 2500 );
-	// A real filter rule, so the edit round trip has something to lose.
-	await wiz().getByRole( 'button', { name: 'Add rule' } ).click();
-	await page.waitForTimeout( 600 );
-	await wiz().getByLabel( 'Field' ).last().fill( 'category' );
-	await wiz().getByLabel( 'Operator' ).last().selectOption( { label: 'contains' } );
-	await wiz().getByLabel( 'Value' ).last().fill( 'a' );
-	await page.waitForTimeout( 1500 );
-	await shot( page, 'wizard-3-filters' );
-	return ( await wiz().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 240 );
-} );
-
-await step( page, 'step4-destination', async () => {
-	await next( wiz() );
-	await wiz().getByText( 'Set destination' ).first().waitFor( { timeout: 15000 } );
-	await page.waitForTimeout( 800 );
-	const postCard = wiz()
-		.locator( 'button[data-selected]' )
-		.filter( { has: page.locator( 'span', { hasText: /^Post$/ } ) } );
-	if ( await postCard.count() ) {
-		await postCard.first().click();
-	} else {
-		await wiz().locator( 'button[data-selected]' ).first().click();
-	}
-	await page.waitForTimeout( 1800 );
-	const sel = wiz().locator( 'select' ).first();
-	if ( await sel.count() ) {
-		await sel.selectOption( { label: 'Posts' } ).catch( async () => {
-			await sel.selectOption( { index: 1 } ).catch( () => {} );
-		} );
-	}
-	await page.waitForTimeout( 1200 );
-	await shot( page, 'wizard-4-destination' );
-	return ( await wiz().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 260 );
-} );
-
-await step( page, 'step5-mapping', async () => {
-	await next( wiz() );
-	await wiz().getByText( 'Map fields' ).first().waitFor( { timeout: 15000 } );
-	await page.waitForTimeout( 4000 );
-	// Map the post title to the record's "name" field, otherwise every record fails
-	// validation with title_required.
-	await wiz().getByLabel( 'Title source' ).selectOption( 'name' );
-	await page.waitForTimeout( 2500 );
-	const suggest = wiz().getByRole( 'button', { name: 'Suggest mappings' } );
-	if ( await suggest.isEnabled() ) {
-		throw new Error( 'Suggest mappings is enabled although AI is off' );
-	}
-	if ( ! /Connect a provider under/.test( await wiz().innerText() ) ) {
-		throw new Error( 'no hint about connecting a provider' );
-	}
-	await shot( page, 'wizard-5-mapping' );
-	return ( await wiz().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 400 );
-} );
-
-await step( page, 'step5-map-sku-to-meta', async () => {
-	await wiz().getByRole( 'button', { name: 'Add mapping' } ).click();
-	await page.waitForTimeout( 800 );
-	const row = wiz().locator( 'select' );
-	// Source field select is the one offering the record's keys.
-	await wiz().getByLabel( 'Source field' ).last().selectOption( 'sku' );
-	await page.waitForTimeout( 400 );
-	await wiz().getByLabel( 'Kind' ).last().selectOption( 'meta' );
-	await page.waitForTimeout( 400 );
-	// Deliberately NOT the same name as the unique field below. composeIdentity()
-	// used to look the unique field up in the meta bucket only, so this mismatch
-	// failed every record with identity_unresolved.
-	await wiz().getByLabel( 'Meta key' ).last().fill( 'product_sku' );
-	await page.waitForTimeout( 1200 );
-	await shot( page, 'wizard-5-mapping-rule' );
-	return `${ await row.count() } selects in mapping step`;
-} );
-
-await step( page, 'step5-pick-unique-field', async () => {
-	const sku = wiz().getByRole( 'checkbox', { name: 'sku' } );
-	if ( await sku.count() ) {
-		await sku.first().check();
-	} else {
-		const boxes = wiz().locator( 'input[type="checkbox"]' );
-		if ( ( await boxes.count() ) === 0 ) {
-			throw new Error( 'no unique-field checkboxes in the mapping step' );
-		}
-		await boxes.first().check();
-	}
-	await page.waitForTimeout( 1000 );
-	await shot( page, 'wizard-5-unique-picked' );
-	return 'unique field = sku';
-} );
-
-await step( page, 'save-as-draft', async () => {
-	await wiz().getByRole( 'button', { name: 'Save as draft' } ).click();
-	await page.waitForTimeout( 4000 );
-	await shot( page, 'wizard-saved' );
-	return 'saved';
-} );
-
-// ------------------------------------------------ back to the run picker
-const runHref = await step( page, 'run-picker-shows-new-importer', async () => {
-	const href = await runHrefFor( NAME );
-	await shot( page, 'run-picker-after-create' );
-	return href;
-} );
-
-// ------------------------------------------------------------- run page
-await step( page, 'run-page-publish-gate', async () => {
-	if ( ! runHref ) throw new Error( 'no Run href from the picker' );
-	await page.goto( `${ ADMIN }/${ runHref.replace( /^\.?\//, '' ) }`, { waitUntil: 'networkidle' } );
-	await runApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 3000 );
-	await shot( page, 'run-publish-gate' );
-	return ( await runApp().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 300 );
-} );
-
-await step( page, 'publish', async () => {
-	const btn = runApp().getByRole( 'button', { name: 'Publish', exact: true } );
-	if ( ( await btn.count() ) === 0 ) {
-		throw new Error( 'no Publish button — gate not offering publish' );
-	}
-	await btn.click();
-	await page.waitForTimeout( 3500 );
-	await shot( page, 'run-after-publish' );
-	const text = await runApp().innerText();
-	if ( /Could not publish/i.test( text ) ) {
-		throw new Error( ( text.match( /Could not publish[^\n]*/i ) || [ '' ] )[ 0 ] );
-	}
-	return text.replace( /\n+/g, ' | ' ).slice( 0, 300 );
-} );
-
-await step( page, 'run-import', async () => {
-	const btn = runApp().getByRole( 'button', { name: 'Run import' } );
-	if ( ( await btn.count() ) === 0 ) {
-		throw new Error( 'no "Run import" button' );
-	}
-	await btn.click();
-	await page.waitForTimeout( 1500 );
-	await shot( page, 'run-in-progress' );
-	for ( let i = 0; i < 40; i++ ) {
-		const t = await runApp().innerText();
-		if ( /complete|finished|Imported|created/i.test( t ) ) break;
-		await page.waitForTimeout( 1000 );
-	}
-	await page.waitForTimeout( 1500 );
-	await shot( page, 'run-completion' );
-	return ( await runApp().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 400 );
-} );
-
-// ------------------------------------------------------ a term importer
-// Two of three destination types were unpublishable: validateForPublish()
-// demanded post_type before reading entity_type, and the Destination step only
-// renders a post-type selector for posts. This walk publishes AND runs a term
-// importer, with its unique field left unmapped.
-const TERM_NAME = `E2E Terms ${ Date.now() }`;
-
 // ------------------------------------------------------------------ settings
-// Chunk size drops to 2 here so the five-product term run below has to split
-// into three chunks; that is the proof the setting reaches the engine.
+// Chunk size drops to 2 here so the three-record job below has to split into two
+// chunks; that is the proof the setting reaches the job.
 await step( page, 'settings-page-renders', async () => {
 	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
 		waitUntil: 'networkidle',
@@ -520,262 +265,191 @@ await step( page, 'settings-ai-bad-key', async () => {
 	return 'invalid key rejected without leaking it';
 } );
 
-await step( page, 'term-create-and-upload', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, { waitUntil: 'networkidle' } );
-	await wiz().waitFor( { timeout: 20000 } );
-	await wiz().getByLabel( 'Importer name' ).fill( TERM_NAME );
-	await card( wiz(), 'Upload a JSON, CSV, or XML file' ).click();
-	await next( wiz() );
-	await wiz().getByText( 'Configure file source' ).waitFor( { timeout: 15000 } );
-	await wiz().locator( 'input[type="file"]' ).setInputFiles( FIXTURE );
-	await page.waitForTimeout( 6000 );
-	// AI is configured with a key the provider will reject (settings-ai-bad-key,
-	// above), and the source is ready, so Detect setup must fire the request rather
-	// than staying disabled.
-	const detectBtn = wiz().getByRole( 'button', { name: 'Detect setup' } );
-	if ( ! ( await detectBtn.isEnabled() ) ) {
-		throw new Error( 'Detect setup is disabled although a provider, key and source are ready' );
+// ------------------------------------------------------- template, job, run
+// The wizard comes with Task 15; until then a template is saved, and a job created and
+// run, through flux-importer/v1 the way the wizard will call it.
+let fileId = null;
+let templateId = null;
+let jobId = null;
+
+await step( page, 'rest-upload-the-csv', async () => {
+	await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+	await importsApp().waitFor( { timeout: 20000 } );
+	const csv = readFileSync( CSV_FIXTURE, 'utf8' );
+	const answer = await page.evaluate( async ( text ) => {
+		const { restUrl, restNonce } = window.fluxImporterMain;
+		const form = new FormData();
+		form.append( 'file', new File( [ text ], 'fixture-semicolons.csv', { type: 'text/csv' } ) );
+		const res = await fetch( restUrl + 'files', {
+			method: 'POST',
+			headers: { 'X-WP-Nonce': restNonce },
+			body: form,
+		} );
+		return { status: res.status, body: await res.json() };
+	}, csv );
+	if ( 201 !== answer.status ) {
+		throw new Error( `upload answered ${ answer.status }: ${ JSON.stringify( answer.body ).slice( 0, 200 ) }` );
 	}
-	await detectBtn.click();
-	for ( let i = 0; i < 75; i++ ) {
-		if ( ( await wiz().locator( '[role="alert"]' ).count() ) > 0 ) break;
-		await page.waitForTimeout( 1000 );
-	}
-	await shot( page, 'term-detect-setup-rejected' );
-	const detectAlertText = await wiz().locator( '[role="alert"]' ).first().innerText();
-	if ( ! /The AI provider answered 401/.test( detectAlertText ) ) {
-		throw new Error( 'no provider error shown: ' + detectAlertText.slice( 0, 200 ) );
-	}
-	if ( ! /\*\*\*/.test( detectAlertText ) ) {
-		throw new Error(
-			'expected the stubbed provider\'s redacted 401 answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? got: '
-				+ detectAlertText.slice( 0, 200 )
-		);
-	}
-	if ( /sk-ant-e2e-invalid-key/.test( detectAlertText ) ) {
-		throw new Error( 'the key appeared in the error' );
-	}
-	return 'uploaded';
+	fileId = answer.body.data.id;
+	return `file ${ fileId }`;
 } );
 
-await step( page, 'term-destination', async () => {
-	await next( wiz() ); // filters: none
-	await page.waitForTimeout( 1500 );
-	await next( wiz() );
-	await wiz().getByText( 'Set destination' ).first().waitFor( { timeout: 15000 } );
-	await card( wiz(), 'Create or update taxonomy terms' ).click();
-	await page.waitForTimeout( 1800 );
-	await wiz().getByLabel( 'Taxonomy' ).selectOption( 'category' );
+await step( page, 'rest-save-a-template', async () => {
+	const template = {
+		version: 1,
+		source: { format: 'csv' },
+		target: { entity: 'post', postType: 'post' },
+		key: { from: 'sku' },
+		fields: {
+			post_title: { type: 'text', from: 'name' },
+			'meta:price': { type: 'number', from: 'price' },
+		},
+		rules: { mode: 'upsert', updateFields: [ 'post_title', 'meta:price' ] },
+	};
+	const bad = await rest( 'POST', 'templates', { name: NAME, template: { ...template, version: 2 } } );
+	if ( 400 !== bad.status || 'invalid_template' !== bad.body.code ) {
+		throw new Error( `an invalid template answered ${ bad.status } ${ bad.body.code }` );
+	}
+	const answer = await rest( 'POST', 'templates', { name: NAME, description: 'Browser walk', template } );
+	if ( 201 !== answer.status ) {
+		throw new Error( `save answered ${ answer.status }: ${ JSON.stringify( answer.body ).slice( 0, 200 ) }` );
+	}
+	templateId = answer.body.template.id;
+	const again = await rest( 'POST', 'templates', { name: NAME, template } );
+	if ( 409 !== again.status || 'name_taken' !== again.body.code ) {
+		throw new Error( `a second save under the name answered ${ again.status } ${ again.body.code }` );
+	}
+	return `template ${ templateId }; problems ${ answer.body.check.problems.length }; invalid and duplicate refused`;
+} );
+
+await step( page, 'rest-create-and-run-the-job', async () => {
+	const created = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';' } );
+	if ( 201 !== created.status ) {
+		throw new Error( `create answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
+	}
+	jobId = created.body.id;
+	if ( 3 !== created.body.total || 2 !== created.body.chunks ) {
+		throw new Error( `expected 3 records in 2 chunks, got ${ created.body.total } in ${ created.body.chunks }` );
+	}
+	let job = created.body;
+	let calls = 0;
+	while ( [ 'pending', 'running', 'paused' ].includes( job.status ) && calls < 20 ) {
+		const ran = await rest( 'POST', `jobs/${ jobId }/run` );
+		if ( 200 !== ran.status ) {
+			throw new Error( `run answered ${ ran.status }: ${ JSON.stringify( ran.body ).slice( 0, 200 ) }` );
+		}
+		job = ran.body;
+		calls += 1;
+	}
+	if ( 'completed' !== job.status || 3 !== job.stats.created ) {
+		throw new Error( `job ended ${ job.status }: ${ JSON.stringify( job.stats ).slice( 0, 300 ) }` );
+	}
+	const read = await rest( 'GET', `jobs/${ jobId }` );
+	if ( 'completed' !== read.body.status ) {
+		throw new Error( 'GET jobs/<id> does not say completed' );
+	}
+	return `job ${ jobId } completed in ${ calls } run calls; created ${ job.stats.created }`;
+} );
+
+await step( page, 'verify-posts-created', async () => {
+	await page.goto( `${ ADMIN }/edit.php?post_type=post&s=Semicolon`, { waitUntil: 'networkidle' } );
 	await page.waitForTimeout( 1000 );
-	await shot( page, 'term-destination' );
-	return 'Term / category';
+	await shot( page, 'posts-list' );
+	// Assert on the table rows, not the page text: the search heading echoes the term.
+	const titles = [ 'Semicolon Lamp', 'Semicolon Clock', 'Semicolon Board' ];
+	for ( const title of titles ) {
+		const row = page.locator( '#the-list tr' ).filter( { hasText: title } );
+		if ( ( await row.count() ) === 0 ) {
+			throw new Error( `no post row titled "${ title }"` );
+		}
+	}
+	return 'three posts, one per record';
 } );
 
-await step( page, 'term-mapping-unmapped-unique-field', async () => {
-	await next( wiz() );
-	await wiz().getByText( 'Map fields' ).first().waitFor( { timeout: 15000 } );
-	await page.waitForTimeout( 4000 );
-	await wiz().getByLabel( 'Title source' ).selectOption( 'name' );
-	await page.waitForTimeout( 1500 );
-	// AI is configured with a key the provider will reject: the plumbing must show
-	// the provider's answer inline and leave the step usable.
-	const suggest = wiz().getByRole( 'button', { name: 'Suggest mappings' } );
-	if ( ! ( await suggest.isEnabled() ) ) {
-		throw new Error( 'Suggest mappings is disabled although a provider and key are saved' );
-	}
-	await suggest.click();
-	// A title source is already set, so the confirm gate fires before the request is sent.
-	await wiz().getByText( 'Replace the current mappings?' ).waitFor( { timeout: 5000 } );
-	await wiz().getByRole( 'button', { name: 'Replace' } ).click();
-	for ( let i = 0; i < 75; i++ ) {
-		if ( ( await wiz().locator( '[role="alert"]' ).count() ) > 0 ) break;
-		await page.waitForTimeout( 1000 );
-	}
-	await shot( page, 'term-mapping-suggest-rejected' );
-	const alertText = await wiz().locator( '[role="alert"]' ).first().innerText();
-	if ( ! /The AI provider answered 401/.test( alertText ) ) {
-		throw new Error( 'no provider error shown: ' + alertText.slice( 0, 200 ) );
-	}
-	if ( ! /\*\*\*/.test( alertText ) ) {
-		throw new Error(
-			'expected the stubbed provider\'s redacted 401 answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? got: '
-				+ alertText.slice( 0, 200 )
-		);
-	}
-	if ( /sk-ant-e2e-invalid-key/.test( alertText ) ) {
-		throw new Error( 'the key appeared in the error' );
-	}
-	// No mapping rule for sku at all — identity must come from the record.
-	await wiz().getByRole( 'checkbox', { name: 'sku' } ).first().check();
-	await page.waitForTimeout( 800 );
-	await shot( page, 'term-mapping' );
-	await wiz().getByRole( 'button', { name: 'Save as draft' } ).click();
-	await page.waitForTimeout( 4000 );
-	return 'saved';
-} );
+// ---------------------------------------------------------- imports home
+// Jobs and Templates now have routes and show what the run above made; Sources and
+// Schedules have none yet, so a missing route (404 rest_no_route) shows the empty
+// state, never the failed one.
+const HOME_TABS = {
+	jobs: [ 'Jobs', /^\d+ imports?\b/ ],
+	templates: [ 'Templates', /^\d+ templates?\b/ ],
+	sources: [ 'Sources', 'No URL sources yet' ],
+	schedules: [ 'Schedules', 'No schedules yet' ],
+};
 
-await step( page, 'term-publish', async () => {
-	const href = await runHrefFor( TERM_NAME );
-	await page.goto( `${ ADMIN }/${ href.replace( /^\.?\//, '' ) }`, { waitUntil: 'networkidle' } );
-	await runApp().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 3000 );
-	await runApp().getByRole( 'button', { name: 'Publish', exact: true } ).click();
-	await page.waitForTimeout( 3500 );
-	await shot( page, 'term-after-publish' );
-	const t = await runApp().innerText();
-	if ( /Could not publish|Fix these before publishing/i.test( t ) ) {
-		throw new Error( 'term publish rejected: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-	}
-	return 'published';
-} );
-
-await step( page, 'term-run', async () => {
-	// The prepare response is the authoritative chunk count: with chunk size 2 the
-	// five fixture products must split into three.
-	const prepared = page.waitForResponse(
-		( r ) => r.url().includes( '/flux-importer/v1/import/prepare/' ) && r.request().method() === 'POST'
-	).catch( () => null );
-	await runApp().getByRole( 'button', { name: 'Run import' } ).click();
-	const prepareResponse = await prepared;
-	if ( ! prepareResponse ) {
-		throw new Error( 'no import/prepare response' );
-	}
-	const prepareBody = await prepareResponse.json();
-	const totalChunks = prepareBody?.data?.total_chunks;
-	for ( let i = 0; i < 40; i++ ) {
-		if ( /complete|finished/i.test( await runApp().innerText() ) ) break;
-		await page.waitForTimeout( 1000 );
-	}
-	await page.waitForTimeout( 1500 );
-	await shot( page, 'term-completion' );
-	const t = ( await runApp().innerText() ).replace( /\n+/g, ' | ' );
-	const failed = ( t.match( /FAILED \| (\d+)/ ) || [] )[ 1 ];
-	const created = ( t.match( /CREATED \| (\d+)/ ) || [] )[ 1 ];
-	if ( failed !== '0' || ! created || created === '0' ) {
-		throw new Error( `term run: CREATED ${ created } FAILED ${ failed } :: ${ t.slice( 0, 300 ) }` );
-	}
-	if ( totalChunks !== 3 ) {
-		throw new Error( `expected 3 chunks at chunk size 2, prepare reported ${ totalChunks }` );
-	}
-	return `CREATED ${ created } FAILED ${ failed } in ${ totalChunks } chunks`;
-} );
-
-await step( page, 'term-verify-terms-exist', async () => {
-	await page.goto( `${ ADMIN }/edit-tags.php?taxonomy=category&s=Terracotta+Planter`, {
-		waitUntil: 'networkidle',
+for ( const width of [ 1280, 782 ] ) {
+	await step( page, `imports-home-${ width }`, async () => {
+		await page.setViewportSize( { width, height: 900 } );
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		const tabs = importsApp().getByRole( 'tab' );
+		if ( ( await tabs.count() ) !== 4 ) {
+			throw new Error( `expected 4 tabs, got ${ await tabs.count() }` );
+		}
+		// No wizard until Task 15, so no New import leading nowhere.
+		if ( ( await importsApp().getByRole( 'link', { name: 'New import' } ).count() ) > 0 ) {
+			throw new Error( 'New import is shown with no wizard to open' );
+		}
+		const seen = [];
+		for ( const [ id, [ label, expected ] ] of Object.entries( HOME_TABS ) ) {
+			await importsApp().getByRole( 'tab', { name: label } ).click();
+			if ( 'string' === typeof expected ) {
+				await importsApp().getByRole( 'heading', { name: expected } ).waitFor( { timeout: 10000 } );
+			} else {
+				const summary = importsApp().locator( '.flux-imports-summary' );
+				await summary.waitFor( { timeout: 10000 } );
+				if ( ! expected.test( await summary.innerText() ) ) {
+					throw new Error( `${ label } summary reads "${ await summary.innerText() }"` );
+				}
+			}
+			if ( ! page.url().includes( `tab=${ id }` ) ) {
+				throw new Error( `the URL did not keep tab=${ id }: ${ page.url() }` );
+			}
+			if ( ( await importsApp().getByRole( 'alert' ).count() ) > 0 ) {
+				throw new Error( `${ label } shows the failed state` );
+			}
+			const overflow = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( overflow > 0 ) {
+				throw new Error( `${ label } scrolls sideways by ${ overflow }px at ${ width }px` );
+			}
+			// The tab underline slides for 0.1 s; let it settle before the picture.
+			await page.waitForTimeout( 400 );
+			await shot( page, `imports-home-${ id }-${ width }` );
+			seen.push( `${ label }: ${ await tabs.filter( { hasText: label } ).innerText() }`.replace( /\n/g, ' ' ) );
+		}
+		const listed = await rest( 'GET', 'templates' );
+		const count = await tabs.filter( { hasText: 'Templates' } ).innerText();
+		if ( ! count.includes( String( listed.body.total ) ) ) {
+			throw new Error( `the Templates tab shows "${ count }", the route says ${ listed.body.total }` );
+		}
+		const pro = importsApp().getByRole( 'link', { name: /Flux Importer Pro/ } );
+		await importsApp().getByRole( 'tab', { name: 'Sources' } ).click();
+		if ( ( await pro.getAttribute( 'href' ) ) !== 'https://www.fluximporter.com/pricing/' ) {
+			throw new Error( 'the Sources empty state has no pricing link' );
+		}
+		await page.reload( { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		const selected = importsApp().getByRole( 'tab', { selected: true } );
+		if ( ( await selected.innerText() ).split( '\n' )[ 0 ] !== 'Sources' ) {
+			throw new Error( 'a reload did not reopen the Sources tab' );
+		}
+		return `${ seen.join( '; ' ) }; no sideways scroll; reload keeps the tab`;
 	} );
-	await page.waitForTimeout( 1500 );
-	await shot( page, 'term-list' );
-	const n = await page.locator( '#the-list tr' ).filter( { hasText: 'Terracotta Planter' } ).count();
-	if ( n === 0 ) {
-		throw new Error( 'no category row titled "Terracotta Planter"' );
-	}
-	return `${ n } term row(s)`;
-} );
+}
+await page.setViewportSize( { width: 1500, height: 1100 } );
 
-// ------------------------------------------------ the edit round trip
-const EDITED = NAME + ' (edited)';
-
-// The Edit page has no menu entry and the old list that linked to it is gone,
-// so the walk opens it by URL, with the id from the Run link.
-await step( page, 'edit-link-opens-the-editor', async () => {
-	if ( ! runHref ) throw new Error( 'no Run href to take the importer id from' );
-	const id = new URL( runHref, `${ ADMIN }/` ).searchParams.get( 'importer_id' );
-	await page.goto(
-		`${ ADMIN }/admin.php?page=flux-importer-edit&importer_id=${ encodeURIComponent( id ) }`,
-		{ waitUntil: 'networkidle' }
-	);
-	await page.waitForTimeout( 3500 );
-	await shot( page, 'edit-loaded' );
-	const body = await page.locator( 'body' ).innerText();
-	if ( /not allowed to access this page/i.test( body ) ) {
-		throw new Error( 'edit page still dead-ends' );
+// ---------------------------------------------------------- retired screens
+await step( page, 'retired-screens-are-gone', async () => {
+	const menu = await page.locator( '#adminmenu a[href*="page=flux-importer"]' ).allInnerTexts();
+	for ( const slug of [ 'flux-importer-create', 'flux-importer-run', 'flux-importer-edit' ] ) {
+		await page.goto( `${ ADMIN }/admin.php?page=${ slug }`, { waitUntil: 'domcontentloaded' } );
+		if ( ( await page.locator( `#${ slug }` ).count() ) > 0 ) {
+			throw new Error( `${ slug } still mounts an app` );
+		}
 	}
-	return 'editor opened';
-} );
-
-const edit = () => page.locator( '#flux-importer-edit' );
-
-await step( page, 'edit-is-seeded-from-the-stored-row', async () => {
-	await edit().waitFor( { timeout: 20000 } );
-	const nameInput = edit().getByLabel( 'Importer name' );
-	const value = await nameInput.inputValue();
-	if ( value !== NAME ) {
-		throw new Error( `name not seeded: got "${ value }"` );
-	}
-	// Step 1 must show the stored source type selected, not a blank picker.
-	const selected = await edit()
-		.locator( 'button[data-selected="true"]' )
-		.count();
-	if ( selected === 0 ) {
-		throw new Error( 'no source card selected — source_type was not merged back' );
-	}
-	return `name seeded; ${ selected } card(s) preselected`;
-} );
-
-await step( page, 'edit-shows-the-saved-filter', async () => {
-	// Step 3 holds the filters that were stored inside field_mapping.
-	await edit().getByRole( 'button', { name: 'Filters' } ).click();
-	await page.waitForTimeout( 2500 );
-	await shot( page, 'edit-filters-seeded' );
-	return ( await edit().innerText() ).replace( /\n+/g, ' | ' ).slice( 0, 260 );
-} );
-
-await step( page, 'edit-rename-and-save', async () => {
-	await edit().getByLabel( 'Importer name' ).fill( EDITED );
-	await page.waitForTimeout( 400 );
-	const save = edit().getByRole( 'button', { name: 'Save changes' } );
-	if ( ( await save.count() ) === 0 ) {
-		throw new Error( 'no "Save changes" button in edit mode' );
-	}
-	await save.click();
-	await page.waitForTimeout( 3500 );
-	await shot( page, 'edit-saved' );
-	const t = await edit().innerText();
-	if ( /Fix these before saving/i.test( t ) ) {
-		throw new Error( 'save rejected: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 200 ) );
-	}
-	return 'saved';
-} );
-
-await step( page, 'edit-persists-after-reload', async () => {
-	await page.reload( { waitUntil: 'networkidle' } );
-	await edit().waitFor( { timeout: 20000 } );
-	await page.waitForTimeout( 3500 );
-	await shot( page, 'edit-after-reload' );
-
-	const value = await edit().getByLabel( 'Importer name' ).inputValue();
-	if ( value !== EDITED ) {
-		throw new Error( `rename did not persist: got "${ value }"` );
-	}
-
-	// The reserved-key regression: the filter stored in field_mapping must survive
-	// a save that also rewrote the mapping rules.
-	await edit().getByRole( 'button', { name: 'Filters' } ).click();
-	await page.waitForTimeout( 2500 );
-	await shot( page, 'edit-filters-after-reload' );
-	const t = await edit().innerText();
-	if ( ! /category/i.test( t ) ) {
-		throw new Error( 'the saved filter was lost across save+reload: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-	}
-	return 'rename and filter both survived';
-} );
-
-await step( page, 'stale-id-does-not-dead-end', async () => {
-	await page.goto(
-		`${ ADMIN }/admin.php?page=flux-importer-edit&importer_id=does-not-exist`,
-		{ waitUntil: 'networkidle' }
-	);
-	await page.waitForTimeout( 3000 );
-	await shot( page, 'edit-stale-id' );
-	const body = await page.locator( 'body' ).innerText();
-	if ( /not allowed to access this page/i.test( body ) ) {
-		throw new Error( 'stale id hits the wp_die page' );
-	}
-	if ( ! /no longer exists/i.test( body ) ) {
-		throw new Error( 'no explanation shown: ' + body.replace( /\n+/g, ' | ' ).slice( 0, 200 ) );
-	}
-	return 'explained with a way back';
+	return `menu: ${ menu.join( ', ' ) }`;
 } );
 
 // ------------------------------------------------------------ settings reset
@@ -812,86 +486,12 @@ await step( page, 'settings-reset-to-defaults', async () => {
 	return 'defaults restored';
 } );
 
-// ------------------------------------------------------- verify imported
-await step( page, 'verify-posts-created', async () => {
-	// The filter (category contains "a") admits only the Garden record, so this is
-	// the one row the run should have created.
-	await page.goto( `${ ADMIN }/edit.php?post_type=post&s=Terracotta+Planter`, {
-		waitUntil: 'networkidle',
-	} );
-	await page.waitForTimeout( 1500 );
-	await shot( page, 'posts-list' );
-	// Assert on the table rows, not the page text — the search heading echoes the term.
-	const rows = page.locator( '#the-list tr' ).filter( { hasText: 'Terracotta Planter' } );
-	const n = await rows.count();
-	if ( n === 0 ) {
-		throw new Error( 'no post row titled "Terracotta Planter"' );
-	}
-	return `${ n } imported post row(s)`;
-} );
-
-// XML and CSV are not source types: a CSV is uploaded through the File card, and its
-// delimiter is set on that same screen. Proves the option reaches CsvSource on the
-// server — the parse changes shape when only the delimiter changes.
-await step( page, 'csv-delimiter-reaches-the-parser', async () => {
-	await page.goto( `${ ADMIN }/admin.php?page=flux-importer-create`, {
-		waitUntil: 'networkidle',
-	} );
-	await wiz().waitFor( { timeout: 20000 } );
-	await card( wiz(), 'Upload a JSON, CSV, or XML file' ).click();
-	await page.waitForTimeout( 500 );
-	await next( wiz() );
-	await wiz()
-		.getByText( 'Configure file source' )
-		.waitFor( { timeout: 15000 } );
-	await wiz().locator( 'input[type="file"]' ).setInputFiles( CSV_FIXTURE );
-	await page.waitForTimeout( 6000 );
-
-	const delimiter = wiz().getByLabel( 'Delimiter' );
-	if ( ( await delimiter.count() ) === 0 ) {
-		throw new Error( 'no CSV options after attaching a .csv file' );
-	}
-	await wiz().getByLabel( 'Enclosure' ).waitFor( { timeout: 5000 } );
-	await wiz()
-		.getByLabel( 'First row is a header row' )
-		.waitFor( { timeout: 5000 } );
-	await shot( page, 'csv-options' );
-
-	// A comma delimiter cannot split this file: the whole header becomes one field.
-	await wiz().getByRole( 'button', { name: 'Preview' } ).click();
-	await page.waitForTimeout( 4000 );
-	const commaText = await wiz().innerText();
-	if ( ! /sku;name;price/.test( commaText ) ) {
-		throw new Error(
-			'expected the comma parse to leave the header unsplit: ' +
-				commaText.replace( /\n+/g, ' | ' ).slice( 0, 240 )
-		);
-	}
-
-	await delimiter.fill( ';' );
-	await page.waitForTimeout( 500 );
-	await wiz().getByRole( 'button', { name: 'Preview' } ).click();
-	await page.waitForTimeout( 4000 );
-	await shot( page, 'csv-semicolon-preview' );
-	const semiText = await wiz().innerText();
-	if ( /sku;name;price/.test( semiText ) ) {
-		throw new Error(
-			'the delimiter never reached the server — still one unsplit field'
-		);
-	}
-	if ( ! /"sku"/.test( semiText ) || ! /CSV-001/.test( semiText ) ) {
-		throw new Error(
-			'semicolon parse did not yield sku/CSV-001: ' +
-				semiText.replace( /\n+/g, ' | ' ).slice( 0, 240 )
-		);
-	}
-	return 'comma left the header unsplit; semicolon parsed sku/name/price';
-} );
-
 await browser.close();
 
 const report = {
-	importerName: NAME,
+	templateName: NAME,
+	templateId,
+	jobId,
 	steps,
 	consoleErrors: [ ...new Set( consoleErrors ) ],
 	pageErrors: [ ...new Set( pageErrors ) ],

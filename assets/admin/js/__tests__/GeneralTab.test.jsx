@@ -3,11 +3,10 @@ import { GeneralTab } from '../settings/components/GeneralTab.jsx';
 
 const DRAFT = {
 	general: { chunk_size: 50 },
-	reconciliation: { enabled: true },
 };
 
 describe( 'GeneralTab', () => {
-	it( 'renders both controls from the draft', () => {
+	it( 'renders the chunk size from the draft', () => {
 		render(
 			<GeneralTab
 				draft={ DRAFT }
@@ -16,11 +15,8 @@ describe( 'GeneralTab', () => {
 			/>
 		);
 		expect( screen.getByLabelText( 'Chunk size' ) ).toHaveValue( 50 );
-		expect(
-			screen.getByRole( 'checkbox', {
-				name: 'Reconcile removed records',
-			} )
-		).toBeChecked();
+		// Reconciliation went with the importer runs.
+		expect( screen.queryByRole( 'checkbox' ) ).not.toBeInTheDocument();
 	} );
 
 	it( 'reports changes with section and name', () => {
@@ -37,17 +33,6 @@ describe( 'GeneralTab', () => {
 			target: { value: '2' },
 		} );
 		expect( onChange ).toHaveBeenCalledWith( 'general', 'chunk_size', '2' );
-
-		fireEvent.click(
-			screen.getByRole( 'checkbox', {
-				name: 'Reconcile removed records',
-			} )
-		);
-		expect( onChange ).toHaveBeenCalledWith(
-			'reconciliation',
-			'enabled',
-			false
-		);
 	} );
 
 	it( 'shows an inline error under the field it names', () => {

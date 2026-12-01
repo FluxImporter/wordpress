@@ -37,7 +37,7 @@ function TabLabel( { label, list } ) {
 			{ label }
 			{ 'ready' === list.status ? (
 				<span className="flux-imports-tabs__count" aria-hidden="true">
-					{ formatNumber( list.items.length ) }
+					{ formatNumber( list.total ) }
 				</span>
 			) : null }
 		</>
@@ -54,7 +54,7 @@ function Title() {
 }
 
 /**
- * The Imports home (Home.dc.html): the title, New import, and the Jobs, Templates, Sources
+ * The Imports home (Home.dc.html): the title, New import (once there is a wizard), and the Jobs, Templates, Sources
  * and Schedules tabs with their counts. The open tab lives in `?tab=`. A 403 from any list
  * replaces New import and the tabs.
  *
@@ -96,9 +96,11 @@ export function Home() {
 	return (
 		<div className="flux-imports">
 			<Title />
-			<a href={ WIZARD_URL } className="page-title-action">
-				{ __( 'New import', 'flux-importer' ) }
-			</a>
+			{ WIZARD_URL ? (
+				<a href={ WIZARD_URL } className="page-title-action">
+					{ __( 'New import', 'flux-importer' ) }
+				</a>
+			) : null }
 			<hr className="wp-header-end" />
 			<TabPanel
 				className="flux-imports-tabs"

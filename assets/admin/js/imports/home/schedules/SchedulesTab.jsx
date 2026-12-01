@@ -23,8 +23,8 @@ function Check( { done, children } ) {
  * @return {JSX.Element} The checklist.
  */
 function Missing( { templates, sources } ) {
-	const t = templates.items.length;
-	const s = sources.items.length;
+	const t = templates.total;
+	const s = sources.total;
 	return (
 		<ul className="flux-imports-checklist">
 			{ 'ready' === templates.status ? (
@@ -74,7 +74,7 @@ function Missing( { templates, sources } ) {
  * @return {JSX.Element} The tab.
  */
 export function SchedulesTab( { list, templates, sources } ) {
-	const n = list.items.length;
+	const n = list.total;
 	return (
 		<TabContent
 			list={ list }

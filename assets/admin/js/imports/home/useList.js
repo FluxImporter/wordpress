@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from '@wordpress/element';
 
-const LOADING = { status: 'loading', items: [], error: null };
+const LOADING = { status: 'loading', items: [], total: 0, error: null };
 
 /**
- * One list's state: `loading`, then `ready` with its items, `forbidden` on a 403, or
- * `failed` with the error. `retry()` reads it again.
+ * One list's state: `loading`, then `ready` with its items and its count (`total`),
+ * `forbidden` on a 403, or `failed` with the error. `retry()` reads it again.
  *
- * @param {Function} fetchList Reads the list; a stable, module-level function.
- * @return {{status: string, items: Object[], error: ?Object, retry: Function}} The state.
+ * @param {Function} fetchList Reads the list (`{ items, total }`); a stable, module-level function.
+ * @return {{status: string, items: Object[], total: number, error: ?Object, retry: Function}} The state.
  */
 export function useList( fetchList ) {
 	const [ state, setState ] = useState( LOADING );
@@ -17,9 +17,9 @@ export function useList( fetchList ) {
 		let live = true;
 		setState( LOADING );
 		fetchList().then(
-			( items ) => {
+			( { items, total } ) => {
 				if ( live ) {
-					setState( { status: 'ready', items, error: null } );
+					setState( { status: 'ready', items, total, error: null } );
 				}
 			},
 			( error ) => {
@@ -28,6 +28,7 @@ export function useList( fetchList ) {
 					setState( {
 						status: forbidden ? 'forbidden' : 'failed',
 						items: [],
+						total: 0,
 						error,
 					} );
 				}

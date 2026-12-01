@@ -9,6 +9,8 @@ parameters:
         - uninstall.php
     bootstrapFiles:
         - vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
+    scanFiles:
+        - vendor/php-stubs/wp-cli-stubs/wp-cli-stubs.php
     ignoreErrors:
         -
             message: '#Constant FLUX_IMPORTER_[A-Z_]+ not found.#'

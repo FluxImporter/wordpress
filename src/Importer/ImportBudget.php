@@ -6,8 +6,6 @@ namespace FluxImporter\Importer;
 
 final class ImportBudget
 {
-    public const MAX_EXECUTION_TIME = 25;
-
     public const MEMORY_THRESHOLD = 0.85;
 
     private ?float $startedAt = null;
@@ -20,6 +18,9 @@ final class ImportBudget
 
     private int $memoryLimitBytes;
 
+    /** How long one step may run: StepBudget::seconds() by default (spec S13). */
+    private float $seconds;
+
     /**
      * @param (callable(): float)|null $now
      * @param (callable(): int)|null   $mem
@@ -27,8 +28,10 @@ final class ImportBudget
     public function __construct(
         ?callable $now = null,
         ?callable $mem = null,
-        ?int $memoryLimitBytes = null
+        ?int $memoryLimitBytes = null,
+        ?float $seconds = null
     ) {
+        $this->seconds = $seconds ?? StepBudget::seconds();
         $this->nowFn = $now ?? static fn (): float => microtime(true);
         $this->memFn = $mem ?? static fn (): int => memory_get_usage(true);
         $this->memoryLimitBytes = $memoryLimitBytes ?? self::detectMemoryLimit();
@@ -66,7 +69,7 @@ final class ImportBudget
             return false;
         }
 
-        return (($this->nowFn)() - $this->startedAt) > self::MAX_EXECUTION_TIME;
+        return (($this->nowFn)() - $this->startedAt) > $this->seconds;
     }
 
     private function memoryExhausted(): bool

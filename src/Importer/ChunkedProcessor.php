@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace FluxImporter\Importer;
 
 use FluxImporter\Core\Exceptions\ChunkFailedException;
+use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Queue\ChunkQueueInterface;
+use FluxImporter\Template\MapContext;
+use FluxImporter\Template\Template;
+use FluxImporter\Template\TemplateEngine;
+use stdClass;
 use Throwable;
 
-// processChunk() full @param contract vs native types.
-// phpcs:disable Squiz.Commenting.FunctionComment.ParamNameNoMatch,Squiz.Commenting.FunctionComment.SpacingAfterParamType,SlevomatCodingStandard.TypeHints.ParameterTypeHint.UselessAnnotation
-
+/**
+ * Runs one chunk of a job's records through the template and the writer, within the step budget (spec S13). Each
+ * queued item is a record as JSON (`json`) or a reader's record error (`error`), with its `seq`.
+ */
 final class ChunkedProcessor
 {
     public const DEFAULT_CHUNK_SIZE = 50;
@@ -22,91 +28,44 @@ final class ChunkedProcessor
 
     public function __construct(
         private readonly ChunkQueueInterface $queue,
-        private readonly ImportEngine $engine,
+        private readonly TemplateEngine $engine,
+        private readonly RecordWriter $writer,
         private readonly ImportBudget $budget
     ) {
     }
 
     /**
-     * @param  array<string, mixed> $mapping
-     * @param  string               $ownerKey
-     * @param  string               $entityType
-     * @param  string               $entityHint
-     * @param  list<string>|null    $uniqueFields
      * @throws ChunkFailedException When a record raises, carrying the figures banked until then.
      */
     public function processChunk(
-        string $importerId,
+        string $queueKey,
         int $chunkIndex,
         int $resumeOffset,
-        array $mapping,
-        string $ownerKey,
-        string $entityType = 'post',
-        string $entityHint = 'post',
-        ?array $uniqueFields = null,
-        ?string $legacyUniqueField = null
+        Template $template,
+        MapContext $ctx
     ): ChunkResult {
-        $records = $this->queue->dequeue($importerId, $chunkIndex);
-        if (null === $records) {
+        $items = $this->queue->dequeue($queueKey, $chunkIndex);
+        if (null === $items) {
             return ChunkResult::chunkNotFound($chunkIndex);
         }
 
         $this->budget->start();
-        $stats = $this->emptyStats();
-
-        // Wrapped as a whole rather than per record: whatever raises — a destination write,
-        // the engine, or one of the per-record listeners below — the figures banked up to that
-        // point describe records that really did land, and they die on the stack with the
-        // throwable unless they travel out with it. ProcessImportEndpoint merges them into the
-        // row before writing `failed`, so the summary cannot claim a run did nothing while its
-        // records sit in the database. Nothing is swallowed: the cause is the wrapper's
-        // previous, and the endpoint fires `import/failed` with that rather than the wrapper.
-        // The paused return below is a return, not a throw, so it passes through untouched.
-        $total = count($records);
+        $stats = self::emptyStats();
+        $templateArray = self::plain($template->toArray());
+        $total = count($items);
         try {
             for ($i = $resumeOffset; $i < $total; ++$i) {
-                $result = $this->engine->import(
-                    $records[$i],
-                    $mapping,
-                    $ownerKey,
-                    $entityType,
-                    $entityHint,
-                    $uniqueFields,
-                    $legacyUniqueField,
-                );
-                $this->recordResult($stats, $result);
-
-                // §19.4 freezes these three names, their argument order and their firing rule:
-                // exactly one per record, matching its outcome, never for a failed one. They
-                // fire here rather than from recordResult() because that method only tallies
-                // stats -- it never sees the raw record or the mapping a listener needs. A
-                // skipped ImportResult never carries a postId (nothing was written or looked
-                // up), so it announces 0, the same "no such post" sentinel WordPress itself
-                // uses (post id 0 is never a real post), rather than making postId nullable
-                // for one of three actions that otherwise always carries a real id.
-                $record = $records[$i];
-                match ($result->status) {
-                    'created' => do_action('flux_importer/import/record_created', $result->postId, $record, $mapping),
-                    'updated' => do_action('flux_importer/import/record_updated', $result->postId, $record, $mapping),
-                    'skipped' => do_action(
-                        'flux_importer/import/record_skipped',
-                        $result->postId ?? 0,
-                        $record,
-                        $mapping,
-                    ),
-                    default   => null,
-                };
+                $this->one($items[$i], $template, $templateArray, $ctx, $stats);
 
                 $nextOffset = $i + 1;
-                if (0 === ($nextOffset - $resumeOffset) % self::CACHE_CLEAR_INTERVAL) {
-                    if (function_exists('wp_cache_flush_runtime')) {
-                        wp_cache_flush_runtime();
-                    }
+                $clear = 0 === ($nextOffset - $resumeOffset) % self::CACHE_CLEAR_INTERVAL;
+                if ($clear && function_exists('wp_cache_flush_runtime')) {
+                    wp_cache_flush_runtime();
                 }
-
                 if ($nextOffset >= $total) {
                     break;
                 }
+                // Checked after every record, and only after one: an evaluation can take a second (spec S13).
                 if ($this->budget->exhausted()) {
                     return ChunkResult::paused($chunkIndex, $nextOffset, $this->budget->reason(), $stats);
                 }
@@ -119,15 +78,94 @@ final class ChunkedProcessor
     }
 
     /**
+     * @param array<string, mixed> $item
+     * @param array<string, mixed> $templateArray
+     * @param array<string, mixed> $stats
+     */
+    private function one(array $item, Template $template, array $templateArray, MapContext $ctx, array &$stats): void
+    {
+        $seq = (int) ($item['seq'] ?? 0);
+        ++$stats['processed'];
+        if (isset($item['error']) && is_array($item['error'])) {
+            ++$stats['failed'];
+            self::issue($stats, 'errors', sprintf(
+                'Record %d: %s: %s',
+                $seq + 1,
+                (string) ($item['error']['code'] ?? ''),
+                (string) ($item['error']['message'] ?? ''),
+            ));
+            return;
+        }
+        $record = JsonValue::decode((string) ($item['json'] ?? 'null'));
+        $mapped = $this->engine->map($template, $record, $ctx);
+        if ($mapped->filtered) {
+            ++$stats['filtered'];
+            return;
+        }
+        if ($mapped->failed()) {
+            ++$stats['failed'];
+            foreach ($mapped->errors as $error) {
+                self::issue($stats, 'errors', sprintf(
+                    'Record %d, %s: %s: %s',
+                    $seq + 1,
+                    $error['field'],
+                    $error['code'],
+                    $error['message'],
+                ));
+            }
+            return;
+        }
+        $result = $this->writer->write($template, $mapped, $record, $ctx);
+        match ($result->status) {
+            'created' => ++$stats['created'],
+            'updated' => ++$stats['updated'],
+            'skipped' => ++$stats['skipped'],
+            default   => ++$stats['failed'],
+        };
+        if ('failed' === $result->status) {
+            self::issue($stats, 'errors', sprintf('Record %d, %s', $seq + 1, (string) $result->error));
+        }
+        foreach ($result->warnings as $warning) {
+            self::issue($stats, 'warnings', sprintf('Record %d, %s', $seq + 1, $warning));
+        }
+
+        // §19.4 freezes these three names, their argument order and their firing rule: exactly one per record,
+        // matching its outcome, never for a failed one. The record and the template are plain PHP arrays, where the
+        // rewrite passed its mapping (spec S15).
+        $plain = self::plain($record);
+        $plain = is_array($plain) ? $plain : ['value' => $plain];
+        match ($result->status) {
+            'created' => do_action('flux_importer/import/record_created', $result->postId, $plain, $templateArray),
+            'updated' => do_action('flux_importer/import/record_updated', $result->postId, $plain, $templateArray),
+            'skipped' => do_action('flux_importer/import/record_skipped', $result->postId ?? 0, $plain, $templateArray),
+            default   => null,
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $stats
+     */
+    private static function issue(array &$stats, string $list, string $text): void
+    {
+        /** @var list<string> $issues */
+        $issues = $stats[$list];
+        if (count($issues) < self::MAX_ISSUE_ENTRIES) {
+            $issues[] = $text;
+            $stats[$list] = $issues;
+        }
+    }
+
+    /**
      * @return array<string, mixed>
      */
-    private function emptyStats(): array
+    private static function emptyStats(): array
     {
         return [
             'processed' => 0,
             'created'   => 0,
             'updated'   => 0,
             'skipped'   => 0,
+            'filtered'  => 0,
             'failed'    => 0,
             'errors'    => [],
             'warnings'  => [],
@@ -135,38 +173,14 @@ final class ChunkedProcessor
     }
 
     /**
-     * @param array<string, mixed> $stats
+     * A value in `JsonValue::decode` form as plain PHP arrays.
      */
-    private function recordResult(array &$stats, ImportResult $result): void
+    private static function plain(mixed $value): mixed
     {
-        ++$stats['processed'];
-        match ($result->status) {
-            'created' => ++$stats['created'],
-            'updated' => ++$stats['updated'],
-            'skipped' => ++$stats['skipped'],
-            'failed'  => ++$stats['failed'],
-            default   => null,
-        };
+        if ($value instanceof stdClass) {
+            $value = get_object_vars($value);
+        }
 
-        if ('failed' === $result->status && null !== $result->error) {
-            /** @var list<string> $errors */
-            $errors = $stats['errors'];
-            if (count($errors) < self::MAX_ISSUE_ENTRIES) {
-                $errors[] = $result->error;
-                $stats['errors'] = $errors;
-            }
-        }
-        if ([] !== $result->warnings) {
-            /** @var list<string> $warnings */
-            $warnings = $stats['warnings'];
-            foreach ($result->warnings as $warning) {
-                if (count($warnings) < self::MAX_ISSUE_ENTRIES) {
-                    $warnings[] = $warning;
-                }
-            }
-            $stats['warnings'] = $warnings;
-        }
+        return is_array($value) ? array_map([self::class, 'plain'], $value) : $value;
     }
 }
-
-// phpcs:enable

@@ -38,10 +38,12 @@ final class Plugin
     public function boot(): void
     {
         add_action('plugins_loaded', [$this, 'upgradeSchema']);
-        add_action('init', [$this, 'registerRemovedPostStatus'], 20);
         add_action('rest_api_init', [$this, 'registerRestRoutes']);
         add_action('admin_menu', [$this, 'registerAdminMenu']);
         add_action('admin_enqueue_scripts', [$this, 'enqueueAdminAssets']);
+        if (defined('WP_CLI') && WP_CLI && class_exists(\WP_CLI::class)) {
+            \WP_CLI::add_command('flux-importer import', $this->container->get(\FluxImporter\Cli\ImportCommand::class));
+        }
     }
 
     /**
@@ -55,18 +57,6 @@ final class Plugin
     public function upgradeSchema(): void
     {
         $this->container->get(Migrator::class)->run();
-    }
-
-    public function registerRemovedPostStatus(): void
-    {
-        register_post_status('removed', [
-            'label'                     => __('Removed', 'flux-importer'),
-            'public'                    => false,
-            'internal'                  => true,
-            'exclude_from_search'       => true,
-            'show_in_admin_all_list'    => false,
-            'show_in_admin_status_list' => false,
-        ]);
     }
 
     public function registerRestRoutes(): void
@@ -86,7 +76,7 @@ final class Plugin
 
     private function registerCoreServices(): void
     {
-        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 5;
+        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 6;
 
         $this->container->set(
             Migrator::class,
@@ -167,11 +157,6 @@ final class Plugin
         global $wpdb;
         $wpdbRef = $wpdb;
         $this->container->set(
-            \FluxImporter\Storage\Repositories\ImporterRepository::class,
-            static fn (): \FluxImporter\Storage\Repositories\ImporterRepository =>
-                new \FluxImporter\Storage\Repositories\ImporterRepository($wpdbRef),
-        );
-        $this->container->set(
             \FluxImporter\Storage\Repositories\FileRepository::class,
             static fn (): \FluxImporter\Storage\Repositories\FileRepository =>
                 new \FluxImporter\Storage\Repositories\FileRepository($wpdbRef),
@@ -193,24 +178,7 @@ final class Plugin
             static fn (): \FluxImporter\Api\Services\RecordFilter =>
                 new \FluxImporter\Api\Services\RecordFilter(),
         );
-        $this->container->set(
-            \FluxImporter\Core\ImporterValidator::class,
-            static fn (Container $c): \FluxImporter\Core\ImporterValidator =>
-                new \FluxImporter\Core\ImporterValidator(
-                    $c->get(SourceFactory::class),
-                    $c->get(SourceRegistry::class),
-                ),
-        );
 
-        $this->container->set(
-            \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
-            static fn (Container $c): \FluxImporter\Api\Endpoints\ImportersEndpoint =>
-                new \FluxImporter\Api\Endpoints\ImportersEndpoint(
-                    $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
-                    $c->get(\FluxImporter\Core\ImporterValidator::class),
-                    $c->get(\FluxImporter\Storage\FileResolver::class),
-                ),
-        );
         $this->container->set(
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\FileUploadEndpoint =>
@@ -316,76 +284,7 @@ final class Plugin
                     $c->get(\FluxImporter\Destination\DestinationRegistry::class),
                 ),
         );
-        $this->container->set(
-            \FluxImporter\Importer\ImportEngine::class,
-            static fn (Container $c): \FluxImporter\Importer\ImportEngine =>
-                new \FluxImporter\Importer\ImportEngine(
-                    $c->get(\FluxImporter\Importer\MappingTransforms::class),
-                    $c->get(\FluxImporter\Destination\DestinationFactory::class),
-                ),
-        );
-        $this->container->set(
-            \FluxImporter\Importer\ReconciliationService::class,
-            static fn (): \FluxImporter\Importer\ReconciliationService =>
-                new \FluxImporter\Importer\ReconciliationService(),
-        );
-        $this->container->set(
-            \FluxImporter\Importer\ChunkedProcessor::class,
-            static fn (Container $c): \FluxImporter\Importer\ChunkedProcessor =>
-                new \FluxImporter\Importer\ChunkedProcessor(
-                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
-                    $c->get(\FluxImporter\Importer\ImportEngine::class),
-                    $c->get(\FluxImporter\Importer\ImportBudget::class),
-                ),
-        );
 
-        $this->container->set(
-            \FluxImporter\Api\Endpoints\PrepareImportEndpoint::class,
-            static fn (Container $c): \FluxImporter\Api\Endpoints\PrepareImportEndpoint =>
-                new \FluxImporter\Api\Endpoints\PrepareImportEndpoint(
-                    $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
-                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
-                    $c->get(SourceFactory::class),
-                    $c->get(\FluxImporter\Storage\FileResolver::class),
-                    $c->get(\FluxImporter\Core\ImporterValidator::class),
-                    $c->get(\FluxImporter\Api\Services\RecordFilter::class),
-                    $c->get(\FluxImporter\Importer\ReconciliationService::class),
-                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
-                    $c->get(\FluxImporter\Settings\SettingsStore::class),
-                ),
-        );
-        $this->container->set(
-            \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
-            static fn (Container $c): \FluxImporter\Api\Endpoints\ProcessImportEndpoint =>
-                new \FluxImporter\Api\Endpoints\ProcessImportEndpoint(
-                    $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
-                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
-                    $c->get(\FluxImporter\Importer\ChunkedProcessor::class),
-                ),
-        );
-        $this->container->set(
-            \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,
-            static fn (Container $c): \FluxImporter\Api\Endpoints\ImportControlEndpoint =>
-                new \FluxImporter\Api\Endpoints\ImportControlEndpoint(
-                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
-                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
-                ),
-        );
-        $this->container->set(
-            \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
-            static fn (Container $c): \FluxImporter\Api\Endpoints\ImportStatusEndpoint =>
-                new \FluxImporter\Api\Endpoints\ImportStatusEndpoint(
-                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
-                ),
-        );
-        $this->container->set(
-            \FluxImporter\Api\Endpoints\ActiveRunEndpoint::class,
-            static fn (Container $c): \FluxImporter\Api\Endpoints\ActiveRunEndpoint =>
-                new \FluxImporter\Api\Endpoints\ActiveRunEndpoint(
-                    $c->get(\FluxImporter\Storage\Repositories\ImporterRepository::class),
-                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
-                ),
-        );
         $this->container->set(
             \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\DestinationEndpoint =>
@@ -471,8 +370,67 @@ final class Plugin
                 ),
         );
 
+        $this->container->set(
+            \FluxImporter\Storage\Repositories\TemplateRepository::class,
+            static fn (): \FluxImporter\Storage\Repositories\TemplateRepository =>
+                new \FluxImporter\Storage\Repositories\TemplateRepository($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Template\TemplateValidator::class,
+            static fn (): \FluxImporter\Template\TemplateValidator => new \FluxImporter\Template\TemplateValidator(),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\ChunkedProcessor::class,
+            static fn (Container $c): \FluxImporter\Importer\ChunkedProcessor =>
+                new \FluxImporter\Importer\ChunkedProcessor(
+                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
+                    new \FluxImporter\Template\TemplateEngine(),
+                    new \FluxImporter\Importer\RecordWriter(new \FluxImporter\Importer\TermResolver()),
+                    $c->get(\FluxImporter\Importer\ImportBudget::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Importer\JobRunner::class,
+            static fn (Container $c): \FluxImporter\Importer\JobRunner =>
+                new \FluxImporter\Importer\JobRunner(
+                    $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\LogRepository::class),
+                    $c->get(\FluxImporter\Queue\ChunkQueueInterface::class),
+                    $c->get(\FluxImporter\Importer\ChunkedProcessor::class),
+                    new \FluxImporter\Sources\Readers\ReaderFactory(),
+                    $c->get(\FluxImporter\Template\TemplateValidator::class),
+                    $c->get(\FluxImporter\Settings\SettingsStore::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\TemplatesEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\TemplatesEndpoint =>
+                new \FluxImporter\Api\Endpoints\TemplatesEndpoint(
+                    $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
+                    $c->get(\FluxImporter\Template\TemplateValidator::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\JobsEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\JobsEndpoint =>
+                new \FluxImporter\Api\Endpoints\JobsEndpoint(
+                    $c->get(\FluxImporter\Importer\JobRunner::class),
+                    $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Cli\ImportCommand::class,
+            static fn (Container $c): \FluxImporter\Cli\ImportCommand =>
+                new \FluxImporter\Cli\ImportCommand(
+                    $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
+                    $c->get(\FluxImporter\Importer\JobRunner::class),
+                    $c->get(\FluxImporter\Template\TemplateValidator::class),
+                ),
+        );
+
         $endpoints = [
-            \FluxImporter\Api\Endpoints\ImportersEndpoint::class,
+            \FluxImporter\Api\Endpoints\TemplatesEndpoint::class,
+            \FluxImporter\Api\Endpoints\JobsEndpoint::class,
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
             \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
             \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
@@ -480,11 +438,6 @@ final class Plugin
             \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
             \FluxImporter\Api\Endpoints\TransformsEndpoint::class,
             \FluxImporter\Api\Endpoints\PreviewMappingEndpoint::class,
-            \FluxImporter\Api\Endpoints\PrepareImportEndpoint::class,
-            \FluxImporter\Api\Endpoints\ProcessImportEndpoint::class,
-            \FluxImporter\Api\Endpoints\ImportControlEndpoint::class,
-            \FluxImporter\Api\Endpoints\ImportStatusEndpoint::class,
-            \FluxImporter\Api\Endpoints\ActiveRunEndpoint::class,
             \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
             \FluxImporter\Api\Endpoints\SettingsEndpoint::class,
             \FluxImporter\Api\Endpoints\AiEndpoint::class,
@@ -500,21 +453,6 @@ final class Plugin
                 => new \FluxImporter\Admin\ImportsPageController(),
         );
         $this->container->set(
-            \FluxImporter\Admin\CreateImportPageController::class,
-            static fn (): \FluxImporter\Admin\CreateImportPageController
-                => new \FluxImporter\Admin\CreateImportPageController(),
-        );
-        $this->container->set(
-            \FluxImporter\Admin\RunImportPageController::class,
-            static fn (): \FluxImporter\Admin\RunImportPageController
-                => new \FluxImporter\Admin\RunImportPageController(),
-        );
-        $this->container->set(
-            \FluxImporter\Admin\EditImportPageController::class,
-            static fn (): \FluxImporter\Admin\EditImportPageController
-                => new \FluxImporter\Admin\EditImportPageController(),
-        );
-        $this->container->set(
             \FluxImporter\Admin\SettingsPageController::class,
             static fn (): \FluxImporter\Admin\SettingsPageController =>
                 new \FluxImporter\Admin\SettingsPageController(),
@@ -524,9 +462,6 @@ final class Plugin
             static fn (Container $c): \FluxImporter\Admin\MenuRegistrar =>
                 new \FluxImporter\Admin\MenuRegistrar(
                     $c->get(\FluxImporter\Admin\ImportsPageController::class),
-                    $c->get(\FluxImporter\Admin\CreateImportPageController::class),
-                    $c->get(\FluxImporter\Admin\RunImportPageController::class),
-                    $c->get(\FluxImporter\Admin\EditImportPageController::class),
                     $c->get(\FluxImporter\Admin\SettingsPageController::class),
                 ),
         );

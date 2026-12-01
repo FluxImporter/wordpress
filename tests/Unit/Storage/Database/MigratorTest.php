@@ -7,26 +7,22 @@ namespace FluxImporter\Tests\Unit\Storage\Database;
 use FluxImporter\Storage\Database\Migrator;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * The schema half of the migrator. Turning importers into templates needs a real database: see
+ * tests/WordPress/MigrationTest.php.
+ */
 final class MigratorTest extends TestCase
 {
     protected function setUp(): void
     {
         $GLOBALS['wp_test_options'] = [];
         $GLOBALS['wp_test_calls'] = [];
-        $GLOBALS['wpdb'] = new class {
-            public string $prefix = 'wp_';
-            public string $charset_collate = 'utf8mb4_unicode_ci';
-            public function get_charset_collate(): string
-            {
-                return $this->charset_collate;
-            }
-        };
+        $GLOBALS['wpdb'] = new \wpdb();
     }
 
     public function test_run_creates_three_tables_and_sets_version(): void
     {
-        $migrator = new Migrator(currentVersion: 5);
-        $migrator->run();
+        (new Migrator(currentVersion: 6))->run();
 
         $calls = $GLOBALS['wp_test_calls']['dbDelta'] ?? [];
         self::assertCount(1, $calls, 'dbDelta should be called once with all queries.');
@@ -36,50 +32,55 @@ final class MigratorTest extends TestCase
         self::assertCount(3, $queries);
 
         $joined = implode("\n", $queries);
-        self::assertStringContainsString('wp_fluximporter_importers', $joined);
+        self::assertStringContainsString('wp_fluximporter_templates', $joined);
         self::assertStringContainsString('wp_fluximporter_logs', $joined);
         self::assertStringContainsString('wp_fluximporter_files', $joined);
 
-        self::assertSame(5, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(6, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+    }
+
+    public function test_the_importers_table_is_no_longer_created(): void
+    {
+        (new Migrator(currentVersion: 6))->run();
+
+        $joined = implode("\n", $GLOBALS['wp_test_calls']['dbDelta'][0]['queries']);
+        self::assertStringNotContainsString('wp_fluximporter_importers', $joined);
     }
 
     public function test_run_is_skipped_when_stored_version_is_current(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 5;
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 6;
 
-        (new Migrator(currentVersion: 5))->run();
+        (new Migrator(currentVersion: 6))->run();
 
         self::assertArrayNotHasKey('dbDelta', $GLOBALS['wp_test_calls']);
     }
 
     public function test_run_reapplies_when_stored_version_is_older(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 1;
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 5;
 
-        (new Migrator(currentVersion: 5))->run();
+        (new Migrator(currentVersion: 6))->run();
 
         self::assertArrayHasKey('dbDelta', $GLOBALS['wp_test_calls']);
-        self::assertSame(5, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(6, $GLOBALS['wp_test_options']['flux_importer_db_version']);
     }
 
-    public function test_importers_table_includes_entity_type_column(): void
+    public function test_templates_table_keeps_the_revision_and_the_migration_notes(): void
     {
-        (new Migrator(currentVersion: 5))->run();
+        (new Migrator(currentVersion: 6))->run();
 
-        $queries = $GLOBALS['wp_test_calls']['dbDelta'][0]['queries'];
-        $joined = implode("\n", $queries);
-        self::assertStringContainsString(
-            "entity_type varchar(20) NOT NULL DEFAULT 'post'",
-            $joined,
-        );
+        $joined = implode("\n", $GLOBALS['wp_test_calls']['dbDelta'][0]['queries']);
+        self::assertStringContainsString('revision int NOT NULL DEFAULT 1', $joined);
+        self::assertStringContainsString('migration_notes longtext', $joined);
+        self::assertStringContainsString('template longtext NOT NULL', $joined);
     }
 
-    public function test_importers_table_includes_description_column(): void
+    public function test_without_an_importers_table_nothing_is_dropped(): void
     {
-        (new Migrator(currentVersion: 5))->run();
+        (new Migrator(currentVersion: 6))->run();
 
-        $queries = $GLOBALS['wp_test_calls']['dbDelta'][0]['queries'];
-        $joined = implode("\n", $queries);
-        self::assertStringContainsString('description text', $joined);
+        $queries = implode("\n", $GLOBALS['wp_test_calls']['wpdb_query'] ?? []);
+        self::assertStringNotContainsString('DROP', $queries);
     }
 }

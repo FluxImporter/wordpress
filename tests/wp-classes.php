@@ -148,6 +148,11 @@ if (! class_exists('wpdb')) {
             return true;
         }
 
+        public function esc_like(string $text): string
+        {
+            return addcslashes($text, '_%\\');
+        }
+
         public function prepare(string $query, mixed ...$args): string
         {
             if ([] !== $args && is_array($args[0])) {
