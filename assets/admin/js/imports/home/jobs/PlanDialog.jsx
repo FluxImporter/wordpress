@@ -1,8 +1,9 @@
 import { Button, Modal, SelectControl, Spinner } from '@wordpress/components';
-import { useCallback, useEffect, useState } from '@wordpress/element';
+import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
-import { listRecords, startJob, stepJob } from './api.js';
+import { listRecords, startJob } from './api.js';
+import { stepToEnd } from './steps.js';
 import { actionLabel, jobName, refusal, shownValue } from './words.js';
 
 /** Rows read at a time; Load more reads the next ones. */
@@ -133,6 +134,10 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 	const [ loading, setLoading ] = useState( false );
 	const [ problem, setProblem ] = useState( null );
 	const [ starting, setStarting ] = useState( false );
+	const [ said, setSaid ] = useState( '' );
+	const startingNow = useRef( false );
+	const reading = useRef( 0 );
+	const firstNew = useRef( null );
 	const unfinished = 'created' === job.status || 'running' === job.status;
 	const name = jobName( job );
 
@@ -142,15 +147,42 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 			return;
 		}
 		let live = true;
+		setSaid(
+			__(
+				'Checking every record. Nothing is written yet.',
+				'flux-importer'
+			)
+		);
 		( async () => {
 			try {
-				let step;
-				do {
-					step = await stepJob( job.id );
-					if ( live ) {
-						setJob( step );
-					}
-				} while ( live && step.more );
+				const { job: last, elsewhere } = await stepToEnd( job.id, {
+					keepGoing: () => live,
+					onStep: setJob,
+				} );
+				if ( ! live ) {
+					return;
+				}
+				if ( elsewhere ) {
+					setProblem(
+						__(
+							'Another window or process is running this dry run. Open its plan again in a moment.',
+							'flux-importer'
+						)
+					);
+				} else if ( last ) {
+					setSaid(
+						sprintf(
+							/* translators: %s: a number of records. */
+							_n(
+								'The dry run checked %s record.',
+								'The dry run checked %s records.',
+								last.read ?? 0,
+								'flux-importer'
+							),
+							formatNumber( last.read ?? 0 )
+						)
+					);
+				}
 			} catch ( e ) {
 				if ( live ) {
 					setProblem( refusal( name, e ) );
@@ -164,8 +196,10 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ job.id ] );
 
+	// Only the answer to the last read counts: a slow one for another filter is dropped.
 	const read = useCallback(
 		async ( after, append ) => {
+			const mine = ++reading.current;
 			setLoading( true );
 			try {
 				const page = await listRecords( job.id, {
@@ -173,6 +207,10 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 					show,
 					limit: PAGE,
 				} );
+				if ( mine !== reading.current ) {
+					return;
+				}
+				firstNew.current = append ? page.items[ 0 ]?.seq ?? null : null;
 				setRows( ( prev ) => ( {
 					items: append
 						? [ ...prev.items, ...page.items ]
@@ -181,13 +219,31 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 					total: page.total,
 				} ) );
 			} catch ( e ) {
-				setProblem( refusal( name, e ) );
+				if ( mine === reading.current ) {
+					setProblem( refusal( name, e ) );
+				}
 			} finally {
-				setLoading( false );
+				if ( mine === reading.current ) {
+					setLoading( false );
+				}
 			}
 		},
 		[ job.id, show, name ]
 	);
+
+	// Load more moves focus to the first row it read.
+	useEffect( () => {
+		if ( null === firstNew.current ) {
+			return;
+		}
+		const seq = firstNew.current;
+		firstNew.current = null;
+		document
+			.querySelector(
+				`.flux-imports-plan__records [data-seq="${ seq }"]`
+			)
+			?.focus();
+	}, [ rows ] );
 
 	useEffect( () => {
 		if ( ! unfinished ) {
@@ -199,6 +255,10 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 	const counters = job.counters ?? {};
 
 	const run = async () => {
+		if ( startingNow.current ) {
+			return;
+		}
+		startingNow.current = true;
 		setStarting( true );
 		setProblem( null );
 		try {
@@ -206,8 +266,10 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 		} catch ( e ) {
 			setProblem( refusal( name, e ) );
 			setStarting( false );
+			startingNow.current = false;
 		}
 	};
+	const tiles = TILES.filter( ( [ key ] ) => ( counters[ key ] ?? 0 ) > 0 );
 
 	return (
 		<Modal
@@ -221,8 +283,11 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 			size="large"
 		>
 			<div className="flux-imports-dialog__form">
+				<p role="status" className="screen-reader-text">
+					{ said }
+				</p>
 				{ unfinished ? (
-					<p role="status" className="flux-imports-plan__checking">
+					<p className="flux-imports-plan__checking">
 						<Spinner />
 						{ sprintf(
 							/* translators: %s: a number of records. */
@@ -256,41 +321,44 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 					>
 						{ __( 'What the import would do', 'flux-importer' ) }
 					</h2>
-					<ul className="flux-imports-plan__tiles">
-						{ TILES.map( ( [ key, words ] ) => {
-							const n = counters[ key ] ?? 0;
-							return (
-								<li
-									key={ key }
-									className={
-										'failed' === key && n > 0
-											? 'is-error'
-											: undefined
-									}
-								>
-									<strong>{ formatNumber( n ) }</strong>{ ' ' }
-									{ words( n ) }
-								</li>
-							);
-						} ) }
-					</ul>
+					{ tiles.length > 0 ? (
+						<ul className="flux-imports-plan__tiles">
+							{ tiles.map( ( [ key, words ] ) => {
+								const n = counters[ key ];
+								return (
+									<li
+										key={ key }
+										className={
+											'failed' === key
+												? 'is-error'
+												: undefined
+										}
+									>
+										<strong>{ formatNumber( n ) }</strong>{ ' ' }
+										{ words( n ) }
+									</li>
+								);
+							} ) }
+						</ul>
+					) : null }
+					{ 0 === tiles.length && ! unfinished ? (
+						<p className="flux-imports-plan__none">
+							{ __( 'No changes', 'flux-importer' ) }
+						</p>
+					) : null }
 				</section>
-				{ job.error ? (
-					<div
-						className="notice notice-error inline flux-imports-notice"
-						role="alert"
-					>
-						<p>{ job.error.message }</p>
-					</div>
-				) : null }
-				{ problem ? (
-					<div
-						className="notice notice-error inline flux-imports-notice"
-						role="alert"
-					>
-						<p>{ problem }</p>
-					</div>
-				) : null }
+				<div role="alert" className="flux-imports-alerts">
+					{ job.error ? (
+						<div className="notice notice-error inline flux-imports-notice">
+							<p>{ job.error.message }</p>
+						</div>
+					) : null }
+					{ problem ? (
+						<div className="notice notice-error inline flux-imports-notice">
+							<p>{ problem }</p>
+						</div>
+					) : null }
+				</div>
 				{ unfinished ? null : (
 					<>
 						<div className="flux-imports-plan__filter">
@@ -326,6 +394,8 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 												'Record',
 												'flux-importer'
 											) }
+											data-seq={ row.seq }
+											tabIndex={ -1 }
 										>
 											{ row.sourceKey ?? (
 												<span className="description">
@@ -390,8 +460,9 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 								<Button
 									variant="secondary"
 									isBusy={ loading }
-									disabled={ loading }
+									aria-disabled={ loading || undefined }
 									onClick={ () =>
+										! loading &&
 										read(
 											rows.items[ rows.items.length - 1 ]
 												.seq,

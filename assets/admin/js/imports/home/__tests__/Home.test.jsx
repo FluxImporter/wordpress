@@ -84,6 +84,22 @@ beforeEach( () => {
 	openAt( '?page=flux-importer' );
 } );
 
+/** The alerts that say something: the Jobs tab keeps an empty one mounted for what it says later. */
+const alerts = () =>
+	screen.queryAllByRole( 'alert' ).filter( ( a ) => '' !== a.textContent );
+
+/**
+ * Waits for an alert that says something.
+ *
+ * @return {Promise<HTMLElement>} The first one.
+ */
+const findAlert = () =>
+	waitFor( () => {
+		const [ alert ] = alerts();
+		expect( alert ).toBeDefined();
+		return alert;
+	} );
+
 describe( 'Home', () => {
 	it( 'renders four tabs with counts', async () => {
 		answer( {
@@ -178,7 +194,7 @@ describe( 'Home', () => {
 		expect(
 			await screen.findByRole( 'heading', { name: 'No imports yet' } )
 		).toBeInTheDocument();
-		expect( screen.queryByRole( 'alert' ) ).not.toBeInTheDocument();
+		expect( alerts() ).toHaveLength( 0 );
 		await waitFor( () =>
 			expect(
 				screen.getByRole( 'tab', { name: 'Jobs' } )
@@ -190,7 +206,7 @@ describe( 'Home', () => {
 		answer( { ...EMPTY, jobs: { reject: OFFLINE } } );
 		render( <Home /> );
 
-		const alert = await screen.findByRole( 'alert' );
+		const alert = await findAlert();
 		expect( alert ).toHaveTextContent(
 			'Imports could not be loaded. The server did not answer. Your imports are not affected.'
 		);
@@ -206,7 +222,7 @@ describe( 'Home', () => {
 		expect(
 			await screen.findByRole( 'heading', { name: 'No imports yet' } )
 		).toBeInTheDocument();
-		expect( screen.queryByRole( 'alert' ) ).not.toBeInTheDocument();
+		expect( alerts() ).toHaveLength( 0 );
 	} );
 
 	it( 'says which HTTP error the server answered', async () => {
@@ -222,7 +238,7 @@ describe( 'Home', () => {
 		} );
 		render( <Home /> );
 
-		const alert = await screen.findByRole( 'alert' );
+		const alert = await findAlert();
 		expect( alert ).toHaveTextContent(
 			'The server answered with an error (HTTP 500).'
 		);
@@ -358,7 +374,7 @@ describe( 'Home', () => {
 		answer( { ...EMPTY, jobs: rows( 2 ) } );
 		render( <Home /> );
 
-		expect( await screen.findByRole( 'alert' ) ).toHaveTextContent(
+		expect( await findAlert() ).toHaveTextContent(
 			'Imports could not be loaded.'
 		);
 	} );

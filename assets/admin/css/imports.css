@@ -147,6 +147,12 @@
 	margin: 0;
 }
 
+/* Live regions stay mounted while empty, so what they say later is announced. */
+.flux-imports-toolbar__status:empty,
+.flux-imports-alerts:empty {
+	display: contents;
+}
+
 .flux-imports-dialog {
 	max-width: 480px;
 }
@@ -430,6 +436,10 @@
 	padding: 6px 10px;
 	border: 1px solid #dcdcde;
 	border-radius: 2px;
+}
+
+.flux-imports-dialog__form .flux-imports-plan__none {
+	margin: 0;
 }
 
 .flux-imports-plan__tiles li.is-error {

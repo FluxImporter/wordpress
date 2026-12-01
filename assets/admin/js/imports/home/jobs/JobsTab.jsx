@@ -1,5 +1,5 @@
 import { Button, Modal } from '@wordpress/components';
-import { useCallback, useEffect, useState } from '@wordpress/element';
+import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { ListIcon } from '../../ui/icons.jsx';
@@ -19,8 +19,20 @@ import {
 	UNFINISHED,
 } from './words.js';
 
-/** How often the list is read again while an import someone else drives has not ended. */
+/** How often the list is read again while an import someone else runs is running. */
 const POLL_MS = 5000;
+
+/**
+ * Moves focus to the import's row (its name), or to the table when the row is gone.
+ *
+ * @param {number} id The import.
+ */
+function focusRow( id ) {
+	const target =
+		document.querySelector( `.flux-imports-jobs [data-job="${ id }"]` ) ??
+		document.querySelector( '.flux-imports-jobs' );
+	target?.focus();
+}
 
 const count = ( items, status ) =>
 	items.filter( ( job ) => status === job.status ).length;
@@ -152,7 +164,9 @@ function ConfirmCancel( { job, busy, error, onKeep, onConfirm } ) {
 /**
  * The imports' table (Jobs.dc.html): Import, Started, Status, Records and the row's actions.
  * An import that has not ended (one a request left mid-way included) offers Run, which runs it
- * from this page, and Cancel; a paused or failed one offers Resume.
+ * from this page, and Cancel; a paused or failed one offers Resume. Run and Resume need the file
+ * the import reads (`sourceStored`). Each row's name takes focus when an action removes the
+ * button that had it.
  *
  * @param {Object}   props
  * @param {Object[]} props.items    The imports.
@@ -172,7 +186,10 @@ function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
 		actions: __( 'Actions', 'flux-importer' ),
 	};
 	return (
-		<table className="wp-list-table widefat striped flux-imports-jobs">
+		<table
+			className="wp-list-table widefat striped flux-imports-jobs"
+			tabIndex={ -1 }
+		>
 			<thead>
 				<tr>
 					<th scope="col" className="column-primary">
@@ -194,15 +211,19 @@ function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
 					const running = driving.includes( job.id );
 					const busy = running || working === job.id;
 					const unfinished = UNFINISHED.includes( job.status );
-					const resumable =
+					const stored = false !== job.sourceStored;
+					const stopped =
 						'paused' === job.status || 'failed' === job.status;
+					const resumable = stopped && stored;
 					return (
 						<tr key={ job.id } className="is-expanded">
 							<td
 								className="column-primary"
 								data-colname={ col.name }
 							>
-								<strong>{ name }</strong>
+								<strong data-job={ job.id } tabIndex={ -1 }>
+									{ name }
+								</strong>
 								<br />
 								<span className="description">
 									{ originLabel( job.origin ) }
@@ -228,6 +249,14 @@ function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
 										{ job.error.message }
 									</span>
 								) : null }
+								{ ! stored && ! job.error?.message ? (
+									<span className="description flux-imports-note">
+										{ __(
+											'The file this import reads is no longer stored.',
+											'flux-importer'
+										) }
+									</span>
+								) : null }
 							</td>
 							<td data-colname={ col.records }>
 								<Progress job={ job } />
@@ -236,7 +265,7 @@ function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
 								data-colname={ col.actions }
 								className="flux-imports-jobs__actions"
 							>
-								{ unfinished && ! resumable ? (
+								{ unfinished && ! stopped && stored ? (
 									<Button
 										variant="secondary"
 										isBusy={ running }
@@ -369,10 +398,15 @@ function DryRuns( { list, onView } ) {
  */
 export function JobsTab( { list } ) {
 	const dryRuns = useList( listDryRuns );
-	const [ extra, setExtra ] = useState( [] );
+	// The pages read with Load more, and whether the last one said more follow (null: none read).
+	const [ extra, setExtra ] = useState( { items: [], hasMore: null } );
+	const extraRead = useRef( 0 );
+	const focusAfter = useRef( null );
+	const focusNew = useRef( null );
+	const said = useRef( null );
 	const [ loadingMore, setLoadingMore ] = useState( false );
 	const [ working, setWorking ] = useState( null );
-	const [ status, setStatus ] = useState( null );
+	const [ status, setStatus ] = useState( '' );
 	const [ failure, setFailure ] = useState( null );
 	const [ cancelling, setCancelling ] = useState( null );
 	const [ cancelError, setCancelError ] = useState( null );
@@ -383,7 +417,7 @@ export function JobsTab( { list } ) {
 		refreshJobs();
 		refreshDryRuns();
 	}, [ refreshJobs, refreshDryRuns ] );
-	const { latest, driving, drive } = useDriver( refresh );
+	const { latest, driving, drive, stop } = useDriver( refresh );
 
 	// What the page drove last is newer than the list until the list is read again.
 	const merge = ( job ) =>
@@ -394,36 +428,120 @@ export function JobsTab( { list } ) {
 	const firstIds = new Set( list.items.map( ( j ) => j.id ) );
 	const items = [
 		...list.items,
-		...extra.filter( ( j ) => ! firstIds.has( j.id ) ),
+		...extra.items.filter( ( j ) => ! firstIds.has( j.id ) ),
 	].map( merge );
-	const hasMore = items.length < list.total;
+	// More follow when the last page read said so; before Load more, when the first page is not
+	// all of them.
+	const hasMore =
+		null === extra.hasMore ? list.items.length < list.total : extra.hasMore;
+
+	// When the first page is read again, the pages below it are read again from its last row to
+	// the depth shown, so a job that slid between them is not lost and their statuses are new.
+	const depth = extra.items.length;
+	const firstLast = list.items[ list.items.length - 1 ]?.id;
+	useEffect( () => {
+		if ( 0 === depth || undefined === firstLast ) {
+			return;
+		}
+		const mine = ++extraRead.current;
+		( async () => {
+			let rows = [];
+			let more = true;
+			let cursor = firstLast;
+			try {
+				while ( more && rows.length < depth ) {
+					const page = await moreJobs( cursor );
+					const got = page.items ?? [];
+					rows = [ ...rows, ...got ];
+					more = Boolean( page.hasMore ) && got.length > 0;
+					cursor = got[ got.length - 1 ]?.id ?? cursor;
+				}
+			} catch {
+				return;
+			}
+			if ( mine === extraRead.current ) {
+				setExtra( { items: rows, hasMore: more } );
+			}
+		} )();
+		// Read again only when the first page changes.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [ list.items ] );
 
 	// Another request (a schedule, WP-CLI) may be running an import: read the list again while
-	// one this page doesn't run has not ended.
+	// one this page doesn't run is running, and the page is in view. One waiting to start moves
+	// only when something runs it, so it is not polled.
 	const others = items.some(
-		( j ) =>
-			( 'running' === j.status || 'created' === j.status ) &&
-			! driving.includes( j.id )
+		( j ) => 'running' === j.status && ! driving.includes( j.id )
 	);
 	useEffect( () => {
 		if ( ! others ) {
 			return undefined;
 		}
-		const timer = setInterval( refreshJobs, POLL_MS );
+		const timer = setInterval( () => {
+			if ( ! document.hidden ) {
+				refreshJobs();
+			}
+		}, POLL_MS );
 		return () => clearInterval( timer );
 	}, [ others, refreshJobs ] );
 
-	const run = async ( job, before = null ) => {
-		setStatus( null );
-		setFailure( null );
-		setWorking( job.id );
-		try {
-			if ( before ) {
-				await before();
+	// An action that ends an import removes its own buttons: focus goes to the row once they
+	// are gone, if it was lost with them. Load more focuses the first row it read.
+	useEffect( () => {
+		const id = focusAfter.current;
+		if ( null !== id ) {
+			const row = items.find( ( j ) => j.id === id );
+			const live =
+				row &&
+				( UNFINISHED.includes( row.status ) ||
+					driving.includes( id ) ||
+					working === id );
+			if ( ! live ) {
+				focusAfter.current = null;
+				const doc = said.current?.ownerDocument;
+				const active = doc?.activeElement;
+				if ( ! active || active === doc.body ) {
+					focusRow( id );
+				}
 			}
-			setWorking( null );
+		}
+		if ( null !== focusNew.current ) {
+			const first = focusNew.current;
+			focusNew.current = null;
+			focusRow( first );
+		}
+	} );
+
+	const run = async ( job, before = null ) => {
+		setStatus( '' );
+		setFailure( null );
+		focusAfter.current = job.id;
+		if ( before ) {
+			setWorking( job.id );
+			try {
+				await before();
+			} catch ( e ) {
+				setFailure( refusal( jobName( job ), e ) );
+				refresh();
+				return;
+			} finally {
+				setWorking( ( w ) => ( w === job.id ? null : w ) );
+			}
+		}
+		try {
 			const ended = await drive( job.id );
-			if ( ended ) {
+			if ( ended?.elsewhere ) {
+				setStatus(
+					sprintf(
+						/* translators: %s: the import's name. */
+						__(
+							'Another process is running %s. The list shows how far it got.',
+							'flux-importer'
+						),
+						jobName( job )
+					)
+				);
+			} else if ( ended ) {
 				setStatus(
 					sprintf(
 						/* translators: 1: the import's name, 2: its status, such as "Completed". */
@@ -436,8 +554,6 @@ export function JobsTab( { list } ) {
 		} catch ( e ) {
 			setFailure( refusal( jobName( job ), e ) );
 			refresh();
-		} finally {
-			setWorking( null );
 		}
 	};
 
@@ -448,9 +564,18 @@ export function JobsTab( { list } ) {
 		}
 		setLoadingMore( true );
 		setFailure( null );
+		const mine = ++extraRead.current;
 		try {
 			const page = await moreJobs( last.id );
-			setExtra( ( prev ) => [ ...prev, ...( page.items ?? [] ) ] );
+			if ( mine !== extraRead.current ) {
+				return;
+			}
+			const got = page.items ?? [];
+			focusNew.current = got[ 0 ]?.id ?? null;
+			setExtra( ( prev ) => ( {
+				items: [ ...prev.items, ...got ],
+				hasMore: Boolean( page.hasMore ) && got.length > 0,
+			} ) );
 		} catch ( e ) {
 			setFailure(
 				e?.message || __( 'Something went wrong.', 'flux-importer' )
@@ -462,10 +587,16 @@ export function JobsTab( { list } ) {
 
 	const confirmCancel = async () => {
 		const job = cancelling;
+		if ( working === job.id ) {
+			return;
+		}
 		setWorking( job.id );
 		setCancelError( null );
 		try {
 			await changeJob( job.id, 'cancel' );
+			// The page stops running it: the step under way ends, and says nothing more.
+			stop( job.id );
+			focusAfter.current = job.id;
 			setCancelling( null );
 			setStatus(
 				sprintf(
@@ -477,7 +608,7 @@ export function JobsTab( { list } ) {
 		} catch ( e ) {
 			setCancelError( refusal( jobName( job ), e ) );
 		} finally {
-			setWorking( null );
+			setWorking( ( w ) => ( w === job.id ? null : w ) );
 			refresh();
 		}
 	};
@@ -487,19 +618,20 @@ export function JobsTab( { list } ) {
 
 	return (
 		<>
-			{ status ? (
-				<p role="status" className="flux-imports-toolbar__status">
-					{ status }
-				</p>
-			) : null }
-			{ failure ? (
-				<div
-					className="notice notice-error inline flux-imports-notice"
-					role="alert"
-				>
-					<p>{ failure }</p>
-				</div>
-			) : null }
+			<p
+				role="status"
+				className="flux-imports-toolbar__status"
+				ref={ said }
+			>
+				{ status }
+			</p>
+			<div role="alert" className="flux-imports-alerts">
+				{ failure ? (
+					<div className="notice notice-error inline flux-imports-notice">
+						<p>{ failure }</p>
+					</div>
+				) : null }
+			</div>
 			<TabContent
 				list={ list }
 				loadingLabel={ __( 'Loading the imports', 'flux-importer' ) }

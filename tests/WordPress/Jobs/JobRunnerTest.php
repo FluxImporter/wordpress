@@ -409,4 +409,33 @@ final class JobRunnerTest extends TestCase
         self::assertSame([], self::postsFor('E1'));
         self::assertSame([], self::rows($id));
     }
+
+    public function test_a_step_while_another_holds_the_job_says_busy(): void
+    {
+        $templateId = $this->saveTemplate('Busy');
+        $id = (int) $this->call('POST', '/jobs', [
+            'templateId' => $templateId,
+            'fileId' => $this->upload("sku,name,price\nB1,Lamp,12\n"),
+            'dryRun' => true,
+        ])->get_data()['id'];
+        self::assertTrue(self::jobRows()->acquireLease($id, 'someone-else', time() + 60, time()));
+
+        $ran = $this->call('POST', '/jobs/' . $id . '/run')->get_data();
+
+        self::assertSame([true, true, 0], [$ran['more'], $ran['busy'], $ran['read']]);
+        self::jobRows()->releaseLease($id, 'someone-else');
+        $done = $this->call('POST', '/jobs/' . $id . '/run')->get_data();
+        self::assertSame([false, false, 'completed'], [$done['more'], $done['busy'], $done['status']]);
+        self::assertTrue($done['sourceStored']);
+    }
+
+    public function test_a_job_whose_file_is_gone_says_so(): void
+    {
+        $path = $this->tempFile("sku,name,price\nG1,Lamp,12\n");
+        $id = self::runner()->create($this->saveTemplate('Gone file'), new JobSource(JobSource::FILE, $path), ['origin' => 'cli']);
+        unlink($path);
+
+        self::assertSame('failed', self::runner()->step($id)->status);
+        self::assertFalse(self::runner()->get($id)['sourceStored']);
+    }
 }
