@@ -8,7 +8,8 @@ use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\JobRunner;
 
 /**
- * Slice 1's jobs as a schedule runs them (spec C12): `JobRunner::create()`, then one `run()` a step.
+ * Slice 1's jobs as a schedule runs them (spec C12): `JobRunner::create()`, then one `run()` a step within the
+ * seconds the tick has left.
  */
 final class SliceOneJobs implements ScheduleJobs
 {
@@ -21,10 +22,10 @@ final class SliceOneJobs implements ScheduleJobs
         return (int) $this->jobs->create($templateId, $path, $options)['id'];
     }
 
-    public function step(int $jobId): ?string
+    public function step(int $jobId, float $seconds): ?string
     {
         try {
-            $job = $this->jobs->run($jobId);
+            $job = $this->jobs->run($jobId, $seconds);
         } catch (JobException $e) {
             if ('job_not_found' === $e->errorCode) {
                 return null;
@@ -39,5 +40,16 @@ final class SliceOneJobs implements ScheduleJobs
         }
 
         return (string) $job['status'];
+    }
+
+    public function active(string $templateId): ?array
+    {
+        $job = $this->jobs->active($templateId);
+        $at = null === $job ? false : strtotime((string) $job['createdAt'] . ' UTC');
+
+        return null === $job ? null : [
+            'id'        => (int) $job['id'],
+            'createdAt' => gmdate('Y-m-d\TH:i:s.000\Z', false === $at ? 0 : $at),
+        ];
     }
 }

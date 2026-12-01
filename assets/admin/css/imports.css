@@ -216,6 +216,20 @@
 	color: #b32d2e;
 }
 
+/* The template's version note under a schedule's name. */
+.flux-imports-schedules .flux-imports-note {
+	display: block;
+	margin-top: 4px;
+}
+
+.flux-imports-schedules .flux-imports-note.is-warning {
+	color: #8a4d00;
+}
+
+.flux-imports-schedules .flux-imports-note .components-button.is-link {
+	vertical-align: baseline;
+}
+
 .flux-imports-schedules__actions {
 	white-space: nowrap;
 }

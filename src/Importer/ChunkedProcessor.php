@@ -35,6 +35,7 @@ final class ChunkedProcessor
     }
 
     /**
+     * @param  float|null $seconds The step's time, when less than the budget (a scheduled tick's, spec C6).
      * @throws ChunkFailedException When a record raises, carrying the figures banked until then.
      */
     public function processChunk(
@@ -42,14 +43,15 @@ final class ChunkedProcessor
         int $chunkIndex,
         int $resumeOffset,
         Template $template,
-        MapContext $ctx
+        MapContext $ctx,
+        ?float $seconds = null
     ): ChunkResult {
         $items = $this->queue->dequeue($queueKey, $chunkIndex);
         if (null === $items) {
             return ChunkResult::chunkNotFound($chunkIndex);
         }
 
-        $this->budget->start();
+        $this->budget->start($seconds);
         $stats = self::emptyStats();
         $templateArray = self::plain($template->toArray());
         $total = count($items);

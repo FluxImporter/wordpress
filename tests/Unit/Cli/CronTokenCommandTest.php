@@ -28,7 +28,15 @@ final class CronTokenCommandTest extends TestCase
         self::assertTrue($tokens->verify($token));
         self::assertSame(1, substr_count($all, $token), 'the token is printed once');
         self::assertStringContainsString('X-Flux-Cron-Token: ' . $token, $all);
-        self::assertStringContainsString('/wp-json/flux-importer/v1/cron', $all);
+        self::assertStringContainsString('chmod 600', $all);
+        $crontab = array_values(array_filter(
+            array_column($out, 1),
+            static fn (string $line): bool => str_contains($line, 'curl -s'),
+        ));
+        self::assertCount(1, $crontab, $all);
+        self::assertStringContainsString('-H @$HOME/.flux-cron-header', $crontab[0], 'curl reads the header from the file');
+        self::assertStringNotContainsString($token, $crontab[0], 'never on a command line, where ps shows it');
+        self::assertStringContainsString('/wp-json/flux-importer/v1/cron', $crontab[0]);
         self::assertStringContainsString('It is not shown again.', $all);
 
         $GLOBALS['wp_test_cli'] = [];

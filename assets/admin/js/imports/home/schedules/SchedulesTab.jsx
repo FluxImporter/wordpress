@@ -1,5 +1,5 @@
 import { Button, DropdownMenu, FormToggle, Modal } from '@wordpress/components';
-import { useState } from '@wordpress/element';
+import { useEffect, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { CheckIcon, CircleIcon, ClockIcon } from '../../ui/icons.jsx';
@@ -12,6 +12,112 @@ import { ScheduleDialog } from './ScheduleDialog.jsx';
 
 /** `schedules/create` refuses more (`Scheduler::MAX_SCHEDULES`). */
 const MAX_SCHEDULES = 20;
+
+/**
+ * A row action's refusal in words (EmDash `SchedulesTab.tsx`, "a row action's refusal in words"),
+ * else the server's message.
+ *
+ * @param {Object} s The schedule.
+ * @param {Object} e apiFetch's error.
+ * @return {string} The sentence.
+ */
+function refusal( s, e ) {
+	switch ( e?.code ) {
+		case 'schedule_changed':
+			return sprintf(
+				/* translators: %s: the schedule's name. */
+				__(
+					'%s changed elsewhere. The list was read again; try again.',
+					'flux-importer'
+				),
+				s.name
+			);
+		case 'schedule_busy':
+			return sprintf(
+				/* translators: %s: the schedule's name. */
+				__(
+					'%s is running a launch; try again when it ends.',
+					'flux-importer'
+				),
+				s.name
+			);
+		case 'schedule_disabled':
+			return sprintf(
+				/* translators: %s: the schedule's name. */
+				__( '%s is paused; switch it on first.', 'flux-importer' ),
+				s.name
+			);
+		case 'schedule_not_found':
+			return sprintf(
+				/* translators: %s: the schedule's name. */
+				__( '%s was deleted elsewhere.', 'flux-importer' ),
+				s.name
+			);
+		default:
+			return sprintf(
+				/* translators: 1: the schedule's name, 2: why the action failed. */
+				__( '%1$s: %2$s', 'flux-importer' ),
+				s.name,
+				e?.message || __( 'Something went wrong.', 'flux-importer' )
+			);
+	}
+}
+
+/**
+ * The template's version note (EmDash `SchedulesTab.tsx`): an active schedule on an older
+ * version than the saved one pauses at its next run, so it offers the current one; a paused one
+ * takes the current one when switched on.
+ *
+ * @param {Object}      props
+ * @param {Object}      props.s        The schedule.
+ * @param {Object|null} props.template The schedule's template as listed, or null when deleted.
+ * @param {Function}    props.onRepin  Moves the schedule to the template's current version.
+ * @return {JSX.Element|null} The note.
+ */
+function TemplateNote( { s, template, onRepin } ) {
+	if ( null === template ) {
+		return s.enabled ? null : (
+			<span className="description flux-imports-note">
+				{ __(
+					'Its template is no longer saved. Edit the schedule to choose one.',
+					'flux-importer'
+				) }
+			</span>
+		);
+	}
+	if ( template.revision === s.templateRevision ) {
+		return null;
+	}
+	if ( ! s.enabled ) {
+		return (
+			<span className="description flux-imports-note">
+				{ __(
+					"Switched on, it runs the template's current version.",
+					'flux-importer'
+				) }
+			</span>
+		);
+	}
+	return (
+		<span className="description flux-imports-note is-warning">
+			{ __(
+				'Will pause at its next run: its template changed.',
+				'flux-importer'
+			) }{ ' ' }
+			<Button
+				variant="link"
+				aria-label={ sprintf(
+					/* translators: %s: the schedule's name. */
+					__( 'Use the current version for %s', 'flux-importer' ),
+					s.name
+				) }
+				onClick={ () => onRepin( s, template ) }
+			>
+				{ __( 'Use the current version', 'flux-importer' ) }
+			</Button>
+		</span>
+	);
+}
 
 function Check( { done, children } ) {
 	return (
@@ -147,11 +253,12 @@ function WhenCell( { s } ) {
  * @param {Object}   props
  * @param {Object}   props.s         The schedule.
  * @param {boolean}  props.busy      Whether the delete is under way.
+ * @param {?string}  props.error     Why the last try failed, if it did.
  * @param {Function} props.onCancel  Keeps it.
  * @param {Function} props.onConfirm Deletes it.
  * @return {JSX.Element} The dialog.
  */
-function ConfirmDelete( { s, busy, onCancel, onConfirm } ) {
+function ConfirmDelete( { s, busy, error, onCancel, onConfirm } ) {
 	return (
 		<Modal
 			title={ sprintf(
@@ -173,6 +280,14 @@ function ConfirmDelete( { s, busy, onCancel, onConfirm } ) {
 						s.name
 					) }
 				</p>
+				{ error ? (
+					<div
+						className="notice notice-error inline flux-imports-notice"
+						role="alert"
+					>
+						<p>{ error }</p>
+					</div>
+				) : null }
 				<div className="flux-imports-dialog__actions">
 					<Button
 						variant="tertiary"
@@ -208,6 +323,7 @@ function ConfirmDelete( { s, busy, onCancel, onConfirm } ) {
  * @param {Function} props.onRun     Runs a schedule now.
  * @param {Function} props.onEdit    Opens a schedule in the dialog.
  * @param {Function} props.onDelete  Asks to delete a schedule.
+ * @param {Function} props.onRepin   Moves a schedule to its template's current version.
  * @return {JSX.Element} The table.
  */
 function SchedulesTable( {
@@ -219,6 +335,7 @@ function SchedulesTable( {
 	onRun,
 	onEdit,
 	onDelete,
+	onRepin,
 } ) {
 	const templateName = ( id ) =>
 		templates.items.find( ( t ) => t.id === id )?.name ??
@@ -255,6 +372,10 @@ function SchedulesTable( {
 						( r ) => r.id === s.sourceId
 					);
 					const busy = working === s.id;
+					const template =
+						templates.items.find(
+							( t ) => t.id === s.templateId
+						) ?? null;
 					return (
 						<tr key={ s.id } className="is-expanded">
 							<td
@@ -266,6 +387,11 @@ function SchedulesTable( {
 								<span className="description">
 									{ templateName( s.templateId ) }
 								</span>
+								<TemplateNote
+									s={ s }
+									template={ template }
+									onRepin={ onRepin }
+								/>
 							</td>
 							<td data-colname={ col.source }>
 								{ source ? (
@@ -309,13 +435,13 @@ function SchedulesTable( {
 							<td data-colname={ col.active }>
 								<FormToggle
 									checked={ s.enabled }
-									disabled={ busy }
+									aria-disabled={ busy || undefined }
 									aria-label={ sprintf(
 										/* translators: %s: the schedule's name. */
 										__( 'Active: %s', 'flux-importer' ),
 										s.name
 									) }
-									onChange={ () => onToggle( s ) }
+									onChange={ () => ! busy && onToggle( s ) }
 								/>
 							</td>
 							<td
@@ -324,17 +450,21 @@ function SchedulesTable( {
 							>
 								<Button
 									variant="tertiary"
-									disabled={ busy || ! s.enabled }
+									disabled={ ! s.enabled }
+									aria-disabled={ busy || undefined }
 									aria-label={ sprintf(
 										/* translators: %s: the schedule's name. */
 										__( 'Run now %s', 'flux-importer' ),
 										s.name
 									) }
-									onClick={ () => onRun( s ) }
+									onClick={ () => ! busy && onRun( s ) }
 								>
 									{ __( 'Run now', 'flux-importer' ) }
 								</Button>
 								<DropdownMenu
+									toggleProps={ {
+										'data-schedule-actions': s.id,
+									} }
 									icon="ellipsis"
 									label={ sprintf(
 										/* translators: %s: the schedule's name. */
@@ -368,6 +498,15 @@ function SchedulesTable( {
 }
 
 /**
+ * Where focus goes when a dialog opened for `s` closes: its row's menu, or New schedule.
+ *
+ * @param {Object|null|undefined} s The schedule the dialog was for; null for a new one.
+ * @return {string} A selector.
+ */
+const returnTo = ( s ) =>
+	s ? `[data-schedule-actions="${ s.id }"]` : '[data-schedule-new]';
+
+/**
  * The Schedules tab (Schedules.dc.html; EmDash `home/schedules/SchedulesTab.tsx`): New
  * schedule, the summary line, and each schedule with its template, source, timing and next
  * run (UTC), last launch, an Active switch (pause and resume), Run now, Edit and Delete.
@@ -386,6 +525,21 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 	const [ working, setWorking ] = useState( null );
 	const [ status, setStatus ] = useState( null );
 	const [ failure, setFailure ] = useState( null );
+	const [ deleteError, setDeleteError ] = useState( null );
+	// A control to focus once the list shows the change: a row's menu after Edit, New schedule after Delete.
+	const [ focusAfter, setFocusAfter ] = useState( null );
+	const refresh = list.refresh ?? list.retry;
+
+	useEffect( () => {
+		if ( null === focusAfter ) {
+			return;
+		}
+		const target = document.querySelector( focusAfter );
+		if ( target ) {
+			target.focus();
+			setFocusAfter( null );
+		}
+	}, [ focusAfter, list.items ] );
 	const n = list.total;
 	const paused = list.items.filter( ( s ) => ! s.enabled ).length;
 	const atLimit = n >= MAX_SCHEDULES;
@@ -393,25 +547,25 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 	const toolbar =
 		'ready' === list.status || ( 'loading' === list.status && status );
 
-	const act = async ( s, run, done ) => {
+	// The list reads again without its loading state, so the table and the focused control stay;
+	// after a failure too, so a stale revision is not sent twice. Resolves with the refusal, or null.
+	const act = async ( s, run, done, { banner = true } = {} ) => {
 		setWorking( s.id );
 		setStatus( null );
 		setFailure( null );
 		try {
 			await run();
 			setStatus( done );
-			list.retry();
+			return null;
 		} catch ( e ) {
-			setFailure(
-				sprintf(
-					/* translators: 1: the schedule's name, 2: why the action failed. */
-					__( '%1$s: %2$s', 'flux-importer' ),
-					s.name,
-					e?.message || __( 'Something went wrong.', 'flux-importer' )
-				)
-			);
+			const why = refusal( s, e );
+			if ( banner ) {
+				setFailure( why );
+			}
+			return why;
 		} finally {
 			setWorking( null );
+			refresh();
 		}
 	};
 
@@ -435,6 +589,24 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 						s.name
 				  )
 		);
+	const onRepin = ( s, template ) =>
+		act(
+			s,
+			() =>
+				updateSchedule( s.id, {
+					revision: s.revision,
+					templateId: s.templateId,
+					templateRevision: template.revision,
+				} ),
+			sprintf(
+				/* translators: %s: the schedule's name. */
+				__(
+					"Updated %s to its template's current version.",
+					'flux-importer'
+				),
+				s.name
+			)
+		);
 	const onRun = ( s ) =>
 		act(
 			s,
@@ -452,6 +624,7 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 				<div className="flux-imports-toolbar">
 					<Button
 						variant="secondary"
+						data-schedule-new
 						disabled={ atLimit }
 						aria-describedby={
 							atLimit ? 'flux-imports-schedule-limit' : undefined
@@ -558,7 +731,11 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 						setFailure( null );
 						setEditing( s );
 					} }
-					onDelete={ setDeleting }
+					onDelete={ ( s ) => {
+						setDeleteError( null );
+						setDeleting( s );
+					} }
+					onRepin={ onRepin }
 				/>
 			</TabContent>
 			{ undefined === editing ? null : (
@@ -567,8 +744,12 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 					templates={ templates }
 					sources={ sources }
 					goTo={ goTo }
-					onClose={ () => setEditing( undefined ) }
+					onClose={ () => {
+						setFocusAfter( returnTo( editing ) );
+						setEditing( undefined );
+					} }
 					onSaved={ ( schedule, created ) => {
+						setFocusAfter( returnTo( editing ) );
 						setEditing( undefined );
 						setStatus(
 							created
@@ -583,7 +764,7 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 										schedule.name
 								  )
 						);
-						list.retry();
+						refresh();
 					} }
 				/>
 			) }
@@ -591,19 +772,29 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 				<ConfirmDelete
 					s={ deleting }
 					busy={ working === deleting.id }
-					onCancel={ () => setDeleting( null ) }
+					error={ deleteError }
+					onCancel={ () => {
+						setFocusAfter( returnTo( deleting ) );
+						setDeleting( null );
+					} }
 					onConfirm={ async () => {
 						const s = deleting;
-						await act(
+						const why = await act(
 							s,
 							() => deleteSchedule( s.id, s.revision ),
 							sprintf(
 								/* translators: %s: the schedule's name. */
 								__( 'Deleted %s.', 'flux-importer' ),
 								s.name
-							)
+							),
+							{ banner: false }
 						);
-						setDeleting( null );
+						// A refused delete keeps the dialog, with why, where the user is looking.
+						setDeleteError( why );
+						if ( null === why ) {
+							setDeleting( null );
+							setFocusAfter( '[data-schedule-new]' );
+						}
 					} }
 				/>
 			) : null }

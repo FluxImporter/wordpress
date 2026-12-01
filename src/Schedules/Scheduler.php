@@ -19,10 +19,11 @@ use Throwable;
  * The tick (spec C5-C12, C16; EmDash `pump.ts` and `launch.ts`): WP-Cron's `flux_importer_tick` every 5 minutes, and
  * the real-cron endpoint, run it.
  *
- * A tick deletes abandoned part files, marks the schedules whose time has passed as due, then works while its step
- * budget lasts, one unit at a time under the schedule's lock: a launch's start (pins, owner, claim) and first fetch
- * step, a further fetch step, or one chunk of the launch's job. A launch in flight goes first, then the oldest due
- * mark. While work is left, a single tick follows 10 seconds later.
+ * A tick deletes abandoned part files, marks the schedules whose time has passed as due, then does at most one
+ * `StepBudget` of work, one unit at a time under the schedule's lock: a launch's start (busy, pins, owner, claim) and
+ * first fetch step, a further fetch step, or one chunk of the launch's job. Each unit is given only the time left of
+ * the tick, and none starts with less than `StepBudget::MIN_SECONDS` left. A launch in flight goes first, then the
+ * oldest due mark. While work is left, a single tick follows 10 seconds later.
  */
 final class Scheduler
 {
@@ -144,7 +145,12 @@ final class Scheduler
         $this->sweep($start);
         $this->markDue($start);
         $skip = [];
-        while ($this->clock() < $deadline) {
+        while (true) {
+            $left = $deadline - $this->clock();
+            if ($left < StepBudget::MIN_SECONDS) {
+                // Too little for a unit: it would run past the tick's budget (spec C6).
+                break;
+            }
             $row = $this->nextUnit($skip);
             if (null === $row) {
                 break;
@@ -156,8 +162,13 @@ final class Scheduler
                 $skip[$id] = true;
                 continue;
             }
+            self::allowTime($left);
             try {
-                $again = $this->advance($id);
+                $again = $this->advance($id, $left);
+            } catch (Throwable $e) {
+                // One schedule's unexpected error must not hold the others up (EmDash `launch()`).
+                $this->crashed($id, $e);
+                $again = false;
             } finally {
                 $this->lock->release(self::lockName($id), $token);
             }
@@ -167,6 +178,36 @@ final class Scheduler
         }
         if ($this->workLeft()) {
             wp_schedule_single_event((int) $this->clock() + self::CONTINUE_SECONDS, self::HOOK, ['continue']);
+        }
+    }
+
+    /**
+     * Gives the request time for a unit of `$seconds` and the work after it, where PHP has a limit and lets it be
+     * raised; `set_time_limit()` restarts PHP's count from now.
+     */
+    private static function allowTime(float $seconds): void
+    {
+        $limit = (int) ini_get('max_execution_time');
+        if ($limit > 0 && function_exists('set_time_limit')) {
+            // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a host may disable it.
+            @set_time_limit((int) ceil($seconds) + StepBudget::RESERVE_SECONDS);
+        }
+    }
+
+    /**
+     * A unit threw what nothing expected: a failed launch, `INTERNAL_ERROR`, which counts toward the pause.
+     */
+    private function crashed(string $id, Throwable $e): void
+    {
+        try {
+            $row = $this->schedules->find($id);
+            if (null === $row) {
+                return;
+            }
+            $this->logFailure($row, 'INTERNAL_ERROR', $e->getMessage());
+            $this->failed($row, 'INTERNAL_ERROR', null);
+        } catch (Throwable $again) {
+            ($this->log)(sprintf('Flux Importer: schedule %s: %s', $id, $again->getMessage()));
         }
     }
 
@@ -257,7 +298,7 @@ final class Scheduler
     /**
      * One unit of the schedule's work, under its lock. True when the schedule may have more for this tick.
      */
-    private function advance(string $id): bool
+    private function advance(string $id, float $seconds): bool
     {
         // Read again under the lock: another tick may have claimed, advanced or ended the launch.
         $row = $this->schedules->find($id);
@@ -276,21 +317,34 @@ final class Scheduler
         $previous = get_current_user_id();
         wp_set_current_user((int) $row['armedBy']);
         try {
-            return 'job' === ($row['current']['phase'] ?? null) ? $this->jobStep($row) : $this->fetchStep($row);
+            return 'job' === ($row['current']['phase'] ?? null)
+                ? $this->jobStep($row, $seconds)
+                : $this->fetchStep($row, $seconds);
         } finally {
             wp_set_current_user($previous);
         }
     }
 
     /**
-     * A launch's start (EmDash `launch.ts` steps 2-3): the pins and the owner, each a pause before any fetch, then
-     * the claim, which consumes the due mark. Null when the launch ends here.
+     * A launch's start (EmDash `launch.ts` steps 1-3): busy while another import of the template is unfinished; then
+     * the pins and the owner, each a pause before any fetch; then the claim, which consumes the due mark. Null when
+     * the launch ends here.
      *
      * @param  array<string, mixed> $row
      * @return array<string, mixed>|null
      */
     private function start(array $row): ?array
     {
+        $busy = $this->jobs->active((string) $row['templateId']);
+        if (null !== $busy) {
+            // Before any fetch, so a feed error while the wizard imports never counts toward the pause.
+            $this->end($row, ['lastLaunch' => [
+                'at'      => self::iso($this->clock()),
+                'outcome' => 'busy',
+                'jobId'   => $busy['id'],
+            ]]);
+            return null;
+        }
         $template = $this->templates->find((string) $row['templateId']);
         $source = $this->sources->find((string) $row['sourceId']);
         $owner = (int) $row['armedBy'];
@@ -316,15 +370,19 @@ final class Scheduler
     }
 
     /**
-     * One fetch step; when the fetch is complete, the unchanged check and the job (spec C8, C12).
+     * One fetch step, within `$seconds`; when the fetch is complete, the unchanged check and the job (spec C8, C12).
      *
      * @param array<string, mixed> $row
      */
-    private function fetchStep(array $row): bool
+    private function fetchStep(array $row, float $seconds): bool
     {
         $force = true === ($row['current']['force'] ?? null);
         try {
-            $outcome = $this->fetches->step((string) $row['sourceId'], $force, FetchRunner::WEB_YIELD_SECONDS);
+            $outcome = $this->fetches->step(
+                (string) $row['sourceId'],
+                $force,
+                min(FetchRunner::WEB_YIELD_SECONDS, $seconds),
+            );
         } catch (ProviderError $e) {
             if ('FETCH_IN_PROGRESS' === $e->errorCode) {
                 // Another request is in a step of this source's fetch; the next tick goes on.
@@ -363,17 +421,25 @@ final class Scheduler
             $jobId = $this->jobs->create((string) $row['templateId'], $path, $options);
         } catch (JobException $e) {
             $code = strtoupper($e->errorCode);
-            if ('JOB_IN_PROGRESS' === $code) {
-                // Slice 1 runs one job of a template at a time: another import of it is running.
-                $this->end($row, ['lastLaunch' => ['at' => self::iso($this->clock()), 'outcome' => 'busy']]);
+            if ('JOB_IN_PROGRESS' !== $code) {
+                $this->logFailure($row, $code, $e->getMessage());
+                $this->failed($row, $code, self::PAUSES[$code] ?? null);
                 return false;
             }
-            $this->logFailure($row, $code, $e->getMessage());
-            $this->failed($row, $code, self::PAUSES[$code] ?? null);
-            return false;
+            // Slice 1 runs one job of a template at a time. One created after this launch's claim is this launch's
+            // own, made by a request that died before recording it: adopt it. Any other is another import's.
+            $active = $this->jobs->active((string) $row['templateId']);
+            $claimedAt = (string) ($row['current']['claimedAt'] ?? '');
+            if (null === $active || '' === $claimedAt || strcmp($active['createdAt'], $claimedAt) < 0) {
+                $this->end($row, ['lastLaunch' => ['at' => self::iso($this->clock()), 'outcome' => 'busy']
+                    + (null === $active ? [] : ['jobId' => $active['id']])]);
+                return false;
+            }
+            $jobId = $active['id'];
         }
         $at = self::iso($this->clock());
-        $written = $this->schedules->write((string) $row['id'], (int) $row['version'], [
+
+        return $this->record($row, [
             'current'        => [
                 'phase'     => 'job',
                 'claimedAt' => $row['current']['claimedAt'] ?? $at,
@@ -390,20 +456,44 @@ final class Scheduler
                 'at'               => $at,
             ],
         ]);
-
-        return null !== $written;
     }
 
     /**
-     * One chunk of the launch's job, and what its end does to the schedule (spec C12).
+     * Records the launch's job on the newest row while the launch still holds its claim: a route's write during the
+     * fetch (a rename, the Active switch) must not orphan the job. True when it was recorded.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $patch
+     */
+    private function record(array $row, array $patch): bool
+    {
+        $claimedAt = $row['current']['claimedAt'] ?? null;
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            if (null !== $this->schedules->write((string) $row['id'], (int) $row['version'], $patch)) {
+                return true;
+            }
+            $newest = $this->schedules->find((string) $row['id']);
+            if (null === $newest || ($newest['current']['claimedAt'] ?? null) !== $claimedAt) {
+                // The schedule or its claim is gone; the job stays the template's, as any import's does.
+                $this->logFailure($row, 'CLAIM_LOST', 'The launch\'s job could not be recorded on the schedule');
+                return false;
+            }
+            $row = $newest;
+        }
+
+        return false;
+    }
+
+    /**
+     * One chunk of the launch's job, within `$seconds`, and what its end does to the schedule (spec C12).
      *
      * @param array<string, mixed> $row
      */
-    private function jobStep(array $row): bool
+    private function jobStep(array $row, float $seconds): bool
     {
         $jobId = (int) ($row['current']['jobId'] ?? 0);
         try {
-            $status = $this->jobs->step($jobId);
+            $status = $this->jobs->step($jobId, $seconds);
         } catch (Throwable $e) {
             $this->logFailure($row, 'JOB_FAILED', $e->getMessage());
             $status = 'failed';

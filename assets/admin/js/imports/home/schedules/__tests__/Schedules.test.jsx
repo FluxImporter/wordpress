@@ -11,6 +11,8 @@ import {
 	waitFor,
 	within,
 } from '@testing-library/react';
+import { useList } from '../../useList.js';
+import { listSchedules } from '../api.js';
 import { describeTiming, fromCron, toCron } from '../cron.js';
 import { SchedulesTab } from '../SchedulesTab.jsx';
 
@@ -28,6 +30,7 @@ function ready( items = [] ) {
 		total: items.length,
 		error: null,
 		retry: jest.fn(),
+		refresh: jest.fn(),
 	};
 }
 
@@ -145,7 +148,7 @@ describe( 'New schedule', () => {
 			form.getByRole( 'button', { name: 'Create schedule' } )
 		);
 
-		await waitFor( () => expect( list.retry ).toHaveBeenCalled() );
+		await waitFor( () => expect( list.refresh ).toHaveBeenCalled() );
 		expect( apiFetch ).toHaveBeenCalledWith( {
 			path: '/flux-importer/v1/schedules',
 			method: 'POST',
@@ -237,6 +240,11 @@ describe( 'New schedule', () => {
 		);
 		expect( goTo ).toHaveBeenCalledWith( 'sources' );
 		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'button', { name: 'New schedule' } )
+			).toHaveFocus()
+		);
 	} );
 } );
 
@@ -324,7 +332,7 @@ describe( 'The schedules table', () => {
 			path: '/flux-importer/v1/schedules/a1/run',
 			method: 'POST',
 		} );
-		expect( list.retry ).toHaveBeenCalledTimes( 2 );
+		expect( list.refresh ).toHaveBeenCalledTimes( 2 );
 	} );
 
 	it( 'edits only what changed and offers Reload when the schedule changed elsewhere', async () => {
@@ -398,5 +406,266 @@ describe( 'The schedules table', () => {
 			method: 'DELETE',
 		} );
 		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+	} );
+} );
+
+/**
+ * The tab over the real `useList`, as Home gives it: the schedules are read through apiFetch.
+ *
+ * @param {Object} props
+ * @param {Object} props.templates The templates, ready.
+ * @return {JSX.Element} The tab.
+ */
+function LiveTab( { templates = ready( [ TEMPLATE ] ) } ) {
+	const list = useList( listSchedules );
+	return (
+		<SchedulesTab
+			list={ list }
+			templates={ templates }
+			sources={ ready( [ SOURCE ] ) }
+		/>
+	);
+}
+
+/**
+ * Answers the schedules list with `rows()` and each write with `write( request )`.
+ *
+ * @param {Function} rows  The rows the list reads now.
+ * @param {Function} write What a PATCH, POST or DELETE answers.
+ */
+function serve( rows, write ) {
+	apiFetch.mockImplementation( ( request ) => {
+		if ( ! request.method && request.path.endsWith( '/schedules' ) ) {
+			return Promise.resolve( {
+				items: rows(),
+				hasMore: false,
+				total: rows().length,
+			} );
+		}
+		return write( request );
+	} );
+}
+
+describe( 'After review', () => {
+	it( 'keeps the table and focus while the list reads again after a toggle', async () => {
+		let enabled = true;
+		serve(
+			() => [
+				row( { enabled, nextRunAt: enabled ? row().nextRunAt : null } ),
+			],
+			() => {
+				enabled = false;
+				return Promise.resolve( { schedule: row( { enabled } ) } );
+			}
+		);
+		render( <LiveTab /> );
+		const toggle = await screen.findByLabelText( 'Active: Nightly' );
+		toggle.focus();
+		const skeletons = [];
+		const watch = new window.MutationObserver( () => {
+			if ( screen.queryByLabelText( 'Loading schedules' ) ) {
+				skeletons.push( true );
+			}
+		} );
+		watch.observe( document.body, { childList: true, subtree: true } );
+
+		fireEvent.click( toggle );
+		await screen.findByText( 'Paused Nightly.' );
+		await waitFor( () =>
+			expect(
+				screen.getByLabelText( 'Active: Nightly' )
+			).not.toBeChecked()
+		);
+		watch.disconnect();
+
+		expect( skeletons ).toEqual( [] );
+		expect( screen.getByLabelText( 'Active: Nightly' ) ).toBe( toggle );
+		expect( toggle ).toHaveFocus();
+	} );
+
+	it( 'marks invalid fields, moves focus to the first and announces the errors', async () => {
+		renderTab( ready() );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'New schedule' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'New schedule',
+		} );
+		const form = within( dialog );
+		fireEvent.click(
+			form.getByRole( 'button', { name: 'Create schedule' } )
+		);
+
+		const name = form.getByLabelText( 'Name' );
+		await waitFor( () => expect( name ).toHaveFocus() );
+		expect( name ).toHaveAttribute( 'aria-invalid', 'true' );
+		expect( name ).toHaveAccessibleDescription( 'Enter a name.' );
+		expect( form.getByLabelText( 'Template' ) ).toHaveAttribute(
+			'aria-invalid',
+			'true'
+		);
+		expect( form.getByLabelText( 'Template' ) ).toHaveAccessibleDescription(
+			'Choose a template.'
+		);
+		expect( form.getByRole( 'alert' ) ).toHaveTextContent(
+			'3 fields need attention.'
+		);
+
+		// An edited field drops its error; the others keep theirs.
+		fireEvent.change( name, { target: { value: 'Nightly' } } );
+		expect( name ).not.toHaveAttribute( 'aria-invalid' );
+		expect( form.queryByText( 'Enter a name.' ) ).toBeNull();
+		expect( form.getByText( 'Choose a template.' ) ).toBeTruthy();
+	} );
+
+	it( 'says when it runs under the time field', async () => {
+		renderTab( ready() );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'New schedule' } )
+		);
+		const form = within(
+			await screen.findByRole( 'dialog', { name: 'New schedule' } )
+		);
+		expect(
+			form.getByLabelText( 'Time (UTC)' )
+		).toHaveAccessibleDescription( 'Runs every day at 06:00 UTC.' );
+		fireEvent.click( form.getByLabelText( 'Weekly' ) );
+		fireEvent.change( form.getByLabelText( 'Day' ), {
+			target: { value: '5' },
+		} );
+		fireEvent.change( form.getByLabelText( 'Time (UTC)' ), {
+			target: { value: '18:30' },
+		} );
+		expect(
+			form.getByLabelText( 'Time (UTC)' )
+		).toHaveAccessibleDescription( 'Runs every Friday at 18:30 UTC.' );
+		fireEvent.click( form.getByLabelText( 'Hourly' ) );
+		expect(
+			form.getByLabelText( 'Minute past the hour' )
+		).toHaveAccessibleDescription( 'Runs every hour at minute 0.' );
+	} );
+
+	it( 'flags a schedule on an older template version and moves it to the current one', async () => {
+		apiFetch.mockResolvedValue( {
+			schedule: row( { templateRevision: 4, revision: 2 } ),
+		} );
+		const list = ready( [
+			row( { templateRevision: 3 } ),
+			row( {
+				id: 'a2',
+				name: 'Paused one',
+				enabled: false,
+				nextRunAt: null,
+				templateRevision: 3,
+			} ),
+		] );
+		renderTab( list, {
+			templates: [ { ...TEMPLATE, revision: 4 } ],
+		} );
+
+		const rows = screen.getAllByRole( 'row' );
+		expect( rows[ 1 ] ).toHaveTextContent(
+			'Will pause at its next run: its template changed.'
+		);
+		expect( rows[ 2 ] ).toHaveTextContent(
+			"Switched on, it runs the template's current version."
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Use the current version for Nightly',
+			} )
+		);
+		await screen.findByText(
+			"Updated Nightly to its template's current version."
+		);
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/flux-importer/v1/schedules/a1',
+			method: 'PATCH',
+			data: { revision: 1, templateId: 't1', templateRevision: 4 },
+		} );
+		expect( list.refresh ).toHaveBeenCalled();
+	} );
+
+	it( 'edit sends the current template revision of an outdated schedule', async () => {
+		apiFetch.mockResolvedValue( {
+			schedule: row( { templateRevision: 4 } ),
+		} );
+		renderTab( ready( [ row( { templateRevision: 3 } ) ] ), {
+			templates: [ { ...TEMPLATE, revision: 4 } ],
+		} );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Edit' } )
+		);
+		const form = within(
+			await screen.findByRole( 'dialog', { name: 'Edit Nightly' } )
+		);
+		fireEvent.change( form.getByLabelText( 'Name' ), {
+			target: { value: 'Nightly v2' },
+		} );
+		fireEvent.click( form.getByRole( 'button', { name: 'Save changes' } ) );
+
+		await screen.findByText( 'Saved Nightly.' );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/flux-importer/v1/schedules/a1',
+			method: 'PATCH',
+			data: {
+				revision: 1,
+				name: 'Nightly v2',
+				templateId: 't1',
+				templateRevision: 4,
+			},
+		} );
+	} );
+
+	it( 'a failed action reads the list again and says why in words', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'schedule_changed',
+			message:
+				'Schedule Nightly changed elsewhere (it is at revision 2); read it again',
+		} );
+		const list = ready( [ row() ] );
+		renderTab( list );
+
+		fireEvent.click( screen.getByLabelText( 'Active: Nightly' ) );
+
+		expect( await screen.findByRole( 'alert' ) ).toHaveTextContent(
+			'Nightly changed elsewhere. The list was read again; try again.'
+		);
+		expect( list.refresh ).toHaveBeenCalled();
+	} );
+
+	it( 'keeps the delete confirm open with the error when the delete fails', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'schedule_busy',
+			message:
+				'Schedule Nightly is running a launch (job 4); wait for it to finish',
+		} );
+		const list = ready( [ row() ] );
+		renderTab( list );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Delete' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Delete Nightly?',
+		} );
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete schedule' } )
+		);
+
+		expect(
+			await within( dialog ).findByRole( 'alert' )
+		).toHaveTextContent(
+			'Nightly is running a launch; try again when it ends.'
+		);
+		expect(
+			screen.getByRole( 'dialog', { name: 'Delete Nightly?' } )
+		).toBeTruthy();
+		expect( list.refresh ).toHaveBeenCalled();
 	} );
 } );
