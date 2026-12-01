@@ -29,6 +29,12 @@ final class FetchRunner
     /** Added to a step's length for the lease, for the request's own work around it. */
     public const LEASE_GRACE_SECONDS = 30.0;
 
+    /**
+     * A step a web request runs (a route, a WP-Cron tick, the cron endpoint) stops here when the download can resume,
+     * under a proxy's timeout (slice 4, spec C15, Ruling 20).
+     */
+    public const WEB_YIELD_SECONDS = 25.0;
+
     /** A host whose limit can be raised to this runs the whole fetch in one step (P5). */
     public const ONE_STEP_LIMIT = 150;
 
@@ -83,12 +89,13 @@ final class FetchRunner
     }
 
     /**
-     * Runs the next step of the source's fetch, starting one when none is under way.
+     * Runs the next step of the source's fetch, starting one when none is under way. `$yieldSeconds` (a web request's
+     * `WEB_YIELD_SECONDS`) ends a step whose download can resume that much after it starts.
      *
      * @throws ProviderError When the fetch fails (saved as `lastError`), the source is missing (`NOT_FOUND`), or
      *                       another request holds the lease (`FETCH_IN_PROGRESS`).
      */
-    public function step(string $sourceId, bool $force = false): FetchOutcome
+    public function step(string $sourceId, bool $force = false, ?float $yieldSeconds = null): FetchOutcome
     {
         $now = $this->clock();
         $row = $this->sources->find($sourceId);
@@ -126,7 +133,7 @@ final class FetchRunner
         }
 
         try {
-            return $this->run1($leased, $state);
+            return $this->run1($leased, $state, $yieldSeconds);
         } catch (ProviderError $e) {
             $this->fail($leased, (string) $state['part'], $e);
             throw $e;
@@ -178,7 +185,7 @@ final class FetchRunner
      * @param  array<string, mixed> $state Its fetch state.
      * @throws ProviderError When the step fails.
      */
-    private function run1(array $row, array $state): FetchOutcome
+    private function run1(array $row, array $state, ?float $yieldSeconds): FetchOutcome
     {
         $kind = (string) $row['kind'];
         $provider = $this->providers->get($kind);
@@ -193,7 +200,12 @@ final class FetchRunner
         $force = true === $state['force'];
         $last = $row['lastFetch'];
         $previous = $last instanceof LastFetch && ! $force && $this->staged->exists($last->stagedId) ? $last : null;
-        $limits = new FetchLimits(($this->maxBytes)(), (float) $state['stepSeconds'], (float) $state['usedSeconds']);
+        $limits = new FetchLimits(
+            ($this->maxBytes)(),
+            (float) $state['stepSeconds'],
+            (float) $state['usedSeconds'],
+            yieldSeconds: $yieldSeconds,
+        );
         if ($limits->remainingSeconds() <= 0.0) {
             throw ProviderError::fetchFailed(sprintf('The download did not finish within %d s', $limits->totalSeconds));
         }

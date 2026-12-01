@@ -1,0 +1,512 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Api\Endpoints;
+
+use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Schedules\CronSyntax;
+use FluxImporter\Schedules\Scheduler;
+use FluxImporter\Schedules\ScheduleRepository;
+use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\Problem;
+use FluxImporter\Template\Template;
+use FluxImporter\Template\TemplateValidator;
+use Normalizer;
+use WP_Error;
+use WP_REST_Request;
+use WP_REST_Response;
+
+/**
+ * `flux-importer/v1/schedules` (spec C13; EmDash `plugin/schedules.ts:606-805`): list, create, read, update, delete,
+ * and Run now. Every check runs before any write. A route write compares and moves the route `revision`; a launch in
+ * flight keeps the template, the source and the row itself (`schedule_busy`).
+ */
+final class SchedulesEndpoint extends BaseEndpoint
+{
+    /** Why a schedule paused, read after "Paused: " (EmDash `PAUSE_MESSAGES`, in WordPress's words). */
+    public const PAUSE_MESSAGES = [
+        'template_gone'      => 'its template was deleted',
+        'template_changed'   => 'its template changed after it was scheduled',
+        'source_gone'        => 'its source was deleted',
+        'source_changed'     => 'its source\'s address or credential changed',
+        'creator_gone'       => 'the person who turned it on can no longer manage the site (manage_options)',
+        'invalid_template'   => 'its template no longer fits the site',
+        'credential_missing' => 'its source\'s credential no longer exists',
+        'url_blocked'        => 'its source\'s address cannot be fetched from the site',
+        'too_large'          => 'the feed was larger than the site accepts',
+        'fetch_failed'       => 'the feed could not be fetched several times in a row',
+        'job_failed'         => 'an import it ran failed',
+        'cancelled'          => 'an import it ran was cancelled',
+    ];
+
+    private const WRITE_ATTEMPTS = 5;
+
+    public function __construct(
+        private readonly ScheduleRepository $schedules,
+        private readonly TemplateRepository $templates,
+        private readonly SourceRepository $sources,
+        private readonly TemplateValidator $validator,
+        private readonly Scheduler $scheduler
+    ) {
+    }
+
+    public function register(): void
+    {
+        $id = 'schedules/(?P<id>[A-Za-z0-9-]+)';
+        // Two calls for one route: WordPress adds the second method's handler to the first.
+        $this->registerRoute('schedules', ['methods' => 'GET', 'callback' => [$this, 'list']]);
+        $this->registerRoute('schedules', ['methods' => 'POST', 'callback' => [$this, 'create']]);
+        $this->registerRoute($id, ['methods' => 'GET', 'callback' => [$this, 'get']]);
+        $this->registerRoute($id, ['methods' => 'PATCH, PUT, POST', 'callback' => [$this, 'update']]);
+        $this->registerRoute($id, ['methods' => 'DELETE', 'callback' => [$this, 'delete']]);
+        $this->registerRoute($id . '/run', ['methods' => 'POST', 'callback' => [$this, 'run']]);
+    }
+
+    public function list(): WP_REST_Response
+    {
+        $items = array_map([self::class, 'view'], $this->schedules->all());
+
+        return new WP_REST_Response(['items' => $items, 'hasMore' => false, 'total' => count($items)]);
+    }
+
+    /**
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function get(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $row = $this->schedules->find($this->routeParam($request, 'id'));
+
+        return null === $row ? $this->notFound() : new WP_REST_Response(['schedule' => self::view($row)]);
+    }
+
+    /**
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function create(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $body = self::body($request);
+        $name = self::name($body['name'] ?? null);
+        if (null === $name) {
+            return $this->invalidName();
+        }
+        $flags = $this->flags($body);
+        if ($flags instanceof WP_Error) {
+            return $flags;
+        }
+        if (null !== $this->schedules->findByName($name)) {
+            return $this->taken($name);
+        }
+        if ($this->schedules->count() >= Scheduler::MAX_SCHEDULES) {
+            return $this->error('schedule_limit', sprintf(
+                'A site has at most %d schedules; delete one first',
+                Scheduler::MAX_SCHEDULES,
+            ), 409);
+        }
+        $template = $this->checkedTemplate($body['templateId'] ?? null, $body['templateRevision'] ?? null);
+        if ($template instanceof WP_Error) {
+            return $template;
+        }
+        $source = $this->checkedSource($body['sourceId'] ?? null);
+        if ($source instanceof WP_Error) {
+            return $source;
+        }
+        $cron = $this->checkedCron($body['cron'] ?? null);
+        if ($cron instanceof WP_Error) {
+            return $cron;
+        }
+        $user = get_current_user_id();
+        $enabled = $flags['enabled'] ?? true;
+        $row = $this->schedules->create([
+            'name'             => $name,
+            'templateId'       => $template['id'],
+            'templateRevision' => (int) $template['revision'],
+            'sourceId'         => $source['id'],
+            'sourcePin'        => Scheduler::sourcePin($source),
+            'cron'             => $cron,
+            'publish'          => $flags['publish'] ?? true,
+            'enabled'          => $enabled,
+            'nextRunAt'        => $enabled ? $this->scheduler->nextRunAt($cron) : null,
+            'armedBy'          => $user,
+            'createdBy'        => $user,
+        ]);
+
+        return null === $row
+            ? $this->taken($name)
+            : new WP_REST_Response(['schedule' => self::view($row)], 201);
+    }
+
+    /**
+     * `schedules/update` (EmDash `updateSchedule`): checked against the row at `revision`, written onto the newest
+     * row so a tick's write in between is kept. Switching it on takes the template's current revision, the source's
+     * current pin and the caller as its owner (spec C9, C10).
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function update(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = $this->routeParam($request, 'id');
+        $body = self::body($request);
+        $first = $this->schedules->find($id);
+        if (null === $first) {
+            return $this->notFound();
+        }
+        $revision = $body['revision'] ?? null;
+        if (! is_int($revision)) {
+            return $this->error('invalid_options', 'revision is the schedule\'s revision, a whole number', 400);
+        }
+        if ($revision !== $first['revision']) {
+            return $this->changed($first);
+        }
+        $patch = [];
+        if (array_key_exists('name', $body)) {
+            $name = self::name($body['name']);
+            if (null === $name) {
+                return $this->invalidName();
+            }
+            $other = $this->schedules->findByName($name);
+            if (null !== $other && $other['id'] !== $id) {
+                return $this->taken($name);
+            }
+            $patch['name'] = $name;
+        }
+        $flags = $this->flags($body);
+        if ($flags instanceof WP_Error) {
+            return $flags;
+        }
+        $patch += $flags;
+        $enabling = true === ($flags['enabled'] ?? null) && ! $first['enabled'];
+        $enabled = $flags['enabled'] ?? $first['enabled'];
+        $templateId = $body['templateId'] ?? $first['templateId'];
+        $sourceId = $body['sourceId'] ?? $first['sourceId'];
+        $templateMoving = $templateId !== $first['templateId']
+            || (
+                array_key_exists('templateRevision', $body)
+                && $body['templateRevision'] !== $first['templateRevision']
+            );
+        $sourceMoving = $sourceId !== $first['sourceId'];
+        $moving = $templateMoving || $sourceMoving;
+        if ($moving && self::inFlight($first)) {
+            return $this->busy($first);
+        }
+        if ($templateMoving || $enabling) {
+            if ($templateId !== $first['templateId'] && ! array_key_exists('templateRevision', $body)) {
+                return $this->error('invalid_options', 'A new templateId needs its templateRevision', 400);
+            }
+            // Switched on, it runs the template's current version (spec C9) unless the caller names one.
+            $want = $body['templateRevision'] ?? $this->currentRevision($templateId);
+            $template = $this->checkedTemplate($templateId, $want);
+            if ($template instanceof WP_Error) {
+                return $template;
+            }
+            $patch += ['templateId' => $template['id'], 'templateRevision' => (int) $template['revision']];
+        }
+        if ($sourceMoving || $enabling) {
+            $source = $this->checkedSource($sourceId);
+            if ($source instanceof WP_Error) {
+                return $source;
+            }
+            $patch += ['sourceId' => $source['id'], 'sourcePin' => Scheduler::sourcePin($source)];
+        }
+        $cron = $first['cron'];
+        if (array_key_exists('cron', $body)) {
+            $cron = $this->checkedCron($body['cron']);
+            if ($cron instanceof WP_Error) {
+                return $cron;
+            }
+            $patch['cron'] = $cron;
+        }
+        $user = get_current_user_id();
+        if ($enabling) {
+            $patch += ['pause' => null, 'launchFailures' => 0];
+        }
+        if ($enabled && ($enabling || $moving)) {
+            $patch['armedBy'] = $user;
+        }
+        if (! $enabled) {
+            $patch += ['nextRunAt' => null, 'due' => null];
+        } elseif ($enabling || array_key_exists('cron', $patch)) {
+            $patch['nextRunAt'] = $this->scheduler->nextRunAt((string) $cron);
+        }
+        $patch += [
+            'revision'  => $revision + 1,
+            'updatedAt' => Scheduler::iso(microtime(true)),
+            'updatedBy' => $user,
+        ];
+        $row = $first;
+        for ($attempt = 0; $attempt < self::WRITE_ATTEMPTS; $attempt++) {
+            $written = $this->schedules->write($id, (int) $row['version'], $patch);
+            if (null !== $written) {
+                return new WP_REST_Response(['schedule' => self::view($written)]);
+            }
+            $row = $this->schedules->find($id);
+            if (null === $row) {
+                return $this->notFound();
+            }
+            if ($row['revision'] !== $revision) {
+                return $this->changed($row);
+            }
+            if ($moving && self::inFlight($row)) {
+                return $this->busy($row);
+            }
+        }
+
+        return $this->error('conflict', 'The schedule kept changing; try again', 409);
+    }
+
+    /**
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = $this->routeParam($request, 'id');
+        $given = $request->get_param('revision');
+        $revision = is_numeric($given) ? (int) $given : null;
+        for ($attempt = 0; $attempt < self::WRITE_ATTEMPTS; $attempt++) {
+            $row = $this->schedules->find($id);
+            if (null === $row) {
+                return $this->notFound();
+            }
+            if (null === $revision || $revision !== $row['revision']) {
+                return $this->changed($row);
+            }
+            if (self::inFlight($row)) {
+                return $this->busy($row);
+            }
+            if ($this->schedules->delete($id, (int) $row['version'])) {
+                return new WP_REST_Response(['deleted' => true]);
+            }
+        }
+
+        return $this->error('conflict', 'The schedule kept changing; try again', 409);
+    }
+
+    /**
+     * Run now (EmDash `runSchedule`): a due mark, `force` kept, and a tick at once. Never a fetch in the request.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function run(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = $this->routeParam($request, 'id');
+        $force = $request->get_param('force');
+        if (null !== $force && ! is_bool($force)) {
+            return $this->error('invalid_options', 'force is true or false', 400);
+        }
+        for ($attempt = 0; $attempt < self::WRITE_ATTEMPTS; $attempt++) {
+            $row = $this->schedules->find($id);
+            if (null === $row) {
+                return $this->notFound();
+            }
+            if (! $row['enabled']) {
+                $why = is_array($row['pause']) ? sprintf(' (paused: %s)', $row['pause']['reason'] ?? '') : '';
+                return $this->error('schedule_disabled', sprintf(
+                    'Schedule %s is paused%s; switch it on first',
+                    $row['name'],
+                    $why,
+                ), 409);
+            }
+            if (self::inFlight($row)) {
+                return $this->busy($row);
+            }
+            $due = is_array($row['due']) ? $row['due'] : [];
+            $mark = ['at' => $due['at'] ?? Scheduler::iso(microtime(true))];
+            if (true === $force || true === ($due['force'] ?? null)) {
+                $mark['force'] = true;
+            }
+            $written = $this->schedules->write($id, (int) $row['version'], ['due' => $mark]);
+            if (null !== $written) {
+                wp_schedule_single_event(time(), Scheduler::HOOK, ['now']);
+                return new WP_REST_Response(['schedule' => self::view($written)]);
+            }
+        }
+
+        return $this->error('conflict', 'The schedule kept changing; try again', 409);
+    }
+
+    /**
+     * What the routes show: the row without the storage version and `lastImport`, with the pause in words.
+     *
+     * @param  array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    public static function view(array $row): array
+    {
+        unset($row['version'], $row['lastImport']);
+        if (is_array($row['pause'])) {
+            $reason = (string) ($row['pause']['reason'] ?? '');
+            $row['pause']['message'] = self::PAUSE_MESSAGES[$reason] ?? 'for a reason this version does not know';
+        }
+
+        return $row;
+    }
+
+    /**
+     * @param  array<string, mixed> $body
+     * @return array{publish?: bool, enabled?: bool}|WP_Error
+     */
+    private function flags(array $body): array|WP_Error
+    {
+        $flags = [];
+        foreach (['publish', 'enabled'] as $flag) {
+            if (! array_key_exists($flag, $body)) {
+                continue;
+            }
+            if (! is_bool($body[$flag])) {
+                return $this->error('invalid_options', sprintf('%s is true or false', $flag), 400);
+            }
+            $flags[$flag] = $body[$flag];
+        }
+
+        return $flags;
+    }
+
+    /**
+     * The template at `$revision`, valid and fitting this site (EmDash `checkedTemplate`).
+     *
+     * @return array<string, mixed>|WP_Error
+     */
+    private function checkedTemplate(mixed $id, mixed $revision): array|WP_Error
+    {
+        $row = is_string($id) ? $this->templates->find($id) : null;
+        if (null === $row) {
+            return $this->error('template_not_found', 'templateId names no saved template', 404);
+        }
+        if (! is_int($revision) || $revision !== $row['revision']) {
+            return $this->error('template_changed', sprintf(
+                'Template %s is at revision %d, not %s; read it again',
+                $row['name'],
+                $row['revision'],
+                is_scalar($revision) ? (string) $revision : 'none',
+            ), 409, ['revision' => $row['revision']]);
+        }
+        $problems = $this->validator->validate($row['template']);
+        if ([] === $problems) {
+            $plain = json_decode(JsonValue::encode($row['template']), true);
+            $problems = $this->validator->checkSite(Template::fromValidated(is_array($plain) ? $plain : []));
+        }
+        $notes = $row['migration_notes'] ?? null;
+        if ([] === $problems && is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false)) {
+            $problems = [new Problem(
+                'source.filter',
+                'the importer\'s filter rules wait to be rewritten',
+                'filter_rewrite_needed',
+            )];
+        }
+        if ([] !== $problems) {
+            return $this->error('template_problems', sprintf(
+                'Template %s does not fit the site; fix it before scheduling it',
+                $row['name'],
+            ), 409, ['problems' => array_map(static fn (Problem $p): string => (string) $p, $problems)]);
+        }
+
+        return $row;
+    }
+
+    private function currentRevision(mixed $templateId): ?int
+    {
+        $row = is_string($templateId) ? $this->templates->find($templateId) : null;
+
+        return null === $row ? null : (int) $row['revision'];
+    }
+
+    /**
+     * @return array<string, mixed>|WP_Error
+     */
+    private function checkedSource(mixed $id): array|WP_Error
+    {
+        $row = is_string($id) ? $this->sources->find($id) : null;
+
+        return null === $row ? $this->error('source_not_found', 'sourceId names no saved source', 404) : $row;
+    }
+
+    private function checkedCron(mixed $cron): string|WP_Error
+    {
+        $problem = is_string($cron) ? CronSyntax::problem($cron) : 'The schedule is empty';
+        if (null !== $problem) {
+            return $this->error('invalid_cron', $problem . '. ' . CronSyntax::CRON_RULE, 400);
+        }
+
+        return (string) $cron;
+    }
+
+    private static function name(mixed $name): ?string
+    {
+        if (! is_string($name)) {
+            return null;
+        }
+        if (class_exists(Normalizer::class)) {
+            $name = (string) Normalizer::normalize($name, Normalizer::FORM_C);
+        }
+        $length = mb_strlen($name);
+
+        return $length >= 1 && $length <= ScheduleRepository::NAME_MAX && trim($name) === $name ? $name : null;
+    }
+
+    /**
+     * Whether a launch is in flight. One whose request died is taken up again by the next tick, never left.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function inFlight(array $row): bool
+    {
+        return is_array($row['current']);
+    }
+
+    /**
+     * @param  WP_REST_Request<array<string, mixed>> $request
+     * @return array<string, mixed>
+     */
+    private static function body(WP_REST_Request $request): array
+    {
+        $body = $request->get_json_params();
+        if (! is_array($body) || ([] !== $body && array_is_list($body))) {
+            $body = $request->get_body_params();
+        }
+
+        return is_array($body) ? $body : [];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function busy(array $row): WP_Error
+    {
+        $jobId = $row['current']['jobId'] ?? null;
+
+        return $this->error('schedule_busy', sprintf(
+            'Schedule %s is running a launch%s; wait for it to finish',
+            $row['name'],
+            null === $jobId ? '' : sprintf(' (job %d)', $jobId),
+        ), 409, null === $jobId ? [] : ['jobId' => $jobId]);
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function changed(array $row): WP_Error
+    {
+        return $this->error('schedule_changed', sprintf(
+            'Schedule %s changed elsewhere (it is at revision %d); read it again',
+            $row['name'],
+            $row['revision'],
+        ), 409, ['revision' => $row['revision']]);
+    }
+
+    private function invalidName(): WP_Error
+    {
+        return $this->error('invalid_name', 'A schedule name is 1-100 characters, without spaces around it', 400);
+    }
+
+    private function notFound(): WP_Error
+    {
+        return $this->error('schedule_not_found', 'Schedule not found', 404);
+    }
+
+    private function taken(string $name): WP_Error
+    {
+        return $this->error('name_taken', sprintf('A schedule named "%s" already exists', $name), 409);
+    }
+}

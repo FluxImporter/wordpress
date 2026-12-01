@@ -21,6 +21,7 @@ global $wpdb;
 $tables = [
     $wpdb->prefix . 'fluximporter_templates',
     $wpdb->prefix . 'fluximporter_sources',
+    $wpdb->prefix . 'fluximporter_schedules',
     // Left by a site that never upgraded to database version 6.
     $wpdb->prefix . 'fluximporter_importers',
     $wpdb->prefix . 'fluximporter_logs',
@@ -33,6 +34,13 @@ foreach ($tables as $table) {
 
 delete_option('flux_importer_db_version');
 delete_option(\FluxImporter\Security\CredentialStore::OPTION);
+delete_option(\FluxImporter\Schedules\CronToken::OPTION);
+// The schedules' locks, and every tick (parity slice 4).
+$fluxImporterLocks = "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s";
+$fluxImporterLike = $wpdb->esc_like(\FluxImporter\Schedules\Scheduler::lockName('')) . '%';
+// @phpstan-ignore argument.type
+$wpdb->query((string) $wpdb->prepare($fluxImporterLocks, $fluxImporterLike)); // phpcs:ignore WordPress.DB
+wp_unschedule_hook(\FluxImporter\Schedules\Scheduler::HOOK);
 
 // Fetched source files, and the parts of fetches that never finished.
 $fluxImporterFiles = rtrim((string) wp_upload_dir()['basedir'], '/') . '/flux-importer';

@@ -80,4 +80,34 @@ final class StagedFilesTest extends TestCase
             $h->cleanup();
         }
     }
+
+    public function test_sweeps_old_part_files_except_those_named(): void
+    {
+        $h = new SourcesHarness();
+        try {
+            $staged = $h->staged;
+            $now = 1_800_000_000;
+            $files = [];
+            foreach (['old', 'young', 'kept'] as $what) {
+                $files[$what] = $staged->newPartName();
+                file_put_contents($staged->partPath($files[$what]), $what);
+            }
+            touch($staged->partPath($files['old']), $now - 601);
+            touch($staged->partPath($files['kept']), $now - 86400);
+            touch($staged->partPath($files['young']), $now - 599);
+            $stray = dirname($staged->partPath($files['old'])) . '/notes.txt';
+            file_put_contents($stray, 'not a part file');
+            touch($stray, $now - 86400);
+
+            self::assertSame(1, $staged->sweepParts(600, [$files['kept']], (float) $now));
+
+            self::assertFileDoesNotExist($staged->partPath($files['old']));
+            self::assertFileExists($staged->partPath($files['young']));
+            self::assertFileExists($staged->partPath($files['kept']));
+            self::assertFileExists($stray, 'only part files are swept');
+            self::assertSame(0, (new StagedFiles($h->dir . '/nowhere'))->sweepParts(600, [], (float) $now));
+        } finally {
+            $h->cleanup();
+        }
+    }
 }

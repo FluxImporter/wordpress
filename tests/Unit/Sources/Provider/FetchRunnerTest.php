@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Sources\Provider;
 
+use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Tests\Support\FakeFile;
 use FluxImporter\Tests\Support\FakeResponse;
@@ -293,5 +294,49 @@ final class FetchRunnerTest extends TestCase
             return $e;
         }
         self::fail('The fetch should have failed');
+    }
+
+    public function test_a_web_step_yields_after_25_seconds_when_the_server_can_resume(): void
+    {
+        // A host where one step may take the whole 120 s (P5), and a feed of 3,000 bytes at 50 bytes a second.
+        $this->h->stepSeconds = 120.0;
+        $body = str_repeat("0123456789\n", 272) . str_repeat('x', 8);
+        $this->h->server->serveFile(self::URL, new FakeFile($body, 'v1', null, 50.0));
+        $id = $this->h->source(self::URL);
+        $start = $this->h->clock->now;
+
+        $first = $this->h->runner->step($id, false, FetchRunner::WEB_YIELD_SECONDS);
+
+        self::assertSame(25.0, FetchRunner::WEB_YIELD_SECONDS);
+        self::assertFalse($first->done, 'the step yields instead of running on');
+        self::assertEqualsWithDelta($start + 25.0, $this->h->clock->now, 1.5);
+        self::assertGreaterThan(1000, $first->bytes);
+        self::assertLessThan(strlen($body), $first->bytes);
+        $row = $this->h->row($id);
+        self::assertIsArray($row['fetchState']);
+        self::assertArrayNotHasKey('lockUntil', $row['fetchState'], 'a yielded step releases its lease');
+
+        $this->h->server->requests = [];
+        do {
+            $outcome = $this->h->runner->step($id, false, FetchRunner::WEB_YIELD_SECONDS);
+        } while (! $outcome->done);
+        self::assertTrue($outcome->changed);
+        self::assertSame($body, $this->h->stagedContent((string) $outcome->fetch?->stagedId));
+        self::assertSame('bytes=' . $first->bytes . '-', $this->h->server->requests[0]['headers']['range'] ?? null);
+    }
+
+    public function test_a_web_step_keeps_the_whole_step_when_the_server_cannot_resume(): void
+    {
+        $this->h->stepSeconds = 120.0;
+        $body = str_repeat('y', 2000);
+        $this->h->server->serveFile(self::URL, new FakeFile($body, 'v1', null, 50.0, false));
+        $id = $this->h->source(self::URL);
+        $start = $this->h->clock->now;
+
+        $outcome = $this->h->runner->step($id, false, FetchRunner::WEB_YIELD_SECONDS);
+
+        self::assertTrue($outcome->done, 'stopping it at 25 s would only fail it');
+        self::assertTrue($outcome->changed);
+        self::assertEqualsWithDelta($start + 40.0, $this->h->clock->now, 1.5);
     }
 }
