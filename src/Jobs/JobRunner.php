@@ -264,8 +264,11 @@ final class JobRunner
      */
     private function startLocked(int $dryRunId): int
     {
-        $dry = (array) $this->jobs->find($dryRunId);
-        if (null !== ($dry['startedAs'] ?? null) && null !== $this->jobs->find((int) $dry['startedAs'])) {
+        $dry = $this->jobs->find($dryRunId);
+        if (null === $dry) {
+            throw new JobException('job_not_found', 'Job not found', 404);
+        }
+        if (null !== $dry['startedAs'] && null !== $this->jobs->find((int) $dry['startedAs'])) {
             return (int) $dry['startedAs'];
         }
         $this->refuseActive((string) $dry['templateId']);
@@ -604,16 +607,14 @@ final class JobRunner
             }
         }
 
-        $done = $this->jobs->update($id, [
-            'status' => 'completed',
-            'finished_at' => gmdate('Y-m-d H:i:s'),
-        ], $holder, ['running']);
-        $job = (array) $this->jobs->find($id);
+        $patch = ['status' => 'completed', 'finished_at' => gmdate('Y-m-d H:i:s')];
+        $done = $this->jobs->update($id, $patch, $holder, ['running']);
         if ($done) {
-            $this->finished($job);
+            // Announced from the run this step ended, not from a re-read a Resume may already have changed.
+            $this->finished(['counters' => $counters] + $patch + $job);
         }
 
-        return self::progress($job, false);
+        return self::progress((array) $this->jobs->find($id), false);
     }
 
     /**
@@ -728,10 +729,18 @@ final class JobRunner
         if ('unchanged' !== $plan['action'] || null === $entityId || $plan['adopted']) {
             // Not written yet, or not wholly (an adopted entity lacks its key): mark it, then write it.
             $marked = new RecordRow(RecordRow::WRITING, $mapped->key, $entityId, $action, $changes, [], $warnings);
+            if (null === $entityId) {
+                // Where the create begins: a repair adopts only a user or term made after it.
+                $marked->writeAfter = $repairing && null !== $prior->writeAfter
+                    ? $prior->writeAfter
+                    : $this->writer->watermark($template);
+            }
             if (RecordRow::FAILED === $this->saved($id, $seq, $marked, RecordRow::WRITING)) {
                 return RecordRow::FAILED;
             }
-            $result = $this->writer->write($template, $mapped, $entityId, $ctx, $plan['fingerprints']);
+            // An update sends only what changed (Ruling 28); a create, or an adopted entity, gets everything.
+            $only = null === $entityId || $plan['adopted'] ? null : array_column($plan['changes'], 'field');
+            $result = $this->writer->write($template, $mapped, $entityId, $ctx, $plan['fingerprints'], $only);
             if ('failed' === $result->status || null === $result->postId) {
                 return $this->saved($id, $seq, new RecordRow(RecordRow::FAILED, $mapped->key, $entityId, $action, [], [
                     self::error((string) $result->error),
@@ -793,18 +802,20 @@ final class JobRunner
     private function fail(array $job, string $holder, string $code, string $message): JobProgress
     {
         $id = (int) $job['id'];
-        $done = $this->jobs->update($id, [
+        $patch = [
             'status' => 'failed',
             'error' => ['code' => $code, 'message' => $message],
             'counters' => $job['counters'],
             'finished_at' => gmdate('Y-m-d H:i:s'),
-        ], $holder, ['running']);
-        $after = (array) $this->jobs->find($id);
+        ];
+        $done = $this->jobs->update($id, $patch, $holder, ['running']);
         if ($done) {
-            $this->finished($after);
+            // Announced from the run this step ended: a Resume that lands before the re-read below starts the next
+            // run, whose end is announced in its turn (Ruling 28).
+            $this->finished($patch + $job);
         }
 
-        return self::progress($after, false);
+        return self::progress((array) $this->jobs->find($id), false);
     }
 
     /**

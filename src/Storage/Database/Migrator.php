@@ -30,6 +30,9 @@ final class Migrator
     /** The version that adds `fluximporter_jobs` and `fluximporter_records` and drops `fluximporter_logs` (slice 6). */
     public const JOBS_VERSION = 10;
 
+    /** Version 11 (fix round 2): a record row keeps where its create began (`write_after`). */
+    public const RECORD_WRITE_AFTER_VERSION = 11;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -194,6 +197,7 @@ final class Migrator
             changes longtext,
             errors longtext,
             warnings longtext,
+            write_after bigint(20) unsigned,
             updated_at datetime NOT NULL,
             PRIMARY KEY  (job_id,seq),
             KEY idx_job_status (job_id, status)
@@ -229,7 +233,8 @@ final class Migrator
     /**
      * Version 10: a schedule's launch, last launch and last import named slice 1's job logs by id, and the new jobs
      * table counts its ids from 1 again, so such an id could name another job. The launch in flight is dropped (no
-     * job continues a log) and the other two forget the id; what they say otherwise stays.
+     * job continues a log) with the last import it recorded, so the same file imports again; otherwise the last launch
+     * and the last import forget the id and keep the rest.
      */
     private function forgetLogIds(wpdb $wpdb): void
     {
@@ -239,10 +244,14 @@ final class Migrator
         foreach (is_array($rows) ? $rows : [] as $row) {
             $patch = [];
             $launch = json_decode((string) ($row['launch'] ?? ''), true);
+            $columns = ['last_launch', 'last_import'];
             if (is_array($launch) && isset($launch['jobId'])) {
+                // The import in flight is abandoned: its file must import again, not read as done (Ruling 28).
                 $patch['launch'] = null;
+                $patch['last_import'] = null;
+                $columns = ['last_launch'];
             }
-            foreach (['last_launch', 'last_import'] as $column) {
+            foreach ($columns as $column) {
                 $value = json_decode((string) ($row[$column] ?? ''), true);
                 if (is_array($value) && array_key_exists('jobId', $value)) {
                     unset($value['jobId']);

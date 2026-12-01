@@ -851,4 +851,46 @@ describe( 'JobsTab after review', () => {
 			'Cancelled Products.'
 		);
 	} );
+
+	it( 'keeps what Load more read when the list is read again meanwhile', async () => {
+		let second;
+		let asked = 0;
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'GET jobs?cursor=5': {
+				items: [ job( { id: 4, templateName: 'Fourth' } ) ],
+				hasMore: true,
+				total: 3,
+			},
+			'GET jobs?cursor=4': () => {
+				asked += 1;
+				const page = {
+					items: [ job( { id: 3, templateName: 'Third' } ) ],
+					hasMore: false,
+					total: 3,
+				};
+				return 1 === asked
+					? new Promise( ( resolve ) => {
+							second = () => resolve( page );
+					  } )
+					: Promise.resolve( page );
+			},
+		} );
+		const first = ready( [ job( { id: 5 } ) ], 3 );
+		const { rerender } = render( <JobsTab list={ first } /> );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Load more' } ) );
+		expect( await screen.findByText( 'Fourth' ) ).toBeInTheDocument();
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Load more' } ) );
+		await act( async () => {} );
+		// The first page is read again (a poll, or a run ending) while that Load more waits.
+		rerender( <JobsTab list={ ready( [ job( { id: 5 } ) ], 3 ) } /> );
+		await act( async () => {} );
+		await act( async () => second() );
+
+		expect( await screen.findByText( 'Third' ) ).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: 'Load more' } )
+		).not.toBeInTheDocument();
+	} );
 } );

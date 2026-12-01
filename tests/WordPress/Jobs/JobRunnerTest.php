@@ -74,7 +74,8 @@ final class JobRunnerTest extends TestCase
         self::assertSame(0, $job['counters']['failed']);
         self::assertNotContains($prefix . '-1', $saved, 'record 1 was not written again');
         self::assertNotContains($prefix . '-2', $saved, 'record 2 was not written again');
-        self::assertContains($prefix . '-3', $saved, 'record 3 was repaired');
+        // Record 3's post was saved before the kill; the repair writes only what is missing, its meta (Ruling 28).
+        self::assertNotContains($prefix . '-3', $saved, 'record 3\'s post is not saved again');
         for ($i = 1; $i <= 10; ++$i) {
             self::assertCount(1, self::postsFor($prefix . '-' . $i), 'one post for record ' . $i);
         }

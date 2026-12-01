@@ -214,4 +214,46 @@ final class HooksTest extends TestCase
             [$completed, 'completed'],
         ], $calls);
     }
+
+    public function test_a_resume_racing_a_failure_still_announces_the_failure_then_the_next_run(): void
+    {
+        global $wpdb;
+        $calls = [];
+        $listen = static function (int $id, array $summary) use (&$calls): void {
+            $calls[] = $summary['status'];
+        };
+        $templateId = $this->saveTemplate('Racing resume');
+        $csv = "sku,name,price\nRR1,Lamp,12\n";
+        $path = $this->tempFile($csv);
+        $id = self::runner()->create($templateId, new JobSource(JobSource::FILE, $path), ['origin' => 'cli']);
+        unlink($path);
+        // The resume commits right after the step saves the failure, before anything else runs.
+        $failed = false;
+        $race = static function (string $query) use (&$race, &$failed, $wpdb, $id, $path, $csv): string {
+            $jobs = 'UPDATE ' . $wpdb->prefix . 'fluximporter_jobs';
+            if (! $failed && str_starts_with($query, $jobs) && str_contains($query, "'failed'")) {
+                $failed = true;
+                return $query;
+            }
+            if ($failed) {
+                remove_filter('query', $race);
+                file_put_contents($path, $csv);
+                self::runner()->transition($id, 'resume');
+            }
+            return $query;
+        };
+        add_action(Hooks::JOB_FINISHED, $listen, 10, 2);
+        add_filter('query', $race);
+        try {
+            // The step returns the job as it is after it: already resumed.
+            self::runner()->step($id);
+            remove_filter('query', $race);
+            self::assertSame('completed', self::runner()->runToEnd($id)['status']);
+        } finally {
+            remove_filter('query', $race);
+            remove_action(Hooks::JOB_FINISHED, $listen, 10);
+        }
+
+        self::assertSame(['failed', 'completed'], $calls);
+    }
 }

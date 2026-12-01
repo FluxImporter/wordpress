@@ -531,6 +531,36 @@ final class MigrationTest extends TestCase
 
         self::assertNull($row['launch'], 'the launch in flight ran a slice 1 log, which no job continues');
         self::assertSame(['at' => '2026-11-29T03:00:00Z', 'outcome' => 'started'], json_decode((string) $row['last_launch'], true));
-        self::assertSame(['sha256' => str_repeat('b', 64), 'at' => '2026-11-29T03:00:00Z'], json_decode((string) $row['last_import'], true));
+        self::assertNull($row['last_import'], 'the abandoned import is not taken as done: the same file imports again');
+    }
+
+    public function test_version_10_keeps_what_an_idle_schedule_last_imported(): void
+    {
+        global $wpdb;
+        $table = $wpdb->prefix . 'fluximporter_schedules';
+        $id = '0b6e1f8e-6666-4c4e-9a52-6c1b2f0d9a06';
+        $now = gmdate('Y-m-d H:i:s');
+        $wpdb->insert($table, [
+            'id' => $id,
+            'name' => 'Idle',
+            'template_id' => self::SHOP,
+            'template_revision' => 1,
+            'source_id' => self::BOOKS,
+            'source_pin' => str_repeat('a', 64),
+            'cron' => '0 3 * * *',
+            'last_import' => (string) wp_json_encode(['sha256' => str_repeat('c', 64), 'jobId' => 4, 'at' => '2026-11-28T03:00:00Z']),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        update_option(Migrator::OPTION_NAME, Migrator::TEMPLATE_REMAP_VERSION);
+
+        try {
+            (new Migrator(Migrator::JOBS_VERSION))->run();
+            $row = $wpdb->get_row($wpdb->prepare("SELECT last_import FROM {$table} WHERE id = %s", $id), ARRAY_A);
+        } finally {
+            $wpdb->delete($table, ['id' => $id]);
+        }
+
+        self::assertSame(['sha256' => str_repeat('c', 64), 'at' => '2026-11-28T03:00:00Z'], json_decode((string) $row['last_import'], true));
     }
 }

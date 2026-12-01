@@ -35,14 +35,16 @@ final class RecordRepository
     {
         $t = $this->table();
         $entity = null === $row->entityId ? 'NULL' : (string) (int) $row->entityId;
+        $after = null === $row->writeAfter ? 'NULL' : (string) (int) $row->writeAfter;
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
             "INSERT INTO {$t} (job_id, seq, status, source_key, entity_id, action, changes, errors, warnings,"
-            . ' updated_at)'
-            . " VALUES (%d, %d, %s, %s, {$entity}, %s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE status = VALUES(status),"
+            . ' write_after, updated_at)'
+            . " VALUES (%d, %d, %s, %s, {$entity}, %s, %s, %s, %s, {$after}, %s)"
+            . ' ON DUPLICATE KEY UPDATE status = VALUES(status),'
             . ' source_key = VALUES(source_key), entity_id = VALUES(entity_id), action = VALUES(action),'
             . ' changes = VALUES(changes), errors = VALUES(errors), warnings = VALUES(warnings),'
-            . ' updated_at = VALUES(updated_at)',
+            . ' write_after = VALUES(write_after), updated_at = VALUES(updated_at)',
             $jobId,
             $seq,
             $row->status,
@@ -217,6 +219,7 @@ final class RecordRepository
             $list($row['errors'] ?? null),
             $list($row['warnings'] ?? null),
             (int) $row['seq'],
+            null === ($row['write_after'] ?? null) ? null : (int) $row['write_after'],
         );
     }
 }

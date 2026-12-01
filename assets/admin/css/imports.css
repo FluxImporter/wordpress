@@ -147,10 +147,13 @@
 	margin: 0;
 }
 
-/* Live regions stay mounted while empty, so what they say later is announced. */
-.flux-imports-toolbar__status:empty,
+/*
+ * Live regions stay mounted, and in the accessibility tree, while empty, so what they say later is announced; an
+ * empty one takes no room. (No display change: WebKit drops `display: contents` boxes from the tree.)
+ */
 .flux-imports-alerts:empty {
-	display: contents;
+	margin: 0;
+	min-height: 0;
 }
 
 .flux-imports-dialog {

@@ -478,7 +478,8 @@ try {
 				if ( ! page.url().includes( `tab=${ id }` ) ) {
 					throw new Error( `the URL did not keep tab=${ id }: ${ page.url() }` );
 				}
-				if ( ( await importsApp().getByRole( 'alert' ).count() ) > 0 ) {
+				// The alert region stays mounted while empty, so only one that says something is a failure.
+				if ( ( await importsApp().getByRole( 'alert' ).filter( { hasText: /\S/ } ).count() ) > 0 ) {
 					throw new Error( `${ label } shows the failed state` );
 				}
 				const overflow = await page.evaluate(
