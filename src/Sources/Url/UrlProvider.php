@@ -127,6 +127,8 @@ final class UrlProvider implements SourceProviderInterface
                 'etag'        => $resumeTag,
                 'maxBytes'    => $limits->maxBytes,
                 'part'        => $part,
+                'yieldAt'     => null === $limits->yieldAfter() ? null : $start + $limits->yieldAfter(),
+                'now'         => $in->now,
             ]);
             if ('redirect' !== $r->mode) {
                 break;
@@ -170,6 +172,7 @@ final class UrlProvider implements SourceProviderInterface
             'etag'     => null,
             'modified' => null,
             'resume'   => false,
+            'yielded'  => false,
             'result'   => null,
         ];
         $maxBytes = (int) $ctx['maxBytes'];
@@ -235,7 +238,14 @@ final class UrlProvider implements SourceProviderInterface
             $r->mode = 'body';
             return true;
         };
-        $onBody = static function (string $chunk) use ($r, $maxBytes): bool {
+        $yieldAt = $ctx['yieldAt'];
+        $now = $ctx['now'];
+        $onBody = static function (string $chunk) use ($r, $maxBytes, $yieldAt, $now): bool {
+            if ('body' === $r->mode && $r->resume && null !== $yieldAt && $now() >= $yieldAt) {
+                // A web request's step (spec C15): the part file holds a prefix, and the next step resumes it.
+                $r->yielded = true;
+                return false;
+            }
             if ('error' === $r->mode) {
                 if (strlen($r->body) + strlen($chunk) > self::REMOTE_ERROR_MAX_BYTES) {
                     $r->overflow = true;
@@ -340,6 +350,14 @@ final class UrlProvider implements SourceProviderInterface
                 ));
             }
             return $this->finished($in, 206 === $r->status ? 200 : $r->status, $r->etag, $r->modified);
+        }
+        if ($r->yielded) {
+            return FetchStepResult::more([
+                'etag'         => $r->etag,
+                'lastModified' => $r->modified,
+                'total'        => $r->total,
+                'status'       => 206 === $r->status ? 200 : $r->status,
+            ]);
         }
         if (TransportResult::DEADLINE === $result->outcome) {
             if ($limits->lastStep()) {

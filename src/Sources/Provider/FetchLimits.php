@@ -9,7 +9,8 @@ namespace FluxImporter\Sources\Provider;
  *
  * `maxBytes` is the upload limit. `connectSeconds` covers DNS, connecting, TLS and redirects until the response
  * headers, per step. `totalSeconds` is the whole fetch, summed over its steps; `usedSeconds` of it are gone before
- * this step. `stepSeconds` is the most this step may take.
+ * this step. `stepSeconds` is the most this step may take. `yieldSeconds`, for a step a web request runs (slice 4,
+ * spec C15), is when it stops early if the download can resume.
  */
 final class FetchLimits
 {
@@ -22,7 +23,8 @@ final class FetchLimits
         public readonly float $stepSeconds,
         public readonly float $usedSeconds = 0.0,
         public readonly int $connectSeconds = self::CONNECT_SECONDS,
-        public readonly int $totalSeconds = self::TOTAL_SECONDS
+        public readonly int $totalSeconds = self::TOTAL_SECONDS,
+        public readonly ?float $yieldSeconds = null
     ) {
     }
 
@@ -48,5 +50,13 @@ final class FetchLimits
     public function stepBudget(): float
     {
         return min($this->stepSeconds, $this->remainingSeconds());
+    }
+
+    /**
+     * When, after the step's start, a resumable download stops to let a web request answer; null when it doesn't.
+     */
+    public function yieldAfter(): ?float
+    {
+        return null !== $this->yieldSeconds && $this->yieldSeconds < $this->stepBudget() ? $this->yieldSeconds : null;
     }
 }

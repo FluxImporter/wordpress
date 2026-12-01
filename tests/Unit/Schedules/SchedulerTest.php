@@ -1,0 +1,286 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Schedules;
+
+use FluxImporter\Importer\JobException;
+use FluxImporter\Schedules\Scheduler;
+use FluxImporter\Tests\Support\FakeFile;
+use FluxImporter\Tests\Support\FakeResponse;
+use FluxImporter\Tests\Support\ScheduleHarness;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The tick (spec C5-C12, C16): due marks, launches, pins, failures, jobs, the budget, the lock and the sweep.
+ */
+final class SchedulerTest extends TestCase
+{
+    private const URL = 'https://feeds.example.com/products.csv';
+
+    private ScheduleHarness $h;
+
+    protected function setUp(): void
+    {
+        $this->h = new ScheduleHarness();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->h->cleanup();
+    }
+
+    public function test_launches_fetches_and_runs_the_job_as_its_owner(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $source = $this->h->s->source(self::URL);
+        $template = $this->h->template();
+        $id = $this->h->schedule($template, $source, ['publish' => false]);
+        $this->h->jobs->chunks = 2;
+
+        $this->h->scheduler->tick();
+
+        $job = $this->h->jobs->created[1] ?? null;
+        self::assertNotNull($job);
+        self::assertSame($template, $job['templateId']);
+        self::assertSame("sku,name\nA-1,Lamp\n", $job['body']);
+        self::assertSame(['publish' => false], $job['options']);
+        self::assertSame(ScheduleHarness::OWNER, $job['user'], 'the job is created as the owner');
+        self::assertSame([ScheduleHarness::OWNER, ScheduleHarness::OWNER], $this->h->jobs->stepUsers);
+        self::assertSame(0, get_current_user_id(), 'the user before is restored');
+        $row = $this->h->row($id);
+        self::assertSame('started', $row['lastLaunch']['outcome'] ?? null);
+        self::assertSame(1, $row['lastLaunch']['jobId'] ?? null);
+        self::assertNull($row['current'], 'the job ended within the tick');
+        self::assertNull($row['due']);
+        self::assertSame(hash('sha256', "sku,name\nA-1,Lamp\n"), $row['lastImport']['sha256'] ?? null);
+        self::assertSame('2023-11-15T06:00:00.000Z', $row['nextRunAt'], 'the next run after now');
+        self::assertFalse($this->h->scheduler->workLeft());
+        self::assertSame([], $GLOBALS['wp_test_cron'], 'no work left, no continuation');
+        self::assertSame(1, $row['revision'], 'a tick never moves the route revision');
+    }
+
+    public function test_unchanged_content_is_skipped_and_force_runs_it(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $id = $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->scheduler->tick();
+        self::assertCount(1, $this->h->jobs->created);
+
+        $this->h->dueAgain($id);
+        $this->h->scheduler->tick();
+        self::assertCount(1, $this->h->jobs->created, 'the same content and template make no job');
+        $row = $this->h->row($id);
+        self::assertSame('unchanged', $row['lastLaunch']['outcome'] ?? null);
+        self::assertArrayNotHasKey('jobId', $row['lastLaunch']);
+
+        $this->h->schedules->write($id, (int) $row['version'], ['due' => ['at' => '2023-11-14T22:13:20.000Z', 'force' => true]]);
+        $this->h->scheduler->tick();
+        self::assertCount(2, $this->h->jobs->created, 'force runs it anyway');
+        $forced = end($this->h->s->server->requests);
+        self::assertIsArray($forced);
+        self::assertArrayNotHasKey('if-none-match', $forced['headers'], 'a forced fetch is not conditional');
+    }
+
+    public function test_pins_and_the_owner_pause_before_any_fetch(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $template = $this->h->template();
+        $source = $this->h->s->source(self::URL);
+        $cases = [
+            'template_changed' => function () use ($template): void {
+                $row = $this->h->templates->find($template);
+                $this->h->templates->update($template, (int) $row['revision'], ['description' => 'changed']);
+            },
+            'source_changed'   => function () use ($source): void {
+                $row = $this->h->s->row($source);
+                $this->h->s->sources->update($source, (int) $row['revision'], ['url' => self::URL . '?v=2']);
+            },
+            'creator_gone'     => static function (): void {
+                $GLOBALS['wp_test_user_caps'][ScheduleHarness::OWNER] = ['manage_options' => false];
+            },
+        ];
+        $codes = ['template_changed' => 'TEMPLATE_CHANGED', 'source_changed' => 'SOURCE_CHANGED', 'creator_gone' => 'CREATOR_GONE'];
+        foreach ($cases as $reason => $change) {
+            $id = $this->h->schedule($template, $source, ['name' => $reason]);
+            $change();
+            $requests = count($this->h->s->server->requests);
+            $this->h->scheduler->tick();
+            $row = $this->h->row($id);
+            self::assertFalse($row['enabled'], $reason);
+            self::assertSame($reason, $row['pause']['reason'] ?? null);
+            self::assertSame('failed', $row['lastLaunch']['outcome'] ?? null);
+            self::assertSame($codes[$reason], $row['lastLaunch']['errorCode'] ?? null);
+            self::assertNull($row['nextRunAt'], 'a paused schedule has no next run');
+            self::assertSame($requests, count($this->h->s->server->requests), $reason . ': no fetch');
+            self::assertSame([], $this->h->jobs->created);
+            $this->h->schedules->delete($id, (int) $row['version']);
+        }
+
+        $id = $this->h->schedule($template, $source, ['name' => 'gone', 'templateId' => 'no-such-template']);
+        $this->h->scheduler->tick();
+        self::assertSame('template_gone', $this->h->row($id)['pause']['reason'] ?? null);
+    }
+
+    public function test_transient_failures_pause_at_the_third_and_others_at_once(): void
+    {
+        $this->h->s->server->on(self::URL, new FakeResponse(500, ['Content-Type' => 'text/plain'], 'down'));
+        $template = $this->h->template();
+        $id = $this->h->schedule($template, $this->h->s->source(self::URL));
+        foreach ([1, 2] as $n) {
+            $this->h->scheduler->tick();
+            $row = $this->h->row($id);
+            self::assertTrue($row['enabled']);
+            self::assertSame($n, $row['launchFailures']);
+            self::assertSame('HTTP_ERROR', $row['lastLaunch']['errorCode'] ?? null);
+            $this->h->dueAgain($id);
+        }
+        $this->h->scheduler->tick();
+        $row = $this->h->row($id);
+        self::assertSame(Scheduler::LAUNCH_FAILURES_TO_PAUSE, $row['launchFailures']);
+        self::assertFalse($row['enabled']);
+        self::assertSame('fetch_failed', $row['pause']['reason'] ?? null);
+        self::assertStringContainsString('launch failed (HTTP_ERROR)', implode("\n", $this->h->logged));
+
+        $other = $this->h->schedule($template, $this->h->s->source(self::URL . '?k', 'missing', 'Keyed'), ['name' => 'Keyed']);
+        $this->h->scheduler->tick();
+        $row = $this->h->row($other);
+        self::assertSame('credential_missing', $row['pause']['reason'] ?? null);
+        self::assertSame(0, $row['launchFailures'], 'a pause at once does not count');
+    }
+
+    public function test_job_errors_and_endings(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $template = $this->h->template();
+        $source = $this->h->s->source(self::URL);
+
+        $id = $this->h->schedule($template, $source, ['name' => 'Busy']);
+        $this->h->jobs->refuse = new JobException('job_in_progress', 'A job of this template is running', 409);
+        $this->h->scheduler->tick();
+        $row = $this->h->row($id);
+        self::assertSame('busy', $row['lastLaunch']['outcome'] ?? null);
+        self::assertTrue($row['enabled']);
+        self::assertSame(0, $row['launchFailures']);
+
+        $this->h->dueAgain($id);
+        $this->h->jobs->refuse = new JobException('template_not_runnable', 'The template can\'t run here', 422);
+        $this->h->scheduler->tick();
+        $row = $this->h->row($id);
+        self::assertSame('invalid_template', $row['pause']['reason'] ?? null);
+        self::assertSame('TEMPLATE_NOT_RUNNABLE', $row['lastLaunch']['errorCode'] ?? null);
+        $this->h->schedules->delete($id, (int) $row['version']);
+        $this->h->jobs->refuse = null;
+
+        foreach (['failed' => 'job_failed', 'cancelled' => 'cancelled'] as $status => $reason) {
+            $id = $this->h->schedule($template, $source, ['name' => $status]);
+            $this->h->jobs->endWith[count($this->h->jobs->created) + 1] = $status;
+            $this->h->scheduler->tick();
+            $row = $this->h->row($id);
+            self::assertSame($reason, $row['pause']['reason'] ?? null, $status);
+            self::assertSame(count($this->h->jobs->created), $row['pause']['jobId'] ?? null);
+            self::assertNull($row['current']);
+            if ('failed' === $status) {
+                self::assertNull($row['lastImport'], 'a failed job\'s content runs again');
+            }
+        }
+    }
+
+    public function test_a_due_schedule_with_its_launch_in_flight_is_busy(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $id = $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->jobs->chunks = 100;
+        $this->h->jobs->secondsPerStep = 30.0;
+        $this->h->scheduler->tick();
+        self::assertSame('job', $this->h->row($id)['current']['phase'] ?? null);
+
+        $this->h->dueAgain($id);
+        $this->h->scheduler->tick();
+        $row = $this->h->row($id);
+        self::assertSame('busy', $row['lastLaunch']['outcome'] ?? null);
+        self::assertSame(1, $row['lastLaunch']['jobId'] ?? null);
+        self::assertNull($row['due']);
+        self::assertCount(1, $this->h->jobs->created);
+    }
+
+    public function test_a_tick_keeps_to_its_budget_and_schedules_the_rest(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $id = $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->jobs->chunks = 5;
+        $this->h->jobs->secondsPerStep = 8.0;
+        $start = $this->h->s->clock->now;
+
+        $this->h->scheduler->tick();
+        self::assertSame(3, $this->h->jobs->steps[1], 'chunks start at 0, 8 and 16 s; none at 24 s');
+        self::assertLessThanOrEqual($start + 20.0 + 8.0, $this->h->s->clock->now);
+        self::assertTrue($this->h->scheduler->workLeft());
+        self::assertSame(
+            [['timestamp' => (int) $this->h->s->clock->now + 10, 'hook' => Scheduler::HOOK, 'args' => ['continue']]],
+            $GLOBALS['wp_test_cron'],
+        );
+
+        $this->h->scheduler->tick();
+        self::assertSame(5, $this->h->jobs->steps[1]);
+        self::assertNull($this->h->row($id)['current']);
+        self::assertFalse($this->h->scheduler->workLeft());
+    }
+
+    public function test_a_locked_schedule_is_left_to_the_tick_holding_it(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $id = $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->lock->held[Scheduler::lockName($id)] = 'another tick';
+
+        $this->h->scheduler->tick();
+
+        self::assertSame([], $this->h->jobs->created);
+        self::assertSame([], $this->h->s->server->requests);
+        self::assertNotNull($this->h->row($id)['due'], 'the due mark waits for the lock');
+        self::assertTrue($this->h->scheduler->workLeft());
+    }
+
+    public function test_marks_missed_runs_due_once(): void
+    {
+        $id = $this->h->schedule($this->h->template(), 'no-such-source', [
+            'sourcePin' => str_repeat('0', 64),
+            'nextRunAt' => gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->h->s->clock->now - 3 * 86400),
+            'enabled'   => true,
+        ]);
+        $this->h->lock->held[Scheduler::lockName($id)] = 'held';
+        $this->h->scheduler->tick();
+        $this->h->scheduler->tick();
+
+        $row = $this->h->row($id);
+        self::assertSame(gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->h->s->clock->now - 3 * 86400), $row['due']['at'] ?? null);
+        self::assertSame('2023-11-15T06:00:00.000Z', $row['nextRunAt']);
+    }
+
+    public function test_sweeps_old_part_files_that_no_fetch_names(): void
+    {
+        $staged = $this->h->s->staged;
+        $orphan = $staged->partPath($staged->newPartName());
+        $young = $staged->partPath($staged->newPartName());
+        $named = $staged->newPartName();
+        $namedPath = $staged->partPath($named);
+        foreach ([$orphan, $young, $namedPath] as $file) {
+            file_put_contents($file, 'partial');
+        }
+        $old = (int) $this->h->s->clock->now - Scheduler::PART_MAX_AGE - 1;
+        touch($orphan, $old);
+        touch($namedPath, $old);
+        touch($young, (int) $this->h->s->clock->now - 60);
+        $source = $this->h->s->source(self::URL);
+        $row = $this->h->s->row($source);
+        $this->h->s->sources->update($source, (int) $row['revision'], ['fetchState' => [
+            'step' => 1, 'part' => $named, 'usedSeconds' => 0.0, 'force' => false, 'cursor' => null,
+        ]]);
+
+        $this->h->scheduler->tick();
+
+        self::assertFileDoesNotExist($orphan);
+        self::assertFileExists($young);
+        self::assertFileExists($namedPath, 'a part file a fetch names is kept, however old');
+    }
+}

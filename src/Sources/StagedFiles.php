@@ -105,6 +105,38 @@ final class StagedFiles
     }
 
     /**
+     * Deletes the part files abandoned fetches left (slice 4, spec C16): those last written more than `$maxAge`
+     * seconds before `$now`, unless `$keep` names them. Returns how many it deleted.
+     *
+     * @param int          $maxAge Seconds since a part file was last written.
+     * @param list<string> $keep   The part files fetches still name, however old.
+     * @param float|null   $now    The time, in seconds; now by default.
+     */
+    public function sweepParts(int $maxAge, array $keep, ?float $now = null): int
+    {
+        $dir = $this->baseDir . '/parts';
+        $names = is_dir($dir) ? scandir($dir) : false;
+        if (false === $names) {
+            return 0;
+        }
+        $before = ($now ?? microtime(true)) - $maxAge;
+        $deleted = 0;
+        foreach ($names as $name) {
+            $path = $dir . '/' . $name;
+            if (1 !== preg_match(self::PART, $name) || in_array($name, $keep, true) || ! is_file($path)) {
+                continue;
+            }
+            $modified = filemtime($path);
+            if (false !== $modified && $modified < $before) {
+                wp_delete_file($path);
+                ++$deleted;
+            }
+        }
+
+        return $deleted;
+    }
+
+    /**
      * @throws RuntimeException When the directory can't be made.
      */
     private function dir(string $name): string

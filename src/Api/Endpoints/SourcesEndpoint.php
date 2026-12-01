@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
 use FluxImporter\Sources\Provider\FetchRunner;
@@ -38,7 +39,8 @@ final class SourcesEndpoint extends BaseEndpoint
         private readonly SourceRepository $sources,
         private readonly ProviderRegistry $providers,
         private readonly CredentialStore $credentials,
-        private readonly FetchRunner $runner
+        private readonly FetchRunner $runner,
+        private readonly ScheduleRepository $schedules
     ) {
     }
 
@@ -176,7 +178,19 @@ final class SourcesEndpoint extends BaseEndpoint
     public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $row = $this->sources->find($this->routeParam($request, 'id'));
-        if (null === $row || ! $this->sources->delete((string) $row['id'], (int) $row['revision'])) {
+        if (null === $row) {
+            return $this->notFound();
+        }
+        // EmDash Ruling 10: a schedule's source stays until the schedule changes or goes (slice 4, spec C13).
+        $using = array_slice($this->schedules->usingSource((string) $row['id']), 0, 5);
+        if ([] !== $using) {
+            return $this->error('source_in_use', sprintf(
+                'Source %s is used by schedule(s) %s; delete or change them first',
+                $row['name'],
+                implode(', ', array_column($using, 'name')),
+            ), 409, ['scheduleIds' => array_column($using, 'id')]);
+        }
+        if (! $this->sources->delete((string) $row['id'], (int) $row['revision'])) {
             return $this->notFound();
         }
         $this->runner->discard($row['fetchState']);
@@ -198,6 +212,8 @@ final class SourcesEndpoint extends BaseEndpoint
             $outcome = $this->runner->step(
                 $this->routeParam($request, 'id'),
                 true === $force || (is_string($force) && rest_sanitize_boolean($force)),
+                // A web request: a resumable download yields under a proxy's timeout (slice 4, spec C15).
+                FetchRunner::WEB_YIELD_SECONDS,
             );
         } catch (ProviderError $e) {
             return $this->fromProvider($e);

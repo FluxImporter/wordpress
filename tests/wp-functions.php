@@ -42,7 +42,8 @@ $GLOBALS['wp_test_current_screen'] = null;
  *
  * @return list<array{callback: mixed, priority: int, accepted_args: int|null}>
  */
-function flux_test_hook_entries(mixed $stored): array {
+function flux_test_hook_entries(mixed $stored): array
+{
     if (null === $stored) {
         return [];
     }
@@ -79,7 +80,8 @@ function flux_test_hook_entries(mixed $stored): array {
  * @param  list<mixed> $args
  * @return list<mixed>
  */
-function flux_test_hook_args(array $args, ?int $accepted): array {
+function flux_test_hook_args(array $args, ?int $accepted): array
+{
     return null === $accepted ? $args : array_slice($args, 0, max(0, $accepted));
 }
 
@@ -90,7 +92,8 @@ function flux_test_hook_args(array $args, ?int $accepted): array {
  * identity (spl_object_hash), never its source code -- which is why two closures with
  * identical bodies are still two distinct listeners in real WordPress, and here.
  */
-function flux_test_callback_id(callable $callback): ?string {
+function flux_test_callback_id(callable $callback): ?string
+{
     if (is_string($callback)) {
         return $callback;
     }
@@ -121,7 +124,8 @@ function flux_test_callback_id(callable $callback): ?string {
  * @param  list<array{callback: mixed, priority: int, accepted_args: int|null}> $chain
  * @return list<array{callback: mixed, priority: int, accepted_args: int|null}>
  */
-function flux_test_add_hook_entry(array $chain, callable $callback, int $priority, int $accepted_args): array {
+function flux_test_add_hook_entry(array $chain, callable $callback, int $priority, int $accepted_args): array
+{
     $id = flux_test_callback_id($callback);
     foreach ($chain as $index => $entry) {
         if ($entry['priority'] !== $priority || ! is_callable($entry['callback'])) {
@@ -137,7 +141,8 @@ function flux_test_add_hook_entry(array $chain, callable $callback, int $priorit
 }
 
 if (! function_exists('add_action')) {
-    function add_action(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
+    function add_action(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool
+    {
         $GLOBALS['wp_test_calls']['add_action'][] = compact('hook', 'callback', 'priority', 'accepted_args');
         $chain = flux_test_hook_entries($GLOBALS['wp_test_actions'][$hook] ?? null);
         $GLOBALS['wp_test_actions'][$hook] = flux_test_add_hook_entry($chain, $callback, $priority, $accepted_args);
@@ -146,7 +151,8 @@ if (! function_exists('add_action')) {
 }
 
 if (! function_exists('add_filter')) {
-    function add_filter(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool {
+    function add_filter(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): bool
+    {
         $GLOBALS['wp_test_calls']['add_filter'][] = compact('hook', 'callback', 'priority', 'accepted_args');
         $chain = flux_test_hook_entries($GLOBALS['wp_test_filters'][$hook] ?? null);
         $GLOBALS['wp_test_filters'][$hook] = flux_test_add_hook_entry($chain, $callback, $priority, $accepted_args);
@@ -155,7 +161,8 @@ if (! function_exists('add_filter')) {
 }
 
 if (! function_exists('remove_filter')) {
-    function remove_filter(string $hook, callable $callback, int $priority = 10): bool {
+    function remove_filter(string $hook, callable $callback, int $priority = 10): bool
+    {
         $stored = $GLOBALS['wp_test_filters'][$hook] ?? null;
         if (null === $stored) {
             return false;
@@ -189,7 +196,8 @@ if (! function_exists('remove_filter')) {
 if (! function_exists('remove_action')) {
     // The action twin of remove_filter() above -- same comparison, same priority
     // sensitivity, targeting $wp_test_actions instead of $wp_test_filters.
-    function remove_action(string $hook, callable $callback, int $priority = 10): bool {
+    function remove_action(string $hook, callable $callback, int $priority = 10): bool
+    {
         $stored = $GLOBALS['wp_test_actions'][$hook] ?? null;
         if (null === $stored) {
             return false;
@@ -227,7 +235,8 @@ if (! function_exists('remove_action')) {
  *
  * @param list<array{callback: mixed, priority: int, accepted_args: int|null}> $entries
  */
-function flux_test_has_hook(array $entries, callable|false $callback, int|false $priority): bool|int {
+function flux_test_has_hook(array $entries, callable|false $callback, int|false $priority): bool|int
+{
     if (false === $callback) {
         return [] !== $entries;
     }
@@ -255,7 +264,8 @@ function flux_test_has_hook(array $entries, callable|false $callback, int|false 
  * falling back to a counter; this models the counter alone, which is the part that decides
  * whether an insert succeeds.
  */
-function flux_test_unique_term_slug(string $slug, string $taxonomy): string {
+function flux_test_unique_term_slug(string $slug, string $taxonomy): string
+{
     $taken = [];
     foreach ($GLOBALS['wp_test_term_store'] ?? [] as $row) {
         if ((string) ($row['taxonomy'] ?? '') === $taxonomy) {
@@ -273,7 +283,8 @@ function flux_test_unique_term_slug(string $slug, string $taxonomy): string {
 }
 
 if (! function_exists('has_filter')) {
-    function has_filter(string $hook_name, callable|false $callback = false, int|false $priority = false): bool|int {
+    function has_filter(string $hook_name, callable|false $callback = false, int|false $priority = false): bool|int
+    {
         return flux_test_has_hook(
             flux_test_hook_entries($GLOBALS['wp_test_filters'][$hook_name] ?? null),
             $callback,
@@ -283,7 +294,8 @@ if (! function_exists('has_filter')) {
 }
 
 if (! function_exists('has_action')) {
-    function has_action(string $hook_name, callable|false $callback = false, int|false $priority = false): bool|int {
+    function has_action(string $hook_name, callable|false $callback = false, int|false $priority = false): bool|int
+    {
         return flux_test_has_hook(
             flux_test_hook_entries($GLOBALS['wp_test_actions'][$hook_name] ?? null),
             $callback,
@@ -293,7 +305,8 @@ if (! function_exists('has_action')) {
 }
 
 if (! function_exists('apply_filters')) {
-    function apply_filters(string $hook, mixed $value, mixed ...$args): mixed {
+    function apply_filters(string $hook, mixed $value, mixed ...$args): mixed
+    {
         foreach (flux_test_hook_entries($GLOBALS['wp_test_filters'][$hook] ?? null) as $entry) {
             if (! is_callable($entry['callback'])) {
                 continue;
@@ -307,7 +320,8 @@ if (! function_exists('apply_filters')) {
 }
 
 if (! function_exists('do_action')) {
-    function do_action(string $hook, mixed ...$args): void {
+    function do_action(string $hook, mixed ...$args): void
+    {
         $GLOBALS['wp_test_calls']['do_action'][] = ['hook' => $hook, 'args' => $args];
         foreach (flux_test_hook_entries($GLOBALS['wp_test_actions'][$hook] ?? null) as $entry) {
             if (! is_callable($entry['callback'])) {
@@ -319,119 +333,138 @@ if (! function_exists('do_action')) {
 }
 
 if (! function_exists('register_activation_hook')) {
-    function register_activation_hook(string $file, callable $callback): void {
+    function register_activation_hook(string $file, callable $callback): void
+    {
         $GLOBALS['wp_test_calls']['register_activation_hook'][] = compact('file', 'callback');
     }
 }
 
 if (! function_exists('register_deactivation_hook')) {
-    function register_deactivation_hook(string $file, callable $callback): void {
+    function register_deactivation_hook(string $file, callable $callback): void
+    {
         $GLOBALS['wp_test_calls']['register_deactivation_hook'][] = compact('file', 'callback');
     }
 }
 
 if (! function_exists('register_rest_route')) {
-    function register_rest_route(string $namespace, string $route, array $args = [], bool $override = false): bool {
+    function register_rest_route(string $namespace, string $route, array $args = [], bool $override = false): bool
+    {
         $GLOBALS['wp_test_calls']['register_rest_route'][] = compact('namespace', 'route', 'args', 'override');
         return true;
     }
 }
 
 if (! function_exists('register_post_status')) {
-    function register_post_status(string $status, array $args = []): object {
+    function register_post_status(string $status, array $args = []): object
+    {
         $GLOBALS['wp_test_calls']['register_post_status'][] = compact('status', 'args');
         return (object) $args;
     }
 }
 
 if (! function_exists('get_option')) {
-    function get_option(string $name, mixed $default = false): mixed {
+    function get_option(string $name, mixed $default = false): mixed
+    {
         return $GLOBALS['wp_test_options'][$name] ?? $default;
     }
 }
 
 if (! function_exists('update_option')) {
-    function update_option(string $name, mixed $value, bool $autoload = true): bool {
+    function update_option(string $name, mixed $value, bool $autoload = true): bool
+    {
         $GLOBALS['wp_test_options'][$name] = $value;
         return true;
     }
 }
 
 if (! function_exists('delete_option')) {
-    function delete_option(string $name): bool {
+    function delete_option(string $name): bool
+    {
         unset($GLOBALS['wp_test_options'][$name]);
         return true;
     }
 }
 
 if (! function_exists('current_user_can')) {
-    function current_user_can(string $cap): bool {
+    function current_user_can(string $cap): bool
+    {
         return $GLOBALS['wp_test_current_user_can'] ?? true;
     }
 }
 
 if (! function_exists('__')) {
-    function __(string $text, string $domain = 'default'): string {
+    function __(string $text, string $domain = 'default'): string
+    {
         return $text;
     }
 }
 
 if (! function_exists('esc_html__')) {
-    function esc_html__(string $text, string $domain = 'default'): string {
+    function esc_html__(string $text, string $domain = 'default'): string
+    {
         return $text;
     }
 }
 
 if (! function_exists('sanitize_text_field')) {
-    function sanitize_text_field(string $str): string {
+    function sanitize_text_field(string $str): string
+    {
         return trim(strip_tags($str));
     }
 }
 
 if (! function_exists('sanitize_textarea_field')) {
-    function sanitize_textarea_field(string $str): string {
+    function sanitize_textarea_field(string $str): string
+    {
         return trim(strip_tags($str));
     }
 }
 
 if (! function_exists('wp_strip_all_tags')) {
-    function wp_strip_all_tags(string $text, bool $remove_breaks = false): string {
+    function wp_strip_all_tags(string $text, bool $remove_breaks = false): string
+    {
         return $remove_breaks ? preg_replace('/\s+/', ' ', strip_tags($text)) : strip_tags($text);
     }
 }
 
 if (! function_exists('flush_rewrite_rules')) {
-    function flush_rewrite_rules(bool $hard = true): void {
+    function flush_rewrite_rules(bool $hard = true): void
+    {
         $GLOBALS['wp_test_calls']['flush_rewrite_rules'][] = ['hard' => $hard];
     }
 }
 
 if (! function_exists('plugin_basename')) {
-    function plugin_basename(string $file): string {
+    function plugin_basename(string $file): string
+    {
         return basename(dirname($file)) . '/' . basename($file);
     }
 }
 
 if (! function_exists('plugin_dir_path')) {
-    function plugin_dir_path(string $file): string {
+    function plugin_dir_path(string $file): string
+    {
         return trailingslashit(dirname($file));
     }
 }
 
 if (! function_exists('plugin_dir_url')) {
-    function plugin_dir_url(string $file): string {
+    function plugin_dir_url(string $file): string
+    {
         return 'https://example.test/wp-content/plugins/' . basename(dirname($file)) . '/';
     }
 }
 
 if (! function_exists('trailingslashit')) {
-    function trailingslashit(string $str): string {
+    function trailingslashit(string $str): string
+    {
         return rtrim($str, '/\\') . '/';
     }
 }
 
 if (! function_exists('dbDelta')) {
-    function dbDelta(string|array $queries, bool $execute = true): array {
+    function dbDelta(string|array $queries, bool $execute = true): array
+    {
         $GLOBALS['wp_test_calls']['dbDelta'][] = ['queries' => $queries, 'execute' => $execute];
         return [];
     }
@@ -712,7 +745,7 @@ if (! function_exists('wp_insert_post')) {
             $GLOBALS['wp_test_posts'][$existingId] = array_merge(
                 $GLOBALS['wp_test_posts'][$existingId],
                 $postarr,
-                ['ID' => $existingId]
+                ['ID' => $existingId],
             );
             return $existingId;
         }
@@ -720,7 +753,7 @@ if (! function_exists('wp_insert_post')) {
         $GLOBALS['wp_test_posts'][$id] = array_merge(
             ['ID' => $id, 'post_status' => 'publish', 'post_type' => 'post'],
             $postarr,
-            ['ID' => $id]
+            ['ID' => $id],
         );
         return $id;
     }
@@ -788,7 +821,7 @@ if (! function_exists('wp_set_object_terms')) {
         $GLOBALS['wp_test_terms'][$objectId][$taxonomy] = $append
             ? array_values(array_unique(array_merge(
                 $GLOBALS['wp_test_terms'][$objectId][$taxonomy] ?? [],
-                $list
+                $list,
             )))
             : array_values($list);
         return array_map('intval', range(1, count($list)));
@@ -1397,5 +1430,82 @@ if (! function_exists('esc_html')) {
     function esc_html(string $text): string
     {
         return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+    }
+}
+
+// Users and WP-Cron for the schedules (parity slice 4). Users come from $GLOBALS['wp_test_users'], capabilities from
+// $GLOBALS['wp_test_user_caps'][id][cap]; events are recorded in $GLOBALS['wp_test_cron'].
+
+if (! function_exists('get_userdata')) {
+    function get_userdata(int $id): object|false
+    {
+        $user = $GLOBALS['wp_test_users'][$id] ?? null;
+        return is_array($user) ? (object) $user : false;
+    }
+}
+
+if (! function_exists('user_can')) {
+    function user_can(mixed $user, string $cap): bool
+    {
+        $id = is_object($user) ? (int) ($user->ID ?? 0) : (int) $user;
+        return true === ($GLOBALS['wp_test_user_caps'][$id][$cap] ?? false);
+    }
+}
+
+if (! function_exists('wp_set_current_user')) {
+    function wp_set_current_user(int $id): object
+    {
+        $GLOBALS['wp_test_current_user_id'] = $id;
+        return (object) ['ID' => $id];
+    }
+}
+
+if (! function_exists('get_current_user_id')) {
+    function get_current_user_id(): int
+    {
+        return (int) ($GLOBALS['wp_test_current_user_id'] ?? 0);
+    }
+}
+
+if (! function_exists('wp_schedule_single_event')) {
+    /** @param array<int, mixed> $args */
+    function wp_schedule_single_event(int $timestamp, string $hook, array $args = []): bool
+    {
+        $GLOBALS['wp_test_cron'][] = ['timestamp' => $timestamp, 'hook' => $hook, 'args' => $args];
+        return true;
+    }
+}
+
+if (! function_exists('wp_schedule_event')) {
+    /** @param array<int, mixed> $args */
+    function wp_schedule_event(int $timestamp, string $recurrence, string $hook, array $args = []): bool
+    {
+        $GLOBALS['wp_test_cron'][] = ['timestamp' => $timestamp, 'hook' => $hook, 'args' => $args, 'recurrence' => $recurrence];
+        return true;
+    }
+}
+
+if (! function_exists('wp_next_scheduled')) {
+    /** @param array<int, mixed> $args */
+    function wp_next_scheduled(string $hook, array $args = []): int|false
+    {
+        foreach ($GLOBALS['wp_test_cron'] ?? [] as $event) {
+            if ($hook === $event['hook'] && $args === $event['args']) {
+                return (int) $event['timestamp'];
+            }
+        }
+        return false;
+    }
+}
+
+if (! function_exists('wp_unschedule_hook')) {
+    function wp_unschedule_hook(string $hook): int
+    {
+        $before = count($GLOBALS['wp_test_cron'] ?? []);
+        $GLOBALS['wp_test_cron'] = array_values(array_filter(
+            $GLOBALS['wp_test_cron'] ?? [],
+            static fn (array $event): bool => $hook !== $event['hook'],
+        ));
+        return $before - count($GLOBALS['wp_test_cron']);
     }
 }

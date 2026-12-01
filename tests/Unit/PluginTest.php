@@ -243,12 +243,12 @@ final class PluginTest extends TestCase
         ($callback)();
 
         self::assertArrayHasKey('dbDelta', $GLOBALS['wp_test_calls']);
-        self::assertSame(7, $GLOBALS['wp_test_options']['flux_importer_db_version']);
+        self::assertSame(8, $GLOBALS['wp_test_options']['flux_importer_db_version']);
     }
 
     public function test_schema_upgrade_is_a_noop_when_already_current(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 7;
+        $GLOBALS['wp_test_options']['flux_importer_db_version'] = 8;
         Plugin::getInstance()->boot();
 
         foreach ($GLOBALS['wp_test_calls']['add_action'] as $call) {

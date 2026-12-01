@@ -45,7 +45,53 @@ final class Plugin
         if (defined('WP_CLI') && WP_CLI && class_exists(\WP_CLI::class)) {
             \WP_CLI::add_command('flux-importer import', $this->container->get(\FluxImporter\Cli\ImportCommand::class));
             \WP_CLI::add_command('flux-importer fetch', $this->container->get(\FluxImporter\Cli\FetchCommand::class));
+            \WP_CLI::add_command(
+                'flux-importer cron-token',
+                $this->container->get(\FluxImporter\Cli\CronTokenCommand::class),
+            );
         }
+        // The interval is Scheduler::INTERVAL_SECONDS, 300.
+        add_filter('cron_schedules', [self::class, 'cronSchedules']); // phpcs:ignore WordPress.WP.CronInterval
+        add_action(\FluxImporter\Schedules\Scheduler::HOOK, [$this, 'tick']);
+        add_action('init', [self::class, 'scheduleTick']);
+    }
+
+    /**
+     * Adds the tick's five-minute recurrence (slice 4, spec C6).
+     *
+     * @param  array<string, array{interval: int, display: string}> $schedules
+     * @return array<string, array{interval: int, display: string}>
+     */
+    public static function cronSchedules(array $schedules): array
+    {
+        $schedules[\FluxImporter\Schedules\Scheduler::INTERVAL] = [
+            'interval' => \FluxImporter\Schedules\Scheduler::INTERVAL_SECONDS,
+            'display'  => __('Every five minutes (Flux Importer)', 'flux-importer'),
+        ];
+
+        return $schedules;
+    }
+
+    /**
+     * Schedules the recurring tick when it is missing (spec C19): activation adds it, and this puts it back.
+     */
+    public static function scheduleTick(): void
+    {
+        if (false === wp_next_scheduled(\FluxImporter\Schedules\Scheduler::HOOK)) {
+            wp_schedule_event(
+                time(),
+                \FluxImporter\Schedules\Scheduler::INTERVAL,
+                \FluxImporter\Schedules\Scheduler::HOOK,
+            );
+        }
+    }
+
+    /**
+     * `flux_importer_tick`: one tick of the schedules (slice 4).
+     */
+    public function tick(): void
+    {
+        $this->container->get(\FluxImporter\Schedules\Scheduler::class)->tick();
     }
 
     /**
@@ -98,7 +144,7 @@ final class Plugin
 
     private function registerCoreServices(): void
     {
-        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 7;
+        $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 8;
 
         $this->container->set(
             Migrator::class,
@@ -443,6 +489,7 @@ final class Plugin
                 ),
         );
         $this->registerSourceServices();
+        $this->registerScheduleServices();
         $this->container->set(
             \FluxImporter\Cli\ImportCommand::class,
             static fn (Container $c): \FluxImporter\Cli\ImportCommand =>
@@ -458,6 +505,8 @@ final class Plugin
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
             \FluxImporter\Api\Endpoints\SourcesEndpoint::class,
             \FluxImporter\Api\Endpoints\CredentialsEndpoint::class,
+            \FluxImporter\Api\Endpoints\SchedulesEndpoint::class,
+            \FluxImporter\Schedules\CronEndpoint::class,
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
             \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
             \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
@@ -549,6 +598,7 @@ final class Plugin
                     $c->get(\FluxImporter\Sources\Provider\ProviderRegistry::class),
                     $c->get(\FluxImporter\Security\CredentialStore::class),
                     $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
+                    $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
                 ),
         );
         $this->container->set(
@@ -566,6 +616,64 @@ final class Plugin
                     $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
                     $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
                 ),
+        );
+    }
+
+    /**
+     * Schedules, their tick and the real-cron endpoint (parity slice 4).
+     */
+    private function registerScheduleServices(): void
+    {
+        /** @var \wpdb $wpdb */
+        global $wpdb;
+        $wpdbRef = $wpdb;
+        $this->container->set(
+            \FluxImporter\Schedules\ScheduleRepository::class,
+            static fn (): \FluxImporter\Schedules\ScheduleRepository =>
+                new \FluxImporter\Schedules\ScheduleRepository($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Schedules\OptionLock::class,
+            static fn (): \FluxImporter\Schedules\OptionLock => new \FluxImporter\Schedules\OptionLock($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Schedules\CronToken::class,
+            static fn (): \FluxImporter\Schedules\CronToken => new \FluxImporter\Schedules\CronToken(),
+        );
+        $this->container->set(
+            \FluxImporter\Schedules\Scheduler::class,
+            static fn (Container $c): \FluxImporter\Schedules\Scheduler => new \FluxImporter\Schedules\Scheduler(
+                $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
+                $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
+                $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
+                $c->get(\FluxImporter\Sources\StagedFiles::class),
+                new \FluxImporter\Schedules\SliceOneJobs($c->get(\FluxImporter\Importer\JobRunner::class)),
+                $c->get(\FluxImporter\Schedules\OptionLock::class),
+            ),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\SchedulesEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\SchedulesEndpoint =>
+                new \FluxImporter\Api\Endpoints\SchedulesEndpoint(
+                    $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                    $c->get(\FluxImporter\Template\TemplateValidator::class),
+                    $c->get(\FluxImporter\Schedules\Scheduler::class),
+                ),
+        );
+        $this->container->set(
+            \FluxImporter\Schedules\CronEndpoint::class,
+            static fn (Container $c): \FluxImporter\Schedules\CronEndpoint => new \FluxImporter\Schedules\CronEndpoint(
+                $c->get(\FluxImporter\Schedules\Scheduler::class),
+                $c->get(\FluxImporter\Schedules\CronToken::class),
+            ),
+        );
+        $this->container->set(
+            \FluxImporter\Cli\CronTokenCommand::class,
+            static fn (Container $c): \FluxImporter\Cli\CronTokenCommand =>
+                new \FluxImporter\Cli\CronTokenCommand($c->get(\FluxImporter\Schedules\CronToken::class)),
         );
     }
 }

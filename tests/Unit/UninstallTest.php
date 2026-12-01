@@ -33,6 +33,12 @@ final class UninstallTest extends TestCase
         ];
         $GLOBALS['wp_test_options']['flux_importer_db_version'] = 5;
         $GLOBALS['wp_test_options']['flux_importer_credentials'] = ['token' => ['kind' => 'secret', 'value' => 'fx1:x']];
+        $GLOBALS['wp_test_options']['flux_importer_cron_token'] = str_repeat('a', 64);
+        $GLOBALS['wp_test_cron'] = [
+            ['timestamp' => 1, 'hook' => 'flux_importer_tick', 'args' => []],
+            ['timestamp' => 2, 'hook' => 'flux_importer_tick', 'args' => ['continue']],
+            ['timestamp' => 3, 'hook' => 'someone_else', 'args' => []],
+        ];
         $uploads = sys_get_temp_dir() . '/flux-uninstall-' . bin2hex(random_bytes(4));
         $GLOBALS['wp_test_uploads_base'] = $uploads;
         foreach (['staged/0123456789abcdef0123456789abcdef', 'staged/.htaccess', 'parts/index.php'] as $file) {
@@ -48,6 +54,8 @@ final class UninstallTest extends TestCase
         );
         self::assertArrayNotHasKey('flux_importer_db_version', $GLOBALS['wp_test_options']);
         self::assertArrayNotHasKey('flux_importer_credentials', $GLOBALS['wp_test_options']);
+        self::assertArrayNotHasKey('flux_importer_cron_token', $GLOBALS['wp_test_options']);
+        self::assertSame(['someone_else'], array_column($GLOBALS['wp_test_cron'], 'hook'), 'every tick goes');
         self::assertDirectoryDoesNotExist($uploads . '/flux-importer');
         // GLOB_BRACE is undefined on musl and Solaris builds, where using it is a fatal error.
         self::assertStringNotContainsString('GLOB_BRACE', (string) file_get_contents(dirname(__DIR__, 2) . '/uninstall.php'));
@@ -56,9 +64,11 @@ final class UninstallTest extends TestCase
         self::assertSame([
             'DROP TABLE IF EXISTS `wp_fluximporter_templates`',
             'DROP TABLE IF EXISTS `wp_fluximporter_sources`',
+            'DROP TABLE IF EXISTS `wp_fluximporter_schedules`',
             'DROP TABLE IF EXISTS `wp_fluximporter_importers`',
             'DROP TABLE IF EXISTS `wp_fluximporter_logs`',
             'DROP TABLE IF EXISTS `wp_fluximporter_files`',
+            "DELETE FROM wp_options WHERE option_name LIKE 'flux\\\\_importer\\\\_schedule\\\\_lock\\\\_%'",
         ], $GLOBALS['wp_test_calls']['wpdb_query']);
     }
 }

@@ -1,0 +1,519 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Schedules;
+
+use Closure;
+use FluxImporter\Importer\JobException;
+use FluxImporter\Importer\StepBudget;
+use FluxImporter\Sources\Provider\FetchRunner;
+use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Sources\Url\UrlProvider;
+use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Storage\Repositories\TemplateRepository;
+use Throwable;
+
+/**
+ * The tick (spec C5-C12, C16; EmDash `pump.ts` and `launch.ts`): WP-Cron's `flux_importer_tick` every 5 minutes, and
+ * the real-cron endpoint, run it.
+ *
+ * A tick deletes abandoned part files, marks the schedules whose time has passed as due, then works while its step
+ * budget lasts, one unit at a time under the schedule's lock: a launch's start (pins, owner, claim) and first fetch
+ * step, a further fetch step, or one chunk of the launch's job. A launch in flight goes first, then the oldest due
+ * mark. While work is left, a single tick follows 10 seconds later.
+ */
+final class Scheduler
+{
+    public const HOOK = 'flux_importer_tick';
+
+    /** The recurring event's schedule, added to `cron_schedules`. */
+    public const INTERVAL = 'flux_importer_five_minutes';
+
+    public const INTERVAL_SECONDS = 300;
+
+    /** When work is left, the next tick comes this much later. */
+    public const CONTINUE_SECONDS = 10;
+
+    /** Failed launches in a row before the schedule pauses `fetch_failed` (EmDash `LAUNCH_FAILURES_TO_PAUSE`). */
+    public const LAUNCH_FAILURES_TO_PAUSE = 3;
+
+    public const MAX_SCHEDULES = 20;
+
+    /** Part files older than this, named by no fetch, are abandoned (spec C16). */
+    public const PART_MAX_AGE = 600;
+
+    private const LOCK_PREFIX = 'flux_importer_schedule_lock_';
+
+    /** The launch error codes that pause a schedule at once, and why (EmDash `PAUSES`, `launch.ts:57-66`). */
+    private const PAUSES = [
+        'SOURCE_NOT_FOUND'      => 'source_gone',
+        'NOT_FOUND'             => 'source_gone',
+        'CREDENTIAL_MISSING'    => 'credential_missing',
+        'URL_BLOCKED'           => 'url_blocked',
+        'TOO_LARGE'             => 'too_large',
+        'INVALID_TEMPLATE'      => 'invalid_template',
+        'TEMPLATE_NOT_RUNNABLE' => 'invalid_template',
+        'FILTER_REWRITE_NEEDED' => 'invalid_template',
+        'UNSUPPORTED_FORMAT'    => 'invalid_template',
+        'INVALID_OPTIONS'       => 'invalid_template',
+        'TEMPLATE_NOT_FOUND'    => 'template_gone',
+    ];
+
+    private const CODE = '/^[A-Z][A-Z0-9_]{0,63}$/D';
+
+    /** @var Closure(): float */
+    private readonly Closure $now;
+
+    /** @var Closure(): float */
+    private readonly Closure $budget;
+
+    /** @var Closure(string): void */
+    private readonly Closure $log;
+
+    /**
+     * @param ScheduleRepository         $schedules The schedules.
+     * @param TemplateRepository         $templates The saved templates.
+     * @param SourceRepository           $sources   The saved sources.
+     * @param FetchRunner                $fetches   Fetch steps.
+     * @param StagedFiles                $staged    The staged and part files.
+     * @param ScheduleJobs               $jobs      Slice 1's jobs, until Task 9.
+     * @param LockInterface              $lock      One lock per schedule.
+     * @param Closure(): float|null      $now    The clock, in seconds.
+     * @param Closure(): float|null      $budget A tick's budget; `StepBudget::seconds()` by default.
+     * @param Closure(string): void|null $log    Where a launch error's message goes; PHP's error log by default.
+     */
+    public function __construct(
+        private readonly ScheduleRepository $schedules,
+        private readonly TemplateRepository $templates,
+        private readonly SourceRepository $sources,
+        private readonly FetchRunner $fetches,
+        private readonly StagedFiles $staged,
+        private readonly ScheduleJobs $jobs,
+        private readonly LockInterface $lock,
+        ?Closure $now = null,
+        ?Closure $budget = null,
+        ?Closure $log = null
+    ) {
+        $this->now = $now ?? static fn (): float => microtime(true);
+        $this->budget = $budget ?? static fn (): float => StepBudget::seconds();
+        $this->log = $log ?? static function (string $line): void {
+            error_log($line); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+        };
+    }
+
+    /**
+     * The option row that locks schedule `$id`.
+     */
+    public static function lockName(string $id): string
+    {
+        return self::LOCK_PREFIX . $id;
+    }
+
+    /**
+     * A source's pin (EmDash `sourcePinOf`): the SHA-256 of its URL and credential name, or of a provider's kind and
+     * config. A change to either pauses the schedule at its next launch.
+     *
+     * @param array<string, mixed> $source A source row.
+     */
+    public static function sourcePin(array $source): string
+    {
+        $kind = (string) ($source['kind'] ?? UrlProvider::KIND);
+        $pinned = UrlProvider::KIND === $kind
+            ? ['url' => $source['url'] ?? null, 'credential' => $source['credential'] ?? null]
+            : ['kind' => $kind, 'config' => $source['config'] ?? null];
+
+        return hash('sha256', (string) wp_json_encode($pinned));
+    }
+
+    /**
+     * The next run of `$cron` after `$after` (now by default), ISO 8601; null for an expression that is refused.
+     */
+    public function nextRunAt(string $cron, ?float $after = null): ?string
+    {
+        $next = CronSyntax::next($cron, $after ?? $this->clock());
+
+        return null === $next ? null : self::iso((float) $next);
+    }
+
+    public function tick(): void
+    {
+        $start = $this->clock();
+        $deadline = $start + (float) ($this->budget)();
+        $this->sweep($start);
+        $this->markDue($start);
+        $skip = [];
+        while ($this->clock() < $deadline) {
+            $row = $this->nextUnit($skip);
+            if (null === $row) {
+                break;
+            }
+            $id = (string) $row['id'];
+            $token = $this->lock->acquire(self::lockName($id));
+            if (null === $token) {
+                // Another tick works on it.
+                $skip[$id] = true;
+                continue;
+            }
+            try {
+                $again = $this->advance($id);
+            } finally {
+                $this->lock->release(self::lockName($id), $token);
+            }
+            if (! $again) {
+                $skip[$id] = true;
+            }
+        }
+        if ($this->workLeft()) {
+            wp_schedule_single_event((int) $this->clock() + self::CONTINUE_SECONDS, self::HOOK, ['continue']);
+        }
+    }
+
+    /**
+     * Whether a launch is in flight or a schedule is due.
+     */
+    public function workLeft(): bool
+    {
+        foreach ($this->schedules->all() as $row) {
+            if (null !== $row['current'] || ($row['enabled'] && null !== $row['due'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Deletes part files no fetch has touched for `PART_MAX_AGE` and none names (spec C16).
+     */
+    private function sweep(float $now): void
+    {
+        $named = [];
+        foreach ($this->sources->all() as $source) {
+            if (is_string($source['fetchState']['part'] ?? null)) {
+                $named[] = $source['fetchState']['part'];
+            }
+        }
+        $this->staged->sweepParts(self::PART_MAX_AGE, $named, $now);
+    }
+
+    /**
+     * Marks every enabled schedule whose next run has passed as due, once however many runs it missed, and moves its
+     * next run on. One whose launch is still in flight is skipped as `busy` (spec C5).
+     */
+    private function markDue(float $now): void
+    {
+        foreach ($this->schedules->all() as $row) {
+            $next = $row['nextRunAt'];
+            if (! $row['enabled'] || ! is_string($next) || (float) strtotime($next) > $now) {
+                continue;
+            }
+            $patch = ['nextRunAt' => $this->nextRunAt((string) $row['cron'], $now)];
+            if (null !== $row['current']) {
+                $jobId = $row['current']['jobId'] ?? null;
+                $patch['lastLaunch'] = ['at' => self::iso($now), 'outcome' => 'busy']
+                    + (null === $jobId ? [] : ['jobId' => $jobId]);
+            } elseif (null === $row['due']) {
+                $patch['due'] = ['at' => $next];
+            }
+            // A lost write is another tick's: it marked the schedule.
+            $this->schedules->write((string) $row['id'], (int) $row['version'], $patch);
+        }
+    }
+
+    /**
+     * The next schedule to work on: a launch in flight (oldest claim first), else the oldest due mark.
+     *
+     * @param  array<string, true> $skip
+     * @return array<string, mixed>|null
+     */
+    private function nextUnit(array $skip): ?array
+    {
+        $flight = [];
+        $due = [];
+        foreach ($this->schedules->all() as $row) {
+            if (isset($skip[$row['id']])) {
+                continue;
+            }
+            if (null !== $row['current']) {
+                $flight[] = $row;
+            } elseif ($row['enabled'] && null !== $row['due']) {
+                $due[] = $row;
+            }
+        }
+        usort($flight, static fn (array $a, array $b): int => strcmp(
+            (string) ($a['current']['claimedAt'] ?? ''),
+            (string) ($b['current']['claimedAt'] ?? ''),
+        ));
+        usort($due, static fn (array $a, array $b): int => strcmp(
+            (string) ($a['due']['at'] ?? ''),
+            (string) ($b['due']['at'] ?? ''),
+        ));
+
+        return $flight[0] ?? $due[0] ?? null;
+    }
+
+    /**
+     * One unit of the schedule's work, under its lock. True when the schedule may have more for this tick.
+     */
+    private function advance(string $id): bool
+    {
+        // Read again under the lock: another tick may have claimed, advanced or ended the launch.
+        $row = $this->schedules->find($id);
+        if (null === $row) {
+            return false;
+        }
+        if (null === $row['current']) {
+            if (! $row['enabled'] || null === $row['due']) {
+                return false;
+            }
+            $row = $this->start($row);
+            if (null === $row) {
+                return false;
+            }
+        }
+        $previous = get_current_user_id();
+        wp_set_current_user((int) $row['armedBy']);
+        try {
+            return 'job' === ($row['current']['phase'] ?? null) ? $this->jobStep($row) : $this->fetchStep($row);
+        } finally {
+            wp_set_current_user($previous);
+        }
+    }
+
+    /**
+     * A launch's start (EmDash `launch.ts` steps 2-3): the pins and the owner, each a pause before any fetch, then
+     * the claim, which consumes the due mark. Null when the launch ends here.
+     *
+     * @param  array<string, mixed> $row
+     * @return array<string, mixed>|null
+     */
+    private function start(array $row): ?array
+    {
+        $template = $this->templates->find((string) $row['templateId']);
+        $source = $this->sources->find((string) $row['sourceId']);
+        $owner = (int) $row['armedBy'];
+        $refusal = match (true) {
+            null === $template => ['TEMPLATE_NOT_FOUND', 'template_gone'],
+            (int) $template['revision'] !== (int) $row['templateRevision'] => ['TEMPLATE_CHANGED', 'template_changed'],
+            null === $source => ['SOURCE_NOT_FOUND', 'source_gone'],
+            self::sourcePin($source) !== $row['sourcePin'] => ['SOURCE_CHANGED', 'source_changed'],
+            false === get_userdata($owner) || ! user_can($owner, 'manage_options') => ['CREATOR_GONE', 'creator_gone'],
+            default => null,
+        };
+        if (null !== $refusal) {
+            $this->failed($row, $refusal[0], $refusal[1]);
+            return null;
+        }
+        $force = true === ($row['due']['force'] ?? null);
+
+        return $this->schedules->write((string) $row['id'], (int) $row['version'], [
+            'due'     => null,
+            'current' => ['phase' => 'fetch', 'claimedAt' => self::iso($this->clock())]
+                + ($force ? ['force' => true] : []),
+        ]);
+    }
+
+    /**
+     * One fetch step; when the fetch is complete, the unchanged check and the job (spec C8, C12).
+     *
+     * @param array<string, mixed> $row
+     */
+    private function fetchStep(array $row): bool
+    {
+        $force = true === ($row['current']['force'] ?? null);
+        try {
+            $outcome = $this->fetches->step((string) $row['sourceId'], $force, FetchRunner::WEB_YIELD_SECONDS);
+        } catch (ProviderError $e) {
+            if ('FETCH_IN_PROGRESS' === $e->errorCode) {
+                // Another request is in a step of this source's fetch; the next tick goes on.
+                return false;
+            }
+            $code = 'NOT_FOUND' === $e->errorCode ? 'SOURCE_NOT_FOUND' : $e->errorCode;
+            $this->logFailure($row, $code, $e->getMessage());
+            $this->failed($row, $code, self::PAUSES[$code] ?? null);
+            return false;
+        }
+        if (! $outcome->done) {
+            return true;
+        }
+        $fetch = $outcome->fetch;
+        $path = null === $fetch ? null : $this->staged->path($fetch->stagedId);
+        if (null === $fetch || null === $path) {
+            $this->logFailure($row, 'NOT_STAGED', 'The fetched file is not in the staged store');
+            $this->failed($row, 'NOT_STAGED', null);
+            return false;
+        }
+        $last = $row['lastImport'];
+        if (
+            ! $force && is_array($last) && $fetch->sha256 === ($last['sha256'] ?? null)
+            && $row['templateId'] === ($last['templateId'] ?? null)
+            && (int) $row['templateRevision'] === (int) ($last['templateRevision'] ?? 0)
+        ) {
+            $this->end($row, ['lastLaunch' => ['at' => self::iso($this->clock()), 'outcome' => 'unchanged']]);
+            return false;
+        }
+        $options = ['publish' => (bool) $row['publish']];
+        $source = $this->sources->find((string) $row['sourceId']);
+        if (is_string($source['delimiter'] ?? null)) {
+            $options['delimiter'] = $source['delimiter'];
+        }
+        try {
+            $jobId = $this->jobs->create((string) $row['templateId'], $path, $options);
+        } catch (JobException $e) {
+            $code = strtoupper($e->errorCode);
+            if ('JOB_IN_PROGRESS' === $code) {
+                // Slice 1 runs one job of a template at a time: another import of it is running.
+                $this->end($row, ['lastLaunch' => ['at' => self::iso($this->clock()), 'outcome' => 'busy']]);
+                return false;
+            }
+            $this->logFailure($row, $code, $e->getMessage());
+            $this->failed($row, $code, self::PAUSES[$code] ?? null);
+            return false;
+        }
+        $at = self::iso($this->clock());
+        $written = $this->schedules->write((string) $row['id'], (int) $row['version'], [
+            'current'        => [
+                'phase'     => 'job',
+                'claimedAt' => $row['current']['claimedAt'] ?? $at,
+                'jobId'     => $jobId,
+            ],
+            'lastLaunch'     => ['at' => $at, 'outcome' => 'started', 'jobId' => $jobId],
+            'launchFailures' => 0,
+            'lastImport'     => [
+                'sha256'           => $fetch->sha256,
+                'stagedId'         => $fetch->stagedId,
+                'templateId'       => $row['templateId'],
+                'templateRevision' => (int) $row['templateRevision'],
+                'jobId'            => $jobId,
+                'at'               => $at,
+            ],
+        ]);
+
+        return null !== $written;
+    }
+
+    /**
+     * One chunk of the launch's job, and what its end does to the schedule (spec C12).
+     *
+     * @param array<string, mixed> $row
+     */
+    private function jobStep(array $row): bool
+    {
+        $jobId = (int) ($row['current']['jobId'] ?? 0);
+        try {
+            $status = $this->jobs->step($jobId);
+        } catch (Throwable $e) {
+            $this->logFailure($row, 'JOB_FAILED', $e->getMessage());
+            $status = 'failed';
+        }
+        if (in_array($status, ['pending', 'running', 'paused'], true)) {
+            return true;
+        }
+        $patch = [];
+        $reason = match ($status) {
+            'failed'    => 'job_failed',
+            'cancelled' => 'cancelled',
+            default     => null,
+        };
+        if ('failed' === $status) {
+            // The same content runs again once the cause is fixed.
+            $patch['lastImport'] = null;
+        }
+        if (null !== $reason) {
+            $patch += self::pausing($row, $reason, $this->clock(), $jobId);
+        }
+        $this->end($row, $patch);
+
+        return false;
+    }
+
+    /**
+     * A failed launch (EmDash `failed`): its code on `lastLaunch`; a pause at once with `$reason`, else one more
+     * failure in a row, which pauses `fetch_failed` at `LAUNCH_FAILURES_TO_PAUSE`.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function failed(array $row, string $code, ?string $reason): void
+    {
+        $now = $this->clock();
+        $code = 1 === preg_match(self::CODE, $code) ? $code : 'INTERNAL_ERROR';
+        $patch = ['lastLaunch' => ['at' => self::iso($now), 'outcome' => 'failed', 'errorCode' => $code]];
+        if (null === $reason) {
+            $failures = (int) $row['launchFailures'] + 1;
+            $patch['launchFailures'] = $failures;
+            if ($failures >= self::LAUNCH_FAILURES_TO_PAUSE) {
+                $reason = 'fetch_failed';
+            }
+        }
+        if (null !== $reason) {
+            $patch += self::pausing($row, $reason, $now);
+        }
+        $this->end($row, $patch);
+    }
+
+    /**
+     * Ends the launch: no claim, no due mark; a launch that started or found nothing new resets the failures.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $patch
+     */
+    private function end(array $row, array $patch): void
+    {
+        $outcome = $patch['lastLaunch']['outcome'] ?? null;
+        if ('unchanged' === $outcome) {
+            $patch['launchFailures'] = 0;
+        }
+        $patch += ['current' => null, 'due' => null];
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            if (null !== $this->schedules->write((string) $row['id'], (int) $row['version'], $patch)) {
+                return;
+            }
+            // A route changed the row meanwhile (a rename, a pause): end the launch on the newest row.
+            $newest = $this->schedules->find((string) $row['id']);
+            if (null === $newest) {
+                return;
+            }
+            if (isset($patch['pause']) && null !== $newest['pause']) {
+                unset($patch['pause'], $patch['enabled'], $patch['nextRunAt']);
+            }
+            $row = $newest;
+        }
+    }
+
+    /**
+     * The fields that pause a schedule, keeping a pause already on it (EmDash `pausedKeeping`).
+     *
+     * @param  array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function pausing(array $row, string $reason, float $now, ?int $jobId = null): array
+    {
+        $patch = ['enabled' => false, 'nextRunAt' => null];
+        if (null === $row['pause']) {
+            $patch['pause'] = ['reason' => $reason, 'at' => self::iso($now)]
+                + (null === $jobId ? [] : ['jobId' => $jobId]);
+        }
+
+        return $patch;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function logFailure(array $row, string $code, string $message): void
+    {
+        ($this->log)(sprintf('Flux Importer: schedule %s: launch failed (%s): %s', $row['id'], $code, $message));
+    }
+
+    private function clock(): float
+    {
+        return (float) ($this->now)();
+    }
+
+    public static function iso(float $seconds): string
+    {
+        return gmdate('Y-m-d\TH:i:s.000\Z', (int) floor($seconds));
+    }
+}

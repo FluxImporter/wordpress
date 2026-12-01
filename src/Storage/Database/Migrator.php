@@ -21,6 +21,9 @@ final class Migrator
     /** The version that adds `fluximporter_sources` (parity slice 3). */
     public const SOURCES_VERSION = 7;
 
+    /** The version that adds `fluximporter_schedules` (parity slice 4). */
+    public const SCHEDULES_VERSION = 8;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -115,7 +118,38 @@ final class Migrator
             KEY idx_staged (staged_id)
         ) {$charsetCollate};";
 
-        dbDelta([$templates, $logs, $files, $sources]);
+        // Version 8 (parity slice 4): schedules. `revision` is the route revision, `version` what every write compares.
+        $schedules = "CREATE TABLE {$prefix}fluximporter_schedules (
+            id varchar(36) NOT NULL,
+            name varchar(255) NOT NULL,
+            template_id varchar(36) NOT NULL,
+            template_revision int NOT NULL,
+            source_id varchar(36) NOT NULL,
+            source_pin char(64) NOT NULL,
+            cron varchar(1024) NOT NULL,
+            publish tinyint(1) NOT NULL DEFAULT 1,
+            enabled tinyint(1) NOT NULL DEFAULT 1,
+            pause longtext,
+            due longtext,
+            launch longtext,
+            last_launch longtext,
+            last_import longtext,
+            launch_failures int NOT NULL DEFAULT 0,
+            armed_by bigint(20) unsigned NOT NULL DEFAULT 0,
+            next_run_at datetime,
+            revision int NOT NULL DEFAULT 1,
+            version int NOT NULL DEFAULT 1,
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            created_by bigint(20) unsigned NOT NULL DEFAULT 0,
+            updated_by bigint(20) unsigned NOT NULL DEFAULT 0,
+            PRIMARY KEY  (id),
+            KEY idx_name (name(191)),
+            KEY idx_template (template_id),
+            KEY idx_source (source_id)
+        ) {$charsetCollate};";
+
+        dbDelta([$templates, $logs, $files, $sources, $schedules]);
 
         $failure = $this->migrateImporters($wpdb);
         if (null !== $failure) {
