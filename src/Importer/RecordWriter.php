@@ -68,6 +68,7 @@ final class RecordWriter
         // Terms first: a record that names a term it can't find writes nothing.
         $termIds = [];
         foreach ($mapped->taxonomies as $taxonomy => $paths) {
+            $taxonomy = (string) $taxonomy; // A numeric name such as "2024" is an integer key in PHP.
             if (null === $paths) {
                 $termIds[$taxonomy] = [];
                 continue;
@@ -93,6 +94,7 @@ final class RecordWriter
         $extra = [];
         $prefixes = $this->prefixes();
         foreach ($mapped->fields as $field => $value) {
+            $field = (string) $field;
             $parsed = FieldTarget::parse($field, $entity, $prefixes);
             if (! $parsed instanceof FieldTarget) {
                 return ImportResult::failed(sprintf('%s: invalid_target: %s', $field, $parsed), $warnings);
@@ -122,7 +124,7 @@ final class RecordWriter
             update_metadata($entity, $written, Migrator::META_OWNER, $owner);
         }
         foreach ($termIds as $taxonomy => $ids) {
-            $set = wp_set_object_terms($written, $ids, $taxonomy, false);
+            $set = wp_set_object_terms($written, $ids, (string) $taxonomy, false);
             if ($set instanceof WP_Error) {
                 $warnings[] = sprintf(
                     'taxonomies.%s: term_assignment_failed: %s',

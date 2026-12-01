@@ -137,6 +137,7 @@ final class TemplateEngine
         /** @var list<array{field: string, text: ?string, options: array<string, mixed>, at: int}> $sources */
         $sources = [];
         foreach ($t->fields() as $field => $mapping) {
+            $field = (string) $field; // A numeric name such as "2024" is an integer key in PHP.
             $type = (string) ($mapping['type'] ?? '');
             if (in_array($type, self::LATER, true)) {
                 continue;
@@ -168,6 +169,7 @@ final class TemplateEngine
         }
 
         foreach ($t->taxonomies() as $name => $mapping) {
+            $name = (string) $name;
             $field = 'taxonomies.' . $name;
             $raw = $read($field, $mapping, $field . '.expr');
             if ($raw === $failed) {

@@ -70,7 +70,8 @@ registered; `image`, `file` and `reference` mappings refused with `not_supported
 Templates reach the validator in `JsonValue::decodeTemplate` form (REST bodies, CLI files and saved rows): an object
 PHP would read as a list (`{}`, `{"0": "draft", "1": "publish"}`) stays a `stdClass`, so a `map` keyed by numbers is
 a record, as zod reads it, and `[]` is still refused where an object is expected. PHP keeps a numeric key such as
-`"1"` as the integer 1, so the validator casts keys to strings, and `map` lookups find key `"1"` from the text `"1"`
+`"1"` as the integer 1, so the validator casts keys to strings (as do `checkSite`, the engine, the job runner and the
+record writer for field and taxonomy names: a taxonomy may be named `"2024"`), and `map` lookups find key `"1"` from the text `"1"`
 or the number 1, as EmDash does. `JsonValue::encode` writes a `stdClass` as an object whatever its keys. Records keep
 `JsonValue::decode` form, which the expression engine reads.
 
@@ -310,7 +311,8 @@ classes stay for the destination and field routes the wizard helpers read; nothi
 - `GET flux-importer/v1/templates/<id>`: the row. `POST flux-importer/v1/templates`: `{ name, description?, template }`,
   refused `invalid_template` (400) with `problems`, `template_too_large` (413, EmDash's `TEMPLATE_TOO_LARGE`: over
   262,144 bytes of JSON, "The template is N bytes of JSON; at most 262144 are allowed"), `name_taken` (409); saved with `check: { problems, warnings }` from
-  `checkSite`, as EmDash saves with site problems (`createTemplate`, `plugin/templates.ts:399`).
+  `checkSite`, as EmDash saves with site problems (`createTemplate`, `plugin/templates.ts:399`). The check runs
+  before the save, so a check that throws leaves nothing saved.
 - `POST flux-importer/v1/jobs`: `{ templateId, fileId, delimiter?, publish? }`. Refused when the template is invalid,
   `checkSite` has problems, its migration notes ask for a filter rewrite (`filter_rewrite_needed`, P9) or the options
   conflict (`invalid_options`, also a `delimiter` that isn't one byte, or is a line break or `"`). Reads the file, queues the records in chunks and creates the run row.

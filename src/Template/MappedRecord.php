@@ -18,7 +18,11 @@ final class MappedRecord
     /** @var array<string, mixed> */
     public array $fields = [];
 
-    /** @var array<string, list<list<string>>|null> Each term as its path from the root. */
+    /**
+     * Each term as its path from the root, by taxonomy name; a numeric name such as "2024" is an integer key.
+     *
+     * @var array<int|string, list<list<string>>|null>
+     */
     public array $taxonomies = [];
 
     /** Absent when the template maps no publishAt; then `hasPublishAt` is false. */

@@ -11,7 +11,8 @@ namespace FluxImporter\Template;
 final class MapContext
 {
     /**
-     * @param array<string, bool> $hierarchical Taxonomy name => whether it is hierarchical; absent is flat.
+     * @param array<int|string, bool> $hierarchical Taxonomy name => whether it is hierarchical; absent is flat. A
+     *                                            numeric name such as "2024" is an integer key.
      */
     public function __construct(
         public readonly string $timezone = 'UTC',

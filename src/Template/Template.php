@@ -78,7 +78,9 @@ final class Template
     }
 
     /**
-     * @return array<string, array<string, mixed>> Field target => mapping, in template order.
+     * PHP keeps a numeric key such as "2024" as an integer: cast a key to string before passing it on.
+     *
+     * @return array<int|string, array<string, mixed>> Field target => mapping, in template order.
      */
     public function fields(): array
     {
@@ -91,7 +93,9 @@ final class Template
     }
 
     /**
-     * @return array<string, array<string, mixed>> Taxonomy name => mapping.
+     * PHP keeps a numeric name such as "2024" as an integer: cast a key to string before passing it on.
+     *
+     * @return array<int|string, array<string, mixed>> Taxonomy name => mapping.
      */
     public function taxonomies(): array
     {
