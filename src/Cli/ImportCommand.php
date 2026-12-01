@@ -11,6 +11,7 @@ use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\TemplateSize;
 use FluxImporter\Template\TemplateValidator;
 use JsonException;
+use stdClass;
 
 /**
  * `wp flux-importer import --template=<id|file.json> --file=<path> [--delimiter=<c>] [--publish=<bool>]` (spec S16):
@@ -140,17 +141,18 @@ final class ImportCommand
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, Generic.PHP.ForbiddenFunctions.Found
         $json = (string) file_get_contents($template);
         try {
-            $decoded = JsonValue::decode($json);
+            $decoded = JsonValue::decodeTemplate($json);
         } catch (JsonException) {
             $decoded = null;
         }
-        if (! is_array($decoded) || array_is_list($decoded)) {
+        // An object whose keys are all numbers stays a stdClass: not a template file, so the validator refuses it.
+        if (! $decoded instanceof stdClass && (! is_array($decoded) || array_is_list($decoded))) {
             throw new JobException('invalid_file', 'The template file is not a JSON object');
         }
         $name = pathinfo($template, PATHINFO_FILENAME);
         $description = '';
         $body = $decoded;
-        if ('fluximporter.template' === ($decoded['format'] ?? null)) {
+        if (is_array($decoded) && 'fluximporter.template' === ($decoded['format'] ?? null)) {
             $body = $decoded['template'] ?? null;
             $name = is_string($decoded['name'] ?? null) && '' !== $decoded['name'] ? $decoded['name'] : $name;
             $description = is_string($decoded['description'] ?? null) ? $decoded['description'] : '';
@@ -170,7 +172,7 @@ final class ImportCommand
         // A file never overwrites a saved template. Under its name, or the first free "name (2)", "name (3)", …,
         // a template with the same JSON is the one to run; otherwise the file is saved under the first free name.
         $json = JsonValue::encode($body);
-        $candidate = $name;
+        $candidate = TemplateRepository::fitName($name);
         for ($n = 2;; ++$n) {
             $saved = $this->templates->findByName($candidate);
             if (null === $saved) {
@@ -184,7 +186,7 @@ final class ImportCommand
             if (JsonValue::encode($saved['template']) === $json) {
                 break;
             }
-            $candidate = sprintf('%s (%d)', $name, $n);
+            $candidate = TemplateRepository::fitName($name, $n);
         }
 
         return (string) $saved['id'];

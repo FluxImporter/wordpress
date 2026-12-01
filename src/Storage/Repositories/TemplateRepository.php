@@ -10,8 +10,8 @@ use wpdb;
 
 /**
  * Saved templates (`fluximporter_templates`, spec S14): a name, a description, the template as JSON in
- * `JsonValue::decode` form (so `{}` and `[]` survive), a revision for compare-and-set updates, and the migration
- * notes of a template made from an importer.
+ * `JsonValue::decodeTemplate` form (so `{}`, `{"0": …}` and `[]` survive), a revision for compare-and-set updates,
+ * and the migration notes of a template made from an importer.
  *
  * A row is `{id, name, description, template, revision, migration_notes, created_at, updated_at}`, with `template`
  * decoded and `migration_notes` decoded or null.
@@ -19,6 +19,19 @@ use wpdb;
 final class TemplateRepository
 {
     public const TABLE_SUFFIX = 'fluximporter_templates';
+
+    /** A template name's longest, in characters, wherever it comes from (REST, the CLI, the migration). */
+    public const NAME_MAX = 100;
+
+    /**
+     * `$name`, or `$name (n)` for `$n` above 1, cut to fit NAME_MAX characters with its number.
+     */
+    public static function fitName(string $name, int $n = 1): string
+    {
+        $suffix = $n > 1 ? sprintf(' (%d)', $n) : '';
+
+        return rtrim(mb_substr($name, 0, self::NAME_MAX - mb_strlen($suffix))) . $suffix;
+    }
 
     public function __construct(private readonly wpdb $wpdb)
     {
@@ -165,7 +178,7 @@ final class TemplateRepository
             'id'              => (string) ($row['id'] ?? ''),
             'name'            => (string) ($row['name'] ?? ''),
             'description'     => (string) ($row['description'] ?? ''),
-            'template'        => JsonValue::decode((string) ($row['template'] ?? '{}')),
+            'template'        => JsonValue::decodeTemplate((string) ($row['template'] ?? '{}')),
             'revision'        => (int) ($row['revision'] ?? 1),
             'migration_notes' => is_string($notes) && '' !== $notes ? json_decode($notes, true) : null,
             'created_at'      => (string) ($row['created_at'] ?? ''),

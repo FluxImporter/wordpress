@@ -21,7 +21,7 @@ use WP_REST_Response;
  */
 final class TemplatesEndpoint extends BaseEndpoint
 {
-    public const NAME_MAX = 100;
+    public const NAME_MAX = TemplateRepository::NAME_MAX;
 
     public const DESCRIPTION_MAX = 2000;
 
@@ -112,7 +112,7 @@ final class TemplatesEndpoint extends BaseEndpoint
     private static function body(WP_REST_Request $request): array
     {
         try {
-            $body = JsonValue::decode((string) $request->get_body());
+            $body = JsonValue::decodeTemplate((string) $request->get_body());
         } catch (JsonException) {
             $body = $request->get_json_params();
         }

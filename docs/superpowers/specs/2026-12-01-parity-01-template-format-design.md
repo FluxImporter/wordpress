@@ -67,6 +67,13 @@ each `taxonomies` key a taxonomy registered for the post type; `acf:` only with 
 registered; `image`, `file` and `reference` mappings refused with `not_supported_yet`, naming the field (P6);
 `tz: "site"` needs a valid site timezone. `bylines` and `translationOf` give warnings, not problems (§5, D9).
 
+Templates reach the validator in `JsonValue::decodeTemplate` form (REST bodies, CLI files and saved rows): an object
+PHP would read as a list (`{}`, `{"0": "draft", "1": "publish"}`) stays a `stdClass`, so a `map` keyed by numbers is
+a record, as zod reads it, and `[]` is still refused where an object is expected. PHP keeps a numeric key such as
+`"1"` as the integer 1, so the validator casts keys to strings, and `map` lookups find key `"1"` from the text `"1"`
+or the number 1, as EmDash does. `JsonValue::encode` writes a `stdClass` as an object whatever its keys. Records keep
+`JsonValue::decode` form, which the expression engine reads.
+
 `Problem` is `(string $path, string $message, ?string $code = null)`. The brief's two-argument constructor still
 works; the code names the machine-readable cases (`unsupported_date_format`, `not_supported_yet`,
 `filter_rewrite_needed`).
@@ -264,11 +271,17 @@ While it runs it also:
   (`"Name" (id)`). Their behaviour is EmDash's: keys are looked up within the target, so the later run updates.
 - Moves the importer's posts in the retired `removed` status to `draft`, keeping the key and owner meta, with a
   `removed_posts` note counting them.
-- Gives a template whose name is taken the next free `Name (n)`, its name cut to 100 characters (`name_shortened`).
+- Gives a template whose name is taken the next free `Name (n)`, cut to fit 100 characters with its number; a
+  `name_shortened` note says when the importer's name was cut.
 
-When a template can't be saved, the run stops with the importers table and the DB version untouched: it logs the
-reason, keeps it in the `flux_importer_migration_failure` option and shows it in an admin notice to users who can
-`manage_options`, and tries again on the next load. A run that finishes clears the option.
+The `composite_key_kept` and `removed_posts` notes are saved before the keys and posts they describe change, so a
+retry finds the same entries again.
+
+When a template or its notes can't be saved, the run stops with the importers table and the DB version untouched:
+it keeps the reason in the `flux_importer_migration_failure` option and shows it in an admin notice to users who can
+`manage_options`, and the next load tries again. The reason is logged and the option written when the reason
+changes, and at most once an hour while it stays the same, so a failure doesn't write on every request. A run that
+finishes clears the option.
 
 ### S15. What part 2 removes
 
@@ -307,7 +320,8 @@ classes stay for the destination and field routes the wizard helpers read; nothi
   id, a template file (`"format": "fluximporter.template"`) or a bare template, run to the end in one process. A
   template from a file is refused over 262,144 bytes of JSON, and it never overwrites a saved template: it reuses
   the template saved under its name (or `Name (2)`, `Name (3)`, …) only when that holds the same JSON, otherwise it
-  saves under the first free one of those names.
+  saves under the first free one of those names. Each name is cut to fit the REST route's 100 characters with its
+  number.
 - The Imports home's `listOrNone` reads the paged shape (Ruling 9) and counts from `total` when given.
 
 ## 3. The importer conversion

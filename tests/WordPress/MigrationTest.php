@@ -293,6 +293,101 @@ final class MigrationTest extends TestCase
         self::assertStringNotContainsString('Books', (string) ob_get_clean());
     }
 
+    public function test_a_failing_migration_logs_and_records_it_once_an_hour(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $this->importer(self::BOOKS, 'Books', ['unique_field' => 'isbn', 'title_source' => 'title']);
+        update_option(Migrator::OPTION_NAME, 5);
+        $table = $wpdb->prefix . 'fluximporter_templates';
+        add_filter('query', static fn (string $q): string => str_starts_with($q, "INSERT INTO `{$table}`") ? 'SELECT nope FROM nowhere' : $q);
+        $suppress = $wpdb->suppress_errors(true);
+        $log = (string) tempnam(get_temp_dir(), 'flux-log-');
+        $this->files[] = $log;
+        $was = ini_set('error_log', $log);
+        $lines = static fn (): int => count(array_filter(explode("\n", (string) file_get_contents($log))));
+
+        try {
+            (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+            $first = get_option(Migrator::FAILURE_OPTION);
+            // Every request tries again, but within the hour the same failure isn't logged or written again.
+            update_option(Migrator::FAILURE_OPTION, ['message' => $first['message'], 'at' => gmdate('c', time() - 600)], false);
+            $recorded = get_option(Migrator::FAILURE_OPTION);
+            (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+            $afterRetry = [$lines(), get_option(Migrator::FAILURE_OPTION)];
+            update_option(Migrator::FAILURE_OPTION, ['message' => $first['message'], 'at' => gmdate('c', time() - 3700)], false);
+            (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+            $afterHour = [$lines(), get_option(Migrator::FAILURE_OPTION)];
+            update_option(Migrator::FAILURE_OPTION, ['message' => 'Another failure', 'at' => gmdate('c')], false);
+            (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+            $afterChange = $lines();
+        } finally {
+            ini_set('error_log', false === $was ? '' : $was);
+            $wpdb->suppress_errors($suppress);
+            remove_all_filters('query');
+        }
+
+        self::assertSame([1, $recorded], $afterRetry);
+        self::assertSame(2, $afterHour[0]);
+        self::assertGreaterThan(time() - 60, strtotime((string) $afterHour[1]['at']));
+        self::assertSame(3, $afterChange, 'A different failure is logged at once');
+        self::assertSame(5, (int) get_option(Migrator::OPTION_NAME));
+        wp_set_current_user(1);
+        ob_start();
+        do_action('admin_notices');
+        self::assertStringContainsString('Books', (string) ob_get_clean());
+    }
+
+    public function test_notes_that_cannot_be_saved_stop_the_migration_before_anything_changes(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $this->importer(self::BOOKS, 'Books', ['unique_field' => 'isbn', 'title_source' => 'title']);
+        $gone = $this->post('Gone', self::BOOKS, 'isbn=1');
+        $wpdb->update($wpdb->posts, ['post_status' => 'removed'], ['ID' => $gone]);
+        clean_post_cache($gone);
+        update_option(Migrator::OPTION_NAME, 5);
+        $table = $wpdb->prefix . 'fluximporter_templates';
+        add_filter('query', static fn (string $q): string => str_starts_with($q, "UPDATE `{$table}`") ? 'SELECT nope FROM nowhere' : $q);
+        $suppress = $wpdb->suppress_errors(true);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        $wpdb->suppress_errors($suppress);
+        remove_all_filters('query');
+        self::assertSame(5, (int) get_option(Migrator::OPTION_NAME));
+        self::assertStringContainsString('notes', (string) (get_option(Migrator::FAILURE_OPTION)['message'] ?? ''));
+        self::assertSame('removed', get_post_status($gone), 'Nothing moves until its note is saved');
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        self::assertSame(6, (int) get_option(Migrator::OPTION_NAME));
+        self::assertSame('draft', get_post_status($gone));
+        $notes = (array) ((new TemplateRepository($wpdb))->find(self::BOOKS)['migration_notes']['notes'] ?? []);
+        self::assertSame(['removed_posts'], array_values(array_filter(
+            array_column($notes, 'code'),
+            static fn (string $code): bool => 'removed_posts' === $code,
+        )));
+    }
+
+    public function test_a_name_cut_to_fit_its_number_is_noted(): void
+    {
+        global $wpdb;
+        $this->createImportersTable();
+        $name = str_repeat('Abcdefghij', 9) . 'Abcdefgh';
+        $this->importer(self::BOOKS, $name, ['unique_field' => 'isbn', 'title_source' => 'title']);
+        $this->importer(self::SHOP, $name, ['unique_field' => 'sku', 'title_source' => 'name']);
+        update_option(Migrator::OPTION_NAME, 5);
+
+        (new Migrator(Migrator::TEMPLATES_VERSION))->run();
+
+        $repository = new TemplateRepository($wpdb);
+        self::assertSame($name, $repository->find(self::BOOKS)['name'] ?? null);
+        self::assertArrayNotHasKey('name_shortened', self::notes((array) $repository->find(self::BOOKS)));
+        self::assertSame(mb_substr($name, 0, 96) . ' (2)', $repository->find(self::SHOP)['name'] ?? null);
+        self::assertArrayHasKey('name_shortened', self::notes((array) $repository->find(self::SHOP)));
+    }
+
     public function test_a_long_name_is_shortened_to_fit(): void
     {
         global $wpdb;

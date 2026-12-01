@@ -8,6 +8,7 @@ use FluxImporter\Expressions\JsonValue;
 use JsonException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
 final class JsonValueTest extends TestCase
 {
@@ -42,6 +43,30 @@ final class JsonValueTest extends TestCase
     public function test_objects_decode_to_arrays(): void
     {
         self::assertSame(['a' => 1, 'b' => ['c' => 'x']], JsonValue::decode('{"a":1,"b":{"c":"x"}}'));
+    }
+
+    public function test_template_decoding_keeps_objects_whose_keys_look_like_a_list(): void
+    {
+        $json = '{"map":{"0":"a","1":"b"},"one":{"1":"x"},"list":["a","b"],"empty":{},"none":[],"deep":[{"0":{"0":1}}]}';
+        $value = JsonValue::decodeTemplate($json);
+
+        self::assertIsArray($value);
+        self::assertInstanceOf(stdClass::class, $value['map']);
+        self::assertSame(['a', 'b'], $value['list']);
+        self::assertTrue(JsonValue::isEmptyObject($value['empty']));
+        self::assertSame([], $value['none']);
+        self::assertSame($json, JsonValue::encode($value));
+    }
+
+    public function test_a_stdclass_encodes_as_an_object_whatever_its_keys(): void
+    {
+        $object = new stdClass();
+        $object->{'0'} = 'a';
+        $object->{'1'} = ['b'];
+
+        self::assertSame('{"0":"a","1":["b"]}', JsonValue::encode($object));
+        self::assertSame('[{"0":"a","1":["b"]}]', JsonValue::encode([$object]));
+        self::assertSame('{"1":"x"}', JsonValue::encode([1 => 'x']));
     }
 
     public function test_integers_above_2_pow_53_decode_as_doubles(): void

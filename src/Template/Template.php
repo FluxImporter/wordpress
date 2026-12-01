@@ -12,14 +12,14 @@ namespace FluxImporter\Template;
 final class Template
 {
     /**
-     * @param array<string, mixed> $template
+     * @param array<int|string, mixed> $template
      */
     private function __construct(private readonly array $template)
     {
     }
 
     /**
-     * @param array<string, mixed> $template A template that passed TemplateValidator::validate().
+     * @param array<int|string, mixed> $template A template that passed TemplateValidator::validate().
      */
     public static function fromValidated(array $template): self
     {
@@ -27,7 +27,7 @@ final class Template
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<int|string, mixed>
      */
     public function toArray(): array
     {

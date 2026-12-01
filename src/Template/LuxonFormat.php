@@ -32,8 +32,9 @@ final class LuxonFormat
     ];
 
     /**
-     * Unix seconds and milliseconds. Luxon's `fromFormat` matches no text with them (Luxon 3.7.2), so a `format`
-     * holding one fails every value with `invalid_date`, as in EmDash; formatting writes them.
+     * Unix seconds and milliseconds, for output only: formatting writes them, while `parse` reads them as the literal
+     * letters "X" and "x" (any case), as Luxon 3.7.2's `fromFormat` does. A source of Unix times uses `"unix"` or
+     * `"unixMs"` instead (template-format.md §5).
      */
     private const UNIX_TOKENS = ['X', 'x'];
 

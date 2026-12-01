@@ -335,6 +335,50 @@ final class TemplateValidatorTest extends TestCase
         self::assertSame([], self::strings($validator->validate(JsonValue::decode('{' . $base . ', "rules": {}}'))));
     }
 
+    /**
+     * EmDash's `templateShapeProblems` on each template (a probe of the emdash engine at 0a33001): numeric keys are
+     * object keys, as JSON has them.
+     *
+     * @return array<string, array{0: string, 1: list<string>}>
+     */
+    public static function numericKeys(): array
+    {
+        $base = '"version": 1, "collection": "posts", "locale": "en", "key": {"from": "k"}';
+        $title = '"title": {"type": "text", "from": "t"}';
+
+        return [
+            'map keys 0 and 1' => [
+                '{' . $base . ', "fields": {"status": {"type": "select", "from": "s", "map": {"0": "draft", "1": "publish"}}}}',
+                [],
+            ],
+            'map key 1' => ['{' . $base . ', "fields": {"status": {"type": "select", "from": "s", "map": {"1": "publish"}}}}', []],
+            'map keys out of order' => ['{' . $base . ', "fields": {"s": {"type": "select", "from": "s", "map": {"2": "b", "0": "a"}}}}', []],
+            'map as an array' => [
+                '{' . $base . ', "fields": {"status": {"type": "select", "from": "s", "map": ["draft"]}}}',
+                ['fields.status.map: Invalid input: expected record, received array'],
+            ],
+            'field 0' => ['{' . $base . ', "fields": {"0": {"type": "text", "from": "t"}}}', ['fields.0: Invalid field name "0"']],
+            'field 2' => ['{' . $base . ', "fields": {"2": {"type": "text", "from": "t"}}}', ['fields.2: Invalid field name "2"']],
+            'fields 0 and 1' => [
+                '{' . $base . ', "fields": {"0": {"type": "text", "from": "t"}, "1": {"type": "text", "from": "u"}}}',
+                ['fields.0: Invalid field name "0"', 'fields.1: Invalid field name "1"'],
+            ],
+            // EmDash refuses the name (its slug rule); WordPress takes WordPress's taxonomy names, digits included
+            // (template-format.md §2), and leaves an unregistered one to checkSite.
+            'taxonomy 0' => ['{' . $base . ', "fields": {' . $title . '}, "taxonomies": {"0": {"from": "c"}}}', []],
+            'top-level key 0' => ['{' . $base . ', "fields": {' . $title . '}, "0": 1}', ['template: Unrecognized key: "0"']],
+        ];
+    }
+
+    /**
+     * @param list<string> $problems
+     */
+    #[DataProvider('numericKeys')]
+    public function test_numeric_keys_are_object_keys_as_in_emdash(string $json, array $problems): void
+    {
+        self::assertSame($problems, self::strings((new TemplateValidator())->validate(JsonValue::decodeTemplate($json))));
+    }
+
     public function test_reports_emdash_shape_problems(): void
     {
         $template = [
