@@ -11,6 +11,7 @@ import {
 	waitFor,
 	within,
 } from '@testing-library/react';
+import { saveJson } from '../api.js';
 import { TemplatesTab } from '../TemplatesTab.jsx';
 
 function ready( items = [] ) {
@@ -39,6 +40,15 @@ function row( fields = {} ) {
 }
 
 const SCHEDULES = ready( [ { id: 's1', name: 'Nightly' } ] );
+
+// jsdom's Blob has no text().
+function textOf( blob ) {
+	return new Promise( ( resolve ) => {
+		const reader = new window.FileReader();
+		reader.onload = () => resolve( reader.result );
+		reader.readAsText( blob );
+	} );
+}
 
 function openMenu( name ) {
 	fireEvent.click(
@@ -92,11 +102,6 @@ describe( 'Templates tab', () => {
 			within( rows[ 1 ] ).getByText( 'Needs re-mapping' )
 		).toBeVisible();
 		expect(
-			within( rows[ 1 ] ).getByText(
-				'Choose a target and where each field goes before it runs.'
-			)
-		).toBeVisible();
-		expect(
 			within( rows[ 1 ] ).getByText( 'No target yet' )
 		).toBeVisible();
 		expect(
@@ -110,29 +115,78 @@ describe( 'Templates tab', () => {
 			filename: 'fluximporter-template-products.json',
 			file,
 		} );
-		global.URL.createObjectURL = jest.fn( () => 'blob:x' );
-		global.URL.revokeObjectURL = jest.fn();
+		const blobs = [];
+		const created = URL.createObjectURL;
+		const revoked = URL.revokeObjectURL;
+		URL.createObjectURL = jest.fn( ( blob ) => {
+			blobs.push( blob );
+			return 'blob:x';
+		} );
+		URL.revokeObjectURL = jest.fn();
 		const clicked = [];
 		const click = jest
 			.spyOn( window.HTMLAnchorElement.prototype, 'click' )
 			.mockImplementation( function () {
 				clicked.push( this.download );
 			} );
-		render(
-			<TemplatesTab list={ ready( [ row() ] ) } schedules={ SCHEDULES } />
-		);
+		try {
+			render(
+				<TemplatesTab
+					list={ ready( [ row() ] ) }
+					schedules={ SCHEDULES }
+				/>
+			);
 
-		openMenu( 'Products' );
-		fireEvent.click( screen.getByRole( 'menuitem', { name: 'Export' } ) );
+			openMenu( 'Products' );
+			fireEvent.click(
+				screen.getByRole( 'menuitem', { name: 'Export' } )
+			);
 
-		expect( await screen.findByRole( 'status' ) ).toHaveTextContent(
-			'Exported Products.'
-		);
-		expect( apiFetch ).toHaveBeenCalledWith( {
-			path: '/flux-importer/v1/templates/t1/export',
-		} );
-		expect( clicked ).toEqual( [ 'fluximporter-template-products.json' ] );
-		click.mockRestore();
+			expect( await screen.findByRole( 'status' ) ).toHaveTextContent(
+				'Exported Products.'
+			);
+			expect( apiFetch ).toHaveBeenCalledWith( {
+				path: '/flux-importer/v1/templates/t1/export',
+			} );
+			expect( clicked ).toEqual( [
+				'fluximporter-template-products.json',
+			] );
+			expect( await textOf( blobs[ 0 ] ) ).toBe(
+				JSON.stringify( file, null, 2 )
+			);
+			await waitFor( () =>
+				expect( URL.revokeObjectURL ).toHaveBeenCalledWith( 'blob:x' )
+			);
+		} finally {
+			click.mockRestore();
+			URL.createObjectURL = created;
+			URL.revokeObjectURL = revoked;
+		}
+	} );
+
+	it( 'revokes the download URL only after the download starts', () => {
+		jest.useFakeTimers();
+		const created = URL.createObjectURL;
+		const revoked = URL.revokeObjectURL;
+		URL.createObjectURL = jest.fn( () => 'blob:y' );
+		URL.revokeObjectURL = jest.fn();
+		const click = jest
+			.spyOn( window.HTMLAnchorElement.prototype, 'click' )
+			.mockImplementation( () => {} );
+		try {
+			saveJson( { a: 1 }, 'a.json' );
+
+			// Some browsers lose a download whose URL is revoked at once (EmDash `saveJson`).
+			expect( click ).toHaveBeenCalledTimes( 1 );
+			expect( URL.revokeObjectURL ).not.toHaveBeenCalled();
+			jest.runOnlyPendingTimers();
+			expect( URL.revokeObjectURL ).toHaveBeenCalledWith( 'blob:y' );
+		} finally {
+			click.mockRestore();
+			URL.createObjectURL = created;
+			URL.revokeObjectURL = revoked;
+			jest.useRealTimers();
+		}
 	} );
 
 	it( 'imports a file and says when it needs re-mapping', async () => {
@@ -280,11 +334,225 @@ describe( 'Templates tab', () => {
 		expect(
 			await within( confirm ).findByRole( 'alert' )
 		).toHaveTextContent(
-			'Nightly run this template. Delete or change those schedules first.'
+			'Nightly runs this template. Delete or change that schedule first.'
 		);
 		expect(
 			screen.getByRole( 'dialog', { name: 'Delete Products' } )
 		).toBeInTheDocument();
+	} );
+
+	it( 'sends one delete for a double click on Delete template', async () => {
+		let answer;
+		apiFetch.mockImplementation(
+			() =>
+				new Promise( ( resolve ) => {
+					answer = resolve;
+				} )
+		);
+		render(
+			<TemplatesTab list={ ready( [ row() ] ) } schedules={ SCHEDULES } />
+		);
+
+		openMenu( 'Products' );
+		fireEvent.click( screen.getByRole( 'menuitem', { name: 'Delete' } ) );
+		const confirm = await screen.findByRole( 'dialog', {
+			name: 'Delete Products',
+		} );
+		const button = within( confirm ).getByRole( 'button', {
+			name: 'Delete template',
+		} );
+		fireEvent.click( button );
+		fireEvent.click( button );
+
+		expect( apiFetch ).toHaveBeenCalledTimes( 1 );
+		await waitFor( () =>
+			expect( button ).toHaveAttribute( 'aria-disabled', 'true' )
+		);
+		fireEvent.click( button );
+		expect( apiFetch ).toHaveBeenCalledTimes( 1 );
+		answer( { deleted: true } );
+		expect( await screen.findByRole( 'status' ) ).toHaveTextContent(
+			'Deleted Products.'
+		);
+		expect( screen.queryByRole( 'alert' ) ).toBeNull();
+	} );
+
+	it( 'names two schedules in the plural', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'template_in_use',
+			message: 'in use',
+			data: { status: 409, scheduleIds: [ 's1', 's2' ] },
+		} );
+		render(
+			<TemplatesTab
+				list={ ready( [ row() ] ) }
+				schedules={ ready( [
+					{ id: 's1', name: 'Nightly' },
+					{ id: 's2', name: 'Hourly' },
+				] ) }
+			/>
+		);
+		openMenu( 'Products' );
+		fireEvent.click( screen.getByRole( 'menuitem', { name: 'Delete' } ) );
+		const confirm = await screen.findByRole( 'dialog', {
+			name: 'Delete Products',
+		} );
+		fireEvent.click(
+			within( confirm ).getByRole( 'button', { name: 'Delete template' } )
+		);
+
+		expect(
+			await within( confirm ).findByRole( 'alert' )
+		).toHaveTextContent(
+			'Nightly, Hourly run this template. Delete or change those schedules first.'
+		);
+	} );
+
+	it( 'announces the same refusal again on a second try', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'template_in_use',
+			message: 'in use',
+			data: { status: 409, scheduleIds: [ 's1' ] },
+		} );
+		render(
+			<TemplatesTab list={ ready( [ row() ] ) } schedules={ SCHEDULES } />
+		);
+		openMenu( 'Products' );
+		fireEvent.click( screen.getByRole( 'menuitem', { name: 'Delete' } ) );
+		const confirm = await screen.findByRole( 'dialog', {
+			name: 'Delete Products',
+		} );
+		const button = within( confirm ).getByRole( 'button', {
+			name: 'Delete template',
+		} );
+		fireEvent.click( button );
+		const first = await within( confirm ).findByRole( 'alert' );
+
+		fireEvent.click( button );
+
+		// The old alert goes while the retry runs, and a new one is inserted with the answer.
+		await waitFor( () => expect( first ).not.toBeInTheDocument() );
+		expect(
+			await within( confirm ).findByRole( 'alert' )
+		).toHaveTextContent(
+			'Nightly runs this template. Delete or change that schedule first.'
+		);
+		expect( apiFetch ).toHaveBeenCalledTimes( 2 );
+	} );
+
+	it( 'retries a changed template at the revision the server gave, even when the list is not read again', async () => {
+		apiFetch
+			.mockRejectedValueOnce( {
+				code: 'template_changed',
+				message: 'Template t1 is at revision 5, not 3; read it again',
+				data: { status: 409, revision: 5 },
+			} )
+			.mockResolvedValueOnce( { deleted: true } );
+		// The list's re-read fails: its rows stay as they were, at revision 3.
+		const list = ready( [ row() ] );
+		render( <TemplatesTab list={ list } schedules={ SCHEDULES } /> );
+		openMenu( 'Products' );
+		fireEvent.click( screen.getByRole( 'menuitem', { name: 'Delete' } ) );
+		const confirm = await screen.findByRole( 'dialog', {
+			name: 'Delete Products',
+		} );
+		const button = within( confirm ).getByRole( 'button', {
+			name: 'Delete template',
+		} );
+		fireEvent.click( button );
+		expect(
+			await within( confirm ).findByRole( 'alert' )
+		).toHaveTextContent( 'Products changed elsewhere.' );
+		await waitFor( () =>
+			expect( button ).not.toHaveAttribute( 'aria-disabled', 'true' )
+		);
+
+		fireEvent.click( button );
+
+		expect( await screen.findByRole( 'status' ) ).toHaveTextContent(
+			'Deleted Products.'
+		);
+		expect( apiFetch ).toHaveBeenLastCalledWith( {
+			path: '/flux-importer/v1/templates/t1?revision=5',
+			method: 'DELETE',
+		} );
+	} );
+
+	it( 'puts focus on the refusal when the server refuses the file', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'invalid_file',
+			message: 'The file is not a Flux Importer template file',
+			data: { status: 400 },
+		} );
+		render(
+			<TemplatesTab list={ ready( [ row() ] ) } schedules={ SCHEDULES } />
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Import a template' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Import a template',
+		} );
+		fireEvent.change( dialog.querySelector( 'input[type="file"]' ), {
+			target: { files: [ new File( [ '{}' ], 'x.json' ) ] },
+		} );
+		const importButton = within( dialog ).getByRole( 'button', {
+			name: 'Import',
+		} );
+		await waitFor( () => expect( importButton ).toBeEnabled() );
+		importButton.focus();
+		fireEvent.click( importButton );
+
+		const alert = await within( dialog ).findByRole( 'alert' );
+		expect( alert ).toHaveTextContent(
+			'The file is not a Flux Importer template file'
+		);
+		await waitFor( () => expect( alert ).toHaveFocus() );
+	} );
+
+	it( 'reads the same file again when it is chosen again', async () => {
+		render(
+			<TemplatesTab list={ ready( [ row() ] ) } schedules={ SCHEDULES } />
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Import a template' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Import a template',
+		} );
+		const input = dialog.querySelector( 'input[type="file"]' );
+		const cleared = jest.fn();
+		Object.defineProperty( input, 'value', {
+			configurable: true,
+			get: () => '',
+			set: cleared,
+		} );
+
+		fireEvent.change( input, {
+			target: { files: [ new File( [ 'not json' ], 'x.json' ) ] },
+		} );
+
+		expect(
+			await within( dialog ).findByText( 'This file is not JSON.' )
+		).toBeVisible();
+		// A file input fires change only when its selection changes: clearing it lets the
+		// same path, fixed on disk, be chosen again.
+		expect( cleared ).toHaveBeenCalledWith( '' );
+	} );
+
+	it( 'says what can be done with a template that needs re-mapping', () => {
+		render(
+			<TemplatesTab
+				list={ ready( [ row( { needsRemap: true, target: null } ) ] ) }
+				schedules={ SCHEDULES }
+			/>
+		);
+
+		expect(
+			screen.getByText(
+				"It can't run until its target and fields are mapped to WordPress. For now, you can export or delete it."
+			)
+		).toBeVisible();
 	} );
 
 	it( 'offers Import a template with no templates yet', () => {

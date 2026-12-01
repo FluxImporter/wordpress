@@ -1,5 +1,5 @@
 import { Button, DropdownMenu, Modal } from '@wordpress/components';
-import { useEffect, useState } from '@wordpress/element';
+import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { BookmarkIcon } from '../../ui/icons.jsx';
@@ -67,9 +67,11 @@ function refusal( t, e, schedules ) {
 				.filter( Boolean );
 			return names.length === ids.length && names.length > 0
 				? sprintf(
-						/* translators: %s: schedule names, such as "Nightly, Hourly". */
-						__(
+						/* translators: %s: one schedule's name, or several names, such as "Nightly, Hourly". */
+						_n(
+							'%s runs this template. Delete or change that schedule first.',
 							'%s run this template. Delete or change those schedules first.',
+							names.length,
 							'flux-importer'
 						),
 						names.join( ', ' )
@@ -150,10 +152,12 @@ function ConfirmDelete( { t, busy, error, onCancel, onConfirm } ) {
 					>
 						{ __( 'Cancel', 'flux-importer' ) }
 					</Button>
+					{ /* aria-disabled, not disabled: the button keeps focus while the delete runs. */ }
 					<Button
 						variant="primary"
 						isDestructive
 						isBusy={ busy }
+						aria-disabled={ busy }
 						onClick={ onConfirm }
 					>
 						{ __( 'Delete template', 'flux-importer' ) }
@@ -226,7 +230,7 @@ function TemplatesTable( { items, onExport, onDelete } ) {
 							{ t.needsRemap ? (
 								<span className="description flux-imports-note">
 									{ __(
-										'Choose a target and where each field goes before it runs.',
+										"It can't run until its target and fields are mapped to WordPress. For now, you can export or delete it.",
 										'flux-importer'
 									) }
 								</span>
@@ -302,6 +306,10 @@ export function TemplatesTab( { list, schedules = { items: [] } } ) {
 	const [ failure, setFailure ] = useState( null );
 	const [ deleteError, setDeleteError ] = useState( null );
 	const [ focusAfter, setFocusAfter ] = useState( null );
+	// One delete at a time, whatever the clicks; and the revision a `template_changed` gave, so a
+	// retry works even when the list is not read again.
+	const deletingNow = useRef( false );
+	const changedTo = useRef( {} );
 	const refresh = list.refresh ?? list.retry;
 
 	useEffect( () => {
@@ -344,13 +352,21 @@ export function TemplatesTab( { list, schedules = { items: [] } } ) {
 	};
 
 	const onConfirmDelete = async () => {
-		// The row as the list last read it: after a refusal it has the new revision.
+		if ( deletingNow.current ) {
+			return;
+		}
+		deletingNow.current = true;
+		// The row as the list last read it, at the newest revision known: the list's, or the one
+		// a `template_changed` answer gave.
 		const t = list.items.find( ( r ) => r.id === deleting.id ) ?? deleting;
+		const revision = Math.max( t.revision, changedTo.current[ t.id ] ?? 0 );
 		setWorking( t.id );
 		setStatus( null );
 		setFailure( null );
+		// Cleared, so the same refusal is inserted, and announced, again.
+		setDeleteError( null );
 		try {
-			await deleteTemplate( t.id, t.revision );
+			await deleteTemplate( t.id, revision );
 			setDeleteError( null );
 			setDeleting( null );
 			setStatus(
@@ -370,9 +386,16 @@ export function TemplatesTab( { list, schedules = { items: [] } } ) {
 				setFailure( why );
 				setFocusAfter( '[data-template-import]' );
 			} else {
+				if (
+					'template_changed' === e?.code &&
+					Number.isInteger( e?.data?.revision )
+				) {
+					changedTo.current[ t.id ] = e.data.revision;
+				}
 				setDeleteError( why );
 			}
 		} finally {
+			deletingNow.current = false;
 			setWorking( null );
 			refresh();
 		}

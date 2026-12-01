@@ -38,6 +38,19 @@ final class RemapTest extends TestCase
         );
     }
 
+    public function test_apply_keeps_bylines_and_translation_of(): void
+    {
+        $body = TemplateFilesTest::emdashFile()['template'];
+        $body['bylines'] = ['from' => 'authors', 'match' => 'name'];
+        $body['translationOf'] = ['from' => 'source_id', 'locale' => 'fr'];
+        $needs = Remap::needs($body, true, self::validator());
+
+        $applied = Remap::apply($body, TemplateFilesTest::answers(), $needs);
+
+        self::assertSame(['from' => 'authors', 'match' => 'name'], $applied['bylines']);
+        self::assertSame(['from' => 'source_id', 'locale' => 'fr'], $applied['translationOf']);
+    }
+
     public function test_a_wordpress_template_with_its_target_asks_nothing(): void
     {
         $body = self::wordpressBody();

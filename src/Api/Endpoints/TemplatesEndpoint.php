@@ -10,7 +10,9 @@ use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateError;
 use FluxImporter\Template\TemplateFiles;
+use FluxImporter\Template\TemplateSize;
 use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Template\ValueConverters;
 use JsonException;
 use WP_Error;
 use WP_REST_Request;
@@ -26,6 +28,9 @@ final class TemplatesEndpoint extends BaseEndpoint
     public const NAME_MAX = TemplateRepository::NAME_MAX;
 
     public const DESCRIPTION_MAX = 2000;
+
+    /** The most bytes of JSON a route that takes a template reads: EmDash's `TEMPLATE_BODY_MAX_BYTES`. */
+    public const BODY_MAX_BYTES = 2 * 1024 * 1024;
 
     public function __construct(
         private readonly TemplateRepository $templates,
@@ -66,13 +71,16 @@ final class TemplatesEndpoint extends BaseEndpoint
 
     public function create(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $body = self::body($request);
+        $body = $this->body($request);
+        if ($body instanceof WP_Error) {
+            return $body;
+        }
         $name = is_string($body['name'] ?? null) ? $body['name'] : '';
         if (! TemplateRepository::validName($name)) {
             return $this->error('invalid_name', TemplateRepository::NAME_RULE, 400);
         }
         $description = $body['description'] ?? '';
-        if (! is_string($description) || mb_strlen($description) > self::DESCRIPTION_MAX) {
+        if (! is_string($description) || ValueConverters::utf16Length($description) > self::DESCRIPTION_MAX) {
             return $this->error('invalid_description', sprintf(
                 'A description is text of at most %d characters',
                 self::DESCRIPTION_MAX,
@@ -110,7 +118,10 @@ final class TemplatesEndpoint extends BaseEndpoint
      */
     public function import(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $body = self::body($request);
+        $body = $this->body($request);
+        if ($body instanceof WP_Error) {
+            return $body;
+        }
         $name = $body['name'] ?? null;
         if (null !== $name && ! is_string($name)) {
             return $this->error('invalid_name', TemplateRepository::NAME_RULE, 400);
@@ -137,7 +148,10 @@ final class TemplatesEndpoint extends BaseEndpoint
      */
     public function update(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $body = self::body($request);
+        $body = $this->body($request);
+        if ($body instanceof WP_Error) {
+            return $body;
+        }
         $changes = array_intersect_key($body, array_flip(['name', 'description', 'template', 'remap']));
         try {
             $saved = $this->files->save($this->routeParam($request, 'id'), $body['revision'] ?? null, $changes);
@@ -186,12 +200,21 @@ final class TemplatesEndpoint extends BaseEndpoint
     }
 
     /**
-     * The request's JSON with objects kept apart from arrays.
+     * The request's JSON with objects kept apart from arrays, at most BODY_MAX_BYTES: a larger body is refused before
+     * it is decoded (EmDash answers 413 for it too).
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|WP_Error
      */
-    private static function body(WP_REST_Request $request): array
+    private function body(WP_REST_Request $request): array|WP_Error
     {
+        $size = strlen((string) $request->get_body());
+        if ($size > self::BODY_MAX_BYTES) {
+            return $this->error(TemplateSize::CODE, sprintf(
+                'The request is %d bytes; at most %d are allowed',
+                $size,
+                self::BODY_MAX_BYTES,
+            ), TemplateSize::STATUS);
+        }
         try {
             $body = JsonValue::decodeTemplate((string) $request->get_body());
         } catch (JsonException) {

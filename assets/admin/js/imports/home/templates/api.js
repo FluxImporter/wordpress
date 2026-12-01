@@ -65,5 +65,6 @@ export function saveJson( value, filename ) {
 	document.body.appendChild( link );
 	link.click();
 	link.remove();
-	URL.revokeObjectURL( url );
+	// Later, as EmDash's `saveJson`: some browsers lose a download revoked at once.
+	setTimeout( () => URL.revokeObjectURL( url ), 0 );
 }

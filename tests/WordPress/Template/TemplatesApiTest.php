@@ -177,6 +177,88 @@ final class TemplatesApiTest extends TestCase
         self::assertSame('template_needs_remap', $scheduled->get_data()['code']);
     }
 
+    public function test_names_and_descriptions_are_counted_in_utf16_units(): void
+    {
+        // An emoji is two UTF-16 units, as EmDash and the file import count it.
+        $long = $this->call('POST', '/templates', [
+            'name'        => 'Emoji',
+            'description' => str_repeat("\u{1F600}", 1001),
+            'template'    => self::template(),
+        ]);
+        self::assertSame(400, $long->get_status());
+        self::assertSame('invalid_description', $long->get_data()['code']);
+        $name = $this->call('POST', '/templates', ['name' => str_repeat("\u{1F600}", 51), 'template' => self::template()]);
+        self::assertSame(400, $name->get_status());
+        self::assertSame('invalid_name', $name->get_data()['code']);
+
+        $fits = $this->call('POST', '/templates', [
+            'name'        => str_repeat("\u{1F600}", 50),
+            'description' => str_repeat("\u{1F600}", 1000),
+            'template'    => self::template(),
+        ]);
+        self::assertSame(201, $fits->get_status(), (string) wp_json_encode($fits->get_data()));
+        $id = (string) $fits->get_data()['template']['id'];
+        $file = $this->call('GET', '/templates/' . $id . '/export')->get_data()['file'];
+        $again = $this->call('POST', '/templates/import', ['file' => $file, 'name' => 'Emoji again']);
+        self::assertSame(201, $again->get_status(), (string) wp_json_encode($again->get_data()));
+        $renamed = $this->call('PATCH', '/templates/' . $id, ['revision' => 1, 'name' => str_repeat("\u{1F600}", 51)]);
+        self::assertSame('invalid_name', $renamed->get_data()['code']);
+    }
+
+    public function test_template_bodies_over_2_mib_are_refused(): void
+    {
+        $id = $this->create('Body cap');
+        $padding = str_repeat('a', 2 * 1024 * 1024);
+
+        foreach (
+            [
+                ['POST', '/templates/import', ['file' => ['pad' => $padding]]],
+                ['PATCH', '/templates/' . $id, ['revision' => 1, 'description' => $padding]],
+                ['POST', '/templates', ['name' => 'Big', 'description' => $padding, 'template' => self::template()]],
+            ] as [$method, $route, $body]
+        ) {
+            $refused = $this->call($method, $route, $body);
+            self::assertSame(413, $refused->get_status(), $method . ' ' . $route);
+            self::assertSame('template_too_large', $refused->get_data()['code']);
+        }
+        self::assertSame(1, $this->call('GET', '/templates/' . $id)->get_data()['revision']);
+    }
+
+    public function test_a_schedule_cannot_switch_to_a_template_needing_a_remap(): void
+    {
+        $ready = $this->create('Ready');
+        $emdash = JsonValue::decodeTemplate(
+            (string) file_get_contents(__DIR__ . '/../../Fixtures/shared/templates/emdash-posts-csv.json'),
+        );
+        $waiting = $this->call('POST', '/templates/import', ['file' => $emdash, 'name' => 'Waiting'])->get_data();
+        self::assertTrue($waiting['template']['needsRemap']);
+        $source = Plugin::getInstance()->container()->get(SourceRepository::class)->create([
+            'name' => 'Switch feed ' . wp_rand(),
+            'url'  => 'https://feeds.example.com/switch.csv',
+        ]);
+        self::assertIsArray($source);
+        $created = $this->call('POST', '/schedules', [
+            'name'             => 'Switching',
+            'templateId'       => $ready,
+            'templateRevision' => 1,
+            'sourceId'         => $source['id'],
+            'cron'             => '0 6 * * *',
+        ]);
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+        $schedule = $created->get_data()['schedule'];
+
+        $switched = $this->call('PATCH', '/schedules/' . $schedule['id'], [
+            'revision'         => $schedule['revision'],
+            'templateId'       => $waiting['template']['id'],
+            'templateRevision' => 1,
+        ]);
+
+        self::assertSame(409, $switched->get_status());
+        self::assertSame('template_needs_remap', $switched->get_data()['code']);
+        $kept = $this->call('GET', '/schedules/' . $schedule['id'])->get_data()['schedule'];
+        self::assertSame($ready, $kept['templateId']);
+    }
+
     private function create(string $name): string
     {
         $created = $this->call('POST', '/templates', ['name' => $name, 'template' => self::template()]);

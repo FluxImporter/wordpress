@@ -51,6 +51,7 @@ function textOf( file ) {
 export function ImportTemplateDialog( { onClose, onImported } ) {
 	const fileRef = useRef( null );
 	const nameRef = useRef( null );
+	const errorRef = useRef( null );
 	const [ file, setFile ] = useState( undefined );
 	const [ fileName, setFileName ] = useState( null );
 	const [ fileProblem, setFileProblem ] = useState( null );
@@ -59,10 +60,16 @@ export function ImportTemplateDialog( { onClose, onImported } ) {
 	const [ error, setError ] = useState( null );
 	const pick = useRef( 0 );
 
-	// A name clash puts focus on the name field once it is enabled again.
+	// After a refusal, focus goes to the name field for a name problem, else to the refusal: the
+	// Import button it was on is disabled while the request runs, which drops focus.
 	useEffect( () => {
-		if ( ! busy && 'name_taken' === error?.code ) {
+		if ( busy || null === error ) {
+			return;
+		}
+		if ( 'name_taken' === error.code || 'invalid_name' === error.code ) {
 			nameRef.current?.focus();
+		} else {
+			errorRef.current?.focus();
 		}
 	}, [ busy, error ] );
 
@@ -148,7 +155,12 @@ export function ImportTemplateDialog( { onClose, onImported } ) {
 						tabIndex={ -1 }
 						aria-hidden="true"
 						disabled={ busy }
-						onChange={ ( e ) => choose( e.target.files?.[ 0 ] ) }
+						onChange={ ( e ) => {
+							choose( e.target.files?.[ 0 ] );
+							// A file input fires change only when its selection changes: cleared,
+							// the same file, fixed on disk, can be chosen again.
+							e.target.value = '';
+						} }
 					/>
 					<div className="flux-imports-dialog__file">
 						<Button
@@ -194,6 +206,8 @@ export function ImportTemplateDialog( { onClose, onImported } ) {
 				</div>
 				{ null === error ? null : (
 					<div
+						ref={ errorRef }
+						tabIndex={ -1 }
 						className="notice notice-error inline flux-imports-notice"
 						role="alert"
 					>
