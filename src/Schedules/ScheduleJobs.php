@@ -50,7 +50,14 @@ interface ScheduleJobs
     public function clearDryRuns(): void;
 
     /**
-     * Prunes the jobs past retention, at most once an hour (parity slice 7, spec R13); the tick calls it.
+     * Prunes the jobs past retention within `$seconds` (parity slice 7, spec R13): again at the next tick when it
+     * stopped at its limits, else after an hour. The tick calls it with the time its due schedules left.
      */
-    public function prune(): void;
+    public function prune(float $seconds): void;
+
+    /**
+     * Steps the unfinished real rollbacks on, within `$seconds` (WordPress Ruling 31): a rollback keeps going when the
+     * window that started it closes. True when one has more to do.
+     */
+    public function stepRollbacks(float $seconds): bool;
 }

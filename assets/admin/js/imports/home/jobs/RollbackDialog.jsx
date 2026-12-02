@@ -14,7 +14,11 @@ const TILES = [
 	{
 		key: 'toDelete',
 		words: ( n ) => _n( 'to delete', 'to delete', n, 'flux-importer' ),
-		hint: () => __( 'Created by this import', 'flux-importer' ),
+		hint: () =>
+			__(
+				'Created by this import. Posts go to the Trash.',
+				'flux-importer'
+			),
 	},
 	{
 		key: 'toRestore',
@@ -50,13 +54,16 @@ const changesOf = ( plan ) => plan.toDelete + plan.toRestore + plan.toBringBack;
  * Rolling back an import (Rollback.dc.html; EmDash `RollbackDialog`): a dry rollback stepped to
  * its end while the dialog says it is checking, a summary of what the rollback would do, then the
  * real rollback stepped with its progress. `target.kind` `continue` picks up an unfinished
- * rollback: resumed first when paused or failed. Closing stops stepping; the row then offers
- * Continue the rollback. The dialog's parts change in place, so focus stays where it was.
+ * rollback: resumed first when paused or failed. Closing stops this window's stepping; the
+ * scheduler's tick carries the rollback on in the background (WordPress Ruling 31). A rollback
+ * that would change nothing offers only Close. The dialog's parts change in place, so focus stays
+ * where it was.
  *
  * @param {Object}   props
  * @param {Object}   props.target    `{kind: 'start', job}` (the import) or `{kind: 'continue',
  *                                   job, name}` (the rollback, and its import's name).
- * @param {Function} props.onClose   Closes it.
+ * @param {Function} props.onClose   Closes it, told whether the button that opened it is gone (a
+ *                                   rollback was started, or the continued one finished).
  * @param {Function} props.onChanged Called when the rollback starts or ends, to read the list again.
  * @return {JSX.Element} The dialog.
  */
@@ -74,6 +81,7 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 	const [ said, setSaid ] = useState( '' );
 	const [ submitting, setSubmitting ] = useState( false );
 	const submitted = useRef( false );
+	const started = useRef( false );
 	const live = useRef( true );
 	const closeButton = useRef( null );
 
@@ -208,6 +216,7 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 		let real = null;
 		try {
 			real = await rollbackJob( target.job.id, false );
+			started.current = true;
 			setRollback( real );
 			setPhase( 'rolling' );
 			setSaid(
@@ -254,11 +263,14 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 				name
 		  );
 	const count = plan ? changesOf( plan ) : 0;
+	// Nothing to roll back: the summary is all there is.
+	const nothing = 'ready' === phase && 0 === count;
+	const close = () => onClose( started.current || 'done' === phase );
 
 	return (
 		<Modal
 			title={ title }
-			onRequestClose={ onClose }
+			onRequestClose={ close }
 			className="flux-imports-dialog flux-imports-rollback"
 		>
 			<div className="flux-imports-dialog__form">
@@ -284,6 +296,14 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 					{ 'rolling' === phase || 'done' === phase ? (
 						<Progress job={ rollback } plan={ plan } />
 					) : null }
+					{ 'rolling' === phase ? (
+						<p className="description">
+							{ __(
+								'You can close this. The rollback keeps running and shows in Jobs.',
+								'flux-importer'
+							) }
+						</p>
+					) : null }
 					{ 'done' === phase ? (
 						<p>{ __( 'Rollback finished.', 'flux-importer' ) }</p>
 					) : null }
@@ -296,9 +316,9 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 					) : null }
 				</div>
 				<div className="flux-imports-dialog__actions">
-					{ asking ? (
+					{ asking && ! nothing ? (
 						<>
-							<Button variant="tertiary" onClick={ onClose }>
+							<Button variant="tertiary" onClick={ close }>
 								{ 'checking' === phase
 									? __( 'Cancel', 'flux-importer' )
 									: __( 'Keep the import', 'flux-importer' ) }
@@ -330,7 +350,7 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 						<Button
 							variant="secondary"
 							ref={ closeButton }
-							onClick={ onClose }
+							onClick={ close }
 						>
 							{ __( 'Close', 'flux-importer' ) }
 						</Button>

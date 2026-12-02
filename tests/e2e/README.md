@@ -9,10 +9,14 @@ runs the dry run and shows the three records it would create, then Run import
 runs the import from the page; the row says Completed with 3 created, and the
 posts are checked. Roll back on the import's row then opens the rollback dialog:
 its dry rollback counts 3 to delete (screenshots at 1280 and 390 px, named
-after `FLUX_E2E_SCHEME`, with no sideways scroll), Roll back 3 entries deletes
-the posts, focus returns to the row, the rows say Rolled back and Rollback of,
-and a second rollback is refused. Since the rollback deletes what the import
-made, the walk can run twice in a row.
+after `FLUX_E2E_SCHEME`, with no sideways scroll), and Roll back 3 entries
+starts the rollback. The walk holds the dialog's own steps back, sees "You can
+close this. The rollback keeps running and shows in Jobs.", closes the dialog
+(focus returns to the row) and calls `wp-cron.php` until the scheduler's tick
+has finished the rollback in the background. The rows then say Rolled back and
+Rollback of (3 deleted), the posts are in the Trash, and a second rollback is
+refused. The walk deletes the posts for good at its end, so it can run twice in
+a row. WordPress's cron must be on (no `DISABLE_WP_CRON`).
 
 It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
 px wide: each tab, its count against the route's `total`, no New import while

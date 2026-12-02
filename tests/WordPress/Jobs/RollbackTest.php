@@ -59,7 +59,7 @@ final class RollbackTest extends TestCase
         $done = $this->drive((int) $rollback['id']);
 
         self::assertSame('completed', $done['status']);
-        self::assertNull(get_post($clock), 'the created post is deleted for good');
+        self::assertSame('trash', get_post_status($clock), 'the created post goes to the Trash');
         self::assertSame('Lamp', get_post($lamp)->post_title, 'the updated post has its title back');
         self::assertSame('12', get_post_meta($lamp, 'price', true), 'and its meta');
         self::assertSame(
@@ -105,7 +105,7 @@ final class RollbackTest extends TestCase
         self::assertSame('99', get_post_meta($base, 'price', true), 'the editor\'s value stays');
         self::assertSame('Lamp (edited)', get_post($lamp)->post_title, 'the edited created post stays');
         self::assertNotNull(get_post($board), 'the locked post stays');
-        self::assertNull(get_post($clock), 'the untouched created post goes');
+        self::assertSame('trash', get_post_status($clock), 'the untouched created post goes');
         self::assertSame(
             ['toDelete' => 1, 'toRestore' => 0, 'toBringBack' => 0, 'kept' => 3, 'gone' => 0],
             $done['plan'],
@@ -149,7 +149,7 @@ final class RollbackTest extends TestCase
 
         $real = self::runner()->runToEnd($rollback->start((int) $job['id']));
         self::assertSame($plan->toArray(), $real['plan'], 'the real rollback did what the dry one counted');
-        self::assertNull(get_post($lamp));
+        self::assertSame('trash', get_post_status($lamp));
         self::assertSame('1', get_post_meta(self::postFor('D0')->ID, 'price', true));
     }
 
@@ -245,9 +245,9 @@ final class RollbackTest extends TestCase
         self::assertSame('completed', self::runner()->runToEnd($import)['status']);
         $id = Plugin::getInstance()->container()->get(Rollback::class)->start($import);
 
-        // The process dies inside the third delete, after WordPress deleted the post.
+        // The process dies inside the third delete, after WordPress moved the post to the Trash.
         $out = self::child(sprintf(
-            '$n = 0; add_action("deleted_post", function () use (&$n) { if (3 === ++$n) { echo "killed"; exit(1); } });'
+            '$n = 0; add_action("trashed_post", function () use (&$n) { if (3 === ++$n) { echo "killed"; exit(1); } });'
             . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
@@ -307,7 +307,7 @@ final class RollbackTest extends TestCase
         ));
         self::assertSame([1, 1], [$journal($old), $records($old)]);
 
-        $pruned = Plugin::getInstance()->container()->get(Retention::class)->prune();
+        $pruned = Plugin::getInstance()->container()->get(Retention::class)->prune(60.0);
 
         self::assertSame(1, $pruned['jobs']);
         self::assertNull(self::jobRows()->find($old), 'the old import is gone');
@@ -317,7 +317,7 @@ final class RollbackTest extends TestCase
         self::assertNotNull(self::jobRows()->find($unfinished), 'an unfinished job is never pruned');
 
         $wpdb->update($wpdb->prefix . 'fluximporter_jobs', ['created_at' => $longAgo], ['id' => $heldBy]);
-        $pruned = Plugin::getInstance()->container()->get(Retention::class)->prune();
+        $pruned = Plugin::getInstance()->container()->get(Retention::class)->prune(60.0);
         self::assertSame(2, $pruned['jobs'], 'the rollback and its import go together');
         self::assertNull(self::jobRows()->find($held));
         self::assertNull(self::jobRows()->find($heldBy));
@@ -336,7 +336,7 @@ final class RollbackTest extends TestCase
         // What slice 8's missing phase will do: journal the entity it removes, then trash it.
         $journal = Plugin::getInstance()->container()->get(Journal::class);
         $template = Template::fromValidated(self::object(self::postsTemplate()));
-        self::assertNull($journal->begin((int) $job['id'], 1000, $template, 'H0', $gone, false, Journal::REMOVE));
+        self::assertNull($journal->begin((int) $job['id'], 1000, $template, 'H0', $gone, Journal::REMOVE));
         wp_trash_post($gone);
         $journal->wrote((int) $job['id'], $template, 'H0', $gone);
 
@@ -370,13 +370,45 @@ final class RollbackTest extends TestCase
             [$gone, 'restore', $id, (int) $job['id']],
             [$lamp, 'restore', $id, (int) $job['id']],
         ], $written, 'the post brought back from Trash and the updated post are restored, newest first');
-        self::assertSame([[$clock, 'delete', 'H2']], $removed);
+        self::assertSame([[$clock, 'trash', 'H2']], $removed, 'a created post goes to the Trash');
         self::assertSame([[$id, 'rollback', 'completed']], $finished);
         self::assertSame('publish', get_post_status($gone), 'brought back as it was');
         self::assertSame(
             ['toDelete' => 1, 'toRestore' => 1, 'toBringBack' => 1, 'kept' => 0, 'gone' => 0],
             self::runner()->get($id)['plan'],
         );
+    }
+
+    public function test_the_tick_finishes_a_rollback_in_the_background(): void
+    {
+        $templateId = $this->saveTemplate('Background');
+        $job = $this->import($templateId, $this->upload("sku,name,price\nG1,Lamp,1\nG2,Clock,2\n"));
+        $id = Plugin::getInstance()->container()->get(Rollback::class)->start((int) $job['id']);
+        // The dialog closed before it stepped the rollback, and nobody is signed in.
+        wp_set_current_user(0);
+        $removedBy = [];
+        $listen = static function () use (&$removedBy): void {
+            $removedBy[] = get_current_user_id();
+        };
+        add_action(Hooks::RECORD_REMOVED, $listen);
+        $c = Plugin::getInstance()->container();
+        $jobs = new \FluxImporter\Schedules\RunnerJobs(
+            self::runner(),
+            self::jobRows(),
+            $c->get(Retention::class),
+        );
+        try {
+            $more = $jobs->stepRollbacks(20.0);
+        } finally {
+            remove_action(Hooks::RECORD_REMOVED, $listen);
+        }
+
+        self::assertFalse($more);
+        self::assertSame('completed', self::runner()->get($id)['status']);
+        self::assertSame('trash', get_post_status(self::trashed('G1')));
+        self::assertSame([1, 1], $removedBy, 'as the user who started the rollback');
+        self::assertSame(0, get_current_user_id());
+        self::assertFalse($jobs->stepRollbacks(20.0), 'nothing is left to step');
     }
 
     public function test_dry_rollback_fires_no_hook(): void
@@ -403,6 +435,24 @@ final class RollbackTest extends TestCase
         self::assertSame(['toDelete' => 1, 'toRestore' => 1], array_slice($plan->toArray(), 0, 2));
         self::assertSame([], $fired);
         self::assertSame('13', get_post_meta(self::postFor('Q1')->ID, 'price', true));
+    }
+
+    /**
+     * The post in the Trash with the key.
+     */
+    private static function trashed(string $key): int
+    {
+        $posts = get_posts([
+            'post_type'        => 'post',
+            'post_status'      => 'trash',
+            'meta_key'         => '_flux_importer_key', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+            'meta_value'       => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+            'fields'           => 'ids',
+            'suppress_filters' => true,
+        ]);
+        self::assertCount(1, $posts);
+
+        return (int) $posts[0];
     }
 
     /**

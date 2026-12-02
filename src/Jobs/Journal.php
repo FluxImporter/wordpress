@@ -60,9 +60,9 @@ final class Journal
 
     /**
      * Write-ahead (spec R3): stores what the entity holds before the job's write, or that it doesn't exist yet
-     * (`$objectId` null). A row already there is kept when the job may have written the entity (it created it, an
-     * earlier write of it finished, or `$mayHaveWritten`); otherwise its snapshot is taken again. Returns the
-     * `journal_too_large` error when the snapshot can't be kept, else null.
+     * (`$objectId` null). A row already there is kept as it is: the job's first touch wins (EmDash), so a retried write
+     * never journals what an earlier, partly landed write left. Returns the error that refuses the record when the
+     * snapshot can't be kept (`journal_too_large`, `journal_not_saved`), else null.
      *
      * @return array{field: string, code: string, message: string}|null
      */
@@ -72,13 +72,11 @@ final class Journal
         Template $t,
         string $key,
         ?int $objectId,
-        bool $mayHaveWritten,
         string $kind = self::UPDATE
     ): ?array {
         $entity = $t->entity() ?? 'post';
         $rowKey = self::rowKey($entity, $key);
-        $stored = $this->find($jobId, $rowKey);
-        if (null !== $stored && (self::CREATE === $stored['kind'] || null !== $stored['written'] || $mayHaveWritten)) {
+        if (null !== $this->find($jobId, $rowKey)) {
             return null;
         }
         $scope = EntitySnapshot::scope($t, $this->prefixes);
@@ -107,26 +105,34 @@ final class Journal
             ];
         }
         $now = gmdate('Y-m-d H:i:s');
-        $objectSql = null === $objectId ? 'NULL' : (string) $objectId;
+        // An id is above 0, so 0 stands for none (NULL).
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
             "INSERT INTO {$this->table()} (job_id, seq, row_key, kind, entity, object_id, source_key, scope, prior,"
             . ' written, created_at, updated_at)'
-            . " VALUES (%d, %d, %s, %s, %s, {$objectSql}, %s, %s, %s, NULL, %s, %s)"
-            . ' ON DUPLICATE KEY UPDATE seq = VALUES(seq), kind = VALUES(kind), object_id = VALUES(object_id),'
-            . ' scope = VALUES(scope), prior = VALUES(prior), written = NULL, updated_at = VALUES(updated_at)',
+            . ' VALUES (%d, %d, %s, %s, %s, NULLIF(%d, 0), %s, %s, %s, NULL, %s, %s)'
+            . ' ON DUPLICATE KEY UPDATE updated_at = updated_at',
             $jobId,
             $seq,
             $rowKey,
             $kind,
             $entity,
+            $objectId ?? 0,
             $key,
             JsonValue::encode($scope),
             $priorJson ?? '',
             $now,
             $now,
         );
-        $this->wpdb->query((string) $sql);
+        if (false === $this->wpdb->query((string) $sql)) {
+            // Without its pre-image the entity couldn't be rolled back: it isn't written (as Ruling 26's rows).
+            return [
+                'field' => 'key',
+                'code' => 'journal_not_saved',
+                'message' => 'Not imported: the journal a rollback reads could not be saved: '
+                    . ('' !== $this->wpdb->last_error ? $this->wpdb->last_error : 'the database refused it'),
+            ];
+        }
 
         return null;
     }
@@ -147,7 +153,7 @@ final class Journal
             return;
         }
         $created = self::CREATE === $stored['kind'];
-        $this->wpdb->update(
+        $saved = $this->wpdb->update(
             $this->table(),
             [
                 'object_id' => $objectId,
@@ -158,6 +164,53 @@ final class Journal
             ['%d', '%s', '%s'],
             ['%d'],
         );
+        if (false === $saved) {
+            // Safe: a row without `written` keeps its entity at rollback. Said, so the site's log shows why.
+            // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+            error_log(sprintf(
+                'Flux Importer: job %d: the journal could not note the write of %s %d: %s',
+                $jobId,
+                $entity,
+                $objectId,
+                $this->wpdb->last_error,
+            ));
+        }
+    }
+
+    /**
+     * Whether a journal row of a job other than `$exceptJobId` names the entity: another import wrote it.
+     *
+     * @phpstan-impure
+     */
+    public function namedByOthers(string $entity, int $objectId, int $exceptJobId): bool
+    {
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT COUNT(*) FROM {$this->table()} WHERE entity = %s AND object_id = %d AND job_id <> %d",
+            $entity,
+            $objectId,
+            $exceptJobId,
+        );
+
+        return (int) $this->wpdb->get_var((string) $sql) > 0;
+    }
+
+    /**
+     * When the job's row was begun (Unix seconds): just before the job's first write to its entity.
+     *
+     * @phpstan-impure
+     */
+    public function begunAt(int $rowId): ?int
+    {
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT created_at FROM {$this->table()} WHERE id = %d",
+            $rowId,
+        );
+        $at = $this->wpdb->get_var((string) $sql);
+        $seconds = is_string($at) ? strtotime($at . ' UTC') : false;
+
+        return false === $seconds ? null : $seconds;
     }
 
     /**
@@ -243,11 +296,9 @@ final class Journal
     /**
      * After a rollback put an entity back: the newest earlier import whose row says it created the post gets the
      * post's new `post_modified_gmt`, when the post is again as that import left it, so rolling back newest first
-     * chains (EmDash's link hand-over, spec §4).
-     *
-     * @param array<string, string> $now The post's fingerprints now, with `modified`.
+     * chains (EmDash's link hand-over, spec §4). The post is read in that import's own scope.
      */
-    public function handOver(string $entity, int $objectId, int $exceptJobId, array $now): void
+    public function handOver(string $entity, int $objectId, int $exceptJobId): void
     {
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
@@ -263,6 +314,11 @@ final class Journal
         }
         $earlier = self::decode($row);
         $written = $earlier['written'] ?? [];
+        $after = EntitySnapshot::read($entity, $objectId, $earlier['scope']);
+        if (null === $after) {
+            return;
+        }
+        $now = EntitySnapshot::fingerprints($after, true);
         if (! isset($written['modified'], $now['modified']) || $written['modified'] === $now['modified']) {
             return;
         }
@@ -337,6 +393,10 @@ final class Journal
         $scope = $json($row['scope'] ?? null);
         $prior = $json($row['prior'] ?? null);
         $written = $json($row['written'] ?? null);
+        $entity = (string) $row['entity'];
+        $strings = static fn (mixed $list): array => array_values(array_map('strval', (array) $list));
+        // A row journalled before Ruling 32 kept every core field.
+        $core = isset($scope['core']) ? $strings($scope['core']) : (EntitySnapshot::CORE[$entity] ?? []);
 
         /** @var Row */
         return [
@@ -348,8 +408,11 @@ final class Journal
             'objectId' => null === ($row['object_id'] ?? null) ? null : (int) $row['object_id'],
             'sourceKey' => null === ($row['source_key'] ?? null) ? null : (string) $row['source_key'],
             'scope' => [
-                'meta' => array_values(array_map('strval', (array) ($scope['meta'] ?? []))),
-                'taxonomies' => array_values(array_map('strval', (array) ($scope['taxonomies'] ?? []))),
+                'core' => $core,
+                'meta' => $strings($scope['meta'] ?? []),
+                'acf' => array_map('strval', (array) ($scope['acf'] ?? [])),
+                'taxonomies' => $strings($scope['taxonomies'] ?? []),
+                'unjournaled' => $strings($scope['unjournaled'] ?? []),
             ],
             'prior' => is_array($prior) ? self::snapshot($prior) : null,
             'written' => is_array($written) ? array_map('strval', $written) : null,

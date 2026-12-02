@@ -8,6 +8,7 @@ use Closure;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\StepBudget;
 use FluxImporter\Jobs\JobSource;
+use FluxImporter\Jobs\Retention;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\StagedFiles;
@@ -37,6 +38,9 @@ final class Scheduler
 
     /** When work is left, the next tick comes this much later. */
     public const CONTINUE_SECONDS = 10;
+
+    /** Retention isn't run with less of the tick left than this. */
+    private const MIN_PRUNE_SECONDS = 1.0;
 
     /** Failed launches in a row before the schedule pauses `fetch_failed` (EmDash `LAUNCH_FAILURES_TO_PAUSE`). */
     public const LAUNCH_FAILURES_TO_PAUSE = 3;
@@ -182,9 +186,40 @@ final class Scheduler
                 $skip[$id] = true;
             }
         }
-        if ($this->workLeft()) {
+        $rollbacks = $this->background($deadline, $units);
+        if ($rollbacks || $this->workLeft()) {
             wp_schedule_single_event((int) $this->clock() + self::CONTINUE_SECONDS, self::HOOK, ['continue']);
         }
+    }
+
+    /**
+     * The tick's work after its due schedules, with the time they left: unfinished rollbacks stepped on (WordPress
+     * Ruling 31), then retention, at most `Retention::SECONDS` of it (parity slice 7, spec R13). True when a rollback
+     * has more to do.
+     */
+    private function background(float $deadline, int $units): bool
+    {
+        $more = false;
+        $left = $deadline - $this->clock();
+        if (0 === $units || $left >= StepBudget::MIN_SECONDS) {
+            self::allowTime($left);
+            try {
+                $more = $this->jobs->stepRollbacks(max(0.0, $left));
+            } catch (Throwable $e) {
+                ($this->log)('Flux Importer: stepping rollbacks: ' . $e->getMessage());
+            }
+        }
+        $left = $deadline - $this->clock();
+        if ($left >= self::MIN_PRUNE_SECONDS) {
+            try {
+                // Jobs past retention go with their rows and journals.
+                $this->jobs->prune(min($left, Retention::SECONDS));
+            } catch (Throwable $e) {
+                ($this->log)('Flux Importer: pruning jobs: ' . $e->getMessage());
+            }
+        }
+
+        return $more;
     }
 
     /**
@@ -335,12 +370,6 @@ final class Scheduler
             $this->jobs->clearDryRuns();
         } catch (Throwable $e) {
             ($this->log)('Flux Importer: clearing dry runs: ' . $e->getMessage());
-        }
-        try {
-            // Jobs past retention go with their rows and journals, hourly (parity slice 7, spec R13).
-            $this->jobs->prune();
-        } catch (Throwable $e) {
-            ($this->log)('Flux Importer: pruning jobs: ' . $e->getMessage());
         }
     }
 

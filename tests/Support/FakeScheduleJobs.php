@@ -46,6 +46,12 @@ final class FakeScheduleJobs implements ScheduleJobs
     /** How many times the tick asked for retention (parity slice 7). */
     public int $prunes = 0;
 
+    /** @var list<string> What the tick asked for, in order: `step`, `rollbacks <seconds>`, `prune <seconds>`. */
+    public array $calls = [];
+
+    /** Whether a rollback is left unfinished after the tick steps the rollbacks (WordPress Ruling 31). */
+    public bool $rollbacksLeft = false;
+
     /**
      * @param (Closure(JobSource): ?array{path: string, sha256: string, stagedId: string})|null $fetchOf The source's
      *        fetched file.
@@ -102,6 +108,7 @@ final class FakeScheduleJobs implements ScheduleJobs
             return null;
         }
         $this->budgets[] = $seconds;
+        $this->calls[] = 'step';
         $this->clock->advance(min($this->secondsPerStep, $seconds));
         $this->stepUsers[] = get_current_user_id();
         $this->steps[$jobId]++;
@@ -134,9 +141,17 @@ final class FakeScheduleJobs implements ScheduleJobs
         ++$this->clears;
     }
 
-    public function prune(): void
+    public function prune(float $seconds): void
     {
         ++$this->prunes;
+        $this->calls[] = sprintf('prune %.1f', $seconds);
+    }
+
+    public function stepRollbacks(float $seconds): bool
+    {
+        $this->calls[] = sprintf('rollbacks %.1f', $seconds);
+
+        return $this->rollbacksLeft;
     }
 
     /**

@@ -264,6 +264,147 @@ describe( 'Rolling back an import', () => {
 		).not.toBeInTheDocument();
 	} );
 
+	it( 'offers only Close when the rollback would change nothing', async () => {
+		const calls = answer(
+			rollbackRoutes( {
+				'POST jobs/8/run': rollback( {
+					id: 8,
+					dryRun: true,
+					status: 'completed',
+					more: false,
+					plan: {
+						toDelete: 0,
+						toRestore: 0,
+						toBringBack: 0,
+						kept: 2,
+						gone: 1,
+					},
+				} ),
+			} )
+		);
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+		const opener = screen.getByRole( 'button', {
+			name: 'Roll back Products',
+		} );
+		fireEvent.click( opener );
+		const dialog = await screen.findByRole( 'dialog' );
+		await within( dialog ).findByText(
+			'A dry rollback found 3 entries. 0 will change.'
+		);
+
+		expect(
+			within( dialog ).queryByRole( 'button', { name: /^Roll back/ } )
+		).not.toBeInTheDocument();
+		expect(
+			within( dialog ).queryByRole( 'button', {
+				name: 'Keep the import',
+			} )
+		).not.toBeInTheDocument();
+		fireEvent.click(
+			within( dialog ).getByText( 'Close', { selector: 'button' } )
+		);
+		await waitFor( () =>
+			expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument()
+		);
+		expect(
+			calls.filter(
+				( c ) => 'POST jobs/1/rollback' === c.key && ! c.data.dryRun
+			)
+		).toHaveLength( 0 );
+		await waitFor( () => expect( opener ).toHaveFocus() );
+	} );
+
+	it.each( [
+		[
+			'Escape',
+			( dialog ) => fireEvent.keyDown( dialog, { key: 'Escape' } ),
+		],
+		[
+			'Keep the import',
+			( dialog ) =>
+				fireEvent.click(
+					within( dialog ).getByRole( 'button', {
+						name: 'Keep the import',
+					} )
+				),
+		],
+	] )( 'gives focus back to Roll back after %s', async ( how, close ) => {
+		const calls = answer( rollbackRoutes() );
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+		const opener = screen.getByRole( 'button', {
+			name: 'Roll back Products',
+		} );
+		fireEvent.click( opener );
+		const dialog = await screen.findByRole( 'dialog' );
+		await within( dialog ).findByRole( 'button', {
+			name: 'Roll back 3 entries',
+		} );
+
+		close( dialog );
+
+		await waitFor( () =>
+			expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument()
+		);
+		await waitFor( () => expect( opener ).toHaveFocus() );
+		expect(
+			calls.filter(
+				( c ) => 'POST jobs/1/rollback' === c.key && ! c.data.dryRun
+			)
+		).toHaveLength( 0 );
+	} );
+
+	it( 'gives focus back to Roll back after Cancel while it checks', async () => {
+		answer(
+			rollbackRoutes( {
+				'POST jobs/8/run': () => new Promise( () => {} ),
+			} )
+		);
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+		const opener = screen.getByRole( 'button', {
+			name: 'Roll back Products',
+		} );
+		fireEvent.click( opener );
+		const dialog = await screen.findByRole( 'dialog' );
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Cancel' } )
+		);
+
+		await waitFor( () => expect( opener ).toHaveFocus() );
+	} );
+
+	it( 'says the rollback keeps running when the dialog is closed', async () => {
+		answer(
+			rollbackRoutes( {
+				'POST jobs/9/run': () => new Promise( () => {} ),
+			} )
+		);
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Roll back Products' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		fireEvent.click(
+			await within( dialog ).findByRole( 'button', {
+				name: 'Roll back 3 entries',
+			} )
+		);
+
+		expect(
+			await within( dialog ).findByText(
+				'You can close this. The rollback keeps running and shows in Jobs.'
+			)
+		).toBeInTheDocument();
+		fireEvent.click(
+			within( dialog ).getByText( 'Close', { selector: 'button' } )
+		);
+		await waitFor( () =>
+			expect(
+				screen.getByText( 'Products', { selector: '[data-job="1"]' } )
+			).toHaveFocus()
+		);
+	} );
+
 	it( 'announces a refusal and lets the rollback be tried again', async () => {
 		let refused = true;
 		const calls = answer(
@@ -351,8 +492,11 @@ describe( 'Rolling back an import', () => {
 			within( table ).getByText( 'Rollback of Products' )
 		).toBeInTheDocument();
 		expect(
-			within( table ).getByText( 'Rolled back' )
+			within( table ).getByText( 'Rolling back' )
 		).toBeInTheDocument();
+		expect(
+			within( table ).queryByText( 'Rolled back' )
+		).not.toBeInTheDocument();
 		expect( table ).toHaveTextContent( '2 of 7 entries' );
 		expect( table ).toHaveTextContent( '1 deleted' );
 		expect(

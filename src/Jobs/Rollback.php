@@ -52,13 +52,14 @@ final class Rollback
     }
 
     /**
-     * The real rollback of the import: its job, created and not yet stepped.
+     * The real rollback of the import: its job, created and not yet stepped; the caller or the tick steps it.
      *
      * @param  string $origin `api`, `cli` or `wizard`.
      * @throws JobException `job_not_found`, or `invalid_transition` when the import can't be rolled back.
      */
     public function start(int $jobId, string $origin = 'api'): int
     {
+        // Held `paused` until the import names it, so the tick's background steps (Ruling 31) never take it up before.
         $id = $this->create($jobId, false, $origin);
         for ($attempt = 0; $attempt < self::MARK_ATTEMPTS; ++$attempt) {
             $import = $this->jobs->find($jobId);
@@ -69,12 +70,16 @@ final class Rollback
             }
             $stats = ['rolledBackBy' => $id] + $import['stats'];
             if ($this->jobs->writeAt($jobId, (int) $import['version'], ['stats' => $stats])) {
+                $this->jobs->update($id, ['status' => 'created'], null, ['paused']);
                 $this->pauseSchedule($import);
+                // The tick carries it on in the background when no window steps it (Ruling 31).
+                wp_schedule_single_event(time(), Scheduler::HOOK, ['rollback']);
                 return $id;
             }
         }
         $this->jobs->delete($id);
-        throw new JobException('conflict', 'The import kept changing; try again', 409);
+        // EmDash's `createRollback` answer to a lost race.
+        self::refuse('The job changed while its rollback was being created; try again', $this->jobs->find($jobId));
     }
 
     /**
@@ -136,7 +141,7 @@ final class Rollback
             'source_kind' => 'rollback',
             'source_ref' => (string) $jobId,
             'format' => $import['format'],
-            'status' => 'created',
+            'status' => $dryRun ? 'created' : 'paused',
             'record_total' => $this->journal->count($jobId),
             'counters' => JobCounters::of([]),
             'warnings' => [],

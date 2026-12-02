@@ -62,6 +62,35 @@ final class JournalTest extends TestCase
         self::assertSame(['12'], $row['prior']['meta']['price']);
         self::assertSame(['J2'], $row['prior']['meta']['_flux_importer_key']);
         self::assertArrayNotHasKey('modified', (array) $row['written'], 'an update is compared by its parts only');
+        self::assertSame(
+            ['post_title', 'post_status', 'post_name'],
+            array_keys($row['prior']['core']),
+            'only the core fields the template writes (and the status and slug), never the content it doesn\'t map',
+        );
+        self::assertArrayNotHasKey('core.post_content', (array) $row['written']);
+    }
+
+    public function test_a_retried_write_keeps_the_first_snapshot(): void
+    {
+        $templateId = $this->saveTemplate('Retried');
+        $this->import($templateId, $this->upload("sku,name,price\nJ5,Lamp,1\n"));
+        $post = self::postFor('J5')->ID;
+        $template = \FluxImporter\Template\Template::fromValidated([
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'sku'],
+            'fields' => ['meta:price' => ['type' => 'number', 'from' => 'price']],
+        ]);
+        $job = 990201;
+        self::assertNull(self::journal()->begin($job, 0, $template, 'J5', $post));
+        // The write failed part way, leaving the import's value; the feed names the key again.
+        update_post_meta($post, 'price', '5');
+        self::assertNull(self::journal()->begin($job, 3, $template, 'J5', $post));
+
+        $row = self::journal()->next($job, false, 0, 10)[0];
+        self::assertSame(['1'], $row['prior']['meta']['price'], 'the first touch wins');
+        self::assertSame(0, $row['seq']);
     }
 
     public function test_dry_runs_and_unchanged_records_journal_nothing(): void

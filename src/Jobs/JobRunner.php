@@ -67,6 +67,9 @@ final class JobRunner
 
     private const ORIGINS = ['wizard', 'schedule', 'cli', 'api'];
 
+    /** How often a resume reads the job again when it changed under it. */
+    private const TRANSITION_ATTEMPTS = 5;
+
     /** How long a create or a start waits for another one of the same template to finish inserting its job. */
     private const LOCK_WAIT_SECONDS = 1.0;
 
@@ -385,48 +388,74 @@ final class JobRunner
      */
     public function transition(int $jobId, string $action): array
     {
-        $job = $this->jobs->find($jobId);
-        if (null === $job) {
-            throw new JobException('job_not_found', 'Job not found', 404);
-        }
         $allowed = self::ALLOWED[$action] ?? [];
         $to = match ($action) {
             'pause' => 'paused',
             'resume' => 'running',
             default => 'cancelled',
         };
-        $refusal = self::refusal($job, $action);
-        if (null !== $refusal) {
-            throw new JobException('invalid_transition', $refusal, 409, [
-                'jobStatus' => $job['status'],
-                'reason' => $refusal,
-            ]);
-        }
-        $patch = ['status' => $to];
-        if ('resume' === $action) {
-            // A new run of the job: its end is announced again (spec J13).
-            $patch['error'] = null;
-            $patch['stats'] = ['run' => self::runOf($job) + 1] + $job['stats'];
-        }
-        if ('cancel' === $action) {
-            $patch['finished_at'] = gmdate('Y-m-d H:i:s');
-        }
-        if (! in_array($job['status'], $allowed, true) || ! $this->jobs->update($jobId, $patch, null, $allowed)) {
-            $now = $this->jobs->find($jobId) ?? $job;
-            throw new JobException(
-                'invalid_transition',
-                sprintf('Cannot %s a %s%s job', $action, $now['status'], $now['dryRun'] ? ' dry-run' : ''),
-                409,
-                ['jobStatus' => $now['status']],
-            );
-        }
-        $after = (array) $this->jobs->find($jobId);
-        if ('cancel' === $action) {
-            // Cancelling a failed job ends no run: its failure was announced.
-            $this->finished($after, 'failed' !== $job['status']);
-        }
+        // A resume writes the job's stats, so it writes over the version it read: a rollback's or retention's mark
+        // that lands meanwhile is never lost (Ruling 30's review); it reads the job again and is refused.
+        for ($attempt = 0; $attempt < self::TRANSITION_ATTEMPTS; ++$attempt) {
+            $job = $this->jobs->find($jobId);
+            if (null === $job) {
+                throw new JobException('job_not_found', 'Job not found', 404);
+            }
+            $refusal = self::refusal($job, $action);
+            if (null !== $refusal) {
+                throw new JobException('invalid_transition', $refusal, 409, [
+                    'jobStatus' => $job['status'],
+                    'reason' => $refusal,
+                ]);
+            }
+            if (! in_array($job['status'], $allowed, true)) {
+                self::cannot($action, $job);
+            }
+            $patch = ['status' => $to];
+            if ('resume' === $action) {
+                // A new run of the job: its end is announced again (spec J13).
+                $patch['error'] = null;
+                $patch['stats'] = ['run' => self::runOf($job) + 1] + $job['stats'];
+                $written = $this->jobs->writeAt($jobId, (int) $job['version'], $patch);
+            } else {
+                if ('cancel' === $action) {
+                    $patch['finished_at'] = gmdate('Y-m-d H:i:s');
+                }
+                // Pause and cancel write the status alone, from any of their statuses, while steps run.
+                $written = $this->jobs->update($jobId, $patch, null, $allowed);
+                if (! $written) {
+                    self::cannot($action, $this->jobs->find($jobId) ?? $job);
+                }
+            }
+            if (! $written) {
+                continue;
+            }
+            $after = (array) $this->jobs->find($jobId);
+            if ('cancel' === $action) {
+                // Cancelling a failed job ends no run: its failure was announced.
+                $this->finished($after, 'failed' !== $job['status']);
+            }
 
-        return $this->view($after);
+            return $this->view($after);
+        }
+        $reason = 'The job kept changing; try again';
+        throw new JobException('invalid_transition', $reason, 409, ['reason' => $reason]);
+    }
+
+    /**
+     * Refuses an action the job's status doesn't allow.
+     *
+     * @param  array<string, mixed> $job
+     * @throws JobException Always: `invalid_transition`.
+     */
+    private static function cannot(string $action, array $job): never
+    {
+        throw new JobException(
+            'invalid_transition',
+            sprintf('Cannot %s a %s%s job', $action, $job['status'], $job['dryRun'] ? ' dry-run' : ''),
+            409,
+            ['jobStatus' => $job['status']],
+        );
     }
 
     /**
@@ -774,7 +803,7 @@ final class JobRunner
                 $marked->writeAfter = $this->writer->watermark($template);
             }
             // Write-ahead (parity slice 7, spec R3): what the entity holds before the job's first write to it.
-            $refused = $journaled ? $this->journal->begin($id, $seq, $template, $key, $entityId, $repairing) : null;
+            $refused = $journaled ? $this->journal->begin($id, $seq, $template, $key, $entityId) : null;
             if (null !== $refused) {
                 return $this->saved($id, $seq, new RecordRow(
                     RecordRow::FAILED,
@@ -845,6 +874,14 @@ final class JobRunner
         if (null === $import || true === ($import['stats']['purging'] ?? false)) {
             return $this->fail($job, $holder, 'rollback_original_gone', sprintf(
                 'Import %d, which this rollback undoes, is past the retention period and was deleted',
+                $importId,
+            ));
+        }
+        if (! $job['dryRun'] && (int) ($import['stats']['rolledBackBy'] ?? 0) !== $id) {
+            // Its mark was never saved (the request died after the insert) or names another rollback.
+            return $this->fail($job, $holder, 'rollback_not_marked', sprintf(
+                'Import %d isn\'t marked as rolled back by this rollback, so it changes nothing; roll the import back '
+                . 'again',
                 $importId,
             ));
         }
