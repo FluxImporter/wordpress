@@ -248,14 +248,71 @@ final class TemplateEngineTest extends TestCase
             'key' => ['from' => 'id'],
             'fields' => [
                 'post_title' => ['type' => 'text', 'from' => 'id'],
-                'meta:photo' => ['type' => 'image', 'from' => 'photo'],
                 'post_content' => ['type' => 'blocks', 'layout' => ['pattern' => 'x']],
             ],
         ]);
 
-        $out = $this->engine->map($t, self::record(['id' => '1', 'photo' => 'http://x/y.png']), new MapContext());
+        $out = $this->engine->map($t, self::record(['id' => '1']), new MapContext());
 
         self::assertSame(['post_title' => '1'], $out->fields);
+    }
+
+    public function test_image_and_file_mappings_become_normalized_urls_with_alt(): void
+    {
+        $t = self::template([
+            'key' => ['from' => 'id'],
+            'fields' => [
+                'post_thumbnail' => ['type' => 'image', 'from' => 'photo', 'alt' => ['from' => 'alt']],
+                'meta:manual' => ['type' => 'file', 'from' => 'manual'],
+                'meta:empty' => ['type' => 'image', 'from' => 'none'],
+            ],
+        ]);
+
+        $out = $this->engine->map($t, self::record([
+            'id' => '1',
+            'photo' => '  HTTPS://Shop.Example/p%7e/a.png#top ',
+            'alt' => '  A lamp ',
+            'manual' => 'https://shop.example/m.pdf',
+        ]), new MapContext());
+
+        self::assertSame([], $out->errors);
+        self::assertSame([
+            'post_thumbnail' => ['url' => 'https://shop.example/p~/a.png', 'alt' => 'A lamp'],
+            'meta:manual' => ['url' => 'https://shop.example/m.pdf', 'alt' => null],
+            'meta:empty' => null,
+        ], $out->fields);
+    }
+
+    public function test_media_values_that_cannot_be_used_fail_the_record(): void
+    {
+        $t = self::template([
+            'key' => ['from' => 'id'],
+            'fields' => [
+                'meta:a' => ['type' => 'image', 'from' => 'number'],
+                'meta:b' => ['type' => 'image', 'from' => 'ftp'],
+                'meta:c' => ['type' => 'image', 'from' => 'ok', 'alt' => ['from' => 'long']],
+                'meta:d' => ['type' => 'image', 'from' => 'ok', 'alt' => ['from' => 'list']],
+            ],
+        ]);
+
+        $out = $this->engine->map($t, self::record([
+            'id' => '1',
+            'number' => 5,
+            'ftp' => 'ftp://x.test/a.png',
+            'ok' => 'https://x.test/a.png',
+            'long' => str_repeat('a', 1001),
+            'list' => ['a'],
+        ]), new MapContext());
+
+        self::assertSame(
+            [
+                ['meta:a', 'not_scalar', 'Expected a URL as text, found a number'],
+                ['meta:b', 'invalid_media_url', 'The URL scheme "ftp:" is not allowed; use http or https'],
+                ['meta:c', 'alt_too_long', 'The alt text has 1001 characters; at most 1000 are allowed'],
+                ['meta:d', 'not_scalar', 'Expected alt text, found an array'],
+            ],
+            array_map(static fn (array $e): array => [$e['field'], $e['code'], $e['message']], $out->errors),
+        );
     }
 
     /**

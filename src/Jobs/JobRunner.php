@@ -10,6 +10,10 @@ use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\StepBudget;
+use FluxImporter\Media\MediaConfigError;
+use FluxImporter\Media\MediaDeferred;
+use FluxImporter\Media\MediaImporter;
+use FluxImporter\Media\RecordMedia;
 use FluxImporter\Schedules\LockInterface;
 use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\Readers\CsvReader;
@@ -91,6 +95,7 @@ final class JobRunner
 
     /**
      * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
+     * @param MediaImporter|null      $media Media from URLs (parity slice 9); without it, a record's media fails.
      */
     public function __construct(
         private readonly TemplateRepository $templates,
@@ -107,7 +112,8 @@ final class JobRunner
         private readonly LockInterface $lock,
         private readonly Journal $journal,
         private readonly Revert $revert,
-        ?Closure $clock = null
+        ?Closure $clock = null,
+        private readonly ?MediaImporter $media = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
     }
@@ -199,6 +205,8 @@ final class JobRunner
                 // Parity slice 8 (spec M7, M8): the missing phase's limit, and the sheet rows read without a key.
                 'missingLimit' => $missingLimit,
                 'skipped' => $skipped > 0 ? $skipped : null,
+                // Parity slice 9 (spec I9): the upload limit, read once, as EmDash's `mediaMaxBytes`.
+                'mediaMaxBytes' => (int) wp_max_upload_size(),
                 // Ruling 38: a schedule saved before it could choose never runs the phase until someone chooses.
                 'missingSkip' => is_array($missingLimit) && true === ($options['missingUnset'] ?? false)
                     && ! array_key_exists('missing', $options) ? Missing::UNCHOSEN_WARNING : null,
@@ -672,13 +680,31 @@ final class JobRunner
         $budget->start($seconds);
         $counters = $job['counters'];
         $read = (int) $job['cursor']['seq'];
+        // Parity slice 9 (spec I10): downloads may run 20 s past the step's budget, within its lease.
+        $media = $this->media?->session(
+            $id,
+            true === ($job['stats']['journal'] ?? false),
+            (int) ($job['createdBy'] ?? 0),
+            (int) ($job['stats']['mediaMaxBytes'] ?? wp_max_upload_size()),
+            ($this->clock)() + $seconds + MediaImporter::DEADLINE_GRACE_SECONDS,
+        );
 
         foreach ($reader->records($path, $template->source(), $options) as $seq => $value) {
             if ($value instanceof ReaderError && $value->fatal) {
                 $job['counters'] = $counters;
                 return $this->fail($job, $holder, $value->code, $value->message);
             }
-            $counter = $this->record($job, $template, $ctx, (int) $seq, $value);
+            try {
+                $counter = $this->record($job, $template, $ctx, (int) $seq, $value, $media);
+            } catch (MediaDeferred) {
+                // The record waits for the next step, which reads it again (EmDash's `MediaDeferred`).
+                $saved = $this->jobs->update($id, ['counters' => $counters], $holder, ['running']);
+                $job = (array) $this->jobs->find($id);
+                return self::progress($job, $saved && 'running' === $job['status']);
+            } catch (MediaConfigError $e) {
+                $job['counters'] = $counters;
+                return $this->fail($job, $holder, MediaConfigError::CODE, $e->getMessage());
+            }
             if (null !== $counter) {
                 $counters[$counter] = ($counters[$counter] ?? 0) + 1;
             }
@@ -869,10 +895,18 @@ final class JobRunner
     /**
      * One record (spec J8, J10): its row, and the counter it counts toward.
      *
-     * @param array<string, mixed> $job
+     * @param  array<string, mixed> $job
+     * @throws MediaDeferred    When the step has no time left for a download (parity slice 9).
+     * @throws MediaConfigError When the site can't store media.
      */
-    private function record(array $job, Template $template, MapContext $ctx, int $seq, mixed $value): ?string
-    {
+    private function record(
+        array $job,
+        Template $template,
+        MapContext $ctx,
+        int $seq,
+        mixed $value,
+        ?MediaImporter $media = null
+    ): ?string {
         $id = (int) $job['id'];
         $prior = $this->records->find($id, $seq);
         if (null !== $prior && RecordRow::WRITING !== $prior->status) {
@@ -880,7 +914,9 @@ final class JobRunner
             return $prior->counter();
         }
         try {
-            return $this->decide($job, $template, $ctx, $seq, $value, $prior);
+            return $this->decide($job, $template, $ctx, $seq, $value, $prior, $media);
+        } catch (MediaDeferred | MediaConfigError $e) {
+            throw $e;
         } catch (Throwable $e) {
             $error = ['code' => 'internal', 'message' => $e->getMessage()];
             $this->records->put($id, $seq, new RecordRow(
@@ -904,7 +940,8 @@ final class JobRunner
         MapContext $ctx,
         int $seq,
         mixed $value,
-        ?RecordRow $prior
+        ?RecordRow $prior,
+        ?MediaImporter $media = null
     ): string {
         $id = (int) $job['id'];
         if ($value instanceof ReaderError) {
@@ -918,7 +955,17 @@ final class JobRunner
         }
         $entity = $template->entity() ?? 'post';
         $owner = $template->owner();
-        if ($mapped->failed()) {
+        // Parity slice 9 (spec I12): the record's media, looked up without the network.
+        $files = $mapped->failed() ? null : RecordMedia::of($template, $mapped);
+        if (null !== $files) {
+            if (null === $media) {
+                $mapped->addError('media', 'media_config', 'This site can\'t import media from URLs');
+            } else {
+                $media->at($seq);
+                $files->lookup($media, (bool) $job['dryRun']);
+            }
+        }
+        $unmapped = function () use ($job, $template, $mapped, $entity, $owner, $id, $seq): string {
             $found = null === $mapped->key ? null : $this->writer->find($template, $mapped->key);
             if (! $job['dryRun'] && null !== $found) {
                 // A record of another owner takes the stamp away whatever its outcome (parity slice 8, spec M5).
@@ -934,8 +981,22 @@ final class JobRunner
                 $mapped->errors,
                 $mapped->warnings,
             ), 'failed');
+        };
+        if ($mapped->failed()) {
+            return $unmapped();
         }
         $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish']);
+        if (
+            ! $job['dryRun'] && null !== $files && null !== $media && $files->waiting()
+            && in_array($plan['action'], ['create', 'update'], true)
+        ) {
+            // The provisional plan writes: download what waits, then plan again with the attachments (EmDash's
+            // order). A dry run never downloads.
+            if (! $files->obtain($media, 'post' === $entity ? (int) ($plan['entityId'] ?? 0) : 0)) {
+                return $unmapped();
+            }
+            $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish']);
+        }
         $warnings = array_merge($mapped->warnings, $plan['warnings']);
         $written = null !== $plan['entityId'] && 'conflict' !== $plan['action']
             && ('unchanged' !== $plan['action'] || $plan['refresh']);
@@ -1038,6 +1099,10 @@ final class JobRunner
             $entityId = $result->postId;
             foreach ($result->warnings as $warning) {
                 $warnings[] = self::error($warning);
+            }
+            if (null !== $files && null !== $media && 'post' === $entity) {
+                // A create's media was stored before its post existed.
+                $files->attachTo($media, $entityId);
             }
         }
         if ($plan['republish']) {

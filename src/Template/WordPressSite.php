@@ -37,6 +37,11 @@ final class WordPressSite implements SiteInterface
         return function_exists('update_field');
     }
 
+    public function supportsThumbnails(string $postType): bool
+    {
+        return post_type_supports($postType, 'thumbnail');
+    }
+
     /**
      * `timezone_string`, or for a site set to a UTC offset, that offset (`+05:30`), which Zone reads.
      */

@@ -109,15 +109,23 @@ function missingChoice( missing ) {
 }
 
 /**
- * What the select says when the server asks for a missing setting (`missing_required`).
+ * What the select says when the server asks for a missing setting (`missing_required`). A paused
+ * schedule stays paused after the save (switching it on was what the server refused), so the
+ * sentence says to switch it on then.
  *
+ * @param {boolean} paused Whether the schedule is paused.
  * @return {string} The sentence.
  */
-function chooseMissing() {
-	return __(
-		'This template removes entries missing from the feed, so choose what this schedule does about them, then save.',
-		'flux-importer'
-	);
+function chooseMissing( paused ) {
+	return paused
+		? __(
+				'This template removes entries missing from the feed, so choose what this schedule does about them, then save and switch the schedule on.',
+				'flux-importer'
+		  )
+		: __(
+				'This template removes entries missing from the feed, so choose what this schedule does about them, then save.',
+				'flux-importer'
+		  );
 }
 
 /**
@@ -244,8 +252,9 @@ function ScheduleForm( {
 } ) {
 	const [ base, setBase ] = useState( initial );
 	const [ form, setForm ] = useState( () => initialForm( initial ) );
+	const paused = false === initial?.enabled;
 	const [ errors, setErrors ] = useState( () =>
-		required ? { missing: chooseMissing() } : {}
+		required ? { missing: chooseMissing( paused ) } : {}
 	);
 	const [ failure, setFailure ] = useState( null );
 	const [ changed, setChanged ] = useState( false );
@@ -448,7 +457,7 @@ function ScheduleForm( {
 			} else if ( 'missing_required' === code ) {
 				// The template took up `rules.missing` since the list was read: read it again.
 				onStale();
-				setErrors( { missing: chooseMissing() } );
+				setErrors( { missing: chooseMissing( paused ) } );
 				setRefused( ( n ) => n + 1 );
 			} else if (
 				'invalid_options' === code &&

@@ -67,7 +67,25 @@ final class TemplateValidatorSiteTest extends TestCase
 
         $codes = array_map(static fn ($p) => $p->code, self::validator()->checkSite($t));
 
-        self::assertSame(['not_supported_yet', 'not_supported_yet'], $codes);
+        self::assertSame(['not_supported_yet'], $codes, 'image and file mappings run since parity slice 9');
+    }
+
+    public function test_post_thumbnail_needs_a_post_type_with_featured_images(): void
+    {
+        $fields = ['post_thumbnail' => ['type' => 'image', 'from' => 'photo']];
+        $post = self::template(['target' => ['entity' => 'post', 'postType' => 'post'], 'fields' => $fields]);
+        $page = self::template(['target' => ['entity' => 'post', 'postType' => 'page'], 'fields' => $fields]);
+
+        self::assertSame([], self::validator()->checkSite($post));
+        $problems = self::validator()->checkSite($page);
+        self::assertSame(
+            [['fields.post_thumbnail', 'thumbnail_not_supported']],
+            array_map(static fn ($p): array => [$p->path, $p->code], $problems),
+        );
+        self::assertSame(
+            'fields.post_thumbnail: Post type "page" has no featured images, so post_thumbnail can\'t be written',
+            (string) $problems[0],
+        );
     }
 
     public function test_site_timezone_must_be_readable(): void
@@ -131,6 +149,11 @@ final class TemplateValidatorSiteTest extends TestCase
             public function acfActive(): bool
             {
                 return false;
+            }
+
+            public function supportsThumbnails(string $postType): bool
+            {
+                return 'post' === $postType;
             }
 
             public function timezone(): string

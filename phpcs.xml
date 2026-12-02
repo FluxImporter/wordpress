@@ -47,6 +47,8 @@
         <exclude-pattern>src/Api/Endpoints/SourcesEndpoint.php</exclude-pattern>
         <!-- Jobs, records and the dry run (parity slice 6) port EmDash's jobs the same way. -->
         <exclude-pattern>src/Jobs/*</exclude-pattern>
+        <!-- Media from URLs (parity slice 9) ports EmDash's media the same way. -->
+        <exclude-pattern>src/Media/*</exclude-pattern>
     </rule>
     <rule ref="Squiz.Commenting.FunctionComment.MissingParamName">
         <exclude-pattern>src/Template/*</exclude-pattern>
@@ -61,6 +63,8 @@
         <!-- Templates as files (parity slice 5) throw TemplateError through private helpers too. -->
         <exclude-pattern>src/Template/Remap.php</exclude-pattern>
         <exclude-pattern>src/Template/TemplateFiles.php</exclude-pattern>
+        <!-- Media from URLs (parity slice 9) throws through private helpers too. -->
+        <exclude-pattern>src/Media/*</exclude-pattern>
     </rule>
 
     <config name="minimum_supported_wp_version" value="6.5"/>

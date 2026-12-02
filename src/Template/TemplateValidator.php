@@ -142,7 +142,13 @@ final class TemplateValidator
                 $problems[] = new Problem($path, 'Advanced Custom Fields is not active');
             }
             $type = (string) ($mapping['type'] ?? '');
-            if (in_array($type, ['image', 'file', 'reference', 'blocks'], true)) {
+            if ('post_thumbnail' === $key && 'post' === $entity && ! $this->site->supportsThumbnails($postType)) {
+                $problems[] = new Problem($path, sprintf(
+                    'Post type "%s" has no featured images, so post_thumbnail can\'t be written',
+                    $postType,
+                ), 'thumbnail_not_supported');
+            }
+            if (in_array($type, ['reference', 'blocks'], true)) {
                 $problems[] = new Problem(
                     $path,
                     sprintf('"%s" mappings arrive in a later version of Flux Importer for WordPress', $type),
@@ -573,9 +579,36 @@ final class TemplateValidator
                 $this->problem($at, '"blocks" is only for post_content of a post target');
                 $ok = false;
             }
+            $problem = null === $entity ? null : self::mediaTarget($name, $entity, $type);
+            if (null !== $problem) {
+                $this->problem(self::join($at, 'type'), $problem);
+                $ok = false;
+            }
         }
 
         return $ok;
+    }
+
+    /**
+     * Why the mapping of `$type` can't write the field `$name` of `$entity` (parity slice 9, spec I1), or null: the
+     * featured image takes only an `image` mapping, and an `image` or `file` mapping writes an attachment id, which
+     * only the featured image, meta, ACF and prefixed fields hold.
+     */
+    private static function mediaTarget(string $name, string $entity, mixed $type): ?string
+    {
+        if ('post' === $entity && 'post_thumbnail' === $name) {
+            return is_string($type) && 'image' !== $type ? 'post_thumbnail takes only an image mapping' : null;
+        }
+        if (! in_array($type, ['image', 'file'], true) || ! in_array($name, FieldTarget::CORE[$entity] ?? [], true)) {
+            return null;
+        }
+
+        return sprintf(
+            'An image or file mapping writes an attachment id, which "%s" can\'t hold: map it to %sa meta:, acf: or '
+            . 'prefixed field',
+            $name,
+            'post' === $entity ? 'post_thumbnail, or ' : '',
+        );
     }
 
     private function fieldMapping(mixed $value, string $path): bool

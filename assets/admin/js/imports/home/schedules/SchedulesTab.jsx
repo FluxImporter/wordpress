@@ -575,6 +575,9 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 				// Edit opens on it (the dialog says why), as the server can't run it without.
 				setEditing( s );
 				setAsking( true );
+				// The template took up `rules.missing` since the list was read, perhaps in
+				// another tab: read the templates again, so the dialog shows the setting.
+				( templates.refresh ?? templates.retry )?.();
 				return why;
 			}
 			if ( banner ) {

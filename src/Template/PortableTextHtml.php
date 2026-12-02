@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace FluxImporter\Template;
 
 use Closure;
+use FluxImporter\Media\HtmlTags;
+use FluxImporter\Media\MediaError;
+use FluxImporter\Media\MediaUrl;
 use FluxImporter\Vendor\League\CommonMark\CommonMarkConverter;
 use Throwable;
 
@@ -35,6 +38,12 @@ final class PortableTextHtml
 
     /** Removed tags and attributes named in one message. */
     private const LISTED = 10;
+
+    /** Invalid image URLs named one by one (EmDash's `MAX_MARKUP_ISSUES`); the rest are counted. */
+    private const MAX_IMAGE_ISSUES = 10;
+
+    /** Alt text inside HTML is cut to this many characters (EmDash's `MAX_ALT_LENGTH`). */
+    public const MAX_ALT_LENGTH = 1000;
 
     /** @var Closure(string): string */
     private readonly Closure $sanitize;
@@ -116,8 +125,125 @@ final class PortableTextHtml
             }
             $warnings[] = $issue;
         }
+        $addressed = self::addresses($clean, $options);
+        $warnings = array_merge($warnings, $addressed['warnings']);
+        if ([] !== $addressed['errors']) {
+            return ['html' => null, 'errors' => $addressed['errors'], 'warnings' => $warnings];
+        }
+        $clean = $addressed['html'];
 
         return ['html' => '' === trim($clean) ? null : $clean, 'errors' => $errors, 'warnings' => $warnings];
+    }
+
+    /**
+     * Links and images against the mapping's `baseUrl` (parity slice 9, spec I14, I15; EmDash's `safeHref` and the
+     * walker's `image()`): a relative link resolves, or without a base keeps its text and loses its address
+     * (`link_dropped`); `images: "skip"` leaves every image out; an image's `src` (or `data-src` for an empty or
+     * `data:` one) is resolved and normalized for the URL map, alt cut to 1,000 characters (`alt_truncated`), and one
+     * that can't be is left out (`image_dropped`) or, with `imageErrors: "fail"`, fails `invalid_media_url`.
+     *
+     * @param  array<string, mixed> $options
+     * @return array{html: string, errors: list<Issue>, warnings: list<Issue>}
+     */
+    private static function addresses(string $html, array $options): array
+    {
+        $base = is_string($options['baseUrl'] ?? null) ? $options['baseUrl'] : null;
+        $dropped = 0;
+        $html = HtmlTags::map($html, 'a', static function (array $a) use ($base, &$dropped): array|bool {
+            $href = trim($a['href'] ?? '');
+            if ('' === $href || str_starts_with($href, '#') || MediaUrl::hasScheme($href)) {
+                return true;
+            }
+            $resolved = MediaUrl::resolve($href, $base);
+            if (null === $resolved) {
+                ++$dropped;
+                unset($a['href']);
+                return $a;
+            }
+            $a['href'] = $resolved;
+            return $a;
+        });
+        $warnings = [];
+        if ($dropped > 0) {
+            $warnings[] = ['code' => 'link_dropped', 'message' => sprintf(
+                'Kept the text of %s without the address: a relative address needs the mapping\'s baseUrl',
+                self::plural($dropped, 'link'),
+            )];
+        }
+        if ('skip' === ($options['images'] ?? 'import')) {
+            return ['html' => HtmlTags::map($html, 'img', static fn (): ?array => null), 'errors' => [],
+                'warnings' => $warnings];
+        }
+        $invalid = [];
+        $cut = 0;
+        $html = HtmlTags::map($html, 'img', static function (array $a) use ($base, &$invalid, &$cut): ?array {
+            $src = trim($a['src'] ?? '');
+            $lazy = trim($a['data-src'] ?? '');
+            $raw = ('' === $src || 1 === preg_match('/^data:/i', $src)) && '' !== $lazy ? $lazy : $src;
+            if ('' === $raw) {
+                return null;
+            }
+            $absolute = MediaUrl::resolve($raw, $base);
+            try {
+                if (null === $absolute) {
+                    throw new MediaError('invalid_media_url', 'A relative URL needs the mapping\'s baseUrl');
+                }
+                $url = MediaUrl::normalize($absolute);
+            } catch (MediaError $e) {
+                $invalid[] = self::shownUrl($raw) . ': ' . $e->getMessage();
+                return null;
+            }
+            // The image is the attachment the URL becomes: other sources of the remote file go.
+            unset($a['data-src'], $a['srcset'], $a['sizes']);
+            $a = ['src' => $url] + $a;
+            $alt = trim($a['alt'] ?? '');
+            if (mb_strlen($alt) > self::MAX_ALT_LENGTH) {
+                $alt = mb_substr($alt, 0, self::MAX_ALT_LENGTH);
+                ++$cut;
+            }
+            if (isset($a['alt'])) {
+                $a['alt'] = $alt;
+            }
+            return $a;
+        });
+        if ($cut > 0) {
+            $warnings[] = ['code' => 'alt_truncated', 'message' => sprintf(
+                'Cut the alt text of %s to %d characters',
+                self::plural($cut, 'image'),
+                self::MAX_ALT_LENGTH,
+            )];
+        }
+        $fail = 'fail' === ($options['imageErrors'] ?? 'drop');
+        $issues = [];
+        foreach (array_slice($invalid, 0, self::MAX_IMAGE_ISSUES) as $message) {
+            $issues[] = $fail
+                ? ['code' => 'invalid_media_url', 'message' => $message]
+                : ['code' => 'image_dropped', 'message' => 'invalid_media_url: ' . $message];
+        }
+        $more = count($invalid) - self::MAX_IMAGE_ISSUES;
+        if ($more > 0) {
+            $message = self::plural($more, 'more image') . ' with an invalid URL';
+            $issues[] = $fail
+                ? ['code' => 'invalid_media_url', 'message' => $message]
+                : ['code' => 'image_dropped', 'message' => 'invalid_media_url: ' . $message];
+        }
+
+        return $fail
+            ? ['html' => $html, 'errors' => $issues, 'warnings' => $warnings]
+            : ['html' => $html, 'errors' => [], 'warnings' => array_merge($warnings, $issues)];
+    }
+
+    private static function plural(int $n, string $word): string
+    {
+        return $n . ' ' . (1 === $n ? $word : $word . 's');
+    }
+
+    /**
+     * A URL as a message shows it: at most 200 characters (EmDash's `shownUrl`).
+     */
+    public static function shownUrl(string $url): string
+    {
+        return mb_strlen($url) > 200 ? mb_substr($url, 0, 199) . '…' : $url;
     }
 
     /**

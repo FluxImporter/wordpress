@@ -257,6 +257,24 @@ final class MissingRepairTest extends TestCase
         self::assertSame('publish', get_post_status($third), 'the rollback brings it back');
     }
 
+    public function test_a_step_killed_then_a_later_job_wrote_the_post_is_unverified(): void
+    {
+        [$id, $third, $fourth] = $this->killedAtTheMark('Missing later write');
+        // A later job of the same owner brought the post back and wrote it before this one resumed.
+        wp_untrash_post($third);
+        wp_publish_post($third);
+        update_post_meta($third, Owner::META_JOB, (string) ($id + 1));
+
+        $job = self::runner()->runToEnd($id);
+
+        self::assertSame('completed', $job['status']);
+        $row = self::rows($id)[2];
+        self::assertSame([RecordRow::CONFLICT, 'missing_unverified'], [$row->status, $row->errors[0]['code'] ?? null]);
+        self::assertSame('publish', get_post_status($third), 'the later job\'s post is not trashed');
+        self::assertNull(Owner::mark($third));
+        self::assertSame('trash', get_post_status($fourth));
+    }
+
     public function test_a_step_killed_after_the_mark_announces_on_resume(): void
     {
         [$id, $third, $fourth] = $this->killedAtTheMark('Missing marked', true);

@@ -97,7 +97,10 @@ No hook fires when an editor brings a trashed post back from the Trash; a listen
 
 A rollback removes only what its journal shows the import created, and keeps an entity others have built on since: a
 post with comments, menu items or child entries, a user who has posts or comments or has ever signed in or set a
-password (noted in the user meta `_flux_importer_signed_in`), a term with entries filed under it. A kept entity fires nothing. A rollback can be closed in the admin: the scheduler's tick carries it on
+password (noted in the user meta `_flux_importer_signed_in`), a term with entries filed under it. The images and files the import itself stored for a post are not counted as built
+on it: once the posts are rolled back, each attachment the import created is deleted unless something else still uses
+it (another post's featured image, content, gallery or meta, a term's image, the site icon or logo). A kept entity fires
+nothing. A rollback can be closed in the admin: the scheduler's tick carries it on
 in the background, so these hooks may run in a cron request, as the user who started the rollback.
 
 ## `flux_importer/job_finished`

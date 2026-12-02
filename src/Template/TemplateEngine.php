@@ -7,6 +7,8 @@ namespace FluxImporter\Template;
 use FluxImporter\Expressions\CompiledExpression;
 use FluxImporter\Expressions\Evaluation;
 use FluxImporter\Expressions\ExpressionCompiler;
+use FluxImporter\Media\MediaError;
+use FluxImporter\Media\MediaUrl;
 use FluxImporter\Sources\Readers\SourcePaths;
 use stdClass;
 use WeakMap;
@@ -24,7 +26,10 @@ final class TemplateEngine
     private const MISSING_KEY = 'The key column is empty';
 
     /** Mapping types later slices write; the engine reads nothing for them (checkSite refuses them). */
-    private const LATER = ['image', 'file', 'reference', 'blocks'];
+    private const LATER = ['reference', 'blocks'];
+
+    /** Alt text is at most this many characters (EmDash's `MAX_ALT_LENGTH`). */
+    public const MAX_ALT_LENGTH = 1000;
 
     /** @var WeakMap<Template, array<string, CompiledExpression|string>> */
     private WeakMap $compiled;
@@ -166,6 +171,15 @@ final class TemplateEngine
             if ($raw === $failed) {
                 continue;
             }
+            if ('image' === $type || 'file' === $type) {
+                $alt = 'image' === $type && is_array($mapping['alt'] ?? null)
+                    ? $read($field, $mapping['alt'], 'fields.' . $field . '.alt.expr')
+                    : null;
+                if ($alt !== $failed) {
+                    $this->media($out, $field, $raw, $alt);
+                }
+                continue;
+            }
             $target = 'date' === $type && isset($mapping['output']) ? ['type' => 'text'] : null;
             $result = ValueConverters::forMapping($mapping, $target, $ctx->timezone)($raw);
             if (! $result['ok']) {
@@ -273,6 +287,44 @@ final class TemplateEngine
             $report($source, $found);
             $out->fields[$source['field']] = [] === $found ? $html : null;
         }
+    }
+
+    /**
+     * An `image` or `file` mapping's value (EmDash's `mediaUrlConverter` and `altConverter`; parity slice 9, spec I4):
+     * `{url, alt}`, the URL normalized for the URL map, or null for an empty URL. A missing path, `null` or blank text
+     * is empty; anything but text fails `not_scalar`. Alt is a scalar as text, trimmed, at most 1,000 characters.
+     */
+    private function media(MappedRecord $out, string $field, mixed $raw, mixed $alt): void
+    {
+        if (null !== $raw && ! is_string($raw)) {
+            $out->addError($field, 'not_scalar', 'Expected a URL as text, found ' . self::kindOf($raw));
+            return;
+        }
+        $text = null === $raw ? '' : ValueConverters::jsTrim($raw);
+        $url = null;
+        if ('' !== $text) {
+            try {
+                $url = MediaUrl::normalize($text);
+            } catch (MediaError $e) {
+                $out->addError($field, $e->errorCode, $e->getMessage());
+                return;
+            }
+        }
+        if (is_array($alt) || is_object($alt)) {
+            $out->addError($field, 'not_scalar', 'Expected alt text, found ' . self::kindOf($alt));
+            return;
+        }
+        $altText = ValueConverters::jsTrim((string) ValueConverters::scalarText($alt));
+        $length = ValueConverters::utf16Length($altText);
+        if ($length > self::MAX_ALT_LENGTH) {
+            $out->addError($field, 'alt_too_long', sprintf(
+                'The alt text has %d characters; at most %d are allowed',
+                $length,
+                self::MAX_ALT_LENGTH,
+            ));
+            return;
+        }
+        $out->fields[$field] = null === $url ? null : ['url' => $url, 'alt' => '' === $altText ? null : $altText];
     }
 
     /**

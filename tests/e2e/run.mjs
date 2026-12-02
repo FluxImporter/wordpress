@@ -683,6 +683,373 @@ try {
 		}
 	} );
 
+	// ------------------------------------------------------------ media (parity slice 9)
+	// An import that downloads a featured image and an image in the content (a relative src, resolved
+	// against the mapping's baseUrl), both served by the feed mu-plugin; then its rollback deletes the post's
+	// images with it.
+	await step( page, 'media-import-and-rollback', async () => {
+		const mediaName = `${ NAME } media`;
+		const stamp = Date.now();
+		const made = { post: null, attachments: [] };
+		await page.setViewportSize( { width: 1280, height: 900 } );
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, {
+			waitUntil: 'networkidle',
+		} );
+		await importsApp().waitFor( { timeout: 20000 } );
+		const core = async ( method, route ) =>
+			page.evaluate(
+				async ( [ m, r ] ) => {
+					const { restUrl, restNonce } = window.fluxImporterMain;
+					const res = await fetch(
+						restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' ) +
+							r,
+						{
+							method: m,
+							headers: { 'X-WP-Nonce': restNonce },
+						}
+					);
+					return { status: res.status, body: await res.json() };
+				},
+				[ method, route ]
+			);
+		const drive = async ( id ) => {
+			for ( let i = 0; i < 50; i++ ) {
+				const ran = await rest( 'POST', `jobs/${ id }/run` );
+				if ( ! ran.body.more ) {
+					return ran.body;
+				}
+			}
+			throw new Error( `job ${ id } never ended` );
+		};
+		const quote = ( v ) => `"${ String( v ).replace( /"/g, '""' ) }"`;
+		const csv =
+			'sku,name,photo,alt,body\n' +
+			[
+				`walk-media-${ stamp }`,
+				'Media walk lamp',
+				`${ FEED_BASE }/flux-e2e-images/walk-lamp-red.png`,
+				'  A red lamp  ',
+				'<p>The lamp, in blue:</p><p><img src="../flux-e2e-images/walk-lamp-blue.png" alt="A blue lamp"></p>',
+			]
+				.map( quote )
+				.join( ',' ) +
+			'\n';
+		const saved = await rest( 'POST', 'templates', {
+			name: mediaName,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: {
+					post_title: { type: 'text', from: 'name' },
+					post_thumbnail: {
+						type: 'image',
+						from: 'photo',
+						alt: { from: 'alt' },
+					},
+					post_content: {
+						type: 'portableText',
+						from: 'body',
+						format: 'html',
+						baseUrl: `${ FEED_BASE }/news/`,
+					},
+				},
+			},
+		} );
+		if ( 201 !== saved.status ) {
+			throw new Error(
+				`the template answered ${ saved.status }: ${ JSON.stringify(
+					saved.body
+				).slice( 0, 200 ) }`
+			);
+		}
+		const mediaTemplate = saved.body.template;
+		try {
+			const fileIdMedia = await page.evaluate( async ( body ) => {
+				const { restUrl, restNonce } = window.fluxImporterMain;
+				const form = new FormData();
+				form.append(
+					'file',
+					new File( [ body ], 'media-walk.csv', { type: 'text/csv' } )
+				);
+				const res = await fetch( restUrl + 'files', {
+					method: 'POST',
+					headers: { 'X-WP-Nonce': restNonce },
+					body: form,
+				} );
+				return ( await res.json() ).data.id;
+			}, csv );
+			const dry = await rest( 'POST', 'jobs', {
+				templateId: mediaTemplate.id,
+				fileId: fileIdMedia,
+				dryRun: true,
+			} );
+			const dryDone = await drive( dry.body.id );
+			const plan = await rest(
+				'GET',
+				`jobs/${ dry.body.id }/records?limit=5`
+			);
+			const thumbChange = JSON.stringify(
+				plan.body.items?.[ 0 ]?.changes ?? plan.body.items?.[ 0 ] ?? {}
+			);
+			if ( ! thumbChange.includes( 'new media from' ) ) {
+				throw new Error(
+					`the dry run's row shows no new media: ${ thumbChange.slice(
+						0,
+						300
+					) }`
+				);
+			}
+			const realJob = await rest( 'POST', `jobs/${ dry.body.id }/start` );
+			const done = await drive( realJob.body.id );
+			if ( 1 !== done.counters.created ) {
+				throw new Error(
+					`the import: ${ JSON.stringify( done ).slice( 0, 300 ) }`
+				);
+			}
+			const rows = await rest(
+				'GET',
+				`jobs/${ realJob.body.id }/records?limit=5`
+			);
+			made.post = rows.body.items[ 0 ].entityId;
+			const post = await core(
+				'GET',
+				`posts/${ made.post }?context=edit`
+			);
+			const featured = post.body.featured_media;
+			const inContent = /wp-image-(\d+)/.exec(
+				post.body.content?.raw ?? ''
+			);
+			if (
+				! featured ||
+				! inContent ||
+				String( featured ) === inContent[ 1 ]
+			) {
+				throw new Error(
+					`featured ${ featured }, content ${ (
+						post.body.content?.raw ?? ''
+					).slice( 0, 300 ) }`
+				);
+			}
+			made.attachments = [ featured, Number( inContent[ 1 ] ) ];
+			const media = await core(
+				'GET',
+				`media/${ featured }?context=edit`
+			);
+			if (
+				'A red lamp' !== media.body.alt_text ||
+				media.body.post !== made.post ||
+				'image/png' !== media.body.mime_type
+			) {
+				throw new Error(
+					`the featured image: ${ JSON.stringify( media.body ).slice(
+						0,
+						300
+					) }`
+				);
+			}
+			const blue = await core(
+				'GET',
+				`media/${ made.attachments[ 1 ] }?context=edit`
+			);
+			if (
+				! ( post.body.content.raw ?? '' ).includes(
+					blue.body.source_url
+				)
+			) {
+				throw new Error(
+					'the content image does not point at its attachment'
+				);
+			}
+
+			// The post's featured image in the editor, and the media library's entries, at both widths.
+			for ( const width of [ 1280, 390 ] ) {
+				await page.setViewportSize( { width, height: 900 } );
+				// The block editor keeps polling, so it never goes network-idle.
+				await page.goto(
+					`${ ADMIN }/post.php?post=${ made.post }&action=edit`,
+					{ waitUntil: 'load' }
+				);
+				await page
+					.locator( '.editor-header, .edit-post-header' )
+					.first()
+					.waitFor( { timeout: 30000 } );
+				await page.evaluate( () => {
+					window.wp?.data
+						?.dispatch( 'core/preferences' )
+						?.set( 'core/edit-post', 'welcomeGuide', false );
+				} );
+				const guide = page.locator( '.edit-post-welcome-guide' );
+				if ( await guide.isVisible().catch( () => false ) ) {
+					await page.keyboard.press( 'Escape' );
+				}
+				const panel = page.locator( '.editor-post-featured-image img' );
+				if ( ! ( await panel.isVisible().catch( () => false ) ) ) {
+					await page
+						.getByRole( 'button', {
+							name: 'Settings',
+							exact: true,
+						} )
+						.first()
+						.click();
+				}
+				await panel.waitFor( { timeout: 15000 } );
+				await page.waitForTimeout( 600 );
+				await shot(
+					page,
+					`media-featured-image-${ SCHEME }-${ width }`
+				);
+				await page.goto(
+					`${ ADMIN }/upload.php?mode=list&s=walk-lamp`,
+					{ waitUntil: 'networkidle' }
+				);
+				const listed = await page
+					.locator( '#the-list tr' )
+					.filter( { hasText: 'walk-lamp' } )
+					.count();
+				if ( listed < 2 ) {
+					throw new Error(
+						`the media library lists ${ listed } walk images`
+					);
+				}
+				await page
+					.locator( '#the-list' )
+					.getByText( 'Media walk lamp' )
+					.first()
+					.waitFor( { state: 'attached', timeout: 10000 } ); // Uploaded to: a column phones hide
+				const over = await page.evaluate(
+					() =>
+						document.documentElement.scrollWidth -
+						document.documentElement.clientWidth
+				);
+				if ( over > 0 ) {
+					throw new Error(
+						`the media library scrolls sideways by ${ over }px at ${ width }px`
+					);
+				}
+				await shot( page, `media-library-${ SCHEME }-${ width }` );
+			}
+			await page.setViewportSize( { width: 1280, height: 900 } );
+
+			// The rollback: a dry one counts the post and its two images, then the real one deletes them.
+			await page.goto(
+				`${ ADMIN }/admin.php?page=flux-importer&tab=jobs`,
+				{ waitUntil: 'networkidle' }
+			);
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp()
+				.getByRole( 'button', { name: `Roll back ${ mediaName }` } )
+				.click();
+			const dialog = page.getByRole( 'dialog', {
+				name: `Roll back ${ mediaName }?`,
+			} );
+			await dialog.waitFor( { timeout: 10000 } );
+			await dialog
+				.getByText( 'A dry rollback found 3 entries. 3 will change.' )
+				.first()
+				.waitFor( { timeout: 30000 } );
+			const tiles = await dialog
+				.locator( '.flux-imports-rollback__tiles' )
+				.innerText();
+			if ( ! /3\s+to delete/.test( tiles ) || /kept/.test( tiles ) ) {
+				throw new Error(
+					`the dry rollback's tiles read "${ tiles.replace(
+						/\n/g,
+						' '
+					) }"`
+				);
+			}
+			await page.waitForTimeout( 400 );
+			await shot( page, `media-rollback-dialog-${ SCHEME }` );
+			await dialog
+				.getByRole( 'button', { name: /^Roll back \d+ entr/ } )
+				.click();
+			let rolledBackBy = null;
+			let status = null;
+			for ( let i = 0; i < 60 && 'completed' !== status; i++ ) {
+				await page.waitForTimeout( 1000 );
+				rolledBackBy = (
+					await rest( 'GET', `jobs/${ realJob.body.id }` )
+				).body.rolledBackBy;
+				if ( rolledBackBy ) {
+					status = ( await rest( 'GET', `jobs/${ rolledBackBy }` ) )
+						.body.status;
+					if ( 'completed' !== status ) {
+						await page.request
+							.get( `${ BASE }/wp-cron.php` )
+							.catch( () => null );
+					}
+				}
+			}
+			if ( 'completed' !== status ) {
+				throw new Error( `the rollback was left ${ status }` );
+			}
+			const reverted = await rest(
+				'GET',
+				`jobs/${ rolledBackBy }/records?filter=change`
+			);
+			const deleted = reverted.body.items.filter(
+				( r ) => 'reverted' === r.status && 'delete' === r.action
+			);
+			if ( 3 !== deleted.length ) {
+				throw new Error(
+					`the rollback's rows: ${ JSON.stringify(
+						reverted.body
+					).slice( 0, 300 ) }`
+				);
+			}
+			const trashed = (
+				await core( 'GET', `posts/${ made.post }?context=edit` )
+			).body.status;
+			const gone = [];
+			for ( const id of made.attachments ) {
+				gone.push( ( await core( 'GET', `media/${ id }` ) ).status );
+			}
+			if (
+				'trash' !== trashed ||
+				gone.some( ( code ) => 404 !== code )
+			) {
+				throw new Error(
+					`after the rollback the post is ${ trashed } and its images answer ${ gone.join(
+						', '
+					) }`
+				);
+			}
+			return (
+				`import ${ realJob.body.id } (dry run ${ dry.body.id }, ${ dryDone.counters.created } to create) set ` +
+				`featured image ${ made.attachments[ 0 ] } (alt "A red lamp") and content image ${ made.attachments[ 1 ] } ` +
+				`(relative src resolved); rollback ${ rolledBackBy } trashed post ${ made.post } and deleted both images`
+			);
+		} finally {
+			if ( ! page.url().includes( 'page=flux-importer' ) ) {
+				await page.goto(
+					`${ ADMIN }/admin.php?page=flux-importer&tab=jobs`,
+					{ waitUntil: 'networkidle' }
+				);
+			}
+			for ( const id of made.attachments ) {
+				await core( 'DELETE', `media/${ id }?force=true` ).catch(
+					() => null
+				);
+			}
+			if ( made.post ) {
+				await core( 'DELETE', `posts/${ made.post }?force=true` ).catch(
+					() => null
+				);
+			}
+			const listed = await rest( 'GET', 'templates' );
+			for ( const item of ( listed.body.items ?? [] ).filter(
+				( t ) => t.name === mediaName
+			) ) {
+				await rest(
+					'DELETE',
+					`templates/${ item.id }?revision=${ item.revision }`
+				);
+			}
+		}
+	} );
+
 	// ---------------------------------------------------------- imports home
 	// Jobs and Templates show what the run above made; Sources and Schedules are empty
 	// until the steps below add one of each.
@@ -1109,7 +1476,7 @@ try {
 			await importsApp().getByLabel( `Active: ${ later }` ).click();
 			const dialog = page.getByRole( 'dialog', { name: `Edit ${ later }` } );
 			await dialog.waitFor( { timeout: 10000 } );
-			await dialog.getByText( 'This template removes entries missing from the feed, so choose what this schedule does about them, then save.' ).waitFor( { timeout: 5000 } );
+			await dialog.getByText( 'This template removes entries missing from the feed, so choose what this schedule does about them, then save and switch the schedule on.' ).waitFor( { timeout: 5000 } );
 			const focused = await page.evaluate( () => document.activeElement?.labels?.[ 0 ]?.textContent ?? document.activeElement?.tagName );
 			if ( 'Entries missing from the feed' !== focused ) {
 				throw new Error( `focus is on "${ focused }", not the missing setting` );

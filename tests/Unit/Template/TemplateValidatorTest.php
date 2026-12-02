@@ -414,4 +414,33 @@ final class TemplateValidatorTest extends TestCase
     {
         return array_map(static fn (Problem $p): string => (string) $p, $problems);
     }
+
+    public function test_media_mappings_write_only_attachment_ids(): void
+    {
+        $template = static fn (string $name, array $mapping, string $entity = 'post'): array => [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => 'post' === $entity ? ['entity' => 'post', 'postType' => 'post'] : ['entity' => $entity],
+            'key' => ['from' => 'id'],
+            'fields' => [$name => $mapping],
+        ];
+        $problems = static fn (array $t): array => array_map('strval', (new TemplateValidator())->validate($t));
+
+        self::assertSame([], $problems($template('post_thumbnail', ['type' => 'image', 'from' => 'p'])));
+        self::assertSame([], $problems($template('meta:manual', ['type' => 'file', 'from' => 'p'])));
+        self::assertSame(
+            ['fields.post_thumbnail.type: post_thumbnail takes only an image mapping'],
+            $problems($template('post_thumbnail', ['type' => 'file', 'from' => 'p'])),
+        );
+        self::assertSame(
+            ['fields.post_title.type: An image or file mapping writes an attachment id, which "post_title" can\'t hold: '
+                . 'map it to post_thumbnail, or a meta:, acf: or prefixed field'],
+            $problems($template('post_title', ['type' => 'image', 'from' => 'p'])),
+        );
+        self::assertSame(
+            ['fields.description.type: An image or file mapping writes an attachment id, which "description" can\'t '
+                . 'hold: map it to a meta:, acf: or prefixed field'],
+            $problems($template('description', ['type' => 'file', 'from' => 'p'], 'user')),
+        );
+    }
 }
