@@ -37,6 +37,7 @@ behaviour change the new outputs ask for.
 | `cron-cases.json` | Schedule expressions as `cronProblem` judges them (`plugin/cron-syntax.ts`), and the next runs of each accepted one as EmDash computes them. |
 | `paging-cases.json` | Paged URL sources (`source.paging`, `template-format.md` §10) as EmDash's fetcher reads them (`sources/fetcher.ts`, `sources/paging.ts`): the requests made with the headers each sent, and the merged staged file, the error code, or the template problem paths. |
 | `diff-cases.json` | Whether a stored value equals a mapped one under each comparison (`same`, `engine/diff.ts`), which decides whether a record is `update` or `unchanged`. |
+| `rules-cases.json` | The record rules (`engine/rules.ts`: `modeSkip`, `narrowRecord`, `editedMappings`, `sameFields`, `protectPlan`) and the missing phase's threshold, its entry and its count (`missingLimitOf`, `engine/jobs.ts`; `enterMissing`, `missingPass`, `engine/missing.ts`). |
 
 ### `jsonata-cases.json`
 
@@ -152,16 +153,16 @@ any limit.
 - `{ problems }`: the source block is a template problem (§10 "Problems"), so nothing is fetched and `pages` is empty.
   `problems` are the problem paths, sorted and without duplicates. The messages are each platform's own.
 
-The cases cover each kind, the stop rules and `maxPages` (`TOO_MANY_PAGES`, on `page`, `link` and `next`, and a next
-URL that repeats), same-origin next URLs (another host, scheme or port; an internationalised host against its ASCII
+The cases cover each kind, the stop rules and `maxPages` (`TOO_MANY_PAGES`, on `page`, `link` and `next`), a next
+URL that repeats one already requested, same-origin next URLs (another host, scheme or port; an internationalised host against its ASCII
 form), relative next URLs, separate `Link` header fields, redirects inside paging, the credential on every request and
 no validators, the merge at `source.records` (page 1's empty objects and arrays kept), the offset moving by the records
 each page returned, the size limit over all pages, a transport failure, the problem paths, and these readings, which
 §10 states:
 
 - **Failures on a page.** Invalid JSON on any page, a page 1 without its records array, a later page whose records
-  value is neither an array, missing nor `null`, a `next` value that isn't a string, and a next URL that isn't a valid
-  URL all fail with `INVALID_SOURCE`, the code of an unreadable source without paging. `FETCH_FAILED` is a transport
+  value is neither an array, missing nor `null`, a `next` value that isn't a string, a next URL that isn't a valid
+  URL, and a next URL equal to one already requested (the fragment aside) all fail with `INVALID_SOURCE`, the code of an unreadable source without paging. `FETCH_FAILED` is a transport
   failure. An HTTP error is `HTTP_ERROR`, as without paging.
 - **Redirects.** A page's redirects follow the fetcher's rules: the credential is dropped from the first hop to
   another origin on, and a redirect to another host is followed, not refused as `PAGING_OTHER_HOST`. A relative next
@@ -195,3 +196,35 @@ colon, `2026/12/01`, `12/01/2026` (month first), English month names and the `to
 compared without Unicode normalisation, astral characters, integers above 2^53 (read as doubles), and `[]` against
 `{}`.
 
+### `rules-cases.json`
+
+An object of case lists, one per function. The records are EmDash's `MappedRecord`, with WordPress field targets as
+their field names, which the functions take as written.
+
+- `modeSkip`: `{ mode, entry, existing, warning }`. `entry` is the entry the key finds (`{ id }`) or `null`;
+  `existing` is the record's own earlier row (`{ status, entryId }`) or `null`. `warning` is what skips the record
+  (`exists` or `not_found`, with EmDash's message) or `null`. A skipped record is `unchanged`, `planned` with action
+  `unchanged` in a dry run (`engine/batch.ts`). In `create` mode the record's own entry, one its earlier row was
+  writing or names, is never skipped.
+- `narrowRecord`: `{ record, keep, narrowed, names }`. `keep` lists the `rules.updateFields` names; `narrowed` is the
+  record an update of an existing entry writes, and `names` its mapping names (`recordMappings`). The key and
+  `publishAt` always stay.
+- `editedMappings`: `{ names, stored, current, edited }`. `stored` is the fingerprint of each mapping as the import
+  last wrote it (`null`: none kept), `current` the fingerprint of what the entry holds now, `edited` the mappings
+  `protectEdited` keeps. Every case is an entry that moved since the import wrote it (WordPress has no revision to
+  vouch for an unmoved one), so a mapping is edited when its fingerprint is missing or differs.
+- `sameFields`: `{ a, b, same }`, whether two fingerprint maps hold the same names and values (`a` `null`: none).
+- `protectPlan`: `{ plan, guarded, result }` over one record (`slug`, `post_title`, `meta:price`, `post_excerpt`,
+  `taxonomies.category`, `taxonomies.post_tag`, `publishAt`). `result` is the plan without the guarded mappings'
+  changes (an update left without changes is `unchanged`), the protected names in the record's order with `slug`
+  first, and a `field_edited` warning for each.
+- `missingLimit`: `{ missing, option, limit }`: the job's threshold from `rules.missing` and the job option `missing`
+  (`null` when the template has no `rules.missing`, `false` when the option turns the phase off; 25 by default).
+- `enterMissing`: `{ limit, unkeyed, counters, seq, result }`: after a completed first pass, whether the phase is
+  entered (`done` false) or skipped with its warning. An empty feed, or one whose every record was filtered out, read
+  no record with a key and is skipped.
+- `count`: `{ maxPercent, owned, found, created, dryRun, foreign, result }`: the count stage over `owned` candidates of
+  owner `shop-feed`, none in the feed, of which the first `found` still exist; the job created `created` entries;
+  `foreign` gives one candidate another saved source. `result` holds the verdict (`act` or `refused`), the stage
+  after the count (`done`, or `act` to go on) and the job warning with its numbers. The base is the candidates less the
+  job's creates on a real run, the candidates on a dry run.
