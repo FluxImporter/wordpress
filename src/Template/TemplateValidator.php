@@ -96,8 +96,9 @@ final class TemplateValidator
 
     /**
      * The problems that stop a job on this site (spec S1): `target` present and registered, taxonomies registered for
-     * the post type, ACF active for `acf:` keys, prefixes still registered, `tz: "site"` readable, and the mapping
-     * types later slices bring (P6).
+     * the post type, ACF active for `acf:` keys, prefixes still registered, `tz: "site"` readable, the mapping
+     * types later slices bring (P6), and a `blocks` mapping's pattern, whose image placeholders count toward the image
+     * and file mappings (parity slice 10, spec B1).
      *
      * @return list<Problem>
      */
@@ -148,12 +149,38 @@ final class TemplateValidator
                     $postType,
                 ), 'thumbnail_not_supported');
             }
-            if (in_array($type, ['reference', 'blocks'], true)) {
+            if ('reference' === $type) {
                 $problems[] = new Problem(
                     $path,
                     sprintf('"%s" mappings arrive in a later version of Flux Importer for WordPress', $type),
                     'not_supported_yet',
                 );
+            }
+            if ('blocks' === $type) {
+                $pattern = self::pattern($mapping);
+                $layout = $this->site->layout($pattern);
+                if (null === $layout) {
+                    $problems[] = new Problem(
+                        $path . '.layout.pattern',
+                        sprintf('Pattern "%s" does not exist', $pattern),
+                        'layout_not_found',
+                    );
+                } elseif ($layout['images'] > 0) {
+                    $images = $layout['images'];
+                    $media = count(array_filter(
+                        $t->fields(),
+                        static fn (array $m): bool => in_array($m['type'] ?? null, ['image', 'file'], true),
+                    ));
+                    if ($images + $media > self::MAX_MEDIA_MAPPINGS) {
+                        $problems[] = new Problem($path . '.layout.pattern', sprintf(
+                            'The layout has %d image placeholders and the template maps %d image and file fields; at '
+                            . 'most %d are allowed together',
+                            $images,
+                            $media,
+                            self::MAX_MEDIA_MAPPINGS,
+                        ));
+                    }
+                }
             }
             if ('date' === $type && 'site' === ($mapping['tz'] ?? null) && ! $this->siteZoneValid()) {
                 $problems[] = new Problem($path, sprintf(
@@ -175,7 +202,8 @@ final class TemplateValidator
     }
 
     /**
-     * Warnings at job creation for the keys WordPress keeps but ignores (template-format.md §5, D9).
+     * Warnings at job creation for the keys WordPress keeps but ignores (template-format.md §5, D9), and for the
+     * placeholders a block layout leaves as written (parity slice 10, spec B14).
      *
      * @return list<string>
      */
@@ -188,8 +216,37 @@ final class TemplateValidator
         if ($t->has('translationOf')) {
             $warnings[] = 'WordPress ignores translationOf; each record is imported on its own';
         }
+        foreach ($t->fields() as $mapping) {
+            if ('blocks' !== ($mapping['type'] ?? null)) {
+                continue;
+            }
+            // Parity slice 10 (spec B14): the placeholders the layout leaves as written.
+            foreach ($this->site->layout(self::pattern($mapping))['unsupported'] ?? [] as $block => $paths) {
+                $warnings[] = sprintf(
+                    '%s holds %s, where placeholders are left as written',
+                    $block,
+                    implode(', ', array_map(
+                        static fn (string $path): string => '{{' . $path . '}}',
+                        array_values(array_unique($paths)),
+                    )),
+                );
+            }
+        }
 
         return $warnings;
+    }
+
+    /**
+     * A `blocks` mapping's `layout.pattern`.
+     *
+     * @param array<string, mixed> $mapping
+     */
+    private static function pattern(array $mapping): string
+    {
+        $layout = $mapping['layout'] ?? null;
+        $layout = $layout instanceof stdClass ? get_object_vars($layout) : $layout;
+
+        return is_array($layout) && is_string($layout['pattern'] ?? null) ? $layout['pattern'] : '';
     }
 
     /**

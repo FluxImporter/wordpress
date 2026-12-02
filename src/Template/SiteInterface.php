@@ -25,6 +25,14 @@ interface SiteInterface
     /** Whether the post type has featured images (`post_type_supports($postType, 'thumbnail')`). */
     public function supportsThumbnails(string $postType): bool;
 
+    /**
+     * A `blocks` mapping's layout as `Contexts::scan()` reads it (parity slice 10, spec B1, B14): how many image
+     * placeholders it has and, by block, the placeholders it leaves as written. Null when the pattern doesn't exist.
+     *
+     * @return array{images: int, unsupported: array<string, list<string>>}|null
+     */
+    public function layout(string $pattern): ?array;
+
     /** The site's timezone setting as an IANA name or offset, for `tz: "site"`. */
     public function timezone(): string;
 }

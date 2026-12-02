@@ -25,7 +25,10 @@ final class TemplateEngine
 
     private const MISSING_KEY = 'The key column is empty';
 
-    /** Mapping types later slices write; the engine reads nothing for them (checkSite refuses them). */
+    /**
+     * Mapping types the engine reads nothing for: `reference` arrives in a later slice (checkSite refuses it), and a
+     * `blocks` layout is filled by the job, which keeps the layout (parity slice 10, `PlaceholderFiller`).
+     */
     private const LATER = ['reference', 'blocks'];
 
     /** Alt text is at most this many characters (EmDash's `MAX_ALT_LENGTH`). */

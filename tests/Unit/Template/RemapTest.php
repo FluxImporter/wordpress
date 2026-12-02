@@ -230,6 +230,11 @@ final class RemapTest extends TestCase
                 return true;
             }
 
+            public function layout(string $pattern): ?array
+            {
+                return null;
+            }
+
             public function timezone(): string
             {
                 return 'UTC';

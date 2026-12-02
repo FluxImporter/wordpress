@@ -288,8 +288,9 @@ final class PortableTextHtml
     }
 
     /**
-     * Removes the active elements (`REMOVED`) with what is inside them, read with WordPress's HTML API. Returns the
-     * HTML and the tags removed (`<script>`), or null when the API couldn't remove one.
+     * Removes the active elements (`REMOVED`) with what is inside them, read with WordPress's HTML API, and cuts the
+     * HTML at an unfinished token. Returns the HTML and the tags removed (`<script>`), or null when the API couldn't
+     * remove one or read where the unfinished token starts.
      *
      * @return array{html: string, removed: list<string>}|null
      */
@@ -319,6 +320,18 @@ final class PortableTextHtml
                 return null;
             }
             $removed[] = '<' . strtolower($name) . '>';
+        }
+        if ($tags->paused_at_incomplete_token()) {
+            // An unclosed raw-text element (`<style>` with no `</style>`), comment or tag runs to the end of the input,
+            // as parse5 reads it: nothing after it reaches the sanitiser (Task 12 re-review N11).
+            $cut = $tags->cutIncomplete();
+            if (null === $cut) {
+                return null;
+            }
+            if (isset(self::REMOVED[$cut['tag']])) {
+                $removed[] = '<' . strtolower($cut['tag']) . '>';
+            }
+            return ['html' => $cut['html'], 'removed' => array_values(array_unique($removed))];
         }
 
         return ['html' => $tags->get_updated_html(), 'removed' => array_values(array_unique($removed))];

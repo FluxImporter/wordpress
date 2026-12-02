@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace FluxImporter\Template;
 
+use FluxImporter\Blocks\BlockLayout;
+use FluxImporter\Blocks\Contexts;
+
 /**
  * The site as WordPress describes it.
  */
@@ -40,6 +43,20 @@ final class WordPressSite implements SiteInterface
     public function supportsThumbnails(string $postType): bool
     {
         return post_type_supports($postType, 'thumbnail');
+    }
+
+    /**
+     * @return array{images: int, unsupported: array<string, list<string>>}|null
+     */
+    public function layout(string $pattern): ?array
+    {
+        $content = BlockLayout::find($pattern);
+        if (null === $content) {
+            return null;
+        }
+        $scan = Contexts::scan(parse_blocks($content));
+
+        return ['images' => $scan['images'], 'unsupported' => $scan['unsupported']];
     }
 
     /**

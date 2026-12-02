@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace FluxImporter\Jobs;
 
 use Closure;
+use FluxImporter\Blocks\BlockLayout;
+use FluxImporter\Blocks\FillContext;
+use FluxImporter\Blocks\FillResult;
+use FluxImporter\Blocks\PlaceholderFiller;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\JobException;
@@ -25,6 +29,7 @@ use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\MapContext;
+use FluxImporter\Template\MappedRecord;
 use FluxImporter\Template\Problem;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateEngine;
@@ -93,6 +98,11 @@ final class JobRunner
 
     private ?Missing $missing = null;
 
+    private readonly PlaceholderFiller $filler;
+
+    /** @var array<int, list<array<string, mixed>>> Each job's block layout, parsed once (parity slice 10, spec B3). */
+    private array $layouts = [];
+
     /**
      * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
      * @param MediaImporter|null      $media Media from URLs (parity slice 9); without it, a record's media fails.
@@ -116,6 +126,7 @@ final class JobRunner
         private readonly ?MediaImporter $media = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
+        $this->filler = new PlaceholderFiller();
     }
 
     /**
@@ -160,6 +171,7 @@ final class JobRunner
         }
 
         $warnings = $this->validator->jobWarnings($template);
+        $layout = self::layoutOf($template);
         $converted = false;
         $recordTotal = null;
         $skipped = 0;
@@ -207,6 +219,8 @@ final class JobRunner
                 'skipped' => $skipped > 0 ? $skipped : null,
                 // Parity slice 9 (spec I9): the upload limit, read once, as EmDash's `mediaMaxBytes`.
                 'mediaMaxBytes' => (int) wp_max_upload_size(),
+                // Parity slice 10 (spec B3): the block layout, read once; every record of the job uses it.
+                'layout' => $layout,
                 // Ruling 38: a schedule saved before it could choose never runs the phase until someone chooses.
                 'missingSkip' => is_array($missingLimit) && true === ($options['missingUnset'] ?? false)
                     && ! array_key_exists('missing', $options) ? Missing::UNCHOSEN_WARNING : null,
@@ -979,6 +993,14 @@ final class JobRunner
                 $files->lookup($media, (bool) $job['dryRun']);
             }
         }
+        // Parity slice 10 (spec B10): the block layout, filled with lookups only for the provisional plan.
+        $layout = $mapped->failed() ? null : $this->layout($job, $template, $mapped);
+        $fill = null;
+        if (null !== $layout) {
+            $media?->at($seq);
+            $fill = $this->filler->fill($layout, $value, $template->format(), new FillContext(0, $media, true));
+            self::filled($mapped, $fill);
+        }
         $unmapped = function () use ($job, $template, $mapped, $entity, $owner, $id, $seq): string {
             $found = null === $mapped->key ? null : $this->writer->find($template, $mapped->key);
             if (! $job['dryRun'] && null !== $found) {
@@ -1000,16 +1022,29 @@ final class JobRunner
             return $unmapped();
         }
         $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish']);
-        if (
-            ! $job['dryRun'] && null !== $files && null !== $media && $files->waiting()
-            && in_array($plan['action'], ['create', 'update'], true)
-        ) {
+        if (! $job['dryRun'] && null !== $media && in_array($plan['action'], ['create', 'update'], true)) {
             // The provisional plan writes: download what waits, then plan again with the attachments (EmDash's
             // order). A dry run never downloads.
-            if (! $files->obtain($media, 'post' === $entity ? (int) ($plan['entityId'] ?? 0) : 0)) {
-                return $unmapped();
+            $parent = 'post' === $entity ? (int) ($plan['entityId'] ?? 0) : 0;
+            $again = false;
+            if (null !== $files && $files->waiting()) {
+                if (! $files->obtain($media, $parent)) {
+                    return $unmapped();
+                }
+                $again = true;
             }
-            $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish']);
+            if (null !== $layout && null !== $fill && [] !== $fill->pending) {
+                $context = new FillContext($parent, $media, false);
+                $fill = $this->filler->fill($layout, $value, $template->format(), $context);
+                self::filled($mapped, $fill);
+                if (null !== $fill->error) {
+                    return $unmapped();
+                }
+                $again = true;
+            }
+            if ($again) {
+                $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish']);
+            }
         }
         $warnings = array_merge($mapped->warnings, $plan['warnings']);
         $written = null !== $plan['entityId'] && 'conflict' !== $plan['action']
@@ -1120,6 +1155,12 @@ final class JobRunner
                     $files->attachTo($media, $entityId);
                 }
                 $files->usedBy($media);
+            }
+            if (null !== $fill && null !== $media) {
+                foreach ($fill->attachments as $attachment) {
+                    $media->attach($attachment, $entityId);
+                    $media->used($attachment);
+                }
             }
         }
         if ($plan['republish']) {
@@ -1538,6 +1579,80 @@ final class JobRunner
             throw new JobException('too_large', $error->message, 413);
         }
         throw new JobException('source_error', $error->message, 422, ['code' => $error->code]);
+    }
+
+    /**
+     * The template's block layout as the job keeps it (parity slice 10, spec B3): `{pattern, content}`, read once, or
+     * null without a `blocks` mapping.
+     *
+     * @return array{pattern: string, content: string}|null
+     * @throws JobException When the pattern no longer exists.
+     */
+    private static function layoutOf(Template $template): ?array
+    {
+        $mapping = $template->fields()['post_content'] ?? null;
+        if (! is_array($mapping) || 'blocks' !== ($mapping['type'] ?? null)) {
+            return null;
+        }
+        $layout = is_array($mapping['layout'] ?? null) ? $mapping['layout'] : [];
+        $pattern = is_string($layout['pattern'] ?? null) ? $layout['pattern'] : '';
+        try {
+            $blocks = BlockLayout::load($pattern);
+        } catch (InvalidArgumentException $e) {
+            throw new JobException('template_not_runnable', 'The template can\'t run on this site', 422, [
+                'problems' => self::problems([
+                    new Problem('fields.post_content.layout.pattern', $e->getMessage(), 'layout_not_found'),
+                ]),
+            ]);
+        }
+
+        return ['pattern' => $pattern, 'content' => serialize_blocks($blocks)];
+    }
+
+    /**
+     * The job's block layout, parsed once per job (spec B3), or null when the template has no `blocks` mapping. A job
+     * that keeps none fails the record.
+     *
+     * @param  array<string, mixed> $job
+     * @return list<array<string, mixed>>|null
+     */
+    private function layout(array $job, Template $template, MappedRecord $mapped): ?array
+    {
+        $mapping = $template->fields()['post_content'] ?? null;
+        if (! is_array($mapping) || 'blocks' !== ($mapping['type'] ?? null)) {
+            return null;
+        }
+        $id = (int) $job['id'];
+        if (! isset($this->layouts[$id])) {
+            $kept = $job['stats']['layout']['content'] ?? null;
+            if (! is_string($kept)) {
+                $mapped->addError('post_content', 'layout_not_found', 'The job keeps no block layout');
+                return null;
+            }
+            $this->layouts = [$id => array_values(parse_blocks($kept))];
+        }
+
+        return $this->layouts[$id];
+    }
+
+    /**
+     * A filled layout into the record (spec B10-B12): `post_content` holds the serialized blocks, and its warnings
+     * replace those of an earlier fill of the same record.
+     */
+    private static function filled(MappedRecord $mapped, FillResult $fill): void
+    {
+        $mapped->warnings = array_values(array_filter(
+            $mapped->warnings,
+            static fn (array $w): bool => 'post_content' !== $w['field'],
+        ));
+        if (null !== $fill->error) {
+            $mapped->addError('post_content', $fill->error['code'], $fill->error['message']);
+            return;
+        }
+        $mapped->fields['post_content'] = serialize_blocks($fill->blocks);
+        foreach ($fill->warnings as $warning) {
+            $mapped->addWarning('post_content', $warning['code'], $warning['message']);
+        }
     }
 
     /**
