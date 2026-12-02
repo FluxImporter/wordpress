@@ -47,10 +47,22 @@ as a layout (D4: no `layout.page` at launch; the validator refuses the key as an
 | B12 | **As a field**: `post_content` holds the serialized post, so the fingerprint is of the filled output, and `updateFields`, `protectEdited`, the journal and rollback treat it as any field. | Brief. |
 | B13 | **kses**: `RecordWriter` sends `post_content` to `wp_insert_post()` / `wp_update_post()`, which run `wp_filter_post_kses` for a runner without `unfiltered_html` (a schedule runs as the user who armed it). The filled tree survives it: `serialize_blocks()` writes `--`, `<`, `>`, `&` and `"` in attributes as `\u00xx`, so kses's comment handling has nothing to change, and the escaped HTML is what kses allows: kses only rewrites a void tag's `/>` as ` />`, which the editor reads the same (`test_filled_post_survives_kses_for_a_runner_without_unfiltered_html`). `wp_pre_kses_block_attributes` passes each string attribute through `wp_kses`; of the contexts only `core/cover`'s `alt` is free text there, and its `&`, `<` and `>` become references, as when that user saves the block in the editor (§5). | Brief ("check that a serialized block tree survives it"). |
 | B14 | **Unsupported placeholders** are listed by `Contexts::scan()`: `jobWarnings()` (template save, import, job creation) warns once per block that holds one ("<block> holds {{a}}, {{b}}, where placeholders are left as written"), and `LayoutsEndpoint` returns them per pattern. | template-format.md §4 ("warns about each placeholder in an unsupported context"). |
-| B15 | **`GET flux-importer/v1/layouts`** (`manage_options`, as every route): `{items: [{pattern, title, kind: "synced" \| "unsynced" \| "registered", placeholders, images, unsupported}], hasMore: false, total}`, `wp_block` patterns (up to 200, by title; `unsynced` when `wp_pattern_sync_status` says so, still usable as a layout) first, then registered ones. | Brief (`LayoutsEndpoint`). |
+| B15 | **`GET flux-importer/v1/layouts`** (`manage_options`, as every route): `{items: [{pattern, title, kind: "synced" \| "unsynced" \| "registered", placeholders, images, unsupported, partialLinks, partialImages, nested}], hasMore, total, cursor?}`, paged (B24), `wp_block` patterns (by title, then ID; `unsynced` when `wp_pattern_sync_status` says so, still usable as a layout) first, then registered ones. | Brief (`LayoutsEndpoint`). |
 | B16 | **N10**: `HtmlTags` applies the queued edits (`get_updated_html()`) before it queues a removal or a text replacement once 900 are queued, so core's purge at 1,000 never runs while the token it stands on is removed. | Task 12 re-review N10. |
 | B17 | **N11**: when `strip()`'s walk stops at an unfinished token, the HTML from that token to its end is cut, as parse5 reads an unclosed raw-text element, comment or tag to the end of the input; an element of `REMOVED` (all eight raw-text names are) is reported as `removed_markup` like any other. The start is the processor's `bytes_already_parsed`, read from the parent class with `ReflectionProperty` (a missing property reads as null); when it isn't a `<` the field fails `portable_text_failed`. | Task 12 re-review N11. |
 | B18 | **Error codes** (lower case, as the others): `not_scalar`, `alt_too_long` and `layout_failed` (the HTML API refused an edit, a guard) fail the record; `link_dropped` and `image_dropped` are warnings; `layout_not_found` refuses the job. Media codes appear inside `image_dropped`'s message, as for images in HTML. | Brief ("Error codes"). |
+
+### Fix round 1 (review of PR #73)
+
+| # | Decision | Why |
+| --- | --- | --- |
+| B19 | **Partial URLs are warned at save** (M1): `scan()` lists, by block, the placeholders inside a larger link URL (`partialLinks`) and inside a larger image URL (`partialImages`, still in `unsupported` as §4 says). `jobWarnings()` says "<block> has {{sku}} inside a larger link URL; a link placeholder inserts only a whole absolute URL, so it inserts nothing unless its value is one", and for images "... inside a larger image URL; an image placeholder must be the whole URL, so it is left as written" (in place of the generic unsupported warning). `GET layouts` returns both. | Review M1; Ruling 44. |
+| B20 | **Optional parts left empty are written as `save()` writes them** (I1): once a block's own HTML is filled, a `figcaption` (`core/image`, `core/table`) or `cite` (`core/quote`, `core/pullquote`) with nothing in it is removed; an empty `core/details` `summary` gets "Details", which `save()` writes for an empty summary on 6.5 and reads back on 6.9; an `<a>` without `href` in `core/image` or `core/media-text` is unwrapped, its image kept. A link in rich text keeps its `<a>` without `href`, which the editor reads as valid (the walk). An image's alt is written only once the image is known to stay, so a dropped media-text image never overlaps its alt edit (found by the walk). | Review I1; core's `save()` in 6.5 and 6.9.12. |
+| B21 | **The image's size** (M3): `src` is `wp_get_attachment_image_url(id, sizeSlug)` (`mediaSizeSlug` for media-text, `sizeSlug` for image and cover), or the full-size URL when the block names none, the site has no such size, or the attachment waits for a download. | Review M3. |
+| B22 | **A video cover** (`backgroundType: "video"`) is not an image context (M9): its `url` and `<video src>` stay as written and are listed as unsupported. | Review M9; template-format.md §4 (PR #120). |
+| B23 | **Nested patterns** (M7, Ruling 44): a `core/block` or `core/pattern` reference stays a reference. `scan()` reads each referenced pattern one level deep (each once, so a cycle can't loop) and lists its placeholders under `nested`; `jobWarnings()` says "Synced pattern 12, used in the layout, holds {{name}}; placeholders inside a nested pattern are not filled". | Review M7; template-format.md §4 (PR #120). |
+| B24 | **`GET layouts` is paged** (M6): `limit` (default 100, at most 200) and the `cursor` the last page gave; `total` counts every pattern and `hasMore` says whether more follow. Synced patterns by title then ID, then registered ones by name. A cursor that isn't one reads from the start, as the jobs list does. | Review M6. |
+| B25 | **An unclosed removed element before an unclosed raw-text element** (M4): when a removal queued earlier already runs to the end of the input, `cutIncomplete()` returns the updated HTML as the cut (`<p>Intro</p><form><input><style>.x{}` imports as `<p>Intro</p>`). | Review M4. |
 
 ## 3. Interfaces
 
@@ -99,12 +111,14 @@ final class Contexts {
 ## 5. Differences that remain
 
 - **Cover alt under kses.** A runner without `unfiltered_html` gets `&`, `<` and `>` of a `core/cover` alt as
-  references in its comment attributes, so the editor may ask to recover that block, as when such a user saves it.
-  Image and media-text alt are HTML attributes and are not affected.
-- **Partial image and link values.** An image attribute must be one placeholder (B9); a link inserts the value only
-  when it is a whole URL (template-format.md §4), so `https://shop/{{sku}}` with `sku = 7` becomes `https://shop/` with
-  `link_dropped`. Write the whole URL with an expression in the feed or the template's source instead.
-- **Image size.** A filled image's `src` is the attachment's full-size URL, whatever the block's `sizeSlug`.
+  references in its comment attributes (`Black & Decker` is stored as `Black &amp; Decker`), so the editor may ask to
+  recover that block, as when such a user saves it. The page is right: the background `<img alt>` reads
+  `Black & Decker`. Image and media-text alt are HTML attributes and are not affected. Pinned by
+  `test_a_cover_alt_with_an_ampersand_under_kses_is_kept_as_kses_writes_it` (fix round 1, M2).
+- **Partial image and link values.** An image attribute must be one placeholder (B9; template-format.md §4 since
+  emdash PR #120); a link inserts the value only when it is a whole URL, so the button of `https://shop/{{sku}}` with
+  `sku = 7` points at `https://shop/`, with `link_dropped` on each record. Both are warned when the template is saved
+  (B19). Write the whole URL with an expression in the feed or the template's source instead.
 - **No EmDash counterpart** yet: EmDash's import asks to re-map a `blocks` mapping (template-format.md §8 item 2).
 
 ## 6. Context table check (Step 1)

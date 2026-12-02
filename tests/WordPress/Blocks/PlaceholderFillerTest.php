@@ -15,6 +15,7 @@ use FluxImporter\Sources\Url\CurlTransport;
 use FluxImporter\Tests\Support\MediaServer;
 use FluxImporter\Tests\WordPress\Media\MediaImporterTest;
 use FluxImporter\Tests\WordPress\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Filling a block layout (parity slice 10, spec B4-B11; template-format.md §4): each supported context gets the
@@ -230,17 +231,28 @@ final class PlaceholderFillerTest extends TestCase
     {
         $layout = '<!-- wp:image --><figure class="wp-block-image"><img src="{{photo}}" alt="x"/></figure>'
             . '<!-- /wp:image --><!-- wp:media-text {"mediaType":"image","mediaId":7} --><div class="wp-block-media-text">'
-            . '<figure class="wp-block-media-text__media"><img src="{{photo}}" alt="" class="wp-image-7 size-full"/>'
-            . '</figure><div class="wp-block-media-text__content"></div></div><!-- /wp:media-text -->';
+            . '<figure class="wp-block-media-text__media"><a href="{{link}}"><img src="{{photo}}" alt="Detail of {{name}}" '
+            . 'class="wp-image-7 size-full"/></a></figure><div class="wp-block-media-text__content"></div></div>'
+            . '<!-- /wp:media-text -->';
 
-        $result = self::fill($layout, ['photo' => 'ftp://files.test/x.png'], new FillContext(0, self::media(), false));
+        // The alt is filled before the image is dropped: the removal must not overlap its edit (fix round 1 walk).
+        $result = self::fill(
+            $layout,
+            ['photo' => 'ftp://files.test/x.png', 'name' => 'Lamp', 'link' => 'https://shop.test/lamp'],
+            new FillContext(0, self::media(), false),
+        );
         $html = self::html($result);
 
         self::assertNull($result->error);
         self::assertSame(['image_dropped', 'image_dropped'], array_column($result->warnings, 'code'));
         self::assertStringStartsWith('invalid_media_url: ftp://files.test/x.png: ', $result->warnings[0]['message']);
         self::assertMatchesRegularExpression('#<figure class="wp-block-image"><img\s+alt="x"/></figure>#', $html);
-        self::assertStringContainsString('<figure class="wp-block-media-text__media"></figure>', $html);
+        self::assertStringContainsString(
+            '<figure class="wp-block-media-text__media"><a href="https://shop.test/lamp"></a></figure><div '
+            . 'class="wp-block-media-text__content"></div></div><!-- /wp:media-text -->',
+            $html,
+            'media-text\'s save() keeps the link, with no image in it',
+        );
         self::assertArrayNotHasKey('mediaId', $result->blocks[1]['attrs']);
         self::assertSame($result->blocks, parse_blocks($html));
     }
@@ -278,5 +290,193 @@ final class PlaceholderFillerTest extends TestCase
             'core/image' => ['sku'],
             'core/group' => ['name'],
         ], $scan['unsupported']);
+    }
+
+    /** Optional parts of core blocks, each holding a placeholder (fix round 1, I1). */
+    private const OPTIONAL = '<!-- wp:image {"sizeSlug":"large","linkDestination":"custom"} --><figure class="wp-block-image '
+        . 'size-large"><a href="{{link}}"><img src="https://cdn.test/a.jpg" alt=""/></a><figcaption '
+        . 'class="wp-element-caption">{{credit}}</figcaption></figure><!-- /wp:image -->'
+        . '<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>{{name}}</td></tr></tbody></table>'
+        . '<figcaption class="wp-element-caption">{{credit}}</figcaption></figure><!-- /wp:table -->'
+        . '<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>{{name}}</p><!-- /wp:paragraph -->'
+        . '<cite>{{author}}</cite></blockquote><!-- /wp:quote -->'
+        . '<!-- wp:pullquote --><figure class="wp-block-pullquote"><blockquote><p>{{name}}</p><cite>{{author}}</cite>'
+        . '</blockquote></figure><!-- /wp:pullquote -->'
+        . '<!-- wp:details --><details class="wp-block-details"><summary>{{question}}</summary><!-- wp:paragraph -->'
+        . '<p>{{name}}</p><!-- /wp:paragraph --></details><!-- /wp:details -->'
+        . '<!-- wp:media-text {"mediaType":"image"} --><div class="wp-block-media-text is-stacked-on-mobile"><figure '
+        . 'class="wp-block-media-text__media"><a href="{{link}}"><img src="https://cdn.test/b.jpg" alt=""/></a></figure>'
+        . '<div class="wp-block-media-text__content"><!-- wp:paragraph --><p>{{name}}</p><!-- /wp:paragraph --></div>'
+        . '</div><!-- /wp:media-text -->';
+
+    public function test_empty_optional_parts_are_left_out_as_save_writes_them(): void
+    {
+        // What each block's `save()` writes for an empty caption, citation or summary and for no link: no
+        // figcaption or cite, "Details", and the image without its <a>.
+        $result = self::fill(self::OPTIONAL, ['name' => 'Lamp', 'link' => '/relative', 'credit' => ' ']);
+        $html = self::html($result);
+
+        self::assertNull($result->error);
+        self::assertSame(['link_dropped', 'link_dropped'], array_column($result->warnings, 'code'));
+        self::assertSame(
+            '<!-- wp:image {"sizeSlug":"large","linkDestination":"custom"} --><figure class="wp-block-image size-large">'
+            . '<img src="https://cdn.test/a.jpg" alt=""/></figure><!-- /wp:image -->'
+            . '<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>Lamp</td></tr></tbody></table>'
+            . '</figure><!-- /wp:table -->'
+            . '<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>Lamp</p><!-- /wp:paragraph -->'
+            . '</blockquote><!-- /wp:quote -->'
+            . '<!-- wp:pullquote --><figure class="wp-block-pullquote"><blockquote><p>Lamp</p></blockquote></figure>'
+            . '<!-- /wp:pullquote -->'
+            . '<!-- wp:details --><details class="wp-block-details"><summary>Details</summary><!-- wp:paragraph -->'
+            . '<p>Lamp</p><!-- /wp:paragraph --></details><!-- /wp:details -->'
+            . '<!-- wp:media-text {"mediaType":"image"} --><div class="wp-block-media-text is-stacked-on-mobile"><figure '
+            . 'class="wp-block-media-text__media"><img src="https://cdn.test/b.jpg" alt=""/></figure>'
+            . '<div class="wp-block-media-text__content"><!-- wp:paragraph --><p>Lamp</p><!-- /wp:paragraph --></div>'
+            . '</div><!-- /wp:media-text -->',
+            $html,
+        );
+        self::assertSame($result->blocks, parse_blocks($html));
+
+        $full = self::html(self::fill(self::OPTIONAL, [
+            'name' => 'Lamp',
+            'link' => 'https://shop.test/lamp',
+            'credit' => 'Photo: Ana',
+            'author' => 'Ion',
+            'question' => 'Size?',
+        ]));
+        foreach ([
+            '<a href="https://shop.test/lamp"><img src="https://cdn.test/a.jpg" alt=""/></a>',
+            '<figcaption class="wp-element-caption">Photo: Ana</figcaption></figure><!-- /wp:image -->',
+            '<figcaption class="wp-element-caption">Photo: Ana</figcaption></figure><!-- /wp:table -->',
+            '<!-- /wp:paragraph --><cite>Ion</cite></blockquote><!-- /wp:quote -->',
+            '<p>Lamp</p><cite>Ion</cite></blockquote>',
+            '<summary>Size?</summary>',
+            '<a href="https://shop.test/lamp"><img src="https://cdn.test/b.jpg" alt=""/></a></figure>',
+        ] as $kept) {
+            self::assertStringContainsString($kept, $full);
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function unsafeLinks(): array
+    {
+        $links = [
+            'mixed case' => 'JaVaScRiPt:alert(1)',
+            'control character' => "\x01javascript:alert(1)",
+            'leading space' => ' javascript:alert(1)',
+            'entity' => 'java&#115;cript:alert(1)',
+            'protocol-relative' => '//evil.test/x',
+            'backslash' => 'https:/\\evil.test',
+            'data' => 'data:text/html,<script>alert(1)</script>',
+            'vbscript' => 'vbscript:msgbox(1)',
+        ];
+
+        return array_map(static fn (string $link): array => [$link], $links);
+    }
+
+    #[DataProvider('unsafeLinks')]
+    public function test_a_link_that_is_not_an_absolute_web_url_inserts_nothing(string $link): void
+    {
+        $layout = '<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" '
+            . 'href="{{url}}">Buy</a></div><!-- /wp:button -->'
+            . '<!-- wp:paragraph --><p>See <a href="{{url}}">this</a></p><!-- /wp:paragraph -->';
+
+        $result = self::fill($layout, ['url' => $link]);
+        $html = self::html($result);
+
+        self::assertSame(['link_dropped', 'link_dropped'], array_column($result->warnings, 'code'));
+        self::assertStringNotContainsString('href', $html);
+        self::assertStringNotContainsStringIgnoringCase('script', $html);
+        self::assertStringNotContainsString('evil', $html);
+        self::assertSame($result->blocks, parse_blocks($html));
+    }
+
+    public function test_an_image_takes_the_url_of_its_size(): void
+    {
+        $image = imagecreatetruecolor(400, 300);
+        ob_start();
+        imagepng($image);
+        $png = (string) ob_get_clean();
+        $this->server = MediaServer::start([
+            '/img/big.png' => ['body' => $png, 'headers' => ['Content-Type' => 'image/png']],
+        ]);
+        $layout = '<!-- wp:image {"sizeSlug":"thumbnail"} --><figure class="wp-block-image size-thumbnail">'
+            . '<img src="{{photo}}" alt=""/></figure><!-- /wp:image -->'
+            . '<!-- wp:image {"sizeSlug":"huge"} --><figure class="wp-block-image size-huge">'
+            . '<img src="{{photo}}" alt=""/></figure><!-- /wp:image -->'
+            . '<!-- wp:media-text {"mediaType":"image","mediaSizeSlug":"medium"} --><div class="wp-block-media-text">'
+            . '<figure class="wp-block-media-text__media"><img src="{{photo}}" alt=""/></figure><div '
+            . 'class="wp-block-media-text__content"></div></div><!-- /wp:media-text -->';
+
+        $result = self::fill($layout, ['photo' => $this->server->url('/img/big.png')], new FillContext(0, self::media(), false));
+
+        self::assertSame([], $result->warnings, (string) wp_json_encode($result->warnings));
+        [$id] = $result->attachments;
+        $srcs = array_column(self::images(self::html($result)), 'src');
+        self::assertSame(
+            [
+                wp_get_attachment_image_url($id, 'thumbnail'),
+                wp_get_attachment_url($id),
+                wp_get_attachment_image_url($id, 'medium'),
+            ],
+            $srcs,
+            'the size the block names, or full size when the site has no such size',
+        );
+        self::assertStringContainsString('-150x150.png', (string) $srcs[0]);
+        self::assertNotSame($srcs[0], $srcs[2]);
+    }
+
+    public function test_a_video_cover_is_not_an_image_context(): void
+    {
+        $layout = '<!-- wp:cover {"url":"{{clip}}","backgroundType":"video","dimRatio":50} --><div class="wp-block-cover">'
+            . '<span aria-hidden="true" class="wp-block-cover__background has-background-dim"></span><video '
+            . 'class="wp-block-cover__video-background intrinsic-ignore" autoplay muted loop playsinline src="{{clip}}" '
+            . 'data-object-fit="cover"></video><div class="wp-block-cover__inner-container"><!-- wp:paragraph -->'
+            . '<p>{{name}}</p><!-- /wp:paragraph --></div></div><!-- /wp:cover -->';
+
+        $result = self::fill($layout, ['clip' => 'https://cdn.test/a.mp4', 'name' => 'Lamp'], new FillContext(0, self::media(), false));
+
+        self::assertNull($result->error);
+        self::assertSame([], $result->warnings);
+        self::assertSame([], $result->attachments);
+        self::assertSame(str_replace('<p>{{name}}</p>', '<p>Lamp</p>', $layout), self::html($result));
+        $scan = Contexts::scan(parse_blocks($layout));
+        self::assertSame(0, $scan['images']);
+        self::assertSame(['core/cover' => ['clip', 'clip']], $scan['unsupported']);
+    }
+
+    public function test_scan_lists_partial_urls_and_nested_patterns(): void
+    {
+        $nested = wp_insert_post(['post_type' => 'wp_block', 'post_status' => 'publish', 'post_title' => 'Inner',
+            'post_content' => '<!-- wp:paragraph --><p>{{name}} for {{price}}</p><!-- /wp:paragraph -->']);
+        self::assertIsInt($nested);
+        register_block_pattern('flux-test/inner', ['title' => 'Inner', 'content' => '<!-- wp:heading --><h2>{{ sku }}</h2>'
+            . '<!-- /wp:heading -->']);
+        $layout = '<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" '
+            . 'href="https://shop.test/{{sku}}">Buy {{name}}</a></div><!-- /wp:button -->'
+            . '<!-- wp:image --><figure class="wp-block-image"><img src="https://cdn.test/{{sku}}.jpg" alt=""/></figure>'
+            . '<!-- /wp:image -->'
+            . '<!-- wp:cover {"url":"https://cdn.test/{{sku}}-wide.jpg","dimRatio":50} --><div class="wp-block-cover">'
+            . '<span aria-hidden="true" class="wp-block-cover__background has-background-dim"></span><img '
+            . 'class="wp-block-cover__image-background" alt="" src="https://cdn.test/{{sku}}-wide.jpg" '
+            . 'data-object-fit="cover"/><div class="wp-block-cover__inner-container"></div></div><!-- /wp:cover -->'
+            . '<!-- wp:block {"ref":' . $nested . '} /-->'
+            . '<!-- wp:block {"ref":' . $nested . '} /-->'
+            . '<!-- wp:pattern {"slug":"flux-test/inner"} /-->'
+            . '<!-- wp:block {"ref":999999} /-->';
+
+        try {
+            $scan = Contexts::scan(parse_blocks($layout));
+        } finally {
+            unregister_block_pattern('flux-test/inner');
+        }
+
+        self::assertSame(['sku', 'name'], $scan['placeholders']);
+        self::assertSame(['core/button' => ['sku']], $scan['partialLinks']);
+        self::assertSame(['core/image' => ['sku'], 'core/cover' => ['sku', 'sku']], $scan['partialImages']);
+        self::assertSame(['core/image' => ['sku'], 'core/cover' => ['sku', 'sku']], $scan['unsupported']);
+        self::assertSame([(string) $nested => ['name', 'price'], 'flux-test/inner' => ['sku']], $scan['nested']);
     }
 }

@@ -108,6 +108,24 @@ final class TemplateValidatorSiteTest extends TestCase
         ], self::validator()->jobWarnings($t));
     }
 
+    public function test_partial_urls_and_nested_patterns_are_warned(): void
+    {
+        $t = self::template([
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'fields' => ['post_content' => ['type' => 'blocks', 'layout' => ['pattern' => 'shop/partial']]],
+        ]);
+
+        self::assertSame([
+            'core/html holds {{name}}, where placeholders are left as written',
+            'core/image has {{sku}} inside a larger image URL; an image placeholder must be the whole URL, so it is left '
+                . 'as written',
+            'core/button has {{sku}} inside a larger link URL; a link placeholder inserts only a whole absolute URL, so '
+                . 'it inserts nothing unless its value is one',
+            'Synced pattern 12, used in the layout, holds {{name}}, {{price}}; placeholders inside a nested pattern are '
+                . 'not filled',
+        ], self::validator()->jobWarnings($t));
+    }
+
     public function test_post_thumbnail_needs_a_post_type_with_featured_images(): void
     {
         $fields = ['post_thumbnail' => ['type' => 'image', 'from' => 'photo']];
@@ -198,6 +216,13 @@ final class TemplateValidatorSiteTest extends TestCase
             {
                 return match ($pattern) {
                     'shop/product' => ['images' => 2, 'unsupported' => ['core/html' => ['name', 'name'], 'core/group' => ['sku']]],
+                    'shop/partial' => [
+                        'images' => 0,
+                        'unsupported' => ['core/image' => ['sku'], 'core/html' => ['name']],
+                        'partialLinks' => ['core/button' => ['sku', 'sku']],
+                        'partialImages' => ['core/image' => ['sku']],
+                        'nested' => ['12' => ['name', 'price']],
+                    ],
                     'shop/plain' => ['images' => 0, 'unsupported' => []],
                     default => null,
                 };

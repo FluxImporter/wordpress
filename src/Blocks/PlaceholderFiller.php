@@ -38,6 +38,20 @@ final class PlaceholderFiller
     /** An image context's value, in `scan()`: the attribute stays as written. */
     private const KEEP = 'keep';
 
+    /** Optional parts of a block's own HTML that its `save()` leaves out when they are empty (fix round 1, I1). */
+    private const OPTIONAL = [
+        'core/image' => ['FIGCAPTION'],
+        'core/table' => ['FIGCAPTION'],
+        'core/quote' => ['CITE'],
+        'core/pullquote' => ['CITE'],
+    ];
+
+    /** Blocks whose `save()` wraps the image in an `<a>` only when it has an `href` (fix round 1, I1). */
+    private const UNWRAP = ['core/image', 'core/media-text'];
+
+    /** What `core/details`'s `save()` writes for an empty summary. */
+    private const DETAILS = 'Details';
+
     private mixed $record = null;
 
     private string $format = 'csv';
@@ -65,6 +79,15 @@ final class PlaceholderFiller
 
     /** @var array<string, list<string>> */
     private array $unsupported = [];
+
+    /** @var array<string, list<string>> Link placeholders inside a larger URL, by block (fix round 1, M1). */
+    private array $partialLinks = [];
+
+    /** @var array<string, list<string>> Image placeholders inside a larger URL, by block (fix round 1, M1). */
+    private array $partialImages = [];
+
+    /** @var array<string, list<string>> The placeholders of nested patterns, by pattern (fix round 1, M7). */
+    private array $nested = [];
 
     public function __construct()
     {
@@ -98,7 +121,14 @@ final class PlaceholderFiller
      * `Contexts::scan()`.
      *
      * @param  array<array<string, mixed>> $blocks
-     * @return array{placeholders: list<string>, images: int, unsupported: array<string, list<string>>}
+     * @return array{
+     *     placeholders: list<string>,
+     *     images: int,
+     *     unsupported: array<string, list<string>>,
+     *     partialLinks: array<string, list<string>>,
+     *     partialImages: array<string, list<string>>,
+     *     nested: array<string, list<string>>
+     * }
      */
     public function scan(array $blocks): array
     {
@@ -109,6 +139,9 @@ final class PlaceholderFiller
             'placeholders' => array_values(array_unique($this->found)),
             'images' => $this->images,
             'unsupported' => $this->unsupported,
+            'partialLinks' => $this->partialLinks,
+            'partialImages' => $this->partialImages,
+            'nested' => $this->nested,
         ];
     }
 
@@ -125,6 +158,9 @@ final class PlaceholderFiller
         $this->found = [];
         $this->images = 0;
         $this->unsupported = [];
+        $this->partialLinks = [];
+        $this->partialImages = [];
+        $this->nested = [];
     }
 
     /**
@@ -159,6 +195,9 @@ final class PlaceholderFiller
         }
         if ($this->scanning) {
             $this->unsupported($name ?? 'core/freeform', $block, array_slice($this->found, $before));
+            if ('core/block' === $name || 'core/pattern' === $name) {
+                $this->nested($name, $block);
+            }
         }
         if (is_array($block['innerBlocks'] ?? null) && [] !== $block['innerBlocks']) {
             $block['innerBlocks'] = $this->blocks($block['innerBlocks']);
@@ -209,7 +248,8 @@ final class PlaceholderFiller
         $stack = [];
         foreach ($content as $i => $piece) {
             if (is_string($piece) && null === $this->error) {
-                $content[$i] = $this->html($piece, $name, $stack, $attrs, $cover);
+                $filled = $this->html($piece, $name, $stack, $attrs, $cover);
+                $content[$i] = $this->scanning ? $filled : $this->tidy($filled, $name);
             }
         }
         if (null !== $this->error || $this->scanning) {
@@ -240,10 +280,15 @@ final class PlaceholderFiller
         }
         $was = is_string($attrs['url'] ?? null) ? $attrs['url'] : '';
         $image = false;
+        if ('video' === ($attrs['backgroundType'] ?? null)) {
+            // A video background is not an image context (fix round 1, M9): its `url` stays as written.
+            return ['alt' => $alt, 'image' => false, 'was' => ''];
+        }
         if (1 === preg_match(Contexts::ONE_PLACEHOLDER, $was, $m)) {
             $shown = $alt ?? (is_string($attrs['alt'] ?? null) ? $attrs['alt'] : null);
             $image = $this->image($m[1], $shown);
             if (is_array($image)) {
+                $image['url'] = self::sized($image, $attrs['sizeSlug'] ?? null);
                 $attrs['url'] = $image['url'];
                 if (null !== $image['id']) {
                     $attrs['id'] = $image['id'];
@@ -253,6 +298,8 @@ final class PlaceholderFiller
             } elseif (null === $image) {
                 unset($attrs['url'], $attrs['id']);
             }
+        } else {
+            $this->partial($this->partialImages, 'core/cover', $was);
         }
 
         return ['alt' => $alt, 'image' => $image, 'was' => $was];
@@ -346,17 +393,24 @@ final class PlaceholderFiller
         $newAlt = null;
         if (is_string($alt) && str_contains($alt, '{{')) {
             $newAlt = $this->alt($alt);
+        }
+        // The alt is written last, once the tag is known to stay: an edit inside a removed tag would overlap it.
+        $writeAlt = function () use ($tags, $newAlt): bool {
             if (! $this->scanning && null !== $newAlt) {
                 $tags->set_attribute('alt', $newAlt);
             }
-        }
+            return false;
+        };
         $src = $tags->get_attribute('src');
         if (! is_string($src) || 1 !== preg_match(Contexts::ONE_PLACEHOLDER, $src, $m)) {
-            return false;
+            if (is_string($src)) {
+                $this->partial($this->partialImages, $name, $src);
+            }
+            return $writeAlt();
         }
         $image = $this->image($m[1], $newAlt ?? (is_string($alt) ? $alt : null));
-        if (self::KEEP === $image || $this->scanning) {
-            return false;
+        if (self::KEEP === $image || $this->scanning || is_string($image)) {
+            return $writeAlt();
         }
         $key = Contexts::IMAGE[$name];
         if (null === $image) {
@@ -367,17 +421,16 @@ final class PlaceholderFiller
             }
             $tags->remove_attribute('src');
             self::idClass($tags, null);
-            return false;
+            return $writeAlt();
         }
-        if (is_string($image)) {
-            return false;
-        }
-        $tags->set_attribute('src', $image['url']);
+        $slug = 'core/media-text' === $name
+            ? (is_string($attrs['mediaSizeSlug'] ?? null) ? $attrs['mediaSizeSlug'] : 'full')
+            : ($attrs['sizeSlug'] ?? null);
+        $tags->set_attribute('src', self::sized($image, $slug));
         if (null !== $image['id']) {
             $attrs[$key] = $image['id'];
             self::idClass($tags, $image['id']);
             if ('core/media-text' === $name) {
-                $slug = is_string($attrs['mediaSizeSlug'] ?? null) ? $attrs['mediaSizeSlug'] : 'full';
                 $tags->add_class('size-' . $slug);
             }
         } else {
@@ -385,7 +438,7 @@ final class PlaceholderFiller
             self::idClass($tags, null);
         }
 
-        return false;
+        return $writeAlt();
     }
 
     /**
@@ -397,6 +450,9 @@ final class PlaceholderFiller
         $href = $tags->get_attribute('href');
         if (! is_string($href) || ! str_contains($href, '{{')) {
             return;
+        }
+        if (1 !== preg_match(Contexts::ONE_PLACEHOLDER, $href)) {
+            $this->partial($this->partialLinks, $name, $href);
         }
         $filled = $this->replace($href, false, function (string $value) use ($name): string {
             $url = trim($value);
@@ -429,13 +485,19 @@ final class PlaceholderFiller
     private function coverBackground(HtmlTags $tags, string $tag, array $cover): bool
     {
         if ($this->scanning) {
-            // Its attributes mirror the comment attributes the scan read.
+            // Its attributes mirror the comment attributes the scan read: the alt always, the image's URL when it is
+            // an image context, else it is as partial as the `url` it mirrors.
             foreach (['src', 'alt', 'aria-label', 'style'] as $attribute) {
                 $value = $tags->get_attribute($attribute);
-                if (is_string($value)) {
-                    preg_match_all(Contexts::PLACEHOLDER, $value, $all);
-                    array_push($this->found, ...$all[1]);
+                if (! is_string($value)) {
+                    continue;
                 }
+                if (false === $cover['image'] && in_array($attribute, ['src', 'style'], true)) {
+                    $this->partial($this->partialImages, 'core/cover', $value);
+                    continue;
+                }
+                preg_match_all(Contexts::PLACEHOLDER, $value, $all);
+                array_push($this->found, ...$all[1]);
             }
             return false;
         }
@@ -610,6 +672,134 @@ final class PlaceholderFiller
     private static function absolute(string $url): bool
     {
         return 1 === preg_match('#^https?://[^/?\#\s@]+#i', $url) || 1 === preg_match('/^mailto:\S/i', $url);
+    }
+
+    /**
+     * The URL of the image's size (`sizeSlug`; fix round 1, M3), or its full-size URL when the block names none, the
+     * site has no such size, or the attachment waits for a download.
+     *
+     * @param array{id: ?int, url: string} $image
+     */
+    private static function sized(array $image, mixed $slug): string
+    {
+        if (null === $image['id'] || ! is_string($slug) || '' === $slug || 'full' === $slug) {
+            return $image['url'];
+        }
+        $url = wp_get_attachment_image_url($image['id'], $slug);
+
+        return is_string($url) && '' !== $url ? $url : $image['url'];
+    }
+
+    /**
+     * In `scan()`: notes the placeholders of a URL that holds more than one placeholder (fix round 1, M1).
+     *
+     * @param array<string, list<string>> $list
+     */
+    private function partial(array &$list, string $name, string $url): void
+    {
+        if (! $this->scanning || 1 === preg_match(Contexts::ONE_PLACEHOLDER, $url)) {
+            return;
+        }
+        if (preg_match_all(Contexts::PLACEHOLDER, $url, $m) > 0) {
+            $list[$name] = array_merge($list[$name] ?? [], $m[1]);
+        }
+    }
+
+    /**
+     * In `scan()`: the placeholders of a pattern the layout references (`core/block` or `core/pattern`), read one
+     * level deep (fix round 1, M7). The reference stays a reference, so they are never filled.
+     *
+     * @param array<string, mixed> $block
+     */
+    private function nested(string $name, array $block): void
+    {
+        $attrs = is_array($block['attrs'] ?? null) ? $block['attrs'] : [];
+        $ref = 'core/block' === $name ? ($attrs['ref'] ?? null) : ($attrs['slug'] ?? null);
+        $key = is_int($ref) ? (string) $ref : (is_string($ref) ? $ref : '');
+        $digits = 1 === preg_match('/^[0-9]+$/D', $key);
+        if ('' === $key || isset($this->nested[$key]) || ('core/block' === $name) !== $digits) {
+            return;
+        }
+        $content = BlockLayout::find($key);
+        if (null === $content || preg_match_all(Contexts::PLACEHOLDER, $content, $m) < 1) {
+            return;
+        }
+        $this->nested[$key] = array_values(array_unique(array_map(
+            static fn (string $path): string => html_entity_decode($path, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            $m[1],
+        )));
+    }
+
+    /**
+     * A block's own HTML as its `save()` writes it once filled (fix round 1, I1): an optional caption or citation left
+     * empty is left out, an empty `core/details` summary reads "Details", and an image link without an `href`
+     * leaves the image unwrapped.
+     */
+    private function tidy(string $html, string $name): string
+    {
+        $optional = self::OPTIONAL[$name] ?? [];
+        if ('core/details' === $name) {
+            $optional = ['SUMMARY'];
+        }
+        $unwrap = in_array($name, self::UNWRAP, true);
+        if ([] === $optional && ! $unwrap) {
+            return $html;
+        }
+        // First: which of those elements hold nothing, their closer the very next token.
+        $empty = [];
+        $seen = [];
+        $open = null;
+        $tags = new HtmlTags($html);
+        while ($tags->next_token()) {
+            $tag = '#tag' === $tags->get_token_type() ? (string) $tags->get_tag() : '';
+            if (null !== $open && $tag === $open[0] && $tags->is_tag_closer()) {
+                $empty[$open[1]] = true;
+            }
+            $open = null;
+            if ('' !== $tag && ! $tags->is_tag_closer() && in_array($tag, $optional, true)) {
+                $seen[$tag] = ($seen[$tag] ?? 0) + 1;
+                $open = [$tag, $tag . $seen[$tag]];
+            }
+        }
+        if ([] === $empty && (! $unwrap || ! str_contains($html, '<a'))) {
+            return $html;
+        }
+        $seen = [];
+        $links = [];
+        $tags = new HtmlTags($html);
+        while ($tags->next_tag(['tag_closers' => 'visit'])) {
+            $tag = (string) $tags->get_tag();
+            if ($unwrap && 'A' === $tag) {
+                if ($tags->is_tag_closer()) {
+                    if (true === array_pop($links)) {
+                        $tags->removeTag();
+                    }
+                    continue;
+                }
+                $href = $tags->get_attribute('href');
+                $links[] = ! is_string($href) || '' === trim($href);
+                if (true === $links[count($links) - 1]) {
+                    $tags->removeTag();
+                }
+                continue;
+            }
+            if ($tags->is_tag_closer() || ! in_array($tag, $optional, true)) {
+                continue;
+            }
+            $seen[$tag] = ($seen[$tag] ?? 0) + 1;
+            if (! isset($empty[$tag . $seen[$tag]])) {
+                continue;
+            }
+            if ('SUMMARY' === $tag) {
+                // Its closer is the next tag; at the end of the input there is none to insert before.
+                $tags->next_tag(['tag_closers' => 'visit']);
+                $tags->insertBefore(self::DETAILS);
+                continue;
+            }
+            $tags->removeElement(false);
+        }
+
+        return $tags->get_updated_html();
     }
 
     /**

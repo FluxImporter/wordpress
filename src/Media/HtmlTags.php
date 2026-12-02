@@ -36,8 +36,8 @@ final class HtmlTags extends WP_HTML_Tag_Processor
 
     /**
      * Removes the tag the processor stands on, from the HTML `get_updated_html()` returns: a void element (`<img>`),
-     * or one the processor reads whole with its content and closer (`<script>`, `<style>`, `<iframe>`). False, with
-     * nothing removed, when its span doesn't hold the tag.
+     * or one the processor reads whole with its content and closer (`<script>`, `<style>`, `<iframe>`), or an opener or
+     * closer alone, to unwrap its element. False, with nothing removed, when its span doesn't hold the tag.
      */
     public function removeTag(): bool
     {
@@ -46,11 +46,28 @@ final class HtmlTags extends WP_HTML_Tag_Processor
         if (null === $span) {
             return false;
         }
-        $length = self::removable($this->html, $span->start, $span->length, (string) $this->get_tag());
+        $tag = (string) $this->get_tag();
+        $length = self::removable($this->html, $span->start, $span->length, $tag, $this->is_tag_closer());
         if (null === $length) {
             return false;
         }
         $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $length, '');
+
+        return true;
+    }
+
+    /**
+     * Inserts `$html` just before the tag the processor stands on, in the HTML `get_updated_html()` returns (a
+     * `<summary>` left empty gets core's default text before its closer; fix round 1, I1).
+     */
+    public function insertBefore(string $html): bool
+    {
+        $this->room();
+        $span = $this->span();
+        if (null === $span) {
+            return false;
+        }
+        $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, 0, $html);
 
         return true;
     }
@@ -184,12 +201,21 @@ final class HtmlTags extends WP_HTML_Tag_Processor
             return null;
         }
         $tail = substr($this->html, $start);
-        // The edits queued so far are all before the unfinished token, so its text ends the updated HTML.
+        $tag = 1 === preg_match('/^<([a-z][^\s\/>]*)/i', $tail, $m) ? strtoupper($m[1]) : '';
+        foreach ($this->lexical_updates as $update) {
+            if (
+                $update instanceof WP_HTML_Text_Replacement && $update->start <= $start
+                && $update->start + $update->length >= $length
+            ) {
+                // A removal queued before it already runs to the end (an unclosed `<form>`; fix round 1, M4).
+                return ['html' => $this->get_updated_html(), 'tag' => $tag];
+            }
+        }
+        // The other edits queued so far are all before the unfinished token, so its text ends the updated HTML.
         $html = $this->get_updated_html();
         if (! str_ends_with($html, $tail)) {
             return null;
         }
-        $tag = 1 === preg_match('/^<([a-z][^\s\/>]*)/i', $tail, $m) ? strtoupper($m[1]) : '';
 
         return ['html' => substr($html, 0, strlen($html) - strlen($tail)), 'tag' => $tag];
     }

@@ -42,7 +42,7 @@ final class LayoutsEndpointTest extends TestCase
 
         self::assertSame(401, $this->layouts()->get_status(), 'only a user who may import');
         wp_set_current_user(1);
-        $response = $this->layouts();
+        $response = $this->layouts(['limit' => 200]);
         self::assertSame(200, $response->get_status());
         $data = $response->get_data();
         self::assertIsArray($data);
@@ -55,7 +55,7 @@ final class LayoutsEndpointTest extends TestCase
         self::assertSame(
             ['pattern' => (string) $synced, 'title' => 'Card', 'kind' => 'synced', 'placeholders' => ['name', 'image'],
                 'images' => 1],
-            array_diff_key($card, ['unsupported' => true]),
+            array_diff_key($card, array_flip(['unsupported', 'partialLinks', 'partialImages', 'nested'])),
         );
         self::assertSame('{"core\\/html":["raw"]}', wp_json_encode($card['unsupported']), 'left as written, by block');
         self::assertSame('unsynced', $byPattern[(string) $unsynced]['kind']);
@@ -68,6 +68,60 @@ final class LayoutsEndpointTest extends TestCase
 
         $positions = array_flip(array_column($data['items'], 'pattern'));
         self::assertLessThan($positions['flux-test/listed'], $positions[(string) $synced], 'synced patterns first');
+    }
+
+    public function test_pages_through_every_pattern(): void
+    {
+        // Fix round 1, M6: the route never says there are no more patterns when there are.
+        $made = [];
+        foreach (['C', 'A', 'B'] as $title) {
+            $made[$title] = (string) $this->block('Paged ' . $title, self::CARD);
+        }
+        register_block_pattern('flux-test/listed', ['title' => 'Listed', 'content' => self::CARD]);
+        wp_set_current_user(1);
+        // The run's first REST request registers a few more of core's patterns; count from then on.
+        $this->layouts(['limit' => 1]);
+
+        $seen = [];
+        $cursor = null;
+        $pages = 0;
+        do {
+            $query = ['limit' => 10] + (null === $cursor ? [] : ['cursor' => $cursor]);
+            $data = $this->layouts($query)->get_data();
+            self::assertIsArray($data);
+            self::assertLessThanOrEqual(10, count($data['items']));
+            $total ??= $data['total'];
+            self::assertSame($total, $data['total'], 'the same total on every page');
+            array_push($seen, ...array_column($data['items'], 'pattern'));
+            $cursor = $data['hasMore'] ? $data['cursor'] : null;
+            self::assertTrue(! $data['hasMore'] || is_string($data['cursor']));
+        } while (null !== $cursor && ++$pages < 100);
+
+        self::assertSame($total, count($seen));
+        self::assertSame($seen, array_values(array_unique($seen)), 'no pattern twice');
+        $synced = array_values(array_intersect($seen, $made));
+        self::assertSame([$made['A'], $made['B'], $made['C']], $synced, 'synced patterns by title');
+        self::assertContains('flux-test/listed', $seen);
+        self::assertSame(
+            array_column($this->layouts(['limit' => 2])->get_data()['items'], 'pattern'),
+            array_column($this->layouts(['limit' => 2, 'cursor' => 'x'])->get_data()['items'], 'pattern'),
+            'a cursor that is not one reads from the start, as the jobs list does',
+        );
+    }
+
+    public function test_lists_partial_urls_and_nested_patterns(): void
+    {
+        $inner = $this->block('Inner', '<!-- wp:paragraph --><p>{{price}}</p><!-- /wp:paragraph -->');
+        $outer = $this->block('Outer', '<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link '
+            . 'wp-element-button" href="https://shop.test/{{sku}}">Buy</a></div><!-- /wp:button -->'
+            . '<!-- wp:block {"ref":' . $inner . '} /-->');
+        wp_set_current_user(1);
+
+        $item = array_column($this->layouts()->get_data()['items'], null, 'pattern')[(string) $outer];
+
+        self::assertSame('{"core\\/button":["sku"]}', wp_json_encode($item['partialLinks']));
+        self::assertSame('{}', wp_json_encode($item['partialImages']));
+        self::assertSame('{"' . $inner . '":["price"]}', wp_json_encode($item['nested']));
     }
 
     public function test_block_layout_finds_only_live_synced_patterns_and_registered_names(): void
@@ -123,8 +177,14 @@ final class LayoutsEndpointTest extends TestCase
         return $id;
     }
 
-    private function layouts(): WP_REST_Response
+    /**
+     * @param array<string, mixed> $query
+     */
+    private function layouts(array $query = []): WP_REST_Response
     {
-        return rest_ensure_response(rest_do_request(new WP_REST_Request('GET', '/flux-importer/v1/layouts')));
+        $request = new WP_REST_Request('GET', '/flux-importer/v1/layouts');
+        $request->set_query_params($query);
+
+        return rest_ensure_response(rest_do_request($request));
     }
 }
