@@ -18,6 +18,14 @@ Rollback of (3 deleted), the posts are in the Trash, and a second rollback is
 refused. The walk deletes the posts for good at its end, so it can run twice in
 a row. WordPress's cron must be on (no `DISABLE_WP_CRON`).
 
+It then imports a post with media: the feed mu-plugin serves two PNGs, one
+mapped to `post_thumbnail` (with its alt) and one in `portableText` HTML by a
+relative `src` resolved against the mapping's `baseUrl`. The walk checks the
+featured image, the content's `wp-image-<id>`, and takes the post editor and the
+media library at 1280 and 390 px (named after `FLUX_E2E_SCHEME`). The rollback
+dialog's dry rollback counts 3 to delete, and the rollback trashes the post and
+deletes both images.
+
 It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
 px wide: each tab, its count against the route's `total`, no New import while
 there is no wizard, and no sideways scroll. Jobs and Templates show what the run
@@ -75,7 +83,7 @@ FLUX_E2E_ACK_SETTINGS_RESET=1 node tests/e2e/run.mjs
 Against wp-env instead (`npx wp-env start`; the plugin is active there):
 
 ```bash
-npx wp-env run cli sh -c "mkdir -p wp-content/mu-plugins && cp wp-content/plugins/<this-folder>/tests/e2e/mu-plugins/flux-e2e-ai-stub.php wp-content/mu-plugins/"
+npx wp-env run cli sh -c "mkdir -p wp-content/mu-plugins && cp wp-content/plugins/<this-folder>/tests/e2e/mu-plugins/flux-e2e-*.php wp-content/mu-plugins/"
 WP_BASE=http://localhost:8888 WP_USER=admin WP_PASS=password FLUX_E2E_ACK_SETTINGS_RESET=1 node tests/e2e/run.mjs
 ```
 

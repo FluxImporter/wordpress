@@ -22,6 +22,9 @@ interface SiteInterface
 
     public function acfActive(): bool;
 
+    /** Whether the post type has featured images (`post_type_supports($postType, 'thumbnail')`). */
+    public function supportsThumbnails(string $postType): bool;
+
     /** The site's timezone setting as an IANA name or offset, for `tz: "site"`. */
     public function timezone(): string;
 }

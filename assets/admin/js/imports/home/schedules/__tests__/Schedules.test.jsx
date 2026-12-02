@@ -929,6 +929,8 @@ describe( 'Fix round 1: missing entries', () => {
 	};
 	const ASK =
 		'This template removes entries missing from the feed, so choose what this schedule does about them, then save.';
+	const ASK_ON =
+		'This template removes entries missing from the feed, so choose what this schedule does about them, then save and switch the schedule on.';
 
 	it( 'shows the pause words for a refused missing phase and an empty feed', () => {
 		renderTab(
@@ -986,7 +988,7 @@ describe( 'Fix round 1: missing entries', () => {
 		);
 		await waitFor( () => expect( select ).toHaveFocus() );
 		expect( select ).toHaveAttribute( 'aria-invalid', 'true' );
-		expect( within( dialog ).getByText( ASK ) ).toBeTruthy();
+		expect( within( dialog ).getByText( ASK_ON ) ).toBeTruthy();
 		expect( screen.queryByText( /rules\.missing/ ) ).toBeNull();
 
 		fireEvent.click(
@@ -1003,6 +1005,44 @@ describe( 'Fix round 1: missing entries', () => {
 				missing: 'template',
 			},
 		} );
+	} );
+
+	it( 'reads the templates again on missing_required, so a stale list shows the setting', async () => {
+		apiFetch.mockRejectedValueOnce( {
+			code: 'missing_required',
+			message: 'The template removes missing entries (rules.missing)',
+		} );
+		const list = ready( [
+			row( { enabled: false, nextRunAt: null, templateRevision: 3 } ),
+		] );
+		// The tab read the template before it took up `rules.missing`.
+		const stale = ready( [ TEMPLATE ] );
+		const sources = ready( [ SOURCE ] );
+		const { rerender } = render(
+			<SchedulesTab
+				list={ list }
+				templates={ stale }
+				sources={ sources }
+			/>
+		);
+
+		fireEvent.click( screen.getByLabelText( 'Active: Nightly' ) );
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Edit Nightly',
+		} );
+		expect( stale.refresh ).toHaveBeenCalled();
+		rerender(
+			<SchedulesTab
+				list={ list }
+				templates={ ready( [ RULED ] ) }
+				sources={ sources }
+			/>
+		);
+		const select = await within( dialog ).findByLabelText(
+			'Entries missing from the feed'
+		);
+		expect( select ).toHaveAttribute( 'aria-invalid', 'true' );
+		expect( within( dialog ).getByText( ASK_ON ) ).toBeTruthy();
 	} );
 
 	it( 'says what to do in words when "Use the current version" needs a setting', async () => {

@@ -15,8 +15,20 @@ final class MappedRecord
 
     public ?string $slug = null;
 
-    /** @var array<string, mixed> */
+    /**
+     * An `image` or `file` mapping's value is `{url, alt}`, or null for an empty URL (parity slice 9).
+     *
+     * @var array<string, mixed>
+     */
     public array $fields = [];
+
+    /**
+     * Each `image` or `file` mapping's attachment once its URL is looked up (`RecordMedia`): the attachment id, or the
+     * URL while it waits for a download. An empty mapping has none.
+     *
+     * @var array<string, int|string>
+     */
+    public array $media = [];
 
     /**
      * Each term as its path from the root, by taxonomy name; a numeric name such as "2024" is an integer key.

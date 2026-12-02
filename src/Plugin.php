@@ -485,6 +485,12 @@ final class Plugin
                         $c->get(\FluxImporter\Jobs\Journal::class),
                         $c->get(\FluxImporter\Jobs\RecordRepository::class),
                     ),
+                    null,
+                    new \FluxImporter\Media\MediaImporter(
+                        \FluxImporter\Security\UrlGuard::forSite(),
+                        new \FluxImporter\Sources\Url\CurlTransport(),
+                        $c->get(\FluxImporter\Jobs\Journal::class),
+                    ),
                 );
             },
         );

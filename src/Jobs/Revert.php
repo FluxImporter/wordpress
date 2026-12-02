@@ -157,7 +157,7 @@ final class Revert
         $id = (int) $row['objectId'];
         $key = $row['sourceKey'];
         $entity = $row['entity'];
-        $builtOn = self::builtOn($entity, $id);
+        $builtOn = $this->builtOn($entity, $id, (int) $row['jobId']);
         if (null !== $builtOn) {
             return new RecordRow(RecordRow::CONFLICT, $key, $id, 'delete', [], [[
                 'code' => 'rollback_has_content',
@@ -175,9 +175,10 @@ final class Revert
 
     /**
      * What others have built on the created entity since (Ruling 30), or null: a post's comments, menu items or child
-     * posts; a user's posts, comments or sign-ins; a term's objects.
+     * posts; a user's posts, comments or sign-ins; a term's objects. The attachments the import itself stored for the
+     * post (parity slice 9, spec I17) are not built on it: the media phase deletes them when nothing else uses them.
      */
-    private static function builtOn(string $entity, int $id): ?string
+    private function builtOn(string $entity, int $id, int $importId): ?string
     {
         global $wpdb;
         if ('user' === $entity) {
@@ -214,10 +215,12 @@ final class Revert
         if ($menus > 0) {
             return 'A menu links to the post';
         }
-        $children = (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_parent = %d AND post_type NOT IN ('revision')",
+        $children = $wpdb->get_col($wpdb->prepare(
+            "SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type NOT IN ('revision')",
             $id,
         ));
+        $children = array_values(array_map('intval', is_array($children) ? $children : []));
+        $children = count(array_diff($children, $this->journal->attachments($importId, $children)));
 
         return $children > 0 ? sprintf('The post has %d child entries', $children) : null;
     }
@@ -312,7 +315,7 @@ final class Revert
                 'message' => 'The journal can\'t show the import created it; it is kept',
             ]]);
         }
-        $builtOn = self::builtOn('post', $found);
+        $builtOn = $this->builtOn('post', $found, (int) $row['jobId']);
         if (null !== $builtOn) {
             return new RecordRow(RecordRow::CONFLICT, $key, $found, 'delete', [], [[
                 'code' => 'rollback_has_content',
@@ -370,11 +373,17 @@ final class Revert
             }
             return self::gone($key, $id, 'delete', 'The attachment no longer exists');
         }
-        $users = $this->usedBy($id, $this->records->entityIds((int) $job['id'], 'delete'));
+        // The rollback's own posts: those it deletes, and those it restores, which get back what they held before
+        // the import (in a dry rollback too, so its count matches the real one).
+        $own = array_merge(
+            $this->records->entityIds((int) $job['id'], 'delete'),
+            $this->records->entityIds((int) $job['id'], 'restore'),
+        );
+        $users = $this->usedBy($id, $own, $t);
         if ([] !== $users) {
             return new RecordRow(RecordRow::CONFLICT, $key, $id, 'delete', [], [[
                 'code' => 'attachment_in_use',
-                'message' => sprintf('Posts %s use it; it is kept', implode(', ', $users)),
+                'message' => sprintf('Used by %s; it is kept', implode(', ', array_slice($users, 0, 10))),
             ]]);
         }
         if ($job['dryRun']) {
@@ -408,28 +417,105 @@ final class Revert
     }
 
     /**
-     * The posts, other than `$except`, whose featured image is the attachment or whose content shows it.
+     * What uses the attachment, besides the rollback's own posts `$except` (parity slice 9, spec I16): another
+     * post's featured image, content (`wp-image-<id>`, the file's path, a block's `"id":<id>`), parent, or WooCommerce
+     * gallery; the template's own media meta on another entity; a term's `thumbnail_id`; the site icon, site logo or
+     * custom logo. Each as it is shown ("post 12", "user 3", "the site logo").
      *
      * @param  list<int> $except
-     * @return list<int>
+     * @return list<string>
      */
-    private function usedBy(int $attachmentId, array $except): array
+    private function usedBy(int $attachmentId, array $except, Template $t): array
     {
         global $wpdb;
+        $id = (string) $attachmentId;
         $file = (string) get_post_meta($attachmentId, '_wp_attached_file', true);
-        $like = '%' . $wpdb->esc_like('wp-image-' . $attachmentId) . '%';
-        $fileLike = '' === $file ? $like : '%' . $wpdb->esc_like($file) . '%';
-        $ids = $wpdb->get_col($wpdb->prepare(
+        $like = static fn (string $text): string => '%' . $wpdb->esc_like($text) . '%';
+        $patterns = [$like('wp-image-' . $id), $like('"id":' . $id . ','), $like('"id":' . $id . '}')];
+        if ('' !== $file) {
+            $patterns[] = $like($file);
+        }
+        $content = implode(' OR ', array_fill(0, count($patterns), 'post_content LIKE %s'));
+        // phpcs:disable WordPress.DB.PreparedSQLPlaceholders, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- built above
+        $posts = $wpdb->get_col($wpdb->prepare(
             "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_thumbnail_id' AND meta_value = %s"
+            . " UNION SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_product_image_gallery'"
+            . ' AND FIND_IN_SET(%s, meta_value)'
             . " UNION SELECT ID FROM {$wpdb->posts} WHERE post_type NOT IN ('revision', 'attachment')"
-            . ' AND (post_content LIKE %s OR post_content LIKE %s)',
-            (string) $attachmentId,
-            $like,
-            $fileLike,
+            . " AND ({$content})",
+            $id,
+            $id,
+            ...$patterns,
         ));
-        $ids = array_map('intval', is_array($ids) ? $ids : []);
+        // phpcs:enable WordPress.DB.PreparedSQLPlaceholders, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $posts = array_map('intval', is_array($posts) ? $posts : []);
+        $parent = (int) get_post_field('post_parent', $attachmentId);
+        if ($parent > 0) {
+            $posts[] = $parent;
+        }
+        $users = [];
+        foreach (array_values(array_unique(array_diff($posts, $except, [$attachmentId]))) as $post) {
+            $users[] = 'post ' . $post;
+        }
+        $entity = $t->entity() ?? 'post';
+        foreach (self::mediaMetaKeys($t) as $metaKey) {
+            $table = _get_meta_table($entity);
+            $column = 'user' === $entity ? 'user_id' : $entity . '_id';
+            if (false === $table) {
+                continue;
+            }
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table and column from WordPress
+            $holders = $wpdb->get_col($wpdb->prepare(
+                "SELECT {$column} FROM {$table} WHERE meta_key = %s AND meta_value = %s",
+                $metaKey,
+                $id,
+            ));
+            // phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $holders = array_map('intval', is_array($holders) ? $holders : []);
+            foreach (array_diff($holders, 'post' === $entity ? $except : []) as $holder) {
+                if ('post' !== $entity || ! in_array('post ' . $holder, $users, true)) {
+                    $users[] = $entity . ' ' . $holder;
+                }
+            }
+        }
+        $terms = $wpdb->get_col($wpdb->prepare(
+            "SELECT term_id FROM {$wpdb->termmeta} WHERE meta_key = 'thumbnail_id' AND meta_value = %s",
+            $id,
+        ));
+        foreach (is_array($terms) ? $terms : [] as $term) {
+            $users[] = 'term ' . (int) $term;
+        }
+        if ((int) get_option('site_icon') === $attachmentId) {
+            $users[] = 'the site icon';
+        }
+        if ((int) get_option('site_logo') === $attachmentId || (int) get_theme_mod('custom_logo') === $attachmentId) {
+            $users[] = 'the site logo';
+        }
 
-        return array_values(array_diff($ids, $except, [$attachmentId]));
+        return array_values(array_unique($users));
+    }
+
+    /**
+     * The meta keys the template's `image` and `file` mappings write: `meta:` keys and ACF fields.
+     *
+     * @return list<string>
+     */
+    private static function mediaMetaKeys(Template $t): array
+    {
+        $keys = [];
+        foreach ($t->fields() as $name => $mapping) {
+            $name = (string) $name;
+            if (! in_array($mapping['type'] ?? null, ['image', 'file'], true)) {
+                continue;
+            }
+            foreach (['meta:', 'acf:'] as $prefix) {
+                if (str_starts_with($name, $prefix) && strlen($name) > strlen($prefix)) {
+                    $keys[] = substr($name, strlen($prefix));
+                }
+            }
+        }
+
+        return $keys;
     }
 
     /**

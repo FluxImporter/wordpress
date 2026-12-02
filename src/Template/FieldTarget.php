@@ -10,11 +10,14 @@ namespace FluxImporter\Template;
  */
 final class FieldTarget
 {
-    /** @var array<string, list<string>> The rewrite's core fields, less the ones the top-level `slug` writes. */
+    /**
+     * @var array<string, list<string>> The rewrite's core fields, less the ones the top-level `slug` writes;
+     *      `post_thumbnail` is the featured image (template-format.md §3), which only an `image` mapping writes.
+     */
     public const CORE = [
         'post' => [
             'post_title', 'post_content', 'post_excerpt', 'post_status', 'post_date', 'post_author', 'post_parent',
-            'menu_order',
+            'menu_order', 'post_thumbnail',
         ],
         'user' => [
             'user_login', 'user_email', 'user_pass', 'display_name', 'first_name', 'last_name', 'description',

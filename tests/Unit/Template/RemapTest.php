@@ -225,6 +225,11 @@ final class RemapTest extends TestCase
                 return false;
             }
 
+            public function supportsThumbnails(string $postType): bool
+            {
+                return true;
+            }
+
             public function timezone(): string
             {
                 return 'UTC';

@@ -1,0 +1,227 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Media;
+
+use FluxImporter\Template\MappedRecord;
+use FluxImporter\Template\PortableTextHtml;
+use FluxImporter\Template\Template;
+
+/**
+ * One record's media (EmDash's `lookupRecordMedia`, `obtainRecordMedia` and `portable-text-images.ts`; parity slice 9,
+ * spec I12, I14): its `image` and `file` mappings and the images of its `portableText` HTML, looked up without the
+ * network, then, in a real run whose plan writes, downloaded. The record is updated as it goes: `media` gets the
+ * attachment ids, the HTML points at the stored images, and failures become its errors or warnings.
+ */
+final class RecordMedia
+{
+    /** A record keeps at most this many distinct images in its HTML (EmDash's `MAX_PORTABLE_TEXT_IMAGES`). */
+    public const MAX_IMAGES = 50;
+
+    /** @var array<string, array{kind: string, url: string, alt: ?string, refresh: bool}> By mapping name. */
+    private array $fields = [];
+
+    /** @var array<string, string> Each `portableText` field's HTML as converted, by mapping name. */
+    private array $html = [];
+
+    /** @var array<string, array{alt: ?string, field: string, fail: ?string}> Each image URL, in document order. */
+    private array $images = [];
+
+    /** @var array<string, array{id: int, src: string}> */
+    private array $stored = [];
+
+    /** @var array<string, true> */
+    private array $dropped = [];
+
+    /** @var array<string, true> */
+    private array $waiting = [];
+
+    private function __construct(private readonly MappedRecord $mapped)
+    {
+    }
+
+    /**
+     * The record's media, or null when it has none.
+     */
+    public static function of(Template $t, MappedRecord $mapped): ?self
+    {
+        $media = new self($mapped);
+        foreach ($t->fields() as $name => $mapping) {
+            $name = (string) $name;
+            $type = (string) ($mapping['type'] ?? '');
+            $value = $mapped->fields[$name] ?? null;
+            if (('image' === $type || 'file' === $type) && is_array($value) && is_string($value['url'] ?? null)) {
+                $media->fields[$name] = [
+                    'kind' => $type,
+                    'url' => $value['url'],
+                    'alt' => is_string($value['alt'] ?? null) ? $value['alt'] : null,
+                    'refresh' => true === ($mapping['refresh'] ?? false),
+                ];
+            }
+            if ('portableText' !== $type || ! is_string($value) || 'skip' === ($mapping['images'] ?? 'import')) {
+                continue;
+            }
+            $urls = HtmlImages::urls($value);
+            if ([] === $urls) {
+                continue;
+            }
+            $media->html[$name] = $value;
+            $fail = 'fail' === ($mapping['imageErrors'] ?? 'drop');
+            foreach ($urls as $url => $alt) {
+                if (! isset($media->images[$url])) {
+                    $media->images[$url] = ['alt' => $alt, 'field' => $name, 'fail' => $fail ? $name : null];
+                } elseif ($fail && null === $media->images[$url]['fail']) {
+                    $media->images[$url]['fail'] = $name;
+                }
+            }
+        }
+
+        return [] === $media->fields && [] === $media->html ? null : $media;
+    }
+
+    /**
+     * Looks every URL up without the network (spec I12): a hit is the attachment, unless the mapping refreshes and a
+     * real run hasn't asked again in this job; a miss waits for a download. A lookup's failure fails the record (an
+     * image of a field with `imageErrors: "fail"`) or drops the image.
+     */
+    public function lookup(MediaImporter $media, bool $dryRun): void
+    {
+        foreach ($this->fields as $name => $f) {
+            $found = $media->lookup($f['url'], $f['kind']);
+            if (null !== $found->warning) {
+                $this->mapped->addError($name, $found->warning['code'], $found->warning['message']);
+                continue;
+            }
+            $stays = null !== $found->attachmentId
+                && ($dryRun || ! $f['refresh'] || $media->refreshedByJob($f['url']));
+            $this->mapped->media[$name] = $stays ? (int) $found->attachmentId : $f['url'];
+        }
+        $over = array_slice($this->images, self::MAX_IMAGES, null, true);
+        foreach (array_slice($this->images, 0, self::MAX_IMAGES, true) as $url => $image) {
+            $this->settle((string) $url, $image, $media->lookup((string) $url, 'image'));
+        }
+        if ([] !== $over) {
+            $this->limit($over);
+        }
+        $this->rewrite();
+    }
+
+    /**
+     * Whether a URL waits for a download.
+     */
+    public function waiting(): bool
+    {
+        foreach ($this->mapped->media as $value) {
+            if (is_string($value)) {
+                return true;
+            }
+        }
+
+        return [] !== $this->waiting;
+    }
+
+    /**
+     * Downloads what waits (spec I12): the mappings first, stopping at the first failure, which fails the record; then
+     * the images in document order. `$parentPostId` is the post the record updates (0 for a create).
+     *
+     * @return bool Whether the record can still be written.
+     * @throws MediaDeferred    When the step has no time left for the next download.
+     * @throws MediaConfigError When the site can't store uploads.
+     */
+    public function obtain(MediaImporter $media, int $parentPostId): bool
+    {
+        foreach ($this->fields as $name => $f) {
+            if (! is_string($this->mapped->media[$name] ?? null)) {
+                continue;
+            }
+            $got = $media->fromUrl($f['url'], $f['alt'], $f['refresh'], $parentPostId, $f['kind']);
+            if (null !== $got->warning || null === $got->attachmentId) {
+                $warning = $got->warning ?? ['code' => 'media_upload_failed', 'message' => 'No attachment was stored'];
+                $this->mapped->addError($name, $warning['code'], $warning['message']);
+                return false;
+            }
+            $this->mapped->media[$name] = $got->attachmentId;
+        }
+        foreach (array_keys($this->waiting) as $url) {
+            $got = $media->fromUrl($url, $this->images[$url]['alt'], false, $parentPostId, 'image');
+            unset($this->waiting[$url]);
+            $this->settle($url, $this->images[$url], $got);
+        }
+        $this->rewrite();
+
+        return ! $this->mapped->failed();
+    }
+
+    /**
+     * Gives the post the record created the attachments it stored for it.
+     */
+    public function attachTo(MediaImporter $media, int $postId): void
+    {
+        foreach ($this->mapped->media as $value) {
+            if (is_int($value)) {
+                $media->attach($value, $postId);
+            }
+        }
+        foreach ($this->stored as $item) {
+            $media->attach($item['id'], $postId);
+        }
+    }
+
+    /**
+     * @param array{alt: ?string, field: string, fail: ?string} $image
+     */
+    private function settle(string $url, array $image, MediaResult $found): void
+    {
+        if (null !== $found->warning) {
+            $message = str_starts_with($found->warning['message'], $url)
+                ? $found->warning['message']
+                : PortableTextHtml::shownUrl($url) . ': ' . $found->warning['message'];
+            if (null !== $image['fail']) {
+                $this->mapped->addError($image['fail'], $found->warning['code'], $message);
+            } else {
+                $this->dropped[$url] = true;
+                $this->mapped->addWarning($image['field'], 'image_dropped', $found->warning['code'] . ': ' . $message);
+            }
+            return;
+        }
+        if (null === $found->attachmentId) {
+            $this->waiting[$url] = true;
+            return;
+        }
+        $this->stored[$url] = ['id' => $found->attachmentId, 'src' => (string) $found->url];
+    }
+
+    /**
+     * The images past the record's limit (EmDash's `limitPortableText`): the record fails `portable_text_limit` when a
+     * field using one says `imageErrors: "fail"`; else they are left out.
+     *
+     * @param array<string, array{alt: ?string, field: string, fail: ?string}> $over
+     */
+    private function limit(array $over): void
+    {
+        $message = sprintf(
+            'The record has %d distinct images; at most %d are kept',
+            count($this->images),
+            self::MAX_IMAGES,
+        );
+        foreach ($over as $image) {
+            if (null !== $image['fail']) {
+                $this->mapped->addError($image['fail'], 'portable_text_limit', $message);
+                return;
+            }
+        }
+        foreach (array_keys($over) as $url) {
+            $this->dropped[(string) $url] = true;
+        }
+        $first = $over[(string) array_key_first($over)];
+        $this->mapped->addWarning($first['field'], 'image_dropped', $message . sprintf('; left out %d', count($over)));
+    }
+
+    private function rewrite(): void
+    {
+        foreach ($this->html as $name => $html) {
+            $this->mapped->fields[$name] = HtmlImages::rewrite($html, $this->stored, $this->dropped);
+        }
+    }
+}

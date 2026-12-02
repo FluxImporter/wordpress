@@ -119,7 +119,10 @@ final class EntitySnapshot
             if (! $parsed instanceof FieldTarget) {
                 continue;
             }
-            if ('core' === $parsed->kind) {
+            if ('core' === $parsed->kind && 'post_thumbnail' === $parsed->name) {
+                // The featured image is the post's `_thumbnail_id` meta (parity slice 9, spec I16).
+                $meta[] = '_thumbnail_id';
+            } elseif ('core' === $parsed->kind) {
                 $core = array_merge($core, match ($parsed->name) {
                     'post_date' => ['post_date', 'post_date_gmt'],
                     'role' => ['roles'],

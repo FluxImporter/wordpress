@@ -229,7 +229,8 @@ final class Journal
     }
 
     /**
-     * An attachment the job created (Task 12 calls it as it creates one): a rollback deletes it when nothing uses it.
+     * An attachment the job created (`MediaImporter` calls it as it stores one, parity slice 9): a rollback deletes it
+     * when nothing uses it.
      */
     public function attachment(int $jobId, int $seq, int $attachmentId): void
     {
@@ -249,6 +250,29 @@ final class Journal
             $now,
         );
         $this->wpdb->query((string) $sql);
+    }
+
+    /**
+     * The attachments the job created, among `$ids` (all of them when null).
+     *
+     * @param  list<int>|null $ids
+     * @return list<int>
+     */
+    public function attachments(int $jobId, ?array $ids = null): array
+    {
+        if ([] === $ids) {
+            return [];
+        }
+        $in = null === $ids ? '' : ' AND object_id IN (' . implode(',', array_map('intval', $ids)) . ')';
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT object_id FROM {$this->table()} WHERE job_id = %d AND kind = %s{$in}",
+            $jobId,
+            self::ATTACHMENT,
+        );
+        $found = $this->wpdb->get_col((string) $sql);
+
+        return array_values(array_map('intval', is_array($found) ? $found : []));
     }
 
     /**

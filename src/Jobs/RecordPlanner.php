@@ -174,7 +174,9 @@ final class RecordPlanner
                     $decision['changes'][] = [
                         'field' => $name,
                         'before' => null,
-                        'after' => self::shown($name, $value, $newTerms),
+                        'after' => self::isMedia($t, $name)
+                            ? self::mediaShown($mapped->media[$name] ?? null)
+                            : self::shown($name, $value, $newTerms),
                     ];
                 }
             }
@@ -204,7 +206,22 @@ final class RecordPlanner
         $current = [];
         foreach ($names as $name) {
             $value = $values[$name];
-            if (($stored[$name] ?? null) === $fingerprints[$name]) {
+            $media = self::isMedia($t, $name);
+            // A media mapping with `refresh` is always compared: its file may have changed (spec I7).
+            if (($stored[$name] ?? null) === $fingerprints[$name] && ! ($media && self::refreshes($t, $name))) {
+                continue;
+            }
+            if ($media) {
+                // The attachment the entity holds against the one the URL became (parity slice 9, spec I13).
+                $before = $this->current($t, $entity, $existing, $name, null)[0];
+                $current[$name] = Fingerprints::fingerprint($before);
+                $after = null === $value ? null : ($mapped->media[$name] ?? null);
+                if (! is_string($after) && $before === $after) {
+                    $decision['refresh'] = true;
+                    $decision['refreshed'][] = $name;
+                    continue;
+                }
+                $decision['changes'][] = ['field' => $name, 'before' => $before, 'after' => self::mediaShown($after)];
                 continue;
             }
             [$before, $after, $how] = $this->current($t, $entity, $existing, $name, $value);
@@ -426,6 +443,9 @@ final class RecordPlanner
         if (! $parsed instanceof FieldTarget) {
             return [null, $value, $how];
         }
+        if (self::isMedia($t, $name)) {
+            return [self::attachmentHeld($entity, $id, $parsed), $value, Diff::PLAIN];
+        }
         switch ($parsed->kind) {
             case 'core':
                 if ('post' === $entity && 'post_date' === $parsed->name) {
@@ -457,6 +477,54 @@ final class RecordPlanner
             default:
                 return [null, $value, $how];
         }
+    }
+
+    /**
+     * Whether the mapping is an `image` or `file` mapping.
+     */
+    public static function isMedia(Template $t, string $name): bool
+    {
+        $type = $t->fields()[$name]['type'] ?? null;
+
+        return 'image' === $type || 'file' === $type;
+    }
+
+    private static function refreshes(Template $t, string $name): bool
+    {
+        return true === ($t->fields()[$name]['refresh'] ?? false);
+    }
+
+    /**
+     * How a change shows a media mapping's attachment: its id, or the URL a download would store (EmDash's
+     * `newMedia`).
+     */
+    private static function mediaShown(int|string|null $after): int|string|null
+    {
+        return is_string($after) ? 'new media from ' . $after : $after;
+    }
+
+    /**
+     * The attachment id the entity holds where a media mapping writes (spec I13): the featured image, a meta value,
+     * ACF's raw value; null for none, or for a prefixed field, which can't be read back.
+     */
+    private static function attachmentHeld(string $entity, int $id, FieldTarget $target): ?int
+    {
+        $raw = null;
+        if ('core' === $target->kind && 'post_thumbnail' === $target->name) {
+            $raw = get_post_meta($id, '_thumbnail_id', true);
+        } elseif ('meta' === $target->kind) {
+            $raw = get_metadata($entity, $id, $target->name, true);
+        } elseif ('acf' === $target->kind && function_exists('get_field')) {
+            $object = match ($entity) {
+                'user' => 'user_' . $id,
+                'term' => 'term_' . $id,
+                default => $id,
+            };
+            $raw = get_field($target->name, $object, false);
+        }
+        $held = is_numeric($raw) ? (int) $raw : 0;
+
+        return $held > 0 ? $held : null;
     }
 
     private static function core(string $entity, int $id, string $field): mixed

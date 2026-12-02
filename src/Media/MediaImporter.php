@@ -1,0 +1,386 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Media;
+
+use Closure;
+use FluxImporter\Jobs\Journal;
+use FluxImporter\Security\UrlGuard;
+use FluxImporter\Sources\Url\HttpTransport;
+use WP_Error;
+use WP_Post;
+
+/**
+ * Media from URLs (EmDash's `findMedia` and `obtainMedia`, `engine/media.ts`; spec I5-I11): a URL becomes an attachment
+ * once and is reused.
+ *
+ * - The URL map: each attachment the importer stored keeps, per URL it came from, `META_URL_PREFIX` + the SHA-256 of
+ *   the URL = `{url, etag, lastModified, jobId, fetchedAt}`, so a lookup reads the `meta_key` index.
+ * - The SHA-256 of its bytes (`META_SHA256`): a download whose bytes an attachment already has reuses it.
+ * - `refresh` asks again with the stored validators, at most once per job.
+ *
+ * A job's step works through a `session()`: its job, journal, author, upload limit and media deadline. Within one,
+ * each URL is obtained once, a failing URL is fetched once, and a download other than the step's first needs at least
+ * `MIN_LEFT_SECONDS` left, or `MediaDeferred` is thrown.
+ */
+final class MediaImporter
+{
+    public const META_SHA256 = '_flux_importer_sha256';
+
+    public const META_URL_PREFIX = '_flux_importer_url_';
+
+    /** The step's media deadline is its end plus this much (EmDash's `mediaDeadline`, the budget plus 20 s). */
+    public const DEADLINE_GRACE_SECONDS = 20.0;
+
+    /** The least time a download other than the step's first may start with (EmDash's `MEDIA_MIN_LEFT_MS`). */
+    public const MIN_LEFT_SECONDS = 5.0;
+
+    /** @var Closure(): float */
+    private readonly Closure $clock;
+
+    private readonly MediaFetcher $fetcher;
+
+    private int $jobId = 0;
+
+    private bool $journaled = false;
+
+    private int $authorId = 0;
+
+    private int $maxBytes = 0;
+
+    private float $deadline = 0.0;
+
+    private int $seq = 0;
+
+    private int $downloads = 0;
+
+    /** @var array<string, int> Attachments obtained in this session, by URL. */
+    private array $obtained = [];
+
+    /** @var array<string, array{code: string, message: string}> URLs that failed in this session. */
+    private array $failed = [];
+
+    /** @var array<int, true> Attachments this session created. */
+    private array $created = [];
+
+    /**
+     * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
+     */
+    public function __construct(
+        UrlGuard $guard,
+        HttpTransport $transport,
+        private readonly Journal $journal,
+        ?Closure $clock = null
+    ) {
+        $this->clock = $clock ?? static fn (): float => microtime(true);
+        $this->fetcher = new MediaFetcher($guard, $transport, $this->clock);
+    }
+
+    /**
+     * A session for one step of a job: `$journaled` journals each new attachment at the record's seq, `$authorId`
+     * owns it, `$maxBytes` limits a download, and no download outlives `$deadline` (Unix seconds).
+     */
+    public function session(int $jobId, bool $journaled, int $authorId, int $maxBytes, float $deadline): self
+    {
+        $session = clone $this;
+        $session->jobId = $jobId;
+        $session->journaled = $journaled;
+        $session->authorId = $authorId;
+        $session->maxBytes = $maxBytes;
+        $session->deadline = $deadline;
+        $session->seq = 0;
+        $session->downloads = 0;
+        $session->obtained = [];
+        $session->failed = [];
+        $session->created = [];
+
+        return $session;
+    }
+
+    /**
+     * The record whose media follow: its new attachments are journalled at `$seq`.
+     */
+    public function at(int $seq): void
+    {
+        $this->seq = $seq;
+    }
+
+    /**
+     * The URL map without the network (EmDash's `findMedia`): the attachment the URL became, a miss, or why the URL
+     * can't be used (`media_blocked`, or `media_type_not_allowed` for an attachment a mapping of `$kind` can't take).
+     */
+    public function lookup(string $url, string $kind = 'image'): MediaResult
+    {
+        try {
+            $this->fetcher->checkHost($url);
+        } catch (MediaError $e) {
+            return MediaResult::failed($e->errorCode, $e->getMessage());
+        }
+        $hit = $this->find($url);
+
+        return null === $hit ? MediaResult::miss() : $this->reuse($url, $hit['id'], $kind);
+    }
+
+    /**
+     * Whether this job already refreshed the URL (a refresh asks at most once per job).
+     */
+    public function refreshedByJob(string $url): bool
+    {
+        $hit = $this->find($url);
+
+        return null !== $hit && $this->jobId > 0 && (int) ($hit['row']['jobId'] ?? 0) === $this->jobId;
+    }
+
+    /**
+     * The attachment for `$url` (spec I11): a URL the map has as it is (unless `$refresh` and this job hasn't asked
+     * again yet), else a download stored with `media_handle_sideload()`, or the attachment that already has its bytes.
+     * A new attachment's parent is `$parentPostId` (0 for none yet: `attach()` sets it once the post exists) and a new
+     * image takes `$alt`. A failure is the result's warning.
+     *
+     * @throws MediaDeferred     When the step has no time left for this download.
+     * @throws MediaConfigError When the site can't store uploads at all.
+     */
+    public function fromUrl(
+        string $url,
+        ?string $alt,
+        bool $refresh,
+        int $parentPostId,
+        string $kind = 'image'
+    ): MediaResult {
+        try {
+            $url = MediaUrl::normalize($url);
+            $this->fetcher->checkHost($url);
+        } catch (MediaError $e) {
+            return MediaResult::failed($e->errorCode, $e->getMessage());
+        }
+        if (isset($this->obtained[$url])) {
+            return $this->reuse($url, $this->obtained[$url], $kind);
+        }
+        if (isset($this->failed[$url])) {
+            return MediaResult::failed($this->failed[$url]['code'], $this->failed[$url]['message']);
+        }
+        $hit = $this->find($url);
+        if (null !== $hit && (! $refresh || (int) ($hit['row']['jobId'] ?? 0) === $this->jobId)) {
+            return $this->reuse($url, $hit['id'], $kind);
+        }
+        $now = ($this->clock)();
+        $first = 0 === $this->downloads;
+        if (! $first && $this->deadline - $now < self::MIN_LEFT_SECONDS) {
+            throw new MediaDeferred();
+        }
+        $this->downloads++;
+        $fetched = null;
+        try {
+            $fetched = $this->fetcher->fetch(
+                $url,
+                $kind,
+                $this->maxBytes,
+                // The step's first download always gets its chance, so every step makes progress.
+                $first ? max($this->deadline, $now + self::MIN_LEFT_SECONDS) : $this->deadline,
+                null === $hit ? null : self::validator($hit['row']['etag'] ?? null),
+                null === $hit ? null : self::validator($hit['row']['lastModified'] ?? null),
+            );
+            if (304 === $fetched['status']) {
+                if (null === $hit) {
+                    return MediaResult::failed('media_http_error', 'The server answered HTTP 304');
+                }
+                $this->remember($hit['id'], $url, ['jobId' => $this->jobId] + $hit['row']);
+                $this->obtained[$url] = $hit['id'];
+                return $this->reuse($url, $hit['id'], $kind);
+            }
+            $type = MediaTypes::of($fetched['path'], $fetched['contentType'], $fetched['finalUrl']);
+            $mime = $type['ok'] ? $type['mime'] : null;
+            $problem = null === $mime ? ($type['message'] ?? '') : MediaTypes::problem($mime, $kind);
+            if (null === $mime || null !== $problem) {
+                $issue = ['code' => 'media_type_not_allowed', 'message' => $url . ': ' . $problem];
+                // A file no mapping can take is fetched once per session; one only an image mapping refuses is not.
+                if (null === $mime || null !== MediaTypes::problem($mime, 'file')) {
+                    $this->failed[$url] = $issue;
+                }
+                return MediaResult::failed($issue['code'], $issue['message']);
+            }
+            $sha = (string) hash_file('sha256', $fetched['path']);
+            $id = $this->byHash($sha);
+            if (null === $id) {
+                $filename = MediaTypes::filename($fetched['finalUrl'], $mime);
+                $id = $this->store($fetched['path'], $filename, $sha, $parentPostId);
+                if ($id instanceof MediaError) {
+                    $this->failed[$url] = $id->issue();
+                    return MediaResult::failed($id->errorCode, $id->getMessage());
+                }
+                if ('image' === $kind && null !== $alt && '' !== $alt) {
+                    update_post_meta($id, '_wp_attachment_image_alt', wp_slash($alt));
+                }
+            }
+            if (null !== $hit && $hit['id'] !== $id) {
+                // The URL now names other bytes: its map row moves, and the old attachment stays in the library.
+                delete_post_meta($hit['id'], self::key($url));
+            }
+            $this->remember($id, $url, [
+                'url' => $url,
+                'etag' => $fetched['etag'],
+                'lastModified' => $fetched['lastModified'],
+                'jobId' => $this->jobId,
+            ]);
+            $this->obtained[$url] = $id;
+
+            return $this->reuse($url, $id, $kind);
+        } catch (MediaError $e) {
+            // A download the step's deadline cut short is not the file's fault: the next step tries again.
+            if ($e->deadline && ! $first) {
+                throw new MediaDeferred();
+            }
+            $this->failed[$url] = $e->issue();
+            return MediaResult::failed($e->errorCode, $e->getMessage());
+        } finally {
+            if (200 === ($fetched['status'] ?? null) && is_file($fetched['path'])) {
+                wp_delete_file($fetched['path']);
+            }
+        }
+    }
+
+    /**
+     * Makes `$postId` the parent of an attachment this job created without one (a create's media is downloaded before
+     * its post exists).
+     */
+    public function attach(int $attachmentId, int $postId): void
+    {
+        $attachment = get_post($attachmentId);
+        if (! $attachment instanceof WP_Post || 0 !== $attachment->post_parent || $postId <= 0) {
+            return;
+        }
+        $own = isset($this->created[$attachmentId]) || (
+            $this->journaled && null !== $this->journal->forObject($this->jobId, Journal::ATTACHMENT, $attachmentId)
+        );
+        if ($own) {
+            wp_update_post(['ID' => $attachmentId, 'post_parent' => $postId]);
+        }
+    }
+
+    /**
+     * The URL map's meta key of a normalized URL.
+     */
+    public static function key(string $url): string
+    {
+        return self::META_URL_PREFIX . hash('sha256', $url);
+    }
+
+    /**
+     * A hit as a result, when a mapping of `$kind` can take it.
+     */
+    private function reuse(string $url, int $id, string $kind): MediaResult
+    {
+        $problem = MediaTypes::problem((string) get_post_mime_type($id), $kind);
+        if (null !== $problem) {
+            return MediaResult::failed('media_type_not_allowed', $url . ': ' . $problem);
+        }
+        $src = wp_get_attachment_url($id);
+
+        return new MediaResult($id, false === $src ? null : $src, null);
+    }
+
+    /**
+     * The attachment the URL map names for `$url`, outside the Trash, and its row.
+     *
+     * @return array{id: int, row: array<string, mixed>}|null
+     */
+    private function find(string $url): ?array
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the URL map's lookup, by meta_key
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s ORDER BY meta_id DESC LIMIT 5",
+            self::key($url),
+        ));
+        foreach ((array) $rows as $row) {
+            $id = (int) ($row->post_id ?? 0);
+            $post = get_post($id);
+            if ($post instanceof WP_Post && 'attachment' === $post->post_type && 'trash' !== $post->post_status) {
+                $data = get_post_meta($id, self::key($url), true);
+                return ['id' => $id, 'row' => is_array($data) ? $data : []];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The attachment the importer stored with these bytes (spec I6): `meta_key` and `meta_value`, over the importer's
+     * own attachments only.
+     */
+    private function byHash(string $sha): ?int
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the dedupe after a download
+        $ids = $wpdb->get_col($wpdb->prepare(
+            "SELECT m.post_id FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id"
+            . " WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_type = 'attachment' AND p.post_status <> 'trash'"
+            . ' ORDER BY m.post_id LIMIT 1',
+            self::META_SHA256,
+            $sha,
+        ));
+
+        return [] === $ids ? null : (int) $ids[0];
+    }
+
+    /**
+     * Stores the file as an attachment and journals it before anything else.
+     *
+     * @throws MediaConfigError When the uploads folder can't be used.
+     */
+    private function store(string $path, string $filename, string $sha, int $parent): int|MediaError
+    {
+        if (! function_exists('media_handle_sideload')) {
+            require_once ABSPATH . 'wp-admin/includes/media.php';
+            require_once ABSPATH . 'wp-admin/includes/file.php';
+            require_once ABSPATH . 'wp-admin/includes/image.php';
+        }
+        $uploads = wp_upload_dir();
+        if (false !== $uploads['error'] && '' !== (string) $uploads['error']) {
+            throw new MediaConfigError('WordPress cannot store media: ' . $uploads['error']);
+        }
+        // `media_handle_sideload()` moves the file it is given: a copy keeps the download for the caller to delete.
+        $copy = $path . '.upload';
+        if (! copy($path, $copy)) {
+            return new MediaError('media_upload_failed', 'WordPress refused the upload: the file could not be copied');
+        }
+        $id = media_handle_sideload(
+            ['name' => $filename, 'tmp_name' => $copy],
+            max(0, $parent),
+            null,
+            ['post_author' => $this->authorId],
+        );
+        if (is_file($copy)) {
+            wp_delete_file($copy);
+        }
+        if ($id instanceof WP_Error) {
+            return new MediaError('media_upload_failed', 'WordPress refused the upload: ' . $id->get_error_message());
+        }
+        $id = (int) $id;
+        $this->created[$id] = true;
+        if ($this->journaled) {
+            $this->journal->attachment($this->jobId, $this->seq, $id);
+        }
+        update_post_meta($id, self::META_SHA256, $sha);
+
+        return $id;
+    }
+
+    /**
+     * Keeps the URL's map row on the attachment.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function remember(int $id, string $url, array $row): void
+    {
+        $row['url'] = $url;
+        $row['fetchedAt'] = gmdate('Y-m-d\TH:i:s\Z', (int) ($this->clock)());
+        update_post_meta($id, self::key($url), wp_slash($row));
+    }
+
+    private static function validator(mixed $value): ?string
+    {
+        return is_string($value) && '' !== $value ? $value : null;
+    }
+}

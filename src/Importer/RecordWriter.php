@@ -92,11 +92,25 @@ final class RecordWriter
 
         $core = [];
         $extra = [];
+        $thumbnail = false;
         $prefixes = $this->prefixes();
         $keepStatus = false;
         foreach ($mapped->fields as $field => $value) {
             $field = (string) $field;
             $parsed = FieldTarget::parse($field, $entity, $prefixes);
+            $type = $t->fields()[$field]['type'] ?? null;
+            if (('image' === $type || 'file' === $type) && $sends($field)) {
+                // An attachment id (parity slice 9, spec I2): the URL was resolved before the write.
+                $value = null === $value ? null : ($mapped->media[$field] ?? null);
+                if (! is_int($value) && null !== $value) {
+                    $pending = sprintf('%s: media_pending: The file was not stored yet', $field);
+                    return ImportResult::failed($pending, $warnings);
+                }
+                if ($parsed instanceof FieldTarget && 'core' === $parsed->kind && 'post_thumbnail' === $parsed->name) {
+                    $thumbnail = ['id' => $value];
+                    continue;
+                }
+            }
             if (! $sends($field)) {
                 // A mapped status the update doesn't send is unchanged: it stays, and `publish` doesn't replace it.
                 $keepStatus = $keepStatus || ($parsed instanceof FieldTarget && 'core' === $parsed->kind
@@ -145,6 +159,20 @@ final class RecordWriter
 
         foreach ($extra as [$parsed, $value]) {
             $this->writeField($entity, $written, $parsed, $value);
+        }
+        if (false !== $thumbnail) {
+            // The featured image (template-format.md §3): an empty value removes it.
+            if (null === $thumbnail['id']) {
+                delete_post_thumbnail($written);
+            } elseif (
+                ! set_post_thumbnail($written, $thumbnail['id'])
+                && (int) get_post_thumbnail_id($written) !== $thumbnail['id']
+            ) {
+                $warnings[] = sprintf(
+                    'post_thumbnail: thumbnail_not_set: Attachment %d could not be set',
+                    $thumbnail['id'],
+                );
+            }
         }
         foreach ($keys as $name => $value) {
             update_metadata($entity, $written, $name, wp_slash($value));
