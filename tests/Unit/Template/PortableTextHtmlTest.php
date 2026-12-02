@@ -36,14 +36,15 @@ final class PortableTextHtmlTest extends TestCase
 
     public function test_removed_markup_warns_by_default_and_fails_on_request(): void
     {
-        $source = '<p onclick="x()">Hi</p><script>alert(1)</script><iframe src="x"></iframe>';
+        // Active content (`<script>`, `<iframe>`) needs WordPress's HTML API: the real-WordPress suite has it.
+        $source = '<p onclick="x()">Hi</p><blink>!</blink><marquee>x</marquee>';
 
         $warned = $this->html->convert($source, ['format' => 'html']);
-        self::assertSame('<p>Hi</p>', $warned['html']);
+        self::assertSame('<p>Hi</p>!x', $warned['html']);
         self::assertSame('removed_markup', $warned['warnings'][0]['code']);
         self::assertStringContainsString('onclick on <p>', $warned['warnings'][0]['message']);
-        self::assertStringContainsString('<script>', $warned['warnings'][0]['message']);
-        self::assertStringContainsString('<iframe>', $warned['warnings'][0]['message']);
+        self::assertStringContainsString('<blink>', $warned['warnings'][0]['message']);
+        self::assertStringContainsString('<marquee>', $warned['warnings'][0]['message']);
 
         $failed = $this->html->convert($source, ['format' => 'html', 'unknownMarkup' => 'fail']);
         self::assertNull($failed['html']);
@@ -71,7 +72,7 @@ final class PortableTextHtmlTest extends TestCase
 
     public function test_markup_that_leaves_nothing_is_empty(): void
     {
-        self::assertNull($this->html->convert('<script>x()</script>', ['format' => 'html'])['html']);
+        self::assertNull($this->html->convert('<blink></blink> ', ['format' => 'html'])['html']);
     }
 
     public function test_source_limits_are_emdash_s(): void

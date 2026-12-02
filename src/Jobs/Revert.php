@@ -395,8 +395,9 @@ final class Revert
          * @param int          $attachmentId The attachment.
          * @param int          $importId     The import being rolled back.
          */
-        $users = apply_filters('flux_importer/attachment_in_use', $users, $id, $import);
-        $users = is_array($users) ? array_values(array_map('strval', $users)) : [];
+        $filtered = apply_filters('flux_importer/attachment_in_use', $users, $id, $import);
+        // A listener that returns no list must not delete it: what is known to use it still counts (fix round 2, N6).
+        $users = is_array($filtered) ? array_values(array_map('strval', $filtered)) : $users;
         if ([] !== $users) {
             return new RecordRow(RecordRow::CONFLICT, $key, $id, 'delete', [], [[
                 'code' => 'attachment_in_use',

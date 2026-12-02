@@ -21,7 +21,7 @@ final class TemplateEngineTest extends TestCase
     protected function setUp(): void
     {
         $this->engine = new TemplateEngine(new PortableTextHtml(
-            static fn (string $html): string => (string) preg_replace('/<script\b.*?<\/script>/s', '', $html),
+            static fn (string $html): string => (string) preg_replace('/<(script|blink)\b.*?<\/\1>/s', '', $html),
         ));
     }
 
@@ -189,7 +189,7 @@ final class TemplateEngineTest extends TestCase
 
         $out = $this->engine->map($t, self::record([
             'id' => '1',
-            'body' => '<p>Hi</p><script>x()</script>',
+            'body' => '<p>Hi</p><blink></blink>',
             'summary' => '**Bold** move',
             'notes' => "a < b\nnext\n\nsecond",
         ]), new MapContext());

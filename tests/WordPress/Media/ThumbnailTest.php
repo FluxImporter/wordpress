@@ -301,6 +301,84 @@ final class ThumbnailTest extends TestCase
         self::assertStringContainsString('import ' . $second['id'], $kept[0]->errors[0]['message']);
     }
 
+    public function test_later_runs_keep_the_reuse_records_bounded(): void
+    {
+        $posts = $this->saveTemplate('Bounded posts', self::template());
+        $this->import($posts, $this->upload($this->csv('BA1', '/img/red.png')));
+        $image = (int) get_post_thumbnail_id(self::postFor('BA1'));
+        // Five more runs of the same feed, as a schedule makes them: nothing changes, so nothing is written.
+        for ($run = 0; $run < 5; $run++) {
+            $job = $this->import($posts, $this->upload($this->csv('BA1', '/img/red.png')));
+            self::assertSame(1, $job['counters']['unchanged'], (string) wp_json_encode($job));
+        }
+        self::assertSame([], get_post_meta($image, MediaImporter::META_USED_BY), 'runs that write nothing note nothing');
+
+        // Another feed writes records that use it, five times.
+        $pages = $this->saveTemplate('Bounded pages', self::pages());
+        for ($run = 0; $run < 5; $run++) {
+            $csv = "sku,name,photo,alt\nBB1,Lamp v" . $run . ',' . $this->server?->url('/img/red.png') . ",\n";
+            $job = $this->import($pages, $this->upload($csv));
+            self::assertSame(1, $job['counters'][0 === $run ? 'created' : 'updated'], (string) wp_json_encode($job));
+        }
+
+        self::assertCount(1, get_post_meta($image, MediaImporter::META_USED_BY), 'one row says another import uses it');
+        self::assertSame(1, $this->server?->hits());
+    }
+
+    public function test_rollback_after_a_run_that_changed_nothing_still_deletes_the_image(): void
+    {
+        $templateId = $this->saveTemplate('Unchanged then rolled back', self::template());
+        $first = $this->import($templateId, $this->upload($this->csv('RN1', '/img/red.png')));
+        $image = (int) get_post_thumbnail_id(self::postFor('RN1'));
+        $again = $this->import($templateId, $this->upload($this->csv('RN1', '/img/red.png')));
+        self::assertSame(1, $again['counters']['unchanged'], (string) wp_json_encode($again));
+
+        $rollback = Plugin::getInstance()->container()->get(Rollback::class);
+        $done = self::runner()->runToEnd($rollback->start((int) $first['id']));
+
+        self::assertSame(['completed', 2], [$done['status'], $done['counters']['reverted']], (string) wp_json_encode($done));
+        self::assertNull(get_post($image), 'the later run only looked it up');
+    }
+
+    public function test_a_filter_that_returns_no_list_keeps_what_uses_the_image(): void
+    {
+        $templateId = $this->saveTemplate('Broken veto', self::template());
+        $job = $this->import($templateId, $this->upload($this->csv('BV1', '/img/red.png')));
+        $image = (int) get_post_thumbnail_id(self::postFor('BV1'));
+        $other = self::factoryPost('Another post');
+        set_post_thumbnail($other, $image);
+        $broken = static fn (): mixed => null;
+        add_filter('flux_importer/attachment_in_use', $broken);
+        try {
+            $rollback = Plugin::getInstance()->container()->get(Rollback::class);
+            $done = self::runner()->runToEnd($rollback->start((int) $job['id']));
+        } finally {
+            remove_filter('flux_importer/attachment_in_use', $broken);
+        }
+
+        self::assertSame('completed', $done['status'], (string) wp_json_encode($done));
+        self::assertInstanceOf(\WP_Post::class, get_post($image), 'the post that shows it still counts');
+    }
+
+    /**
+     * Pages whose `image_id` meta holds the image: another feed that can reuse the posts' images.
+     *
+     * @return array<string, mixed>
+     */
+    private static function pages(): array
+    {
+        return [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'post', 'postType' => 'page'],
+            'key' => ['from' => 'sku'],
+            'fields' => [
+                'post_title' => ['type' => 'text', 'from' => 'name'],
+                'meta:image_id' => ['type' => 'image', 'from' => 'photo'],
+            ],
+        ];
+    }
+
     public function test_rollback_keeps_an_image_a_gallery_or_a_plugin_uses(): void
     {
         $templateId = $this->saveTemplate('Thumbnail galleries', self::template());

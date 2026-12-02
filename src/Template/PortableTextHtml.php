@@ -45,6 +45,26 @@ final class PortableTextHtml
     /** Alt text inside HTML is cut to this many characters (EmDash's `MAX_ALT_LENGTH`). */
     public const MAX_ALT_LENGTH = 1000;
 
+    /**
+     * Active content, removed with everything inside it before anything else reads the HTML (EmDash's `REMOVED`;
+     * fix round 2, N2): by tag name, whether an opener of the same name inside it nests (`<template>` in a
+     * `<template>`) rather than being ignored or closing it (`<form>`, `<button>`). The processor reads a raw-text
+     * element (`<script>`, `<style>`, `<iframe>`) whole, and a void one (`<embed>`, `<input>`) has no content.
+     */
+    private const REMOVED = [
+        'SCRIPT' => false, 'STYLE' => false, 'NOSCRIPT' => true, 'TEMPLATE' => true, 'IFRAME' => false,
+        'FRAME' => false, 'OBJECT' => true, 'EMBED' => false, 'VIDEO' => true, 'AUDIO' => true, 'CANVAS' => true,
+        'SVG' => true, 'MATH' => true, 'FORM' => false, 'INPUT' => false, 'BUTTON' => false, 'SELECT' => false,
+        'TEXTAREA' => false, 'LINK' => false, 'META' => false, 'BASE' => false, 'NOEMBED' => false,
+        'NOFRAMES' => false, 'XMP' => false, 'PLAINTEXT' => false, 'TITLE' => false,
+    ];
+
+    /** Elements the processor reads whole, with their content and closer, or that have none. */
+    private const WHOLE = [
+        'SCRIPT', 'STYLE', 'IFRAME', 'NOEMBED', 'NOFRAMES', 'XMP', 'TEXTAREA', 'TITLE', 'FRAME', 'EMBED', 'INPUT',
+        'LINK', 'META', 'BASE',
+    ];
+
     /** @var Closure(string): string */
     private readonly Closure $sanitize;
 
@@ -109,16 +129,26 @@ final class PortableTextHtml
                 ]], 'warnings' => []];
             }
         }
+        // Active content goes first, with what is inside it: a lazy image's `<noscript>` fallback, an image in a
+        // `<script>` (fix round 2, N2).
+        $stripped = self::strip($html);
+        if (null === $stripped) {
+            return ['html' => null, 'errors' => [[
+                'code' => 'portable_text_failed',
+                'message' => 'The HTML could not be converted: WordPress\'s HTML API could not remove active content',
+            ]], 'warnings' => []];
+        }
         // Each image's source and each link's address are settled on the HTML as written, before the sanitiser drops
         // what it doesn't allow (a `data:` placeholder, `srcset`), so a lazy image keeps its real source (fix round 1,
         // I1).
-        $addressed = self::addresses($html, $options);
+        $addressed = self::addresses($stripped['html'], $options);
         if ([] !== $addressed['errors']) {
             return ['html' => null, 'errors' => $addressed['errors'], 'warnings' => $addressed['warnings']];
         }
         $html = $addressed['html'];
-        $clean = ($this->sanitize)($html);
-        $removed = self::removed($html, $clean);
+        $sanitized = ($this->sanitize)($html);
+        $removed = array_values(array_unique([...$stripped['removed'], ...self::removed($html, $sanitized)]));
+        $clean = self::unread($sanitized, $addressed['images'], $addressed['warnings']);
         $warnings = [];
         if ([] !== $removed) {
             $shown = array_slice($removed, 0, self::LISTED);
@@ -146,19 +176,23 @@ final class PortableTextHtml
      * the URL map, the image's other sources go, and alt is cut to 1,000 characters (`alt_truncated`). An image whose
      * source can't be used is left out (`image_dropped`) or, with `imageErrors: "fail"`, fails `invalid_media_url`.
      *
+     * Also returns each image source it wrote, for `unread()`.
+     *
      * @param  array<string, mixed> $options
-     * @return array{html: string, errors: list<Issue>, warnings: list<Issue>}
+     * @return array{html: string, errors: list<Issue>, warnings: list<Issue>, images: array<string, true>}
      */
     private static function addresses(string $html, array $options): array
     {
         if (false === stripos($html, '<a') && false === stripos($html, '<img')) {
-            return ['html' => $html, 'errors' => [], 'warnings' => []];
+            return ['html' => $html, 'errors' => [], 'warnings' => [], 'images' => []];
         }
         $base = is_string($options['baseUrl'] ?? null) ? $options['baseUrl'] : null;
         $skip = 'skip' === ($options['images'] ?? 'import');
         $dropped = 0;
         $invalid = [];
         $cut = 0;
+        $images = [];
+        $kept = 0;
         $tags = new HtmlTags($html);
         while ($tags->next_tag()) {
             $tag = $tags->get_tag();
@@ -181,7 +215,7 @@ final class PortableTextHtml
             }
             $raw = $skip ? '' : self::imageSource($tags);
             if ('' === $raw) {
-                $tags->removeTag();
+                $kept += $tags->removeImage() ? 0 : 1;
                 continue;
             }
             $absolute = MediaUrl::resolve($raw, $base);
@@ -196,7 +230,7 @@ final class PortableTextHtml
             }
             if (null === $url) {
                 $invalid[] = self::shownUrl($raw) . ': ' . $problem;
-                $tags->removeTag();
+                $kept += $tags->removeImage() ? 0 : 1;
                 continue;
             }
             // The image is the attachment the URL becomes: the remote file's other sources go.
@@ -204,6 +238,7 @@ final class PortableTextHtml
             foreach (['srcset', 'sizes', 'data-src', 'data-lazy-src', 'data-srcset', 'data-lazy-srcset'] as $name) {
                 $tags->remove_attribute($name);
             }
+            $images[$url] = true;
             $alt = $tags->get_attribute('alt');
             if (is_string($alt)) {
                 $alt = trim($alt);
@@ -216,6 +251,9 @@ final class PortableTextHtml
         }
         $html = $tags->get_updated_html();
         $warnings = [];
+        if ($kept > 0) {
+            $warnings[] = self::unremoved($kept);
+        }
         if ($dropped > 0) {
             $warnings[] = ['code' => 'link_dropped', 'message' => sprintf(
                 'Kept the text of %s without the address: a relative address needs the mapping\'s baseUrl',
@@ -245,8 +283,94 @@ final class PortableTextHtml
         }
 
         return $fail
-            ? ['html' => $html, 'errors' => $issues, 'warnings' => $warnings]
-            : ['html' => $html, 'errors' => [], 'warnings' => array_merge($warnings, $issues)];
+            ? ['html' => $html, 'errors' => $issues, 'warnings' => $warnings, 'images' => $images]
+            : ['html' => $html, 'errors' => [], 'warnings' => array_merge($warnings, $issues), 'images' => $images];
+    }
+
+    /**
+     * Removes the active elements (`REMOVED`) with what is inside them, read with WordPress's HTML API. Returns the
+     * HTML and the tags removed (`<script>`), or null when the API couldn't remove one.
+     *
+     * @return array{html: string, removed: list<string>}|null
+     */
+    private static function strip(string $html): ?array
+    {
+        $removed = [];
+        $found = false;
+        foreach (array_keys(self::REMOVED) as $name) {
+            if (false !== stripos($html, '<' . $name)) {
+                $found = true;
+                break;
+            }
+        }
+        if (! $found) {
+            return ['html' => $html, 'removed' => []];
+        }
+        $tags = new HtmlTags($html);
+        while ($tags->next_tag()) {
+            $name = (string) $tags->get_tag();
+            if (! isset(self::REMOVED[$name])) {
+                continue;
+            }
+            $gone = in_array($name, self::WHOLE, true)
+                ? $tags->removeTag()
+                : $tags->removeElement(self::REMOVED[$name]);
+            if (! $gone) {
+                return null;
+            }
+            $removed[] = '<' . strtolower($name) . '>';
+        }
+
+        return ['html' => $tags->get_updated_html(), 'removed' => array_values(array_unique($removed))];
+    }
+
+    /**
+     * The sanitised HTML without any image `addresses()` did not write (`$images`, by source; fix round 2, N2): no
+     * image the importer did not read (one in markup the API stopped at, or one the sanitiser left) is ever kept.
+     *
+     * @param array<string, true> $images
+     * @param list<Issue>         $warnings
+     */
+    private static function unread(string $clean, array $images, array &$warnings): string
+    {
+        if (false === stripos($clean, '<img')) {
+            return $clean;
+        }
+        $tags = new HtmlTags($clean);
+        $left = 0;
+        $kept = 0;
+        while ($tags->next_tag(['tag_name' => 'img'])) {
+            if (isset($images[$tags->text('src')])) {
+                continue;
+            }
+            ++$left;
+            $kept += $tags->removeImage() ? 0 : 1;
+        }
+        if (0 === $left) {
+            return $clean;
+        }
+        $warnings[] = ['code' => 'image_dropped', 'message' => sprintf(
+            'Left out %s the importer did not read',
+            self::plural($left, 'image'),
+        )];
+        if ($kept > 0) {
+            $warnings[] = self::unremoved($kept);
+        }
+
+        return $tags->get_updated_html();
+    }
+
+    /**
+     * The warning for images whose tag WordPress's HTML API could not remove: their sources were removed instead.
+     *
+     * @return Issue
+     */
+    public static function unremoved(int $n): array
+    {
+        return ['code' => 'image_dropped', 'message' => sprintf(
+            'Removed the source of %s: WordPress\'s HTML API could not remove the tag',
+            self::plural($n, 'image'),
+        )];
     }
 
     /**
@@ -276,21 +400,35 @@ final class PortableTextHtml
     }
 
     /**
-     * The `srcset` candidate with the largest width (`480w`) or density (`2x`); the first when none says.
+     * The `srcset` candidate with the largest width (`480w`) or density (`2x`); the first when none says. Candidates
+     * are read as the HTML standard reads them: a URL is a run of non-space characters, so it may hold commas
+     * (`c_scale,w_480`), less any it ends with; its descriptors run to the next comma.
      */
     private static function widest(string $srcset): ?string
     {
         $best = null;
         $bestSize = -1.0;
-        foreach (preg_split('/,\s+|,(?=\S+\s)/', $srcset) ?: [] as $candidate) {
-            $parts = preg_split('/\s+/', trim($candidate)) ?: [];
-            $url = $parts[0] ?? '';
-            if ('' === $url || 1 === preg_match('/^data:/i', $url)) {
+        $at = 0;
+        $length = strlen($srcset);
+        while ($at < $length) {
+            $at += strspn($srcset, ", \t\n\r\f", $at);
+            if ($at >= $length) {
+                break;
+            }
+            $url = substr($srcset, $at, strcspn($srcset, " \t\n\r\f", $at));
+            $at += strlen($url);
+            $descriptors = '';
+            $trimmed = rtrim($url, ',');
+            if ($trimmed === $url) {
+                $descriptors = substr($srcset, $at, strcspn($srcset, ',', $at));
+                $at += strlen($descriptors) + 1;
+            }
+            if ('' === $trimmed || 1 === preg_match('/^data:/i', $trimmed)) {
                 continue;
             }
-            $size = 1 === preg_match('/^(\d+(?:\.\d+)?)[wx]$/i', $parts[1] ?? '', $m) ? (float) $m[1] : 0.0;
+            $size = 1 === preg_match('/^\s*(\d+(?:\.\d+)?)[wx]\s*$/i', $descriptors, $m) ? (float) $m[1] : 0.0;
             if ($size > $bestSize) {
-                $best = $url;
+                $best = $trimmed;
                 $bestSize = $size;
             }
         }
