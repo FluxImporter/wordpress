@@ -98,6 +98,11 @@ final class JobsEndpoint extends BaseEndpoint
         if (is_string($delimiter) && '' !== $delimiter) {
             $options['delimiter'] = $delimiter;
         }
+        // Parity slice 8 (spec M7): false, or { maxPercent }; the runner checks it against the template.
+        $missing = $request->get_param('missing');
+        if (null !== $missing) {
+            $options['missing'] = $missing;
+        }
         $publish = $request->get_param('publish');
         if (is_bool($publish)) {
             $options['publish'] = $publish;

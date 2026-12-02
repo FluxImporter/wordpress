@@ -38,6 +38,9 @@ final class XlsxReader implements ReaderInterface
 
     private int $rows = 0;
 
+    /** The rows of only unreadable cells the last conversion skipped (parity slice 8: records with no key). */
+    private int $skipped = 0;
+
     /**
      * @param int|null $maxBytes       The workbook limit; `maxBytes()` by default.
      * @param int|null $maxSourceBytes The limit on the converted records; `wp_max_upload_size()` by default.
@@ -128,6 +131,7 @@ final class XlsxReader implements ReaderInterface
     public function convert(string $path, array $source, string $to): ?ReaderError
     {
         $this->rows = 0;
+        $this->skipped = 0;
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_fopen, Generic.PHP.ForbiddenFunctions.Found
         $out = fopen($to, 'wb');
         if (false === $out) {
@@ -157,6 +161,15 @@ final class XlsxReader implements ReaderInterface
         }
 
         return $error;
+    }
+
+    /**
+     * The rows of only unreadable cells the last `convert()` skipped: records whose key couldn't be read, so the
+     * missing phase is not run (parity slice 8, spec M8).
+     */
+    public function skipped(): int
+    {
+        return $this->skipped;
     }
 
     /**
@@ -305,6 +318,7 @@ final class XlsxReader implements ReaderInterface
             yield '{' . implode(',', $fields) . ('' === $rowField ? '' : $rowField . $row['number']) . '}';
         }
         $this->warnings = array_merge($renames, self::counts($converter, $width));
+        $this->skipped = $converter->skipped;
     }
 
     /**

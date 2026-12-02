@@ -59,8 +59,19 @@ final class EntitySnapshot
         'term' => ['name', 'slug', 'description', 'parent'],
     ];
 
-    /** The meta every imported entity carries: its key, its owner and its fingerprints. */
-    public const OWN_META = [Migrator::META_KEY, Migrator::META_OWNER, Fingerprints::META_KEY];
+    /**
+     * The meta every imported entity carries: its key, its owner and its fingerprints, and (parity slice 8) its owner's
+     * source, last job, written state and missing mark, so a rollback puts them back too.
+     */
+    public const OWN_META = [
+        Migrator::META_KEY,
+        Migrator::META_OWNER,
+        Fingerprints::META_KEY,
+        Owner::META_SOURCE,
+        Owner::META_JOB,
+        Owner::META_WRITTEN,
+        Owner::META_MISSING,
+    ];
 
     /** @var array<string, list<string>> The core fields always kept, whatever the template maps: what a recover needs. */
     private const ALWAYS = ['post' => ['post_status', 'post_name'], 'user' => [], 'term' => ['name', 'slug']];
@@ -174,7 +185,8 @@ final class EntitySnapshot
 
     /**
      * One fingerprint per part (`core.<field>`, `meta.<key>`, `terms.<taxonomy>`), and `modified` for a created post:
-     * what tells an entity changed since. `_flux_importer_fp` is left out: a later unchanged run may refresh it.
+     * what tells an entity changed since. `_flux_importer_fp`, `_flux_importer_job` and `_flux_importer_written` are
+     * left out: a later unchanged run may refresh them.
      *
      * @param  Snapshot $snapshot
      * @return array<string, string>
@@ -186,7 +198,8 @@ final class EntitySnapshot
             $parts['core.' . $field] = $value;
         }
         foreach ($snapshot['meta'] as $key => $values) {
-            if (Fingerprints::META_KEY !== $key) {
+            // The importer's bookkeeping a refresh rewrites is no change (parity slice 8: the job and written state).
+            if (! in_array($key, [Fingerprints::META_KEY, Owner::META_JOB, Owner::META_WRITTEN], true)) {
                 $parts['meta.' . $key] = $values;
             }
         }

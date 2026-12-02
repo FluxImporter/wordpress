@@ -63,7 +63,7 @@ const rowName = ( job ) =>
  * @return {Object} Counts by `RecordCounts` key.
  */
 const rollbackCounts = ( job ) => ( {
-	removed: job.plan?.toDelete ?? 0,
+	deleted: job.plan?.toDelete ?? 0,
 	reverted: job.plan?.toRestore ?? 0,
 	recovered: job.plan?.toBringBack ?? 0,
 	kept: job.plan?.kept ?? 0,

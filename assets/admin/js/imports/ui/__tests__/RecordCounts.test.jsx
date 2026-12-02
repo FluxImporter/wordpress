@@ -57,4 +57,13 @@ describe( 'RecordCounts', () => {
 		);
 		expect( many ).toHaveTextContent( /^1,200 conflicts$/ );
 	} );
+
+	it( 'reads what an import removed apart from what a rollback deleted', () => {
+		const { container } = render(
+			<RecordCounts counts={ { updated: 2, removed: 3, deleted: 1 } } />
+		);
+		expect( container ).toHaveTextContent(
+			'2 updated · 1 deleted · 3 removed'
+		);
+	} );
 } );

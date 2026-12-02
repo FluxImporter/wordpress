@@ -28,10 +28,13 @@ final class RecordRow
     /** A rollback's row: another user holds the post's edit lock, so it is kept. */
     public const LOCKED = 'locked';
 
+    /** The missing phase's row (parity slice 8, spec M15): the post was moved to the Trash or unpublished. */
+    public const REMOVED = 'removed';
+
     /** The statuses a row keeps once its record is done. */
     public const FINAL = [
         self::CREATED, self::UPDATED, self::UNCHANGED, self::FAILED, self::FILTERED, self::PLANNED, self::REVERTED,
-        self::CONFLICT, self::LOCKED,
+        self::CONFLICT, self::LOCKED, self::REMOVED,
     ];
 
     /** A rollback row's actions (spec R9), and the `undo` count each adds to. */
@@ -84,6 +87,7 @@ final class RecordRow
                 'update' => 'updated',
                 'unchanged' => 'unchanged',
                 'delete', 'restore', 'recover' => 'reverted',
+                'trash', 'unpublish' => 'removed',
                 default => null,
             };
         }

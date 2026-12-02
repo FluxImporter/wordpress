@@ -6,7 +6,7 @@ stable from 1.0.0: a context key may be added in a later version, and none is re
 | Hook | Fires |
 | --- | --- |
 | `flux_importer/record_written` | After a record creates or updates an entity, or a rollback restores one |
-| `flux_importer/record_removed` | After a rollback moves to the Trash a post an import created, or deletes a user or term it created (and, later, an import's missing-records phase trashes or unpublishes one) |
+| `flux_importer/record_removed` | After a rollback moves to the Trash a post an import created, or deletes a user or term it created, and after an import's missing-entries phase moves a post to the Trash or unpublishes it |
 | `flux_importer/job_finished` | Once each time a real import's or rollback's run ends |
 
 The constants are on `FluxImporter\Jobs\Hooks`: `Hooks::RECORD_WRITTEN`, `Hooks::RECORD_REMOVED` and
@@ -72,8 +72,17 @@ do_action( 'flux_importer/record_removed', int $object_id, array $context );
 Runs after a rollback removes an entity the import created: a post goes to the Trash (`action` `trash`), where an
 editor can still restore it, and a user or term is deleted (`delete`). With the Trash turned off (`EMPTY_TRASH_DAYS`
 0), WordPress deletes the post for good, comments included, and the action says so: `delete`. Its context is
-`record_written`'s, with `job_id` the rollback job and `rollback_of` the import, and `changes` empty. The import's
-missing-records phase, in a later version, will fire it with `action` `trash` or `unpublish`.
+`record_written`'s, with `job_id` the rollback job and `rollback_of` the import, and `changes` empty.
+
+An import whose template has `rules.missing` fires it from its missing-entries phase, once for each post of the
+template's owner that the feed no longer lists and that the phase moves to the Trash (`action` `trash`) or unpublishes
+to a draft (`unpublish`). Its `job_id` is the import, `key` the post's key, and `changes` the status change
+(`{"field": "status", "before": "publish", "after": "trashed"}`, or `"draft"`). It fires after the change, so the post
+is already in the Trash or a draft. With the Trash turned off the phase refuses `trash` before it starts, so nothing is
+deleted by choice; if a plugin's filter makes `wp_trash_post()` delete the post anyway, the action is `delete`. A phase
+that is refused (more missing than `maxPercent`, an owner shared with another saved source) or skipped (a feed with no
+keyed record) fires nothing, and neither does a dry run. Rolling the import back brings each post back and fires
+`record_written` with `action` `restore`.
 
 No hook fires when an editor brings a trashed post back from the Trash; a listener that needs to know can use core's
 `untrashed_post` action.

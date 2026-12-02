@@ -13,7 +13,7 @@ const COUNTS = {
 	/* translators: %s: a number of entries a rollback restored. */
 	reverted: ( n ) => _n( '%s restored', '%s restored', n, 'flux-importer' ),
 	/* translators: %s: a number of entries a rollback deleted. */
-	removed: ( n ) => _n( '%s deleted', '%s deleted', n, 'flux-importer' ),
+	deleted: ( n ) => _n( '%s deleted', '%s deleted', n, 'flux-importer' ),
 	recovered: ( n ) =>
 		/* translators: %s: a number of entries a rollback brought back from the Trash. */
 		_n( '%s brought back', '%s brought back', n, 'flux-importer' ),
@@ -29,6 +29,9 @@ const COUNTS = {
 	conflict: ( n ) => _n( '%s conflict', '%s conflicts', n, 'flux-importer' ),
 	/* translators: %s: a number of records. */
 	locked: ( n ) => _n( '%s locked', '%s locked', n, 'flux-importer' ),
+	removed: ( n ) =>
+		/* translators: %s: a number of entries an import moved to the Trash or unpublished, missing from its feed. */
+		_n( '%s removed', '%s removed', n, 'flux-importer' ),
 	/* translators: %s: a number of records. */
 	failed: ( n ) => _n( '%s failed', '%s failed', n, 'flux-importer' ),
 };
@@ -38,9 +41,10 @@ const ORDER = [
 	'created',
 	'updated',
 	'reverted',
-	'removed',
+	'deleted',
 	'recovered',
 	'kept',
+	'removed',
 	'unchanged',
 	'filtered',
 	'conflict',

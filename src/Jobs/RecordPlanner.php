@@ -31,7 +31,10 @@ use WP_User;
  *     errors: list<Issue>,
  *     fingerprints: array<string, string>,
  *     refresh: bool,
- *     adopted: bool
+ *     adopted: bool,
+ *     names: list<string>,
+ *     refreshed: list<string>,
+ *     republish: bool
  * }
  */
 final class RecordPlanner
@@ -58,9 +61,15 @@ final class RecordPlanner
      * A mapped `user_pass` is write-only (Ruling 28): it is not fingerprinted and shows as `PASSWORD_SET`. A new user
      * gets it; an existing one only when `rules.updateFields` names `user_pass` and it isn't already the password.
      *
+     * Parity slice 8 (spec M1, M2, M4, M18): `rules.mode` skips as EmDash's `modeSkip`; an update plans only the
+     * mappings `rules.updateFields` lists (`names`), keeping the others' fingerprints; `rules.protectEdited` drops the
+     * change of each mapping edited since the import last wrote it (the written state, `Owner::META_WRITTEN`); a key
+     * whose post the missing phase moved to the Trash is a `conflict`; and one the phase unpublished is published
+     * again when `$publish`.
+     *
      * @return Decision
      */
-    public function decide(Template $t, MappedRecord $mapped, ?RecordRow $prior = null): array
+    public function decide(Template $t, MappedRecord $mapped, ?RecordRow $prior = null, bool $publish = true): array
     {
         $entity = $t->entity() ?? 'post';
         $key = (string) $mapped->key;
@@ -94,6 +103,9 @@ final class RecordPlanner
             'fingerprints' => $fingerprints,
             'refresh' => false,
             'adopted' => $adopted,
+            'names' => array_map('strval', array_keys($values)),
+            'refreshed' => [],
+            'republish' => false,
         ];
         if (null !== $refused) {
             $decision['action'] = 'failed';
@@ -113,20 +125,23 @@ final class RecordPlanner
             ];
             return $decision;
         }
-        if ('create' === $mode && null !== $existing && ! $own) {
-            $decision['warnings'][] = [
-                'field' => 'key',
-                'code' => 'exists',
-                'message' => sprintf('An entry with the key "%s" exists; rules.mode is create', $key),
-            ];
-            return $decision;
+        if (null === $existing && 'post' === $entity) {
+            // A key whose post the missing phase moved to the Trash (EmDash's `trashedByImport`).
+            $trashed = $this->writer->trashed($t, $key);
+            $mark = null === $trashed ? null : Owner::mark($trashed);
+            if (null !== $trashed && 'trash' === ($mark['action'] ?? null)) {
+                $decision['action'] = 'conflict';
+                $decision['entityId'] = $trashed;
+                $decision['errors'][] = [
+                    'code' => 'missing_trashed',
+                    'message' => self::trashedMessage($mark['jobId']),
+                ];
+                return $decision;
+            }
         }
-        if ('update' === $mode && null === $existing) {
-            $decision['warnings'][] = [
-                'field' => 'key',
-                'code' => 'not_found',
-                'message' => sprintf('No entry has the key "%s"; rules.mode is update', $key),
-            ];
+        $skip = Rules::modeSkip($mode, $existing, $own ? RecordRow::WRITING : null, null);
+        if (null !== $skip) {
+            $decision['warnings'][] = $skip;
             return $decision;
         }
 
@@ -171,14 +186,33 @@ final class RecordPlanner
 
         $stored = get_metadata($entity, $existing, Fingerprints::META_KEY, true);
         $stored = is_array($stored) ? $stored : [];
-        foreach ($values as $name => $value) {
+        $listed = $t->rules()['updateFields'] ?? null;
+        $names = Rules::narrow(
+            $decision['names'],
+            is_array($listed) ? array_values(array_map('strval', $listed)) : null,
+        );
+        $decision['names'] = $names;
+        // An unlisted mapping keeps the fingerprint it has (EmDash's `narrowRecord`).
+        foreach (array_diff(array_keys($values), $names) as $name) {
+            if (is_string($stored[$name] ?? null)) {
+                $decision['fingerprints'][$name] = $stored[$name];
+            } else {
+                unset($decision['fingerprints'][$name]);
+            }
+        }
+        $protect = true === ($t->rules()['protectEdited'] ?? false);
+        $current = [];
+        foreach ($names as $name) {
+            $value = $values[$name];
             if (($stored[$name] ?? null) === $fingerprints[$name]) {
                 continue;
             }
             [$before, $after, $how] = $this->current($t, $entity, $existing, $name, $value);
+            $current[$name] = Fingerprints::fingerprint($before);
             if (! isset($newTerms[substr($name, 11)]) || [] === $newTerms[substr($name, 11)]) {
                 if (Diff::same($before, $after, $how)) {
                     $decision['refresh'] = true;
+                    $decision['refreshed'][] = $name;
                     continue;
                 }
             }
@@ -192,8 +226,94 @@ final class RecordPlanner
             $decision['changes'][] = ['field' => 'user_pass', 'before' => null, 'after' => self::PASSWORD_SET];
         }
         $decision['action'] = [] === $decision['changes'] ? 'unchanged' : 'update';
+        if ($protect) {
+            // Only a mapping the plan changes can be guarded (EmDash's `protectedMappings`).
+            $changed = array_values(array_intersect($names, array_column($decision['changes'], 'field')));
+            $guarded = Rules::edited($changed, Owner::written($entity, $existing), $current);
+            $kept = Rules::protect(
+                ['action' => $decision['action'], 'changes' => $decision['changes']],
+                $names,
+                $guarded,
+            );
+            $decision['action'] = $kept['plan']['action'];
+            $decision['changes'] = $kept['plan']['changes'];
+            $decision['warnings'] = array_merge($decision['warnings'], $kept['warnings']);
+            foreach ($kept['protected'] as $name) {
+                // Not written, so not fingerprinted: the next run compares it again.
+                if (is_string($stored[$name] ?? null)) {
+                    $decision['fingerprints'][$name] = $stored[$name];
+                } else {
+                    unset($decision['fingerprints'][$name]);
+                }
+            }
+        }
+        if ($publish && 'post' === $entity && ! array_key_exists('post_status', $values)) {
+            $mark = Owner::mark($existing);
+            if ('unpublish' === ($mark['action'] ?? null) && 'draft' === get_post_status($existing)) {
+                // The missing phase unpublished it, and its key is back (EmDash's own pending state).
+                $decision['republish'] = true;
+                $decision['changes'][] = ['field' => 'post_status', 'before' => 'draft', 'after' => 'publish'];
+                $decision['action'] = 'update';
+            }
+        }
 
         return $decision;
+    }
+
+    /**
+     * EmDash's `MISSING_TRASHED_MESSAGE`.
+     */
+    public static function trashedMessage(int $jobId): string
+    {
+        return sprintf(
+            'Not imported: the import moved this entry to Trash because it was missing from an earlier feed (job %d); '
+            . 'restore it from Trash, or roll that job back, then retry',
+            $jobId,
+        );
+    }
+
+    /**
+     * The written state after a write (spec M3): the fingerprint of what the entity holds now for each of `$names`
+     * over `$base` (the state it kept), and a post's status and modified time.
+     *
+     * @param  list<string>               $names
+     * @param  array<string, string>|null $base
+     * @return array<string, string>
+     */
+    public function writtenState(Template $t, int $id, array $names, ?array $base): array
+    {
+        $entity = $t->entity() ?? 'post';
+        $state = $base ?? [];
+        unset($state[Owner::STATUS], $state[Owner::MODIFIED]);
+        foreach ($this->held($t, $id, $names) as $name => $fp) {
+            $state[$name] = $fp;
+        }
+        if ('post' === $entity) {
+            clean_post_cache($id);
+            $state += Owner::postState($id);
+        }
+
+        return $state;
+    }
+
+    /**
+     * The fingerprint of what the entity holds for each mapping name (EmDash's `fingerprintsOf(currentForms)`).
+     *
+     * @param  list<string> $names
+     * @return array<string, string>
+     */
+    public function held(Template $t, int $id, array $names): array
+    {
+        $entity = $t->entity() ?? 'post';
+        $out = [];
+        foreach ($names as $name) {
+            if ('user_pass' === $name || str_starts_with($name, '@')) {
+                continue;
+            }
+            $out[$name] = Fingerprints::fingerprint($this->current($t, $entity, $id, $name, null)[0]);
+        }
+
+        return $out;
     }
 
     /**

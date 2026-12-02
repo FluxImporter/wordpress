@@ -58,7 +58,7 @@ export const jobName = ( job ) =>
 
 /**
  * A record row's action in words (EmDash's Preview: Create, Update, Unchanged, Failed,
- * Filtered).
+ * Filtered; and what the missing phase does to a post the feed no longer lists).
  *
  * @param {Object} row The record row.
  * @return {string} The words.
@@ -70,7 +70,20 @@ export function actionLabel( row ) {
 	if ( 'filtered' === row.status ) {
 		return __( 'Filtered', 'flux-importer' );
 	}
+	if ( 'conflict' === row.status ) {
+		return __( 'Conflict', 'flux-importer' );
+	}
+	if ( 'locked' === row.status ) {
+		return __( 'Locked', 'flux-importer' );
+	}
+	if ( 'unchanged' === row.status ) {
+		return __( 'Unchanged', 'flux-importer' );
+	}
 	switch ( row.action ) {
+		case 'trash':
+			return __( 'Move to Trash', 'flux-importer' );
+		case 'unpublish':
+			return __( 'Unpublish', 'flux-importer' );
 		case 'create':
 			return __( 'Create', 'flux-importer' );
 		case 'update':

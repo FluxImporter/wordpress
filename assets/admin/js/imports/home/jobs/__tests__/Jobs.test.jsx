@@ -562,6 +562,84 @@ describe( 'JobsTab after review', () => {
 		await within( dialog ).findByText( 'No records match this filter.' );
 	} );
 
+	it( 'reads what the missing phase removes, in the list and the plan', async () => {
+		const dry = job( {
+			id: 7,
+			dryRun: true,
+			counters: { created: 0, updated: 0, unchanged: 3, removed: 2 },
+		} );
+		answer( {
+			'GET jobs?dryRun=1': { items: [ dry ], hasMore: false, total: 1 },
+			'GET jobs/7/records?after=-1&limit=50': {
+				items: [
+					{
+						seq: 3,
+						status: 'planned',
+						sourceKey: 'K4',
+						entityId: 14,
+						action: 'trash',
+						changes: [
+							{
+								field: 'status',
+								before: 'publish',
+								after: 'trashed',
+							},
+						],
+						errors: [],
+						warnings: [],
+					},
+					{
+						seq: 4,
+						status: 'unchanged',
+						sourceKey: 'K5',
+						entityId: 15,
+						action: null,
+						changes: [],
+						errors: [],
+						warnings: [
+							{
+								code: 'missing_edited',
+								message:
+									'Left alone: the entry changed after the import last wrote it (an editor or another process)',
+							},
+						],
+					},
+				],
+				hasMore: false,
+				total: 2,
+			},
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( {
+						counters: { updated: 1, unchanged: 2, removed: 2 },
+					} ),
+				] ) }
+			/>
+		);
+		expect( screen.getByRole( 'table' ) ).toHaveTextContent(
+			'1 updated · 2 removed'
+		);
+
+		fireEvent.click( await screen.findByText( 'Dry runs: 1' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'View plan of Products' } )
+		);
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Dry run of Products',
+		} );
+		expect( dialog ).toHaveTextContent( '2 to remove' );
+		expect(
+			await within( dialog ).findByText( 'Move to Trash' )
+		).toBeInTheDocument();
+		expect( dialog ).toHaveTextContent( 'status: publish → trashed' );
+		expect( within( dialog ).getByText( 'Unchanged' ) ).toBeInTheDocument();
+		expect( dialog ).toHaveTextContent(
+			'Left alone: the entry changed after the import last wrote it'
+		);
+	} );
+
 	it( 'moves focus to the row when Run ends and its button goes', async () => {
 		answer( {
 			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },

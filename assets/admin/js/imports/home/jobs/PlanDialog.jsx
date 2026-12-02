@@ -17,6 +17,8 @@ const TILES = [
 		'unchanged',
 		( n ) => _n( 'unchanged', 'unchanged', n, 'flux-importer' ),
 	],
+	[ 'removed', ( n ) => _n( 'to remove', 'to remove', n, 'flux-importer' ) ],
+	[ 'conflict', ( n ) => _n( 'conflict', 'conflicts', n, 'flux-importer' ) ],
 	[ 'failed', ( n ) => _n( 'failed', 'failed', n, 'flux-importer' ) ],
 	[
 		'filtered',

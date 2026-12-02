@@ -47,7 +47,8 @@ use Throwable;
  *     origin?: string,
  *     scheduleId?: string|null,
  *     launch?: string|null,
- *     dryRunOf?: int
+ *     dryRunOf?: int,
+ *     missing?: mixed
  * }
  */
 final class JobRunner
@@ -84,6 +85,8 @@ final class JobRunner
 
     /** @var array<string, string> Template names by id, for the job view. */
     private array $names = [];
+
+    private ?Missing $missing = null;
 
     /**
      * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
@@ -130,6 +133,7 @@ final class JobRunner
                 400,
             );
         }
+        $missingLimit = self::missingLimit($template, $options);
         $delimiter = $options['delimiter'] ?? null;
         $problem = null === $delimiter ? null : CsvReader::delimiterProblem($delimiter);
         if (null !== $problem) {
@@ -151,8 +155,9 @@ final class JobRunner
         $warnings = $this->validator->jobWarnings($template);
         $converted = false;
         $recordTotal = null;
+        $skipped = 0;
         if ('xlsx' === $template->format()) {
-            [$stagedId, $columnsWarnings, $recordTotal] = $this->convert($path, $template);
+            [$stagedId, $columnsWarnings, $recordTotal, $skipped] = $this->convert($path, $template);
             $warnings = array_merge($warnings, $columnsWarnings);
             $path = null;
             $converted = true;
@@ -190,6 +195,9 @@ final class JobRunner
                 'fetched' => $converted && JobSource::SOURCE === $source->kind ? $fetchedId : null,
                 // A real import keeps a journal a rollback reads (parity slice 7, spec R3, R10).
                 'journal' => $dryRun ? null : true,
+                // Parity slice 8 (spec M7, M8): the missing phase's limit, and the sheet rows read without a key.
+                'missingLimit' => $missingLimit,
+                'skipped' => $skipped > 0 ? $skipped : null,
             ], static fn (mixed $v): bool => null !== $v),
             'created_by' => get_current_user_id(),
         ]);
@@ -301,9 +309,15 @@ final class JobRunner
             'status' => 'created',
             'record_total' => (int) $dry['cursor']['seq'],
             'counters' => JobCounters::of([]),
-            'warnings' => $dry['warnings'],
-            'stats' => ['journal' => true]
-                + array_diff_key($dry['stats'], ['launch' => true, 'announced' => true, 'run' => true]),
+            // The dry run's missing phase is its own: its warning and state stay with it.
+            'warnings' => array_values(array_filter(
+                (array) $dry['warnings'],
+                static fn (mixed $w): bool => $w !== ($dry['stats']['missing']['warning'] ?? null),
+            )),
+            'stats' => ['journal' => true] + array_diff_key(
+                $dry['stats'],
+                ['launch' => true, 'announced' => true, 'run' => true, 'missing' => true],
+            ),
             'created_by' => get_current_user_id(),
         ]);
         if (0 === $id) {
@@ -625,6 +639,12 @@ final class JobRunner
         if ('rollback' === $job['kind']) {
             return $this->rollback($job, $template, $holder, $seconds);
         }
+        if (in_array($job['stats']['missing']['stage'] ?? null, ['count', 'act'], true)) {
+            // The missing phase (parity slice 8) reads posts, not the source.
+            $budget = new ImportBudget($this->clock, null, null, $seconds);
+            $budget->start($seconds);
+            return $this->missingStep($job, $template, $holder, $budget, $job['counters']);
+        }
         $path = $this->path($job);
         if (null === $path) {
             return $this->fail($job, $holder, 'source_missing', 'The file this job reads is no longer stored');
@@ -644,6 +664,7 @@ final class JobRunner
         $budget = new ImportBudget($this->clock, null, null, $seconds);
         $budget->start($seconds);
         $counters = $job['counters'];
+        $read = (int) $job['cursor']['seq'];
 
         foreach ($reader->records($path, $template->source(), $options) as $seq => $value) {
             if ($value instanceof ReaderError && $value->fatal) {
@@ -655,6 +676,7 @@ final class JobRunner
                 $counters[$counter] = ($counters[$counter] ?? 0) + 1;
             }
             $at = $reader->position();
+            $read = (int) $at['seq'];
             $saved = $this->jobs->update($id, [
                 'cursor_offset' => $at['offset'],
                 'cursor_seq' => $at['seq'],
@@ -673,7 +695,78 @@ final class JobRunner
             }
         }
 
+        // Parity slice 8 (spec M8, M9): a completed first pass enters the missing phase, or completes.
+        $limit = $job['stats']['missingLimit'] ?? null;
+        if (is_array($limit)) {
+            $whole = Missing::wholeFeed($job);
+            $unkeyed = $this->records->unkeyed($id, $read) + (int) ($job['stats']['skipped'] ?? 0);
+            $entry = null === $whole
+                ? Missing::entry(['maxPercent' => (int) ($limit['maxPercent'] ?? 0)], $unkeyed, $counters)
+                : ['enter' => false, 'warning' => $whole];
+            if ($entry['enter']) {
+                $job['stats'] = ['missing' => Missing::start($read)] + $job['stats'];
+                if (! $this->jobs->update($id, ['stats' => $job['stats']], $holder, ['running'])) {
+                    return self::progress((array) $this->jobs->find($id), false);
+                }
+                return $this->missingStep($job, $template, $holder, $budget, $counters);
+            }
+            if (null !== $entry['warning']) {
+                return $this->complete($job, $holder, $counters, Missing::skipped($read, $entry['warning']));
+            }
+        }
+
+        return $this->complete($job, $holder, $counters, null);
+    }
+
+    /**
+     * The missing phase's step (parity slice 8, spec M11-M16), within the budget left; completes the job once done.
+     *
+     * @param array<string, mixed> $job
+     * @param array<string, int>   $counters
+     */
+    private function missingStep(
+        array $job,
+        Template $template,
+        string $holder,
+        ImportBudget $budget,
+        array $counters
+    ): JobProgress {
+        $id = (int) $job['id'];
+        $this->missing ??= new Missing($GLOBALS['wpdb'], $this->records, $this->journal, $this->planner);
+        $stats = $job['stats'];
+        $save = function (array $m, array $counters) use ($id, $holder, $stats): bool {
+            return $this->jobs->update($id, [
+                'counters' => $counters,
+                'stats' => ['missing' => $m] + $stats,
+            ], $holder, ['running']);
+        };
+        $result = $this->missing->run($job, $template, $job['stats']['missing'], $counters, $budget, $save);
+        if ($result['stopped'] || ! $result['done']) {
+            $now = (array) $this->jobs->find($id);
+            return self::progress($now, ! $result['stopped'] && 'running' === $now['status']);
+        }
+
+        return $this->complete($job, $holder, $result['counters'], $result['m']);
+    }
+
+    /**
+     * Completes the import with its counters and, when it had one, its missing phase's state and warning.
+     *
+     * @param array<string, mixed>      $job
+     * @param array<string, int>        $counters
+     * @param array<string, mixed>|null $missing
+     */
+    private function complete(array $job, string $holder, array $counters, ?array $missing): JobProgress
+    {
+        $id = (int) $job['id'];
         $patch = ['status' => 'completed', 'finished_at' => gmdate('Y-m-d H:i:s')];
+        if (null !== $missing) {
+            $patch['counters'] = $counters;
+            $patch['stats'] = ['missing' => $missing] + $job['stats'];
+            if (is_string($missing['warning'] ?? null)) {
+                $patch['warnings'] = array_merge((array) $job['warnings'], [$missing['warning']]);
+            }
+        }
         $done = $this->jobs->update($id, $patch, $holder, ['running']);
         if ($done) {
             // Announced from the run this step ended, not from a re-read a Resume may already have changed.
@@ -681,6 +774,37 @@ final class JobRunner
         }
 
         return self::progress((array) $this->jobs->find($id), false);
+    }
+
+    /**
+     * The job option `missing` (spec M7) checked against the template, and the limit it gives the job: null when the
+     * template has no `rules.missing`.
+     *
+     * @param  array<string, mixed> $options
+     * @return array{maxPercent: int}|false|null
+     * @throws JobException `invalid_options`.
+     */
+    private static function missingLimit(Template $template, array $options): array|false|null
+    {
+        $rule = $template->rules()['missing'] ?? null;
+        $option = $options['missing'] ?? null;
+        if (null === $option) {
+            return Rules::missingLimit(is_array($rule) ? $rule : null, null);
+        }
+        if (! is_array($rule)) {
+            throw new JobException(
+                'invalid_options',
+                'missing applies only to a template that removes missing entries (rules.missing)',
+                400,
+            );
+        }
+        $valid = false === $option || (is_array($option) && array_keys($option) === ['maxPercent']
+            && is_int($option['maxPercent']) && $option['maxPercent'] >= 0 && $option['maxPercent'] <= 100);
+        if (! $valid) {
+            throw new JobException('invalid_options', 'missing is false or { maxPercent } from 0 to 100', 400);
+        }
+
+        return Rules::missingLimit($rule, $option);
     }
 
     /**
@@ -733,7 +857,16 @@ final class JobRunner
         if ($mapped->filtered) {
             return $this->saved($id, $seq, new RecordRow(RecordRow::FILTERED), 'filtered');
         }
+        $entity = $template->entity() ?? 'post';
+        $owner = $template->owner();
         if ($mapped->failed()) {
+            if (! $job['dryRun'] && null !== $mapped->key) {
+                // A record of another owner takes the stamp away whatever its outcome (parity slice 8, spec M5).
+                $found = $this->writer->find($template, $mapped->key);
+                if (null !== $found) {
+                    Owner::drop($entity, $found, $owner);
+                }
+            }
             return $this->saved($id, $seq, new RecordRow(
                 RecordRow::FAILED,
                 $mapped->key,
@@ -744,8 +877,25 @@ final class JobRunner
                 $mapped->warnings,
             ), 'failed');
         }
-        $plan = $this->planner->decide($template, $mapped, $prior);
+        $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish']);
         $warnings = array_merge($mapped->warnings, $plan['warnings']);
+        $written = null !== $plan['entityId'] && 'conflict' !== $plan['action']
+            && ('unchanged' !== $plan['action'] || $plan['refresh']);
+        if (! $job['dryRun'] && null !== $plan['entityId'] && ! $written) {
+            Owner::drop($entity, $plan['entityId'], $owner);
+        }
+        if ('conflict' === $plan['action']) {
+            // Its post is in the Trash, moved there by the missing phase (spec M18).
+            return $this->saved($id, $seq, new RecordRow(
+                RecordRow::CONFLICT,
+                $mapped->key,
+                $plan['entityId'],
+                null,
+                [],
+                $plan['errors'],
+                $warnings,
+            ), 'conflict');
+        }
         if ('failed' === $plan['action']) {
             return $this->saved($id, $seq, new RecordRow(
                 RecordRow::FAILED,
@@ -769,7 +919,6 @@ final class JobRunner
             ), (string) (new RecordRow(RecordRow::PLANNED, null, null, $plan['action']))->counter());
         }
 
-        $entity = $template->entity() ?? 'post';
         $repairing = null !== $prior && RecordRow::WRITING === $prior->status;
         $journaled = true === ($job['stats']['journal'] ?? false);
         $key = (string) $mapped->key;
@@ -777,6 +926,8 @@ final class JobRunner
         if ('unchanged' === $plan['action'] && ! $repairing) {
             if ($plan['refresh'] && null !== $plan['entityId']) {
                 update_metadata($entity, $plan['entityId'], Fingerprints::META_KEY, $plan['fingerprints']);
+                $this->stamp($job, $template, $plan['entityId'], $plan['refreshed'], false);
+                Owner::drop($entity, $plan['entityId'], $owner);
             }
             return $this->saved($id, $seq, new RecordRow(
                 RecordRow::UNCHANGED,
@@ -831,6 +982,15 @@ final class JobRunner
                 $warnings[] = self::error($warning);
             }
         }
+        if ($plan['republish']) {
+            wp_publish_post($entityId);
+        }
+        $created = 'create' === $action;
+        $names = $created || $plan['adopted']
+            ? $plan['names']
+            : array_merge(array_intersect($plan['names'], array_column($changes, 'field')), $plan['refreshed']);
+        $this->stamp($job, $template, $entityId, $names, $created);
+        Owner::drop($entity, $entityId, $owner);
         if ($journaled) {
             $this->journal->wrote($id, $template, $key, $entityId);
         }
@@ -857,6 +1017,26 @@ final class JobRunner
             [],
             $warnings,
         ), $status);
+    }
+
+    /**
+     * Keeps the job, the written state of `$names` (spec M3) and, for a create from a saved source, that source on the
+     * entity; any missing mark goes.
+     *
+     * @param array<string, mixed> $job
+     * @param list<string>         $names
+     */
+    private function stamp(array $job, Template $template, int $entityId, array $names, bool $created): void
+    {
+        $entity = $template->entity() ?? 'post';
+        $base = $created ? null : Owner::written($entity, $entityId);
+        Owner::stamp(
+            $entity,
+            $entityId,
+            (int) $job['id'],
+            $this->planner->writtenState($template, $entityId, array_values(array_unique($names)), $base),
+            $created && JobSource::SOURCE === $job['sourceKind'] ? (string) $job['sourceRef'] : null,
+        );
     }
 
     /**
@@ -1142,7 +1322,8 @@ final class JobRunner
     /**
      * Converts the workbook into a staged JSON Lines file (spec J6).
      *
-     * @return array{0: string, 1: list<string>, 2: int} The staged id, the conversion's warnings and its row count.
+     * @return array{0: string, 1: list<string>, 2: int, 3: int} The staged id, the conversion's warnings, its row
+     *         count and the rows it skipped.
      * @throws JobException When the workbook can't be converted.
      */
     private function convert(?string $path, Template $template): array
@@ -1165,7 +1346,7 @@ final class JobRunner
             throw new JobException('source_error', $e->getMessage(), 500);
         }
 
-        return [$stagedId, $reader->warnings(), $reader->converted()];
+        return [$stagedId, $reader->warnings(), $reader->converted(), $reader->skipped()];
     }
 
     /**
@@ -1315,10 +1496,37 @@ final class JobRunner
             'rolledBackBy' => isset($job['stats']['rolledBackBy']) ? (int) $job['stats']['rolledBackBy'] : null,
             'rollbackOf' => 'rollback' === $job['kind'] ? (int) $job['sourceRef'] : null,
             'plan' => 'rollback' === $job['kind'] ? RollbackPlan::ofJob($job)->toArray() : null,
+            // Parity slice 8 (spec M15): the missing phase, when the import has one.
+            'missing' => self::missingView($job),
             'createdAt' => $job['createdAt'],
             'updatedAt' => $job['updatedAt'],
             'startedAt' => $job['startedAt'],
             'finishedAt' => $job['finishedAt'],
+        ];
+    }
+
+    /**
+     * The missing phase as the routes show it, or null.
+     *
+     * @param  array<string, mixed> $job
+     * @return array<string, mixed>|null
+     */
+    private static function missingView(array $job): ?array
+    {
+        $m = $job['stats']['missing'] ?? null;
+        if (! is_array($m)) {
+            return null;
+        }
+        $limit = $job['stats']['missingLimit'] ?? null;
+
+        return [
+            'stage' => (string) ($m['stage'] ?? 'done'),
+            'verdict' => $m['verdict'] ?? null,
+            'owned' => (int) ($m['owned'] ?? 0),
+            'found' => (int) ($m['found'] ?? 0),
+            'rows' => (int) ($m['rows'] ?? 0),
+            'removed' => (int) ($m['removed'] ?? 0),
+            'maxPercent' => is_array($limit) ? (int) ($limit['maxPercent'] ?? 0) : null,
         ];
     }
 
