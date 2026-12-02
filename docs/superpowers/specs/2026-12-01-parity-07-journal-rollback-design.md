@@ -62,23 +62,24 @@ slice's `remove` kind and fires `record_removed` itself), media (Task 12; it jou
 | --- | --- | --- |
 | Journal row | 1 MiB of JSON | `MAX_JOURNAL_BYTES` (1 MiB) |
 | Rollback step | `StepBudget::seconds()` | `budgetMs` per batch, 3 rows on Workers |
-| Retention | 30 days, from the hourly tick, 20 jobs and 20,000 rows a run | `RETENTION_DAYS_DEFAULT` 30, hourly, 150 storage calls a run |
+| Retention | 30 days, from the tick after its due schedules, 5 s, 20 jobs and 20,000 rows a run (journal rows deleted 200 at a time); hourly once caught up | `RETENTION_DAYS_DEFAULT` 30, hourly, 150 storage calls a run |
 | Rollbacks per import | 1 real; dry ones unlimited, cleared after an hour idle | 1 real |
 
 ## 4. Differences that remain
 
 - WordPress has no `journal: false` job option: a record whose snapshot is over 1 MiB fails `journal_too_large`.
 - "Edited since" compares fingerprints of the journalled parts (R5), not a revision. An editor's change to something the
-  template doesn't write (a featured image, an unmapped meta key) doesn't keep an updated entity, and the rollback
-  doesn't touch it either. A created post is kept for any save (`post_modified_gmt`). A post a cron run published from
+  template doesn't write (a featured image, an unmapped meta key, the content when only meta is mapped) doesn't keep an
+  updated entity, and the rollback doesn't touch it either (Ruling 32, as EmDash). A created post is kept for any save (`post_modified_gmt`). A post a cron run published from
   `future` reads as changed.
 - After a rollback restores an entity, the journal row of the import before it gets the new `post_modified_gmt`
   when the entity is again as that import left it, so rolling back newest first chains (EmDash's link hand-over).
 - Attachments the run created are deleted when nothing uses them (R8); EmDash keeps media. Terms a taxonomy mapping
   created stay, as in EmDash.
-- Prefixed destinations' fields aren't journalled; ACF repeater and group sub-fields aren't either (only the field's
-  own value and reference keys).
-- A created user who authors posts is kept (`rollback_has_content`); EmDash has no users.
+- A prefixed destination's fields are journalled only when it names its meta keys (`JournaledFieldInterface`);
+  otherwise a restore warns `rollback_partial` and leaves them as the import wrote them.
+- A created post goes to the Trash; a created user or term is deleted. A created entity others have built on is kept
+  (`rollback_has_content`, §6); EmDash has no users.
 - Rollbacks don't block a template's imports (R10).
 - Retention is a constant 30 days; EmDash's `retentionDays` setting has no WordPress screen yet.
 - `RollbackPlan` has `gone` beside the brief's four counts.
@@ -89,3 +90,27 @@ slice's `remove` kind and fires `record_removed` itself), media (Task 12; it jou
 2. **The dry rollback predicts the real one:** `RollbackTest::test_dry_rollback_counts_match_real_rollback`.
 3. **A killed step:** `RollbackTest::test_rollback_resumes_after_killed_step`.
 4. **Passwords:** a user rollback never touches `user_pass` (`RollbackTest::test_restores_meta_and_terms` covers users).
+
+## 6. Fix round 1 (WordPress Rulings 30-32)
+
+The review of the first cut changed these decisions. Where this section and §2 differ, this section holds.
+
+| # | Change | Source |
+| --- | --- | --- |
+| F1 | **R2: only what the template writes.** The scope names the core fields the template maps (with a post's `post_status` and `post_name`, which a recover needs, and a term's `name` and `slug`; `post_date` brings `post_date_gmt`, `role` brings the roles, `slug` and `publishAt` their fields), its meta keys, and the ACF sub-field keys of a `repeater`, `group` or `flexible_content` field (`<field>_<n>_…` or `<field>_…`, and their `_` reference keys, as `acf_get_field()` types it). A restore deletes sub-field keys the import added; a sub-field key added since is a change. A row journalled before this round has no `core` in its scope and keeps every field of R2. | Ruling 32; core review I5, I6. |
+| F2 | **R3: first touch wins.** A row already there is never taken again, so a retried write can't journal what a partly landed write left. `begin()` checks its INSERT: a failure refuses the record `journal_not_saved` before the entity is touched (as Ruling 26's rows); a failed `wrote()` is logged and keeps the entity at rollback. The object id goes through `prepare()` (`NULLIF(%d, 0)`). | Core review I3, M4, M9. |
+| F3 | **R6: a create the journal can't prove.** A create row with no id is gone (`nothing_to_roll_back`) unless the import's record row for it is still `writing` (a killed step). Then the post its key finds is moved to the Trash only when it was last saved within that step (from the row's `created_at` to the step budget and the lease's grace) and no other import's journal names it; otherwise it is kept, `rollback_unconfirmed`. A user or term is kept. | Ruling 30; core review I1. |
+| F4 | **R7: created entities.** A created post goes to the Trash (`wp_trash_post()`, `record_removed` `action` `trash`), a created user or term is deleted (`delete`). A created entity others have built on is kept (`conflict`, `rollback_has_content`): a post with comments, a menu item pointing at it or child entries; a user who authors posts, wrote comments or has a session (signed in); a term with entries filed under it. A delete a killed step began is finished on resume whatever the half-done delete changed. | Ruling 30; core review I2, M2. |
+| F5 | **R9: background steps.** A real rollback is inserted `paused` and turned `created` once the import names it (`rolledBackBy`), so nothing steps an unmarked one; a rollback whose import doesn't name it fails `rollback_not_marked`. After its due schedules, the tick steps unfinished real rollbacks (up to 5, as the user who started each) and asks for a continue tick while one has more; `Rollback::start()` schedules a tick at once. Closing the dialog no longer leaves a half-done rollback. A lost race to mark the import is `invalid_transition` 409 with `reason` (EmDash). Resume writes the job by `version`, so it can't drop `rolledBackBy` or `purging`. | Ruling 31; core review M1, M10, M11. |
+| F6 | **R13: time-bounded retention.** The tick runs retention after its due schedules with the time they left, at most 5 s, checked after each delete; a run stopped by a limit clears the hourly transient so the next tick carries on. | Core review I4. |
+| F7 | **Admin.** A dry rollback that would change nothing offers only Close. Focus goes back to the button that opened the dialog on Escape, Close, Keep the import and Cancel; to the row only when a real rollback took the button away. While it runs, the dialog says "You can close this. The rollback keeps running and shows in Jobs." The import's badge reads "Rolling back" until its listed rollback completes. Tiles are a two-column grid; the kept tile has the design's warm tint. Long names wrap. | Ruling 31; admin review I1-I3, M3, M4, M7. |
+
+**Deliberate differences from `Rollback.dc.html`** (keep them in a later design pass):
+
+- The third tile's hint is "Moved to Trash or unpublished by it", not "Removed as a missing entry": slice 8's missing
+  phase trashes or unpublishes (D3).
+- The kept tile's hint is "Edited since, locked or failed", not "Edited after the import", and the warning names all
+  three: WordPress keeps locked and failed entries as well as edited ones (R6).
+- The first tile's hint adds "Posts go to the Trash." (F4).
+- A rollback that would change nothing shows Close only, where the design has no such state (F7).
+- The badge reads "Rolling back" while the rollback runs (F7).

@@ -334,6 +334,28 @@ final class JobRepository
     }
 
     /**
+     * The real rollbacks waiting or running, oldest first: the tick steps them on (WordPress Ruling 31).
+     *
+     * @phpstan-impure
+     * @return list<array<string, mixed>>
+     */
+    public function unfinishedRollbacks(int $limit): array
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$t} WHERE kind = 'rollback' AND dry_run = 0 AND status IN (%s, %s)"
+            . ' ORDER BY id ASC LIMIT %d',
+            'created',
+            'running',
+            max(1, $limit),
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+
+        return array_values(array_map([self::class, 'decode'], is_array($rows) ? $rows : []));
+    }
+
+    /**
      * Whether a rollback job (dry or real) other than `$except` names the import.
      *
      * @phpstan-impure

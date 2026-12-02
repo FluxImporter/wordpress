@@ -6,6 +6,7 @@ namespace FluxImporter\Jobs;
 
 use Closure;
 use FluxImporter\Importer\RecordWriter;
+use FluxImporter\Importer\StepBudget;
 use FluxImporter\Template\Template;
 use RuntimeException;
 use WP_Error;
@@ -15,9 +16,11 @@ use WP_Term;
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
 /**
- * One journal row of a rollback (spec R6-R9, R12): whether its entity is kept, gone or reverted, and, for a real
- * rollback, the revert itself: a created entity deleted, an updated one given its values back, a removed one brought
- * back, a created attachment nothing uses deleted. A dry rollback decides the same and changes nothing.
+ * One journal row of a rollback (spec R6-R9, R12; WordPress Ruling 30): whether its entity is kept, gone or reverted,
+ * and, for a real rollback, the revert itself: a created post moved to the Trash and a created user or term deleted, an
+ * updated one given its values back, a removed one brought back, a created attachment nothing uses deleted. Only what
+ * the journal proves the import created goes, and never what others have built on since. A dry rollback decides the
+ * same and changes nothing.
  *
  * @phpstan-import-type Row from Journal
  * @phpstan-import-type Snapshot from EntitySnapshot
@@ -42,6 +45,7 @@ final class Revert
     public function row(array $row, array $job, Template $t, ?RecordRow $prior, Closure $mark): RecordRow
     {
         $resuming = null !== $prior && RecordRow::WRITING === $prior->status;
+        $finishing = $resuming && 'delete' === $prior->action;
         if (Journal::ATTACHMENT === $row['kind']) {
             return $this->attachment($row, $job, $t, $resuming, $mark);
         }
@@ -49,7 +53,7 @@ final class Revert
         $key = $row['sourceKey'];
         $id = $row['objectId'];
         if (null === $id) {
-            return $this->unconfirmed($row, $job, $t, $resuming, $mark);
+            return $this->unconfirmed($row, $job, $t, $resuming ? $prior->entityId : null, $mark);
         }
         $now = EntitySnapshot::read($entity, $id, $row['scope']);
         $action = match ($row['kind']) {
@@ -58,12 +62,24 @@ final class Revert
             default => 'restore',
         };
         if (null === $now) {
-            if ($resuming && 'delete' === $action) {
+            if ($finishing && 'delete' === $action) {
                 // Deleted before the step was killed: finish it.
                 $warnings = $this->removed($id, 'delete', $row, $job, $t, []);
                 return new RecordRow(RecordRow::REVERTED, $key, $id, 'delete', [], [], $warnings);
             }
             return self::gone($key, $id, $action, 'The entity no longer exists');
+        }
+        if ('delete' === $action && 'post' === $entity && 'trash' === get_post_status($id)) {
+            if ($finishing) {
+                // Moved to the Trash before the step was killed: finish it.
+                $warnings = $this->removed($id, 'trash', $row, $job, $t, []);
+                return new RecordRow(RecordRow::REVERTED, $key, $id, 'delete', [], [], $warnings);
+            }
+            return self::gone($key, $id, $action, 'It is in the Trash already');
+        }
+        if ($finishing && 'delete' === $action && ! $job['dryRun']) {
+            // A delete the killed step began: what it changed is no edit since (spec R9).
+            return $this->delete($row, $job, $t, $mark);
         }
         if ('post' === $entity && self::lockedBy($id) > 0) {
             return new RecordRow(RecordRow::LOCKED, $key, $id, $action, [], [[
@@ -108,7 +124,8 @@ final class Revert
     }
 
     /**
-     * A created entity: deleted, unless it is a user who authors posts.
+     * A created entity (Ruling 30): a post moved to the Trash, a user or term deleted, unless others have built on it
+     * since (`rollback_has_content`), which keeps it.
      *
      * @param Row                      $row
      * @param array<string, mixed>     $job
@@ -118,20 +135,69 @@ final class Revert
     {
         $id = (int) $row['objectId'];
         $key = $row['sourceKey'];
-        if ('user' === $row['entity'] && self::authored($id) > 0) {
+        $entity = $row['entity'];
+        $builtOn = self::builtOn($entity, $id);
+        if (null !== $builtOn) {
             return new RecordRow(RecordRow::CONFLICT, $key, $id, 'delete', [], [[
                 'code' => 'rollback_has_content',
-                'message' => sprintf('The user is the author of %d posts; it is kept', self::authored($id)),
+                'message' => $builtOn . '; it is kept',
             ]]);
         }
         if ($job['dryRun']) {
             return new RecordRow(RecordRow::PLANNED, $key, $id, 'delete');
         }
         $mark(new RecordRow(RecordRow::WRITING, $key, $id, 'delete'));
-        self::deleteEntity($row['entity'], $id);
-        $warnings = $this->removed($id, 'delete', $row, $job, $t, []);
+        self::deleteEntity($entity, $id);
+        $warnings = $this->removed($id, 'post' === $entity ? 'trash' : 'delete', $row, $job, $t, []);
 
         return new RecordRow(RecordRow::REVERTED, $key, $id, 'delete', [], [], $warnings);
+    }
+
+    /**
+     * What others have built on the created entity since (Ruling 30), or null: a post's comments, menu items or child
+     * posts; a user's posts, comments or sign-ins; a term's objects.
+     */
+    private static function builtOn(string $entity, int $id): ?string
+    {
+        global $wpdb;
+        if ('user' === $entity) {
+            if (self::authored($id) > 0) {
+                return sprintf('The user is the author of %d posts', self::authored($id));
+            }
+            $comments = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->comments} WHERE user_id = %d",
+                $id,
+            ));
+            if ($comments > 0) {
+                return sprintf('The user wrote %d comments', $comments);
+            }
+            $sessions = get_user_meta($id, 'session_tokens', true);
+            return is_array($sessions) && [] !== $sessions ? 'The user has signed in' : null;
+        }
+        if ('term' === $entity) {
+            $term = get_term($id);
+            $count = $term instanceof WP_Term ? (int) $term->count : 0;
+            return $count > 0 ? sprintf('%d entries are filed under the term', $count) : null;
+        }
+        $post = get_post($id);
+        if ($post instanceof WP_Post && (int) $post->comment_count > 0) {
+            return sprintf('The post has %d comments', (int) $post->comment_count);
+        }
+        $menus = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->postmeta} m JOIN {$wpdb->postmeta} t ON t.post_id = m.post_id"
+            . " AND t.meta_key = '_menu_item_type' AND t.meta_value = 'post_type'"
+            . " WHERE m.meta_key = '_menu_item_object_id' AND m.meta_value = %s",
+            (string) $id,
+        ));
+        if ($menus > 0) {
+            return 'A menu links to the post';
+        }
+        $children = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_parent = %d AND post_type NOT IN ('revision')",
+            $id,
+        ));
+
+        return $children > 0 ? sprintf('The post has %d child entries', $children) : null;
     }
 
     /**
@@ -165,11 +231,19 @@ final class Revert
             $now = EntitySnapshot::read($entity, $id, $row['scope']) ?? $now;
         }
         $warnings = EntitySnapshot::restore($entity, $id, $now, $prior);
+        $unjournaled = $row['scope']['unjournaled'] ?? [];
+        if ([] !== $unjournaled) {
+            $warnings[] = [
+                'code' => 'rollback_partial',
+                'message' => sprintf(
+                    'Not put back: %s, whose destination doesn\'t say where it stores them; they are as the import '
+                    . 'wrote them',
+                    implode(', ', $unjournaled),
+                ),
+            ];
+        }
         if ('post' === $entity) {
-            $after = EntitySnapshot::read($entity, $id, $row['scope']);
-            if (null !== $after) {
-                $this->journal->handOver($entity, $id, (int) $row['jobId'], EntitySnapshot::fingerprints($after, true));
-            }
+            $this->journal->handOver($entity, $id, (int) $row['jobId']);
         }
         $failed = Hooks::recordWritten($id, self::context($row, $job, $t, 'restore', $changes));
         if (null !== $failed) {
@@ -180,42 +254,82 @@ final class Revert
     }
 
     /**
-     * A create whose id the journal never got (the import stopped between the write and `wrote()`): a post found by its
-     * key is moved to Trash, since the import can't show it made it; a user or term is kept.
+     * A create whose id the journal never got (Ruling 30). A write that failed, or that no step was in, made nothing:
+     * gone. One a killed step cut off (its record row still `writing`) may have made the post found by its key, which
+     * is moved to the Trash only when nothing says otherwise: saved within the step that began the write, and written
+     * by no other import since (EmDash's created-after-and-untouched test). A user or term, or any other post, is kept.
+     * `$resumed` is the post a killed step of this rollback was moving to the Trash.
      *
      * @param Row                      $row
      * @param array<string, mixed>     $job
      * @param  Closure(RecordRow): bool $mark
      * @throws RuntimeException When WordPress doesn't move the post to the Trash.
      */
-    private function unconfirmed(array $row, array $job, Template $t, bool $resuming, Closure $mark): RecordRow
+    private function unconfirmed(array $row, array $job, Template $t, ?int $resumed, Closure $mark): RecordRow
     {
         $key = $row['sourceKey'];
-        $found = null === $key ? null : $this->writer->find($t, $key);
-        if (null === $found) {
-            return self::gone($key, null, 'delete', 'The import did not create it');
-        }
-        if ('post' !== $row['entity']) {
-            return self::changed($key, $found, 'delete', ['core']);
-        }
-        $trashed = 'trash' === get_post_status($found);
-        if ($trashed && ! $resuming) {
-            return self::gone($key, $found, 'delete', 'It is in the Trash already');
-        }
         $warning = [
             'code' => 'rollback_trashed',
             'message' => 'The import may not have finished creating it, so it was moved to the Trash, not deleted',
         ];
+        if (null !== $resumed && 'trash' === get_post_status($resumed)) {
+            // Moved to the Trash before the rollback's step was killed: finish it.
+            $warnings = $this->removed($resumed, 'trash', $row, $job, $t, [$warning]);
+            return new RecordRow(RecordRow::REVERTED, $key, $resumed, 'delete', [], [], $warnings);
+        }
+        $write = $this->records->find($row['jobId'], $row['seq']);
+        if (null === $key || null === $write || RecordRow::WRITING !== $write->status) {
+            return self::gone($key, null, 'delete', 'The import did not create it');
+        }
+        $found = $this->writer->find($t, $key);
+        if (null === $found) {
+            return self::gone($key, null, 'delete', 'The import did not create it');
+        }
+        if ('post' !== $row['entity'] || ! $this->madeBy($row, $found)) {
+            return new RecordRow(RecordRow::CONFLICT, $key, $found, 'delete', [], [[
+                'code' => 'rollback_unconfirmed',
+                'message' => 'The journal can\'t show the import created it; it is kept',
+            ]]);
+        }
+        $builtOn = self::builtOn('post', $found);
+        if (null !== $builtOn) {
+            return new RecordRow(RecordRow::CONFLICT, $key, $found, 'delete', [], [[
+                'code' => 'rollback_has_content',
+                'message' => $builtOn . '; it is kept',
+            ]]);
+        }
         if ($job['dryRun']) {
             return new RecordRow(RecordRow::PLANNED, $key, $found, 'delete', [], [], [$warning]);
         }
         $mark(new RecordRow(RecordRow::WRITING, $key, $found, 'delete'));
-        if (! $trashed && ! wp_trash_post($found) instanceof WP_Post) {
+        if (! wp_trash_post($found) instanceof WP_Post) {
             throw new RuntimeException('post: it could not be moved to the Trash');
         }
         $warnings = $this->removed($found, 'trash', $row, $job, $t, [$warning]);
 
         return new RecordRow(RecordRow::REVERTED, $key, $found, 'delete', [], [], $warnings);
+    }
+
+    /**
+     * Whether the post the key finds is the cut-off write's own: last saved no sooner than the write began and within
+     * the step that began it (its budget and the lease's grace), and named by no other import's journal.
+     *
+     * @param Row $row
+     */
+    private function madeBy(array $row, int $postId): bool
+    {
+        $begun = $this->journal->begunAt($row['id']);
+        $post = get_post($postId);
+        if (null === $begun || ! $post instanceof WP_Post) {
+            return false;
+        }
+        $saved = strtotime($post->post_modified_gmt . ' UTC');
+        $window = (int) ceil(StepBudget::seconds()) + JobRunner::LEASE_GRACE_SECONDS;
+        if (false === $saved || $saved < $begun - 1 || $saved > $begun + $window) {
+            return false;
+        }
+
+        return ! $this->journal->namedByOthers('post', $postId, $row['jobId']);
     }
 
     /**
@@ -343,8 +457,9 @@ final class Revert
             }
             return;
         }
-        if (! wp_delete_post($id, true) instanceof WP_Post) {
-            throw new RuntimeException('post: it could not be deleted');
+        // Ruling 30: a created post goes to the Trash, where it can still be brought back.
+        if (! wp_trash_post($id) instanceof WP_Post) {
+            throw new RuntimeException('post: it could not be moved to the Trash');
         }
     }
 

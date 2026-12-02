@@ -6,7 +6,7 @@ stable from 1.0.0: a context key may be added in a later version, and none is re
 | Hook | Fires |
 | --- | --- |
 | `flux_importer/record_written` | After a record creates or updates an entity, or a rollback restores one |
-| `flux_importer/record_removed` | After a rollback deletes an entity an import created (and, later, an import's missing-records phase trashes or unpublishes one) |
+| `flux_importer/record_removed` | After a rollback moves to the Trash a post an import created, or deletes a user or term it created (and, later, an import's missing-records phase trashes or unpublishes one) |
 | `flux_importer/job_finished` | Once each time a real import's or rollback's run ends |
 
 The constants are on `FluxImporter\Jobs\Hooks`: `Hooks::RECORD_WRITTEN`, `Hooks::RECORD_REMOVED` and
@@ -47,7 +47,6 @@ An update writes only the fields that changed, so one that changes only meta or 
 | `owner` | `string` | The template's `owner`, or `''` |
 | `key` | `?string` | The record's key value |
 | `changes` | `list<array{field: string, before: mixed, after: mixed}>` | The fields the record changed; on a create, every field it set, with `before` null. A mapped `user_pass` is never passed: its `after` is the marker `"[set]"`, whatever type the template gives it |
-
 | `rollback_of` | `int` | Only for `restore`: the import the rollback undoes |
 
 A record the import finds unchanged writes nothing and fires nothing. A rollback fires `restore` for each entity it
@@ -70,10 +69,15 @@ add_action( 'flux_importer/record_written', function ( int $id, array $context )
 do_action( 'flux_importer/record_removed', int $object_id, array $context );
 ```
 
-Runs after a rollback deletes an entity the import created (`action` `delete`), or moves to the Trash a post the
-import may not have finished creating (`trash`). Its context is `record_written`'s, with `job_id` the rollback job and
-`rollback_of` the import, and `changes` empty. The import's missing-records phase, in a later version, will fire it
-with `action` `trash` or `unpublish`.
+Runs after a rollback removes an entity the import created: a post goes to the Trash (`action` `trash`), where an
+editor can still restore it, and a user or term is deleted (`delete`). Its context is `record_written`'s, with `job_id`
+the rollback job and `rollback_of` the import, and `changes` empty. The import's missing-records phase, in a later
+version, will fire it with `action` `trash` or `unpublish`.
+
+A rollback removes only what its journal shows the import created, and keeps an entity others have built on since: a
+post with comments, menu items or child entries, a user who has posts or comments or has signed in, a term with entries
+filed under it. A kept entity fires nothing. A rollback can be closed in the admin: the scheduler's tick carries it on
+in the background, so these hooks may run in a cron request, as the user who started the rollback.
 
 ## `flux_importer/job_finished`
 
@@ -106,6 +110,9 @@ add_action( 'flux_importer/job_finished', function ( int $job_id, array $summary
 ## Filters
 
 The filters the importer applies while it maps and writes a record stay as they were, `flux_importer/field_prefixes`
-and `flux_importer/destinations` among them. The actions `flux_importer/before_import`, `flux_importer/after_import`
+and `flux_importer/destinations` among them. A prefixed destination can implement
+`FluxImporter\Destination\JournaledFieldInterface` (its `metaKeys( $entity, $name )` names the meta keys its `write()`
+stores), so the run journal keeps those keys and a rollback puts them back. One that doesn't is left as the import
+wrote it, and the rollback's row warns `rollback_partial`. The actions `flux_importer/before_import`, `flux_importer/after_import`
 and `flux_importer/import/*` of the development versions were removed, with the engine that fired them, before 1.0.0;
 use the hooks above instead.

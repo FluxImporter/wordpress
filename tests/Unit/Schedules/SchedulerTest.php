@@ -229,6 +229,28 @@ final class SchedulerTest extends TestCase
         self::assertFalse($this->h->scheduler->workLeft());
     }
 
+    public function test_rollbacks_and_retention_take_what_the_due_schedules_leave(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->jobs->secondsPerStep = 4.0;
+
+        $this->h->scheduler->tick();
+
+        self::assertSame(['step', 'rollbacks 16.0', 'prune 5.0'], $this->h->jobs->calls, 'after the schedule\'s unit');
+        self::assertSame([], $GLOBALS['wp_test_cron'] ?? [], 'nothing is left');
+
+        $this->h->jobs->calls = [];
+        $this->h->jobs->rollbacksLeft = true;
+        $this->h->scheduler->tick();
+        self::assertSame(['rollbacks 20.0', 'prune 5.0'], $this->h->jobs->calls);
+        self::assertSame(
+            [['timestamp' => (int) $this->h->s->clock->now + 10, 'hook' => Scheduler::HOOK, 'args' => ['continue']]],
+            $GLOBALS['wp_test_cron'],
+            'a rollback left unfinished is continued soon',
+        );
+    }
+
     public function test_a_chunk_that_would_cross_the_budget_gets_only_what_is_left(): void
     {
         $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));

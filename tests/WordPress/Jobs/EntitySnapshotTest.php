@@ -30,9 +30,80 @@ final class EntitySnapshotTest extends TestCase
         ]);
 
         self::assertSame([
+            'core' => ['post_title', 'post_status', 'post_name'],
             'meta' => ['_flux_importer_key', '_flux_importer_id', '_flux_importer_fp', 'price', 'colour', '_colour'],
+            'acf' => [],
             'taxonomies' => ['category'],
-        ], EntitySnapshot::scope($template, []));
+            'unjournaled' => [],
+        ], EntitySnapshot::scope($template, []), 'only the core fields it writes, and the status and slug');
+
+        $users = Template::fromValidated([
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'user'],
+            'key' => ['from' => 'sku'],
+            'fields' => [
+                'user_login' => ['type' => 'text', 'from' => 'sku'],
+                'user_pass' => ['type' => 'text', 'from' => 'pass'],
+                'role' => ['type' => 'text', 'from' => 'role'],
+                'first_name' => ['type' => 'text', 'from' => 'first'],
+            ],
+        ]);
+        self::assertSame(['first_name', 'roles'], EntitySnapshot::scope($users, [])['core']);
+    }
+
+    public function test_acf_sub_fields_are_journalled_and_put_back(): void
+    {
+        $template = Template::fromValidated([
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'sku'],
+            'fields' => [
+                'acf:rows' => ['type' => 'json', 'from' => 'rows'],
+                'acf:box' => ['type' => 'json', 'from' => 'box'],
+                'acf:colour' => ['type' => 'text', 'from' => 'colour'],
+            ],
+        ]);
+        $types = ['rows' => 'repeater', 'box' => 'group', 'colour' => 'text'];
+        $scope = EntitySnapshot::scope($template, [], static fn (string $name): ?string => $types[$name] ?? null);
+        self::assertSame(['rows' => 'repeater', 'box' => 'group'], $scope['acf']);
+
+        $post = (int) wp_insert_post(['post_title' => 'Shelf', 'post_status' => 'publish']);
+        $before = [
+            'rows' => '2', '_rows' => 'field_r', 'rows_0_sub' => 'a', '_rows_0_sub' => 'field_s',
+            'rows_1_sub' => 'b', '_rows_1_sub' => 'field_s', 'box' => '', '_box' => 'field_b',
+            'box_inner' => 'x', '_box_inner' => 'field_i', 'rows_note' => 'not a sub-field', 'rowsy' => 'nor this',
+        ];
+        foreach ($before as $key => $value) {
+            add_post_meta($post, $key, $value);
+        }
+        $prior = (array) EntitySnapshot::read('post', $post, $scope);
+        self::assertArrayHasKey('_rows_1_sub', $prior['meta']);
+        self::assertArrayHasKey('box_inner', $prior['meta']);
+        self::assertArrayNotHasKey('rows_note', $prior['meta'], 'a repeater\'s rows are numbered');
+        self::assertArrayNotHasKey('rowsy', $prior['meta']);
+
+        // The import grows the repeater to three rows and changes the group.
+        update_post_meta($post, 'rows', '3');
+        update_post_meta($post, 'rows_0_sub', 'A');
+        add_post_meta($post, 'rows_2_sub', 'c');
+        add_post_meta($post, '_rows_2_sub', 'field_s');
+        update_post_meta($post, 'box_inner', 'y');
+        $now = (array) EntitySnapshot::read('post', $post, $scope);
+        self::assertContains('meta.rows_2_sub', EntitySnapshot::changedParts(
+            EntitySnapshot::fingerprints($prior),
+            EntitySnapshot::fingerprints($now),
+        ), 'a sub-field row added since is a change');
+
+        EntitySnapshot::restore('post', $post, $now, $prior);
+
+        wp_cache_flush();
+        foreach ($before as $key => $value) {
+            self::assertSame([$value], get_post_meta($post, $key), $key);
+        }
+        self::assertSame([], get_post_meta($post, 'rows_2_sub'), 'the row the import added goes');
+        self::assertSame([], get_post_meta($post, '_rows_2_sub'));
     }
 
     public function test_fingerprints_tell_which_part_changed(): void

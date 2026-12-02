@@ -71,15 +71,56 @@ final class RetentionTest extends TestCase
         $c = Plugin::getInstance()->container();
         $jobs = new RunnerJobs($c->get(JobRunner::class), $c->get(JobRepository::class), $c->get(Retention::class));
 
-        $jobs->prune();
+        $jobs->prune(60.0);
         self::assertNull(self::jobRows()->find($first));
 
         $wpdb->update($wpdb->prefix . 'fluximporter_jobs', ['created_at' => $longAgo], ['id' => $second]);
-        $jobs->prune();
+        $jobs->prune(60.0);
         self::assertNotNull(self::jobRows()->find($second), 'within the hour the tick does not prune again');
 
         delete_transient(RunnerJobs::PRUNED_TRANSIENT);
-        $jobs->prune();
+        $jobs->prune(60.0);
         self::assertNull(self::jobRows()->find($second));
+    }
+
+    public function test_retention_keeps_to_its_time_and_carries_on_at_the_next_tick(): void
+    {
+        global $wpdb;
+        $templateId = $this->saveTemplate('Budget');
+        $old = [];
+        foreach ([1, 2, 3] as $n) {
+            $old[] = (int) $this->import($templateId, $this->upload("sku,name,price\nB1,Lamp,{$n}\n"))['id'];
+        }
+        $longAgo = gmdate('Y-m-d H:i:s', time() - 40 * DAY_IN_SECONDS);
+        foreach ($old as $job) {
+            $wpdb->update($wpdb->prefix . 'fluximporter_jobs', ['created_at' => $longAgo], ['id' => $job]);
+        }
+        // Each look at the clock costs a second: a two-second run has time for a few deletes only.
+        $now = (float) time();
+        $clock = static function () use (&$now): float {
+            $now += 1.0;
+            return $now;
+        };
+        $c = Plugin::getInstance()->container();
+        $retention = new Retention(
+            $c->get(JobRepository::class),
+            $c->get(\FluxImporter\Jobs\RecordRepository::class),
+            $c->get(\FluxImporter\Jobs\Journal::class),
+            $c->get(JobRunner::class),
+            $clock,
+        );
+        $jobs = new RunnerJobs($c->get(JobRunner::class), $c->get(JobRepository::class), $retention);
+        $left = static fn (): int => count(array_filter($old, static fn (int $id): bool => null !== self::jobRows()->find($id)));
+
+        $jobs->prune(2.0);
+        self::assertGreaterThan(0, $left(), 'the run stopped at its time');
+        self::assertFalse(get_transient(RunnerJobs::PRUNED_TRANSIENT), 'so the next tick carries on');
+
+        for ($tick = 0; $tick < 10 && $left() > 0; ++$tick) {
+            $jobs->prune(2.0);
+        }
+        self::assertSame(0, $left(), 'later ticks finish it');
+        $jobs->prune(2.0);
+        self::assertNotFalse(get_transient(RunnerJobs::PRUNED_TRANSIENT), 'caught up, it waits an hour');
     }
 }

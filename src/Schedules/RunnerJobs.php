@@ -12,12 +12,19 @@ use FluxImporter\Jobs\Retention;
 
 /**
  * The job runner as a schedule drives it (spec J15): `create()` with `origin` `schedule`, then a step within the
- * seconds the tick has left.
+ * seconds the tick has left; and the tick's background work: unfinished real rollbacks stepped on (WordPress Ruling 31,
+ * as EmDash's pump) and retention.
  */
 final class RunnerJobs implements ScheduleJobs
 {
-    /** The transient that spaces retention runs an hour apart. */
+    /** The transient that spaces retention runs an hour apart once a run has caught up. */
     public const PRUNED_TRANSIENT = 'flux_importer_retention_ran';
+
+    /** At most this many unfinished rollbacks a tick steps. */
+    private const ROLLBACKS_PER_TICK = 5;
+
+    /** A rollback isn't stepped with less time than this. */
+    private const MIN_ROLLBACK_SECONDS = 1.0;
 
     public function __construct(
         private readonly JobRunner $runner,
@@ -67,12 +74,39 @@ final class RunnerJobs implements ScheduleJobs
         $this->runner->clearDryRuns();
     }
 
-    public function prune(): void
+    public function prune(float $seconds): void
     {
         if (false !== get_transient(self::PRUNED_TRANSIENT)) {
             return;
         }
+        // Set first: a request that dies mid-run waits the hour, as before.
         set_transient(self::PRUNED_TRANSIENT, 1, HOUR_IN_SECONDS);
-        $this->retention->prune();
+        if (! $this->retention->prune($seconds)['done']) {
+            // Stopped at its time or row limit: the next tick carries on.
+            delete_transient(self::PRUNED_TRANSIENT);
+        }
+    }
+
+    public function stepRollbacks(float $seconds): bool
+    {
+        $deadline = microtime(true) + $seconds;
+        $more = false;
+        foreach ($this->jobs->unfinishedRollbacks(self::ROLLBACKS_PER_TICK) as $job) {
+            $left = $deadline - microtime(true);
+            if ($left < self::MIN_ROLLBACK_SECONDS) {
+                return true;
+            }
+            // As the user who started it, as a schedule's import runs as the user who armed it.
+            $previous = get_current_user_id();
+            wp_set_current_user((int) $job['createdBy']);
+            try {
+                $status = $this->step((int) $job['id'], $left);
+            } finally {
+                wp_set_current_user($previous);
+            }
+            $more = $more || in_array($status, ['created', 'running'], true);
+        }
+
+        return $more;
     }
 }

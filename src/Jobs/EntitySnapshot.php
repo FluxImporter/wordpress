@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace FluxImporter\Jobs;
 
+use Closure;
 use FluxImporter\Destination\DestinationRegistry;
+use FluxImporter\Destination\JournaledFieldInterface;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\Template;
@@ -18,11 +20,22 @@ use WP_User;
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
 
 /**
- * What the journal keeps of an entity (spec R2, R5): its core fields, the raw stored values of every meta key the
- * template writes, and the term ids of every taxonomy it maps; their fingerprints; and putting them back (R7). A
- * user's password is never read.
+ * What the journal keeps of an entity (spec R2, R5; WordPress Ruling 32): the core fields the template writes, the raw
+ * stored values of every meta key it writes (with its ACF repeater, group and flexible content sub-fields, and the keys
+ * a prefixed destination names), and the term ids of every taxonomy it maps; their fingerprints; and putting them back
+ * (R7). A user's password is never read.
  *
- * @phpstan-type Scope array{meta: list<string>, taxonomies: list<string>}
+ * A scope's `core` lists the core fields; a row journalled before Ruling 32 has none and keeps every field of `CORE`.
+ * `acf` maps an ACF field whose values sit in sub-field keys to its type; `unjournaled` lists the prefixed fields whose
+ * destination doesn't name its meta keys, which a rollback can't put back.
+ *
+ * @phpstan-type Scope array{
+ *     core?: list<string>,
+ *     meta: list<string>,
+ *     acf?: array<string, string>,
+ *     taxonomies: list<string>,
+ *     unjournaled?: list<string>
+ * }
  * @phpstan-type Snapshot array{
  *     core: array<string, mixed>,
  *     meta: array<string, list<string>>,
@@ -33,7 +46,7 @@ use WP_User;
  */
 final class EntitySnapshot
 {
-    /** @var array<string, list<string>> The core fields journalled, by entity; never `user_pass`. */
+    /** @var array<string, list<string>> The core fields a journal may keep, by entity; never `user_pass`. */
     public const CORE = [
         'post' => [
             'post_title', 'post_content', 'post_excerpt', 'post_status', 'post_name', 'post_date', 'post_date_gmt',
@@ -49,6 +62,12 @@ final class EntitySnapshot
     /** The meta every imported entity carries: its key, its owner and its fingerprints. */
     public const OWN_META = [Migrator::META_KEY, Migrator::META_OWNER, Fingerprints::META_KEY];
 
+    /** @var array<string, list<string>> The core fields always kept, whatever the template maps: what a recover needs. */
+    private const ALWAYS = ['post' => ['post_status', 'post_name'], 'user' => [], 'term' => ['name', 'slug']];
+
+    /** ACF field types whose values sit in `<field>_…` sub-field keys. */
+    public const ACF_NESTED = ['repeater', 'group', 'flexible_content'];
+
     /** Core fields held as integers. */
     private const INTEGERS = ['post_author', 'post_parent', 'menu_order', 'parent'];
 
@@ -56,32 +75,74 @@ final class EntitySnapshot
     private const EXACT_TEXT = ['post_title', 'post_content', 'post_excerpt'];
 
     /**
-     * The meta keys and taxonomies a template writes: its `meta:` targets, its `acf:` fields with their `_<field>`
-     * reference keys, the importer's own keys, and the taxonomies it maps.
+     * What a template writes (Ruling 32): the core fields it maps (with the status and slug of a post, and a term's
+     * name and slug), its `meta:` targets, its `acf:` fields with their `_<field>` reference keys and, for a repeater,
+     * group or flexible content field, their sub-field keys, the meta keys a prefixed destination names, the importer's
+     * own keys, and the taxonomies it maps.
      *
      * @param  array<string, \FluxImporter\Destination\PrefixedFieldInterface>|null $prefixes
+     * @param  (Closure(string): ?string)|null                                      $acfType An ACF field's type by
+     *         name; ACF's own `acf_get_field()` by default.
      * @return Scope
      */
-    public static function scope(Template $t, ?array $prefixes = null): array
+    public static function scope(Template $t, ?array $prefixes = null, ?Closure $acfType = null): array
     {
         $entity = $t->entity() ?? 'post';
         $prefixes ??= DestinationRegistry::getInstance()->prefixes();
+        $acfType ??= static function (string $name): ?string {
+            $field = function_exists('acf_get_field') ? acf_get_field($name) : null;
+            return is_array($field) && is_string($field['type'] ?? null) ? $field['type'] : null;
+        };
+        $core = self::ALWAYS[$entity] ?? [];
         $meta = self::OWN_META;
+        $acf = [];
+        $unjournaled = [];
+        if (null !== $t->slug()) {
+            $core[] = FieldTarget::SLUG_FIELD[$entity] ?? '';
+        }
+        if (null !== $t->publishAt()) {
+            array_push($core, 'post_date', 'post_date_gmt', 'post_status');
+        }
         foreach (array_keys($t->fields()) as $field) {
             $parsed = FieldTarget::parse((string) $field, $entity, $prefixes);
             if (! $parsed instanceof FieldTarget) {
                 continue;
             }
-            if ('meta' === $parsed->kind) {
+            if ('core' === $parsed->kind) {
+                $core = array_merge($core, match ($parsed->name) {
+                    'post_date' => ['post_date', 'post_date_gmt'],
+                    'role' => ['roles'],
+                    default => [$parsed->name],
+                });
+            } elseif ('meta' === $parsed->kind) {
                 $meta[] = $parsed->name;
             } elseif ('acf' === $parsed->kind) {
                 $meta[] = $parsed->name;
                 $meta[] = '_' . $parsed->name;
+                $type = $acfType($parsed->name);
+                if (in_array($type, self::ACF_NESTED, true)) {
+                    $acf[$parsed->name] = (string) $type;
+                }
+            } else {
+                $destination = $prefixes[(string) $parsed->prefix] ?? null;
+                if ($destination instanceof JournaledFieldInterface) {
+                    $meta = array_merge($meta, $destination->metaKeys($entity, $parsed->name));
+                } else {
+                    $unjournaled[] = (string) $field;
+                }
             }
         }
+        // Kept in the order CORE lists them; a field CORE leaves out, the login or the password, is never kept.
+        $core = array_values(array_intersect(self::CORE[$entity] ?? self::CORE['post'], $core));
         $taxonomies = array_map('strval', array_keys($t->taxonomies()));
 
-        return ['meta' => array_values(array_unique($meta)), 'taxonomies' => $taxonomies];
+        return [
+            'core' => $core,
+            'meta' => array_values(array_unique(array_map('strval', $meta))),
+            'acf' => $acf,
+            'taxonomies' => $taxonomies,
+            'unjournaled' => $unjournaled,
+        ];
     }
 
     /**
@@ -92,13 +153,13 @@ final class EntitySnapshot
      */
     public static function read(string $entity, int $id, array $scope): ?array
     {
-        $core = self::core($entity, $id);
+        $core = self::core($entity, $id, $scope['core'] ?? self::CORE[$entity] ?? self::CORE['post']);
         if (null === $core) {
             return null;
         }
         $snapshot = [
             'core' => $core['fields'],
-            'meta' => self::meta($entity, $id, $scope['meta']),
+            'meta' => self::meta($entity, $id, $scope['meta'], $scope['acf'] ?? []),
             'terms' => [],
         ];
         foreach ($scope['taxonomies'] as $taxonomy) {
@@ -140,7 +201,8 @@ final class EntitySnapshot
     }
 
     /**
-     * The parts of `$written` whose fingerprint `$now` doesn't share (`modified` too unless `$ignoreModified`).
+     * The parts of `$written` whose fingerprint `$now` doesn't share (`modified` too unless `$ignoreModified`), and the
+     * parts `$now` has that `$written` hasn't (an ACF sub-field row added since).
      *
      * @param  array<string, string> $written
      * @param  array<string, string> $now
@@ -154,6 +216,11 @@ final class EntitySnapshot
                 continue;
             }
             if (($now[$part] ?? null) !== $fingerprint) {
+                $changed[] = (string) $part;
+            }
+        }
+        foreach (array_keys($now) as $part) {
+            if (! array_key_exists($part, $written) && 'modified' !== $part) {
                 $changed[] = (string) $part;
             }
         }
@@ -177,7 +244,8 @@ final class EntitySnapshot
                 $changes[] = ['field' => (string) $field, 'before' => $now['core'][$field] ?? null, 'after' => $value];
             }
         }
-        foreach ($prior['meta'] as $key => $values) {
+        foreach (self::metaKeys($now, $prior) as $key) {
+            $values = $prior['meta'][$key] ?? [];
             if (in_array($key, self::OWN_META, true) || ($now['meta'][$key] ?? []) === $values) {
                 continue;
             }
@@ -214,7 +282,9 @@ final class EntitySnapshot
     {
         $warnings = [];
         $type = 'user' === $entity ? 'user' : ('term' === $entity ? 'term' : 'post');
-        foreach ($prior['meta'] as $key => $values) {
+        foreach (self::metaKeys($now, $prior) as $key) {
+            // A key only `$now` has is an ACF sub-field row the import added: it goes.
+            $values = $prior['meta'][$key] ?? [];
             if (($now['meta'][$key] ?? []) === $values) {
                 continue;
             }
@@ -265,9 +335,38 @@ final class EntitySnapshot
     }
 
     /**
+     * The meta keys of either snapshot: `$prior`'s, then those only `$now` has.
+     *
+     * @param  Snapshot $now
+     * @param  Snapshot $prior
+     * @return list<string>
+     */
+    private static function metaKeys(array $now, array $prior): array
+    {
+        $keys = array_map('strval', array_keys($prior['meta']));
+
+        return array_values(array_unique(array_merge($keys, array_map('strval', array_keys($now['meta'])))));
+    }
+
+    /**
+     * @param  list<string> $only The fields kept.
      * @return array{fields: array<string, mixed>, modified: ?string}|null
      */
-    private static function core(string $entity, int $id): ?array
+    private static function core(string $entity, int $id, array $only): ?array
+    {
+        $core = self::allCore($entity, $id);
+        if (null === $core) {
+            return null;
+        }
+        $core['fields'] = array_intersect_key($core['fields'], array_flip($only));
+
+        return $core;
+    }
+
+    /**
+     * @return array{fields: array<string, mixed>, modified: ?string}|null
+     */
+    private static function allCore(string $entity, int $id): ?array
     {
         if ('user' === $entity) {
             $user = get_userdata($id);
@@ -307,36 +406,70 @@ final class EntitySnapshot
     }
 
     /**
-     * The raw stored values of each key, oldest first; a key with none has an empty list.
+     * The raw stored values of each key, oldest first; a key with none has an empty list. The sub-field keys of each
+     * `$acf` field are read too: `<field>_<n>_…` for a repeater or flexible content, `<field>_…` for a group, and their
+     * `_`-prefixed reference keys.
      *
-     * @param  list<string> $keys
+     * @param  list<string>          $keys
+     * @param  array<string, string> $acf
      * @return array<string, list<string>>
      */
-    private static function meta(string $entity, int $id, array $keys): array
+    private static function meta(string $entity, int $id, array $keys, array $acf = []): array
     {
         global $wpdb;
         $type = 'user' === $entity ? 'user' : ('term' === $entity ? 'term' : 'post');
         $table = _get_meta_table($type);
         $out = array_fill_keys($keys, []);
-        if (false === $table || [] === $keys) {
+        if (false === $table || ([] === $keys && [] === $acf)) {
             return $out;
         }
         $column = $type . '_id';
         $idColumn = 'user' === $type ? 'umeta_id' : 'meta_id';
-        $in = implode(', ', array_fill(0, count($keys), '%s'));
-        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- spread keys.
+        $where = [];
+        $args = [$id];
+        if ([] !== $keys) {
+            $where[] = 'meta_key IN (' . implode(', ', array_fill(0, count($keys), '%s')) . ')';
+            array_push($args, ...$keys);
+        }
+        $patterns = [];
+        foreach ($acf as $field => $fieldType) {
+            $field = (string) $field;
+            $where[] = 'meta_key LIKE %s OR meta_key LIKE %s';
+            array_push($args, $wpdb->esc_like($field . '_') . '%', $wpdb->esc_like('_' . $field . '_') . '%');
+            $numbered = 'group' === $fieldType ? '' : '\\d+_';
+            $patterns[] = '/^_?' . preg_quote($field, '/') . '_' . $numbered . '/';
+        }
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- spread keys and patterns.
         $sql = $wpdb->prepare(
-            "SELECT meta_key, meta_value FROM {$table} WHERE {$column} = %d AND meta_key IN ({$in})"
+            "SELECT meta_key, meta_value FROM {$table} WHERE {$column} = %d AND (" . implode(' OR ', $where) . ')'
             . " ORDER BY {$idColumn}",
-            $id,
-            ...$keys,
+            ...$args,
         );
         $rows = $wpdb->get_results((string) $sql, ARRAY_A);
         foreach (is_array($rows) ? $rows : [] as $row) {
-            $out[(string) $row['meta_key']][] = (string) $row['meta_value'];
+            $key = (string) $row['meta_key'];
+            if (! array_key_exists($key, $out) && ! self::matchesAny($patterns, $key)) {
+                // A key that only looks like a sub-field (`<field>_note` of a repeater).
+                continue;
+            }
+            $out[$key][] = (string) $row['meta_value'];
         }
 
         return $out;
+    }
+
+    /**
+     * @param list<string> $patterns
+     */
+    private static function matchesAny(array $patterns, string $key): bool
+    {
+        foreach ($patterns as $pattern) {
+            if (1 === preg_match($pattern, $key)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
