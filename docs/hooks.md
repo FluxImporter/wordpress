@@ -49,6 +49,12 @@ An update writes only the fields that changed, so one that changes only meta or 
 | `changes` | `list<array{field: string, before: mixed, after: mixed}>` | The fields the record changed; on a create, every field it set, with `before` null. A mapped `user_pass` is never passed: its `after` is the marker `"[set]"`, whatever type the template gives it |
 | `rollback_of` | `int` | Only for `restore`: the import the rollback undoes |
 
+A listener that saves the post itself (`wp_update_post()`, or a change to a field the template maps) moves its
+modified time, so the post looks edited since the import: a later missing-entries phase then keeps it (`missing_edited`)
+even when the feed no longer lists it, as it keeps any post someone changed. A template whose posts such a listener
+saves never removes them. Write to meta of your own (as below) when you only need to note the import; that changes
+neither.
+
 A record the import finds unchanged writes nothing and fires nothing. A rollback fires `restore` for each entity it
 gives its earlier values back to, including one it brings back from the Trash, after the values are written; an entity
 it keeps because it changed since the import fires nothing.
@@ -81,7 +87,9 @@ to a draft (`unpublish`). Its `job_id` is the import, `key` the post's key, and 
 is already in the Trash or a draft. With the Trash turned off the phase refuses `trash` before it starts, so nothing is
 deleted by choice; if a plugin's filter makes `wp_trash_post()` delete the post anyway, the action is `delete`. A phase
 that is refused (more missing than `maxPercent`, an owner shared with another saved source) or skipped (a feed with no
-keyed record) fires nothing, and neither does a dry run. Rolling the import back brings each post back and fires
+keyed record, or a schedule saved before it could choose a setting) fires nothing, and neither does a dry run. If
+PHP stops a step between the change and the hook, the next step (or the cancel, or the rollback) finishes the removal
+and fires the hook: at least once for each removal, as for `record_written`. Rolling the import back brings each post back and fires
 `record_written` with `action` `restore`.
 
 No hook fires when an editor brings a trashed post back from the Trash; a listener that needs to know can use core's

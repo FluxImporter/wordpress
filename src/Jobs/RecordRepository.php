@@ -40,7 +40,8 @@ final class RecordRepository
             // @phpstan-ignore argument.type
             "INSERT INTO {$t} (job_id, seq, status, source_key, entity_id, action, changes, errors, warnings,"
             . ' write_after, updated_at)'
-            . " VALUES (%d, %d, %s, %s, {$entity}, %s, %s, %s, %s, {$after}, %s)"
+            // A record without a key keeps NULL, which `unkeyed()` counts (parity slice 8 fix round 1, C1).
+            . " VALUES (%d, %d, %s, NULLIF(%s, ''), {$entity}, %s, %s, %s, %s, {$after}, %s)"
             . ' ON DUPLICATE KEY UPDATE status = VALUES(status),'
             . ' source_key = VALUES(source_key), entity_id = VALUES(entity_id), action = VALUES(action),'
             . ' changes = VALUES(changes), errors = VALUES(errors), warnings = VALUES(warnings),'
@@ -104,13 +105,15 @@ final class RecordRepository
 
     /**
      * The failed rows before `$beforeSeq` with no key (parity slice 8, spec M8): records whose key couldn't be read.
+     * A row saved before fix round 1 kept an empty key in place of NULL, so both count.
      */
     public function unkeyed(int $jobId, int $beforeSeq): int
     {
         $t = $this->table();
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
-            "SELECT COUNT(*) FROM {$t} WHERE job_id = %d AND seq < %d AND status = %s AND source_key IS NULL",
+            "SELECT COUNT(*) FROM {$t} WHERE job_id = %d AND seq < %d AND status = %s"
+            . " AND (source_key IS NULL OR source_key = '')",
             $jobId,
             $beforeSeq,
             RecordRow::FAILED,
@@ -120,12 +123,58 @@ final class RecordRepository
     }
 
     /**
-     * Which of `$keys` a row of the job before `$beforeSeq` has (parity slice 8, spec M10): the keys in the feed.
+     * Which of the candidate posts the job has a row for (parity slice 8, spec M10; fix round 1, I2, I3): `imported`,
+     * those a first-pass row (before `$fromSeq`) reached, by the post's id or by the exact key, so a key the feed
+     * re-cased still names its post; `own`, those the missing phase itself has a row for (a resumed step's).
+     *
+     * @param  list<array{id: int, key: string}> $candidates
+     * @return array{imported: list<int>, own: list<int>}
+     */
+    public function seen(int $jobId, int $fromSeq, array $candidates): array
+    {
+        $out = ['imported' => [], 'own' => []];
+        if ([] === $candidates) {
+            return $out;
+        }
+        $t = $this->table();
+        $ids = array_column($candidates, 'id');
+        $in = implode(', ', array_fill(0, count($ids), '%d'));
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- one %d an id
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT entity_id, MAX(seq >= %d) AS own, MIN(seq) < %d AS imported FROM {$t}"
+            . " WHERE job_id = %d AND entity_id IN ({$in}) GROUP BY entity_id",
+            $fromSeq,
+            $fromSeq,
+            $jobId,
+            ...$ids,
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (1 === (int) $row['imported']) {
+                $out['imported'][] = (int) $row['entity_id'];
+            }
+            if (1 === (int) $row['own']) {
+                $out['own'][] = (int) $row['entity_id'];
+            }
+        }
+        $keys = $this->seenKeys($jobId, $fromSeq, array_column($candidates, 'key'));
+        foreach ($candidates as $candidate) {
+            if (in_array($candidate['key'], $keys, true) && ! in_array($candidate['id'], $out['imported'], true)) {
+                $out['imported'][] = $candidate['id'];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Which of `$keys` a row of the job before `$beforeSeq` has, as stored.
      *
      * @param  list<string> $keys
      * @return list<string>
      */
-    public function seen(int $jobId, int $beforeSeq, array $keys): array
+    private function seenKeys(int $jobId, int $beforeSeq, array $keys): array
     {
         if ([] === $keys) {
             return [];
@@ -142,6 +191,31 @@ final class RecordRepository
         );
 
         return array_values(array_map('strval', (array) $this->wpdb->get_col((string) $sql)));
+    }
+
+    /**
+     * The rows from `$fromSeq` on, by seq (parity slice 8 fix round 1, I2): what a stopped step of the missing phase
+     * saved past the phase's saved `rows`. Few: at most one step's work.
+     *
+     * @phpstan-impure
+     * @return array<int, RecordRow>
+     */
+    public function from(int $jobId, int $fromSeq): array
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$t} WHERE job_id = %d AND seq >= %d ORDER BY seq ASC",
+            $jobId,
+            $fromSeq,
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+        $out = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $out[(int) $row['seq']] = self::decode($row);
+        }
+
+        return $out;
     }
 
     /**

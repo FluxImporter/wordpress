@@ -182,6 +182,8 @@ final class Rollback
      */
     private function create(int $jobId, bool $dryRun, string $origin = 'api'): int
     {
+        // What a stopped missing phase began is finished first, so the rollback undoes it (fix round 1, I2).
+        $this->runner->settle($jobId);
         $import = $this->jobs->find($jobId);
         if (null === $import) {
             throw new JobException('job_not_found', 'Job not found', 404);

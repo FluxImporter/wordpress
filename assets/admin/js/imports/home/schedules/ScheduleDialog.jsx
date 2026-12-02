@@ -23,13 +23,13 @@ const TIME = /^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/;
 /** The errors a change to each form key clears: editing a field drops its own error. */
 const CLEARS = {
 	name: [ 'name' ],
-	templateId: [ 'template' ],
+	templateId: [ 'template', 'percent', 'missing' ],
 	sourceId: [ 'source' ],
 	minute: [ 'minute' ],
 	time: [ 'time' ],
 	cron: [ 'cron' ],
 	kind: [ 'minute', 'time', 'cron' ],
-	missing: [ 'percent' ],
+	missing: [ 'percent', 'missing' ],
 	maxPercent: [ 'percent' ],
 };
 
@@ -106,6 +106,18 @@ function missingChoice( missing ) {
 		return 'off';
 	}
 	return 'object' === typeof missing ? 'lower' : 'template';
+}
+
+/**
+ * What the select says when the server asks for a missing setting (`missing_required`).
+ *
+ * @return {string} The sentence.
+ */
+function chooseMissing() {
+	return __(
+		'This template removes entries missing from the feed, so choose what this schedule does about them, then save.',
+		'flux-importer'
+	);
 }
 
 /**
@@ -215,20 +227,33 @@ function NothingToSchedule( { onClose, goTo } ) {
  * @param {Object|null} props.initial   The schedule to edit; null creates one.
  * @param {Object[]}    props.templates The saved templates.
  * @param {Object[]}    props.sources   The saved sources.
+ * @param {boolean}     props.required  Opened because the server asks for a missing setting.
+ * @param {Function}    props.onStale   Reads the templates again.
  * @param {Function}    props.onClose   Closes the dialog.
  * @param {Function}    props.onSaved   Called with the saved schedule and whether it is new.
  * @return {JSX.Element} The form.
  */
-function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
+function ScheduleForm( {
+	initial,
+	templates,
+	sources,
+	required = false,
+	onStale = () => {},
+	onClose,
+	onSaved,
+} ) {
 	const [ base, setBase ] = useState( initial );
 	const [ form, setForm ] = useState( () => initialForm( initial ) );
-	const [ errors, setErrors ] = useState( {} );
+	const [ errors, setErrors ] = useState( () =>
+		required ? { missing: chooseMissing() } : {}
+	);
 	const [ failure, setFailure ] = useState( null );
 	const [ changed, setChanged ] = useState( false );
 	const [ busy, setBusy ] = useState( false );
 	const [ reloading, setReloading ] = useState( false );
-	// Bumped when a submit finds errors: focus then goes to the first invalid field.
-	const [ refused, setRefused ] = useState( 0 );
+	// Bumped when a submit finds errors: focus then goes to the first invalid field. Opened to
+	// ask for the missing setting, it starts there.
+	const [ refused, setRefused ] = useState( required ? 1 : 0 );
 	const formRef = useRef( null );
 	// Set at once, unlike `busy`: two submits in one tick both see `busy` still false.
 	const sending = useRef( false );
@@ -393,7 +418,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 				! sameMissing(
 					missing,
 					base.missing,
-					undefined !== patch.templateId
+					required || undefined !== patch.templateId
 				)
 			) {
 				patch.missing = missing ?? null;
@@ -419,6 +444,25 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 				setChanged( true );
 			} else if ( 'invalid_cron' === code && 'custom' === form.kind ) {
 				setErrors( { cron: e.message } );
+				setRefused( ( n ) => n + 1 );
+			} else if ( 'missing_required' === code ) {
+				// The template took up `rules.missing` since the list was read: read it again.
+				onStale();
+				setErrors( { missing: chooseMissing() } );
+				setRefused( ( n ) => n + 1 );
+			} else if (
+				'invalid_options' === code &&
+				null !== rule &&
+				'lower' === form.missing
+			) {
+				// The template's threshold went down since the list was read.
+				onStale();
+				setErrors( {
+					percent: __(
+						"The template's threshold changed since this form opened. Enter a lower number.",
+						'flux-importer'
+					),
+				} );
 				setRefused( ( n ) => n + 1 );
 			} else if ( 'name_taken' === code ) {
 				setErrors( {
@@ -610,8 +654,9 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 							'flux-importer'
 						) }
 						value={ form.missing }
-						disabled={ busy }
-						onChange={ ( m ) => set( { missing: m } ) }
+						aria-disabled={ busy || undefined }
+						{ ...invalid( errors.missing ) }
+						onChange={ ( m ) => busy || set( { missing: m } ) }
 						options={ [
 							{
 								value: 'template',
@@ -645,7 +690,8 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 								'flux-importer'
 							) }
 							value={ form.maxPercent }
-							disabled={ busy }
+							readOnly={ busy }
+							aria-disabled={ busy || undefined }
 							{ ...invalid(
 								errors.percent,
 								sprintf(
@@ -726,6 +772,8 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
  * @param {Object}      props.templates The templates, from `useList`.
  * @param {Object}      props.sources   The URL sources, from `useList`.
  * @param {Function}    props.goTo      Opens a tab.
+ * @param {boolean}     props.required  Opened because the server asks for a missing setting:
+ *                                      the select starts with that error, focused.
  * @param {Function}    props.onClose   Closes the dialog.
  * @param {Function}    props.onSaved   Called with the saved schedule and whether it is new.
  * @return {JSX.Element} The dialog.
@@ -735,6 +783,7 @@ export function ScheduleDialog( {
 	templates,
 	sources,
 	goTo,
+	required = false,
 	onClose,
 	onSaved,
 } ) {
@@ -768,6 +817,8 @@ export function ScheduleDialog( {
 				initial={ schedule }
 				templates={ templates.items }
 				sources={ sources.items }
+				required={ required }
+				onStale={ templates.refresh ?? templates.retry }
 				onClose={ onClose }
 				onSaved={ onSaved }
 			/>
@@ -785,6 +836,8 @@ export function ScheduleDialog( {
 					  )
 			}
 			onRequestClose={ onClose }
+			// The form focuses the select itself when it asks for the missing setting.
+			focusOnMount={ required ? false : 'firstElement' }
 			className="flux-imports-dialog flux-imports-dialog--wide"
 		>
 			<p className="flux-imports-dialog__sentence">

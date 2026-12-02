@@ -15,7 +15,8 @@ use FluxImporter\Jobs\JobSource;
  *     force?: bool,
  *     launch?: string,
  *     scheduleId?: string,
- *     missing?: false|array{maxPercent: int}
+ *     missing?: false|array{maxPercent: int},
+ *     missingUnset?: bool
  * }
  */
 interface ScheduleJobs

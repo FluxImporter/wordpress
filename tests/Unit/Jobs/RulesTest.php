@@ -119,6 +119,8 @@ final class RulesTest extends TestCase
     private static function counted(array $c): array
     {
         return [
+            'owned' => $c['result']['owned'],
+            'found' => $c['result']['found'],
             'verdict' => $c['result']['verdict'],
             'stage' => $c['result']['stage'],
             'warnings' => $c['result']['warnings'],
@@ -131,8 +133,20 @@ final class RulesTest extends TestCase
      */
     private static function threshold(array $c): array
     {
-        if ($c['foreign']) {
-            return ['verdict' => 'refused', 'stage' => 'done', 'warnings' => [Missing::foreignWarning('shop-feed', 'S2')]];
+        // The page's candidates: from no saved source, from the job's own (S1), and, for a foreign case, from S2.
+        $sources = $c['foreign'] ? [null, 'S1', 'S2', 'S1'] : [null, 'S1', null];
+        $state = Missing::start(0);
+        $state['owned'] = (int) $c['owned'];
+        $state['found'] = (int) $c['found'];
+        $refused = Missing::foreignRefusal($state, 'shop-feed', $sources, 'S1');
+        if (null !== $refused) {
+            return [
+                'owned' => $refused['owned'],
+                'found' => $refused['found'],
+                'verdict' => $refused['verdict'],
+                'stage' => $refused['stage'],
+                'warnings' => [$refused['warning'] ?? ''],
+            ];
         }
         $t = Missing::threshold(
             (int) $c['found'],
@@ -144,6 +158,8 @@ final class RulesTest extends TestCase
         );
 
         return [
+            'owned' => (int) $c['owned'],
+            'found' => (int) $c['found'],
             'verdict' => $t['verdict'],
             'stage' => $t['stage'],
             'warnings' => null === $t['warning'] ? [] : [$t['warning']],

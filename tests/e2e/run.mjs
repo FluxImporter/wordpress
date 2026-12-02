@@ -47,6 +47,10 @@ const CSV_FIXTURE = `${ HERE }/fixture-semicolons.csv`;
 const NAME = `E2E Semicolons ${ Date.now() }`;
 // The rollback dialog's screenshots are named after the admin colour scheme the walk runs under.
 const SCHEME = process.env.FLUX_E2E_SCHEME || 'default';
+// Where the site fetches the walk's feed (tests/e2e/mu-plugins/flux-e2e-feed.php) from itself: on
+// wp-env, the WordPress container answers on http://localhost.
+const FEED_BASE =
+	process.env.FLUX_E2E_FEED_BASE || ( /^http:\/\/localhost:\d+$/.test( BASE ) ? 'http://localhost' : BASE );
 
 const consoleErrors = [];
 const pageErrors = [];
@@ -633,6 +637,20 @@ try {
 			await dialog.getByText( 'status: publish → trashed' ).waitFor( { timeout: 10000 } );
 			await page.waitForTimeout( 400 );
 			await shot( page, `jobs-missing-plan-${ SCHEME }` );
+			// The plan's tiles wrap at a phone's width (review M5).
+			await page.setViewportSize( { width: 390, height: 900 } );
+			await page.waitForTimeout( 400 );
+			const tilesOver = await dialog.locator( '.flux-imports-plan__tiles' ).evaluate(
+				( el ) => el.scrollWidth - el.clientWidth
+			);
+			const pageOver = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( tilesOver > 0 || pageOver > 0 ) {
+				throw new Error( `at 390 px the tiles scroll by ${ tilesOver }px and the page by ${ pageOver }px` );
+			}
+			await shot( page, `jobs-missing-plan-390-${ SCHEME }` );
+			await page.setViewportSize( { width: 1280, height: 900 } );
 			await dialog.getByRole( 'button', { name: 'Run import' } ).click();
 			await dialog.waitFor( { state: 'detached', timeout: 10000 } );
 			const row = importsApp().locator( '.flux-imports-jobs tbody tr' ).filter( { hasText: missingName } ).first();
@@ -649,7 +667,7 @@ try {
 			if ( 'trash' !== trashed ) {
 				throw new Error( `the missing post is ${ trashed }` );
 			}
-			return `plan: 1 to remove (Move to Trash); the import row reads 1 removed; post ${ made[ 2 ] } is in the Trash`;
+			return `plan: 1 to remove (Move to Trash), its tiles wrap at 390 px; the import row reads 1 removed; post ${ made[ 2 ] } is in the Trash`;
 		} finally {
 			await page.evaluate( async ( ids ) => {
 				const { restUrl, restNonce } = window.fluxImporterMain;
@@ -945,6 +963,201 @@ try {
 			}
 			const templates = await rest( 'GET', 'templates' );
 			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => t.name === ruled ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
+	// ---------------------------------------------------------- a schedule that removes missing entries
+	// A schedule over the walk's own feed (tests/e2e/mu-plugins/flux-e2e-feed.php), run with Run now:
+	// 4 entries, then 3 (one moved to the Trash), then 1 (too many missing: paused), then none
+	// (paused, the feed was empty). A second schedule, saved before its template removed missing
+	// entries, is switched on: Edit opens on the missing setting (missing_required), at 390 px.
+	await step( page, 'schedules-run-missing', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-run-${ stamp }`;
+		const name = `E2E Run Missing ${ stamp }`;
+		const later = `E2E Later Rule ${ stamp }`;
+		const feed = `E2E Run Feed ${ stamp }`;
+		const ruled = `${ NAME } run missing`;
+		const plain = `${ NAME } later rule`;
+		const feedUrl = `${ FEED_BASE }/?flux_e2e_feed=${ prefix }`;
+		const made = new Set();
+		const template = ( owner, missing ) => ( {
+			version: 1,
+			source: { format: 'csv' },
+			target: { entity: 'post', postType: 'post' },
+			key: { from: 'sku' },
+			fields: { post_title: { type: 'text', from: 'name' } },
+			rules: { owner, ...( missing ? { missing } : {} ) },
+		} );
+		const schedule = async () =>
+			( await rest( 'GET', 'schedules' ) ).body.items.find( ( item ) => item.name === name );
+		const tableRow = () => importsApp().locator( 'tbody tr' ).filter( { hasText: name } );
+		// Run now, then the tick (as WP-Cron would) until the launch's job ends.
+		const runNow = async ( expect ) => {
+			// The launch's job tells one run from the next (two can start in the same second).
+			const before = ( await schedule() ).lastLaunch?.jobId ?? null;
+			await tableRow().getByRole( 'button', { name: `Run now ${ name }` } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Queued a run of ${ name }.` } ).waitFor( { timeout: 10000 } );
+			let last = null;
+			for ( let i = 0; i < 40; i++ ) {
+				const ticked = await page.request.get( `${ BASE }/?flux_e2e_tick=1` );
+				if ( 'ticked' !== ( await ticked.text() ) ) {
+					throw new Error( 'the tick did not run: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+				}
+				const s = await schedule();
+				last = s;
+				if ( s.lastLaunch?.jobId && s.lastLaunch.jobId !== before && null === s.current ) {
+					const job = ( await rest( 'GET', `jobs/${ s.lastLaunch.jobId }` ) ).body;
+					if ( ! [ 'created', 'running' ].includes( job.status ) ) {
+						const records = await rest( 'GET', `jobs/${ job.id }/records?limit=50` );
+						( records.body.items ?? [] ).forEach( ( r ) => r.entityId && made.add( r.entityId ) );
+						if ( expect && ! expect( job, s ) ) {
+							throw new Error( `the run ended as ${ JSON.stringify( { status: job.status, counters: job.counters, missing: job.missing, pause: s.pause } ).slice( 0, 400 ) }` );
+						}
+						return { job, s };
+					}
+				}
+				await page.waitForTimeout( 500 );
+			}
+			throw new Error( `the run of ${ name } never ended: ${ JSON.stringify( last ).slice( 0, 500 ) }` );
+		};
+		// What the feed lists next; its address stays, as a source's must (a changed one pauses the schedule).
+		const setFeed = async ( keys, extra = '' ) => {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=${ keys.join( ',' ) }${ extra }` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+		};
+		const reload = async () => {
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await tableRow().waitFor( { timeout: 10000 } );
+		};
+		try {
+			const t1 = await rest( 'POST', 'templates', {
+				name: ruled,
+				template: template( `walk-run-${ stamp }`, { action: 'trash', maxPercent: 50 } ),
+			} );
+			await setFeed( [ 1, 2, 3, 4 ] );
+			const source = await rest( 'POST', 'sources', { name: feed, url: feedUrl } );
+			if ( 201 !== t1.status || 201 !== source.status ) {
+				throw new Error( `the template answered ${ t1.status }, the source ${ source.status }` );
+			}
+			const sourceId = source.body.source?.id ?? source.body.id;
+			const created = await rest( 'POST', 'schedules', {
+				name,
+				templateId: t1.body.template.id,
+				templateRevision: t1.body.template.revision,
+				sourceId,
+				cron: '0 6 * * *',
+				missing: 'template',
+			} );
+			if ( 201 !== created.status ) {
+				throw new Error( `the schedule answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
+			}
+			await reload();
+
+			await runNow( ( job ) => 'completed' === job.status && 4 === job.counters.created );
+			await setFeed( [ 1, 2, 3 ] );
+			const second = await runNow(
+				( job, s ) => 'completed' === job.status && 1 === job.counters.removed && s.enabled
+			);
+			await setFeed( [ 1 ] );
+			const third = await runNow(
+				( job, s ) => 'refused' === job.missing?.verdict && false === s.enabled && 'missing_refused' === s.pause?.reason
+			);
+			await reload();
+			await tableRow().getByText( 'Because too many entries were missing from the feed.' ).waitFor( { timeout: 10000 } );
+			if ( ! ( await tableRow().innerText() ).includes( 'Paused' ) ) {
+				throw new Error( 'the refused schedule does not read Paused' );
+			}
+			await shot( page, `schedules-paused-missing-${ SCHEME }` );
+
+			await importsApp().getByLabel( `Active: ${ name }` ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Resumed ${ name }.` } ).waitFor( { timeout: 10000 } );
+			await setFeed( [] );
+			await runNow( ( job, s ) => false === s.enabled && 'empty_feed' === s.pause?.reason );
+			await reload();
+			await tableRow().getByText( 'Because the feed was empty.' ).waitFor( { timeout: 10000 } );
+			await shot( page, `schedules-paused-empty-${ SCHEME }` );
+
+			// Saved before its template removed missing entries: none chosen.
+			const t2 = await rest( 'POST', 'templates', { name: plain, template: template( `walk-later-${ stamp }` ) } );
+			const other = await rest( 'POST', 'schedules', {
+				name: later,
+				templateId: t2.body.template.id,
+				templateRevision: t2.body.template.revision,
+				sourceId,
+				cron: '0 6 * * *',
+			} );
+			if ( 201 !== t2.status || 201 !== other.status ) {
+				throw new Error( `the template answered ${ t2.status }, the schedule ${ other.status }` );
+			}
+			const off = await rest( 'PATCH', `schedules/${ other.body.schedule.id }`, { revision: other.body.schedule.revision, enabled: false } );
+			const ruledNow = await rest( 'PATCH', `templates/${ t2.body.template.id }`, {
+				revision: t2.body.template.revision,
+				template: template( `walk-later-${ stamp }`, { action: 'unpublish', maxPercent: 30 } ),
+			} );
+			if ( 200 !== off.status || 200 !== ruledNow.status ) {
+				throw new Error( `pausing answered ${ off.status }, the template ${ ruledNow.status }: ${ JSON.stringify( ruledNow.body ).slice( 0, 200 ) }` );
+			}
+			await page.setViewportSize( { width: 390, height: 900 } );
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByLabel( `Active: ${ later }` ).click();
+			const dialog = page.getByRole( 'dialog', { name: `Edit ${ later }` } );
+			await dialog.waitFor( { timeout: 10000 } );
+			await dialog.getByText( 'This template removes entries missing from the feed, so choose what this schedule does about them, then save.' ).waitFor( { timeout: 5000 } );
+			const focused = await page.evaluate( () => document.activeElement?.labels?.[ 0 ]?.textContent ?? document.activeElement?.tagName );
+			if ( 'Entries missing from the feed' !== focused ) {
+				throw new Error( `focus is on "${ focused }", not the missing setting` );
+			}
+			const over = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( over > 0 ) {
+				throw new Error( `at 390 px the page scrolls sideways by ${ over }px with the dialog open` );
+			}
+			await page.waitForTimeout( 400 );
+			await shot( page, `schedules-missing-required-390-${ SCHEME }` );
+			await dialog.getByLabel( 'Entries missing from the feed' ).selectOption( { label: 'A lower threshold' } );
+			await dialog.getByLabel( 'Stop when more than this percent is missing' ).fill( '20' );
+			await shot( page, `schedules-missing-dialog-390-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Save changes' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Saved ${ later }.` } ).waitFor( { timeout: 10000 } );
+			await importsApp().getByLabel( `Active: ${ later }` ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Resumed ${ later }.` } ).waitFor( { timeout: 10000 } );
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			const saved = ( await rest( 'GET', `schedules/${ other.body.schedule.id }` ) ).body.schedule;
+			if ( ! saved.enabled || 20 !== saved.missing?.maxPercent || ruledNow.body.template.revision !== saved.templateRevision ) {
+				throw new Error( `the schedule keeps ${ JSON.stringify( saved ).slice( 0, 300 ) }` );
+			}
+			return `4 created; 3 listed: ${ second.job.counters.removed } moved to the Trash; 1 listed: refused `
+				+ `(${ third.job.missing.found } of ${ third.job.missing.owned } missing), paused "too many entries were missing"; `
+				+ 'resumed, an empty feed paused it ("the feed was empty"); a schedule saved before its template\'s rule: '
+				+ 'switching it on opened Edit on the setting (focused, 390 px), saved { maxPercent: 20 }, resumed';
+		} finally {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await setFeed( [], '&delete=1' );
+			const left = await rest( 'GET', 'schedules' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === name || i.name === later ) ) {
+				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+			}
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.fluxImporterMain;
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const id of ids ) {
+					await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, [ ...made ] );
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => t.name === ruled || t.name === plain ) ) {
 				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
 			}
 		}
