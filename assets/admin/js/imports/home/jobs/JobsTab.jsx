@@ -293,6 +293,16 @@ function JobsTable( {
 					const resumable = stopped && stored && ! rollback;
 					const rolledBack =
 						! rollback && Boolean( job.rolledBackBy );
+					// Its rollback, when listed, says whether it is done yet.
+					const undoing = rolledBack
+						? items.find( ( j ) => j.id === job.rolledBackBy )
+						: null;
+					const rollingBack =
+						Boolean( undoing ) && 'completed' !== undoing.status;
+					let badge = job.status;
+					if ( rolledBack ) {
+						badge = rollingBack ? 'running' : 'rolled-back';
+					}
 					const canRollBack =
 						! rollback &&
 						! rolledBack &&
@@ -324,12 +334,16 @@ function JobsTable( {
 							</td>
 							<td data-colname={ col.status }>
 								<span
-									className={ `flux-imports-badge is-${
-										rolledBack ? 'rolled-back' : job.status
-									}` }
+									className={ `flux-imports-badge is-${ badge }` }
 								>
-									{ rolledBack
+									{ rolledBack && rollingBack
+										? __( 'Rolling back', 'flux-importer' )
+										: null }
+									{ rolledBack && ! rollingBack
 										? __( 'Rolled back', 'flux-importer' )
+										: null }
+									{ rolledBack
+										? null
 										: statusLabel( job.status ) }
 								</span>
 								{ job.error?.message ? (
@@ -403,7 +417,9 @@ function JobsTable( {
 											),
 											name
 										) }
-										onClick={ () => onContinue( job ) }
+										onClick={ ( e ) =>
+											onContinue( job, e.currentTarget )
+										}
 									>
 										{ __(
 											'Continue the rollback',
@@ -423,7 +439,9 @@ function JobsTable( {
 											),
 											name
 										) }
-										onClick={ () => onRollback( job ) }
+										onClick={ ( e ) =>
+											onRollback( job, e.currentTarget )
+										}
 									>
 										{ __( 'Roll back', 'flux-importer' ) }
 									</Button>
@@ -547,6 +565,8 @@ export function JobsTab( { list } ) {
 	const [ cancelError, setCancelError ] = useState( null );
 	const [ plan, setPlan ] = useState( null );
 	const [ rollingBack, setRollingBack ] = useState( null );
+	// The button that opened the rollback dialog, which gets focus back when the dialog closes.
+	const opener = useRef( null );
 	const refreshJobs = list.refresh ?? list.retry;
 	const refreshDryRuns = dryRuns.refresh;
 	const refresh = useCallback( () => {
@@ -851,14 +871,16 @@ export function JobsTab( { list } ) {
 						setCancelError( null );
 						setCancelling( job );
 					} }
-					onRollback={ ( job ) => {
+					onRollback={ ( job, button ) => {
 						setStatus( '' );
 						setFailure( null );
+						opener.current = button;
 						setRollingBack( { kind: 'start', job } );
 					} }
-					onContinue={ ( job ) => {
+					onContinue={ ( job, button ) => {
 						setStatus( '' );
 						setFailure( null );
+						opener.current = button;
 						// A rollback has its import's template: its name is the import's.
 						setRollingBack( {
 							kind: 'continue',
@@ -902,12 +924,21 @@ export function JobsTab( { list } ) {
 				<RollbackDialog
 					target={ rollingBack }
 					onChanged={ refresh }
-					onClose={ () => {
+					onClose={ ( gone ) => {
 						const id = rollingBack.job.id;
+						const button = opener.current;
+						opener.current = null;
 						setRollingBack( null );
 						refresh();
-						// Focus goes back to the row the dialog opened on.
-						setTimeout( () => focusRow( id ) );
+						// Focus goes back to the button that opened the dialog, or to its row when a
+						// rollback took the button away.
+						setTimeout( () => {
+							if ( ! gone && button?.isConnected ) {
+								button.focus();
+							} else {
+								focusRow( id );
+							}
+						} );
 					} }
 				/>
 			) : null }

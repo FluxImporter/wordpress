@@ -503,6 +503,12 @@
 	max-width: 560px;
 }
 
+/* A name with no spaces (a slug, a URL) wraps, not widening the dialog. */
+.flux-imports-rollback .components-modal__header-heading,
+.flux-imports-rollback__body {
+	overflow-wrap: anywhere;
+}
+
 .flux-imports-rollback__body {
 	display: flex;
 	flex-direction: column;
@@ -511,7 +517,7 @@
 
 .flux-imports-rollback__tiles {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 8px;
 	margin: 0;
 }
@@ -537,7 +543,13 @@
 }
 
 .flux-imports-rollback__tile.is-kept {
-	border-color: #dba617;
+	border-color: #fdba74;
+	background: #ffedd5;
+}
+
+.flux-imports-rollback__tile.is-kept strong,
+.flux-imports-rollback__tile.is-kept .description {
+	color: #9a3412;
 }
 
 .flux-imports-rollback__words {

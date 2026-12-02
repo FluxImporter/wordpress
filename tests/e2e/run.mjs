@@ -169,7 +169,7 @@ async function removeWalkPosts() {
 		}
 		return statuses;
 	}, ids );
-	// A post the walk's rollback deleted is gone already (404).
+	// The walk's rollback moved the posts to the Trash; one deleted already answers 404.
 	if ( gone.some( ( status ) => 200 !== status && 404 !== status ) ) {
 		throw new Error( `deleting posts ${ ids.join( ', ' ) } answered ${ gone.join( ', ' ) }` );
 	}
@@ -444,13 +444,16 @@ try {
 	} );
 
 	// The import is rolled back from its row: the dialog's dry rollback counts the 3 posts to
-	// delete, Roll back 3 entries deletes them, and the rows say Rolled back and Rollback of.
+	// delete, and Roll back 3 entries starts the rollback. The dialog is closed while the
+	// rollback runs (its own steps held back), and the scheduler's tick finishes it in the
+	// background (WordPress Ruling 31): the posts go to the Trash and the rows say Rolled back.
 	await step( page, 'jobs-dry-rollback-and-rollback', async () => {
 		await page.setViewportSize( { width: 1280, height: 900 } );
 		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
 		await importsApp().waitFor( { timeout: 20000 } );
 		const real = ( await rest( 'GET', `jobs/${ jobId }` ) ).body.startedAs;
-		await importsApp().getByRole( 'button', { name: `Roll back ${ NAME }` } ).click();
+		const opener = importsApp().getByRole( 'button', { name: `Roll back ${ NAME }` } );
+		await opener.click();
 		const dialog = page.getByRole( 'dialog', { name: `Roll back ${ NAME }?` } );
 		await dialog.waitFor( { timeout: 10000 } );
 		await dialog.getByText( 'A dry rollback found 3 entries. 3 will change.' ).waitFor( { timeout: 30000 } );
@@ -474,27 +477,60 @@ try {
 			await shot( page, `rollback-dialog-${ SCHEME }-${ width }` );
 		}
 		await page.setViewportSize( { width: 1280, height: 900 } );
+
+		// Keep the dialog's first step of the real rollback from reaching the site.
+		const held = [];
+		const hold = ( route ) => {
+			held.push( route );
+		};
+		await page.route( /\/jobs\/\d+\/run/, hold );
 		await dialog.getByRole( 'button', { name: 'Roll back 3 entries' } ).click();
-		const finished = page.getByRole( 'dialog', { name: `Rolling back ${ NAME }` } );
-		await finished.getByText( 'Rollback finished.', { exact: true } ).last().waitFor( { timeout: 30000 } );
-		const progress = await finished.innerText();
-		if ( ! /3 of 3 entries/.test( progress ) || ! /Deleted\s+3 of 3/.test( progress ) ) {
-			throw new Error( `the rollback's progress reads "${ progress.replace( /\n/g, ' ' ) }"` );
-		}
-		await page.waitForTimeout( 400 );
-		await shot( page, `rollback-finished-${ SCHEME }` );
-		await finished.getByText( 'Close', { exact: true } ).click();
-		await finished.waitFor( { state: 'detached', timeout: 10000 } );
+		const rolling = page.getByRole( 'dialog', { name: `Rolling back ${ NAME }` } );
+		await rolling
+			.getByText( 'You can close this. The rollback keeps running and shows in Jobs.' )
+			.waitFor( { timeout: 10000 } );
+		await page.waitForTimeout( 300 );
+		await shot( page, `rollback-closable-${ SCHEME }` );
+		await rolling.getByText( 'Close', { exact: true } ).click();
+		await rolling.waitFor( { state: 'detached', timeout: 10000 } );
+		await page.unroute( /\/jobs\/\d+\/run/, hold );
+		// The closed dialog no longer reads the answer; a made-up one keeps the console quiet.
+		await Promise.all(
+			held.map( ( route ) =>
+				route
+					.fulfill( { status: 200, contentType: 'application/json', body: '{"more":true}' } )
+					.catch( () => {} )
+			)
+		);
 		await page.waitForTimeout( 300 );
 		const focused = await page.evaluate( () => document.activeElement?.getAttribute( 'data-job' ) );
 		if ( String( real ) !== focused ) {
 			throw new Error( `focus went to ${ focused }, not the import's row ${ real }` );
 		}
+		if ( 0 === held.length ) {
+			throw new Error( 'the dialog never tried to step the rollback' );
+		}
+		const rolledBackBy = ( await rest( 'GET', `jobs/${ real }` ) ).body.rolledBackBy;
+		// No window stepped it: WordPress's cron may already have run the tick the rollback scheduled.
+		const midway = ( await rest( 'GET', `jobs/${ rolledBackBy }` ) ).body.status;
+
+		// WordPress's cron runs the tick the rollback scheduled; nobody steps it from a window.
+		let status = midway;
+		for ( let i = 0; i < 40 && 'completed' !== status; i++ ) {
+			await page.request.get( `${ BASE }/wp-cron.php` ).catch( () => null );
+			await page.waitForTimeout( 2500 );
+			status = ( await rest( 'GET', `jobs/${ rolledBackBy }` ) ).body.status;
+		}
+		if ( 'completed' !== status ) {
+			throw new Error( `the rollback was left ${ status } in the background` );
+		}
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
 		const rows = importsApp().locator( '.flux-imports-jobs tbody tr' );
 		await rows.filter( { hasText: `Rollback of ${ NAME }` } ).first().getByText( '3 deleted' ).waitFor( { timeout: 10000 } );
 		await rows.filter( { hasText: NAME } ).filter( { hasText: 'Rolled back' } ).first().waitFor( { timeout: 10000 } );
-		const view = await rest( 'GET', `jobs/${ real }` );
-		const rolledBackBy = view.body.rolledBackBy;
+		await page.waitForTimeout( 400 );
+		await shot( page, `rollback-finished-in-background-${ SCHEME }` );
 		const done = await rest( 'GET', `jobs/${ rolledBackBy }/records?filter=change` );
 		const deleted = done.body.items.filter( ( r ) => 'reverted' === r.status && 'delete' === r.action );
 		if ( 3 !== deleted.length ) {
@@ -504,7 +540,9 @@ try {
 		if ( 409 !== again.status ) {
 			throw new Error( `a second rollback answered ${ again.status }` );
 		}
-		return `import ${ real } rolled back by ${ rolledBackBy }: 3 posts deleted; a second rollback refused`;
+		return `import ${ real } rolled back by ${ rolledBackBy } in the background, its window's `
+			+ `${ held.length } step(s) held back (${ midway } when the dialog closed): 3 posts to the Trash; `
+			+ 'a second rollback refused';
 	} );
 
 	await step( page, 'verify-posts-rolled-back', async () => {
@@ -513,7 +551,13 @@ try {
 		if ( left > 0 ) {
 			throw new Error( 'a rolled-back post is still listed' );
 		}
-		return 'the three posts are gone';
+		await page.goto( `${ ADMIN }/edit.php?post_type=post&post_status=trash&s=Semicolon`, { waitUntil: 'networkidle' } );
+		for ( const title of [ 'Semicolon Lamp', 'Semicolon Clock', 'Semicolon Board' ] ) {
+			if ( 0 === ( await page.locator( '#the-list tr' ).filter( { hasText: title } ).count() ) ) {
+				throw new Error( `"${ title }" is not in the Trash` );
+			}
+		}
+		return 'the three posts are in the Trash, where they can be restored';
 	} );
 
 	// ---------------------------------------------------------- imports home
