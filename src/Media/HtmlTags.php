@@ -13,7 +13,8 @@ use WP_HTML_Text_Replacement;
  * M1; fix round 2, N2 and N3): it reads and writes attributes as the browser parses them, and adds what the API leaves
  * out, removing what it stands on. As core's own `remove_token()` subclass does, it reads the bookmark's span and adds
  * a text replacement; a span is removed only when it holds the whole tag (`removable()`), so a change in WordPress's
- * internals fails safe.
+ * internals fails safe. Read the HTML back (`get_updated_html()`) only once the walk is done: WordPress 6.5 can't
+ * re-parse from a token that was removed.
  */
 final class HtmlTags extends WP_HTML_Tag_Processor
 {

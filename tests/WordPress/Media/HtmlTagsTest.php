@@ -33,9 +33,13 @@ final class HtmlTagsTest extends TestCase
     public function test_removing_an_image_drops_it_whole(): void
     {
         $tags = new HtmlTags('<p>a <img src="x.png" srcset="y.png 2x"> b</p>');
-        $tags->next_tag(['tag_name' => 'img']);
+        $removed = [];
+        // As every caller does, the walk ends before the HTML is read back.
+        while ($tags->next_tag(['tag_name' => 'img'])) {
+            $removed[] = $tags->removeImage();
+        }
 
-        self::assertTrue($tags->removeImage());
+        self::assertSame([true], $removed);
         self::assertSame('<p>a  b</p>', $tags->get_updated_html());
     }
 }
