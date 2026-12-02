@@ -14,6 +14,7 @@ use FluxImporter\Jobs\Rollback;
 use FluxImporter\Plugin;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
+use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Tests\Support\LocalHttpServer;
 use FluxImporter\Tests\WordPress\TestCase;
@@ -272,6 +273,23 @@ final class MissingRepairTest extends TestCase
         self::assertSame([RecordRow::CONFLICT, 'missing_unverified'], [$row->status, $row->errors[0]['code'] ?? null]);
         self::assertSame('publish', get_post_status($third), 'the later job\'s post is not trashed');
         self::assertNull(Owner::mark($third));
+        self::assertSame('trash', get_post_status($fourth));
+    }
+
+    public function test_a_step_killed_then_the_post_changed_owner_is_unverified(): void
+    {
+        [$id, $third, $fourth] = $this->killedAtTheMark('Missing new owner');
+        // Another template took the post over before this job resumed (spec I18's owner clause).
+        wp_untrash_post($third);
+        wp_publish_post($third);
+        update_post_meta($third, Migrator::META_OWNER, 'someone-else');
+
+        $job = self::runner()->runToEnd($id);
+
+        self::assertSame('completed', $job['status']);
+        $row = self::rows($id)[2];
+        self::assertSame([RecordRow::CONFLICT, 'missing_unverified'], [$row->status, $row->errors[0]['code'] ?? null]);
+        self::assertSame('publish', get_post_status($third), 'the other owner\'s post is not trashed');
         self::assertSame('trash', get_post_status($fourth));
     }
 

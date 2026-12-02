@@ -16,7 +16,7 @@ const TILES = [
 		words: ( n ) => _n( 'to delete', 'to delete', n, 'flux-importer' ),
 		hint: () =>
 			__(
-				'Created by this import. Posts go to the Trash.',
+				'Created by this import. Posts go to the Trash; images and files it stored are deleted for good.',
 				'flux-importer'
 			),
 	},

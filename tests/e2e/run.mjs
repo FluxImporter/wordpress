@@ -729,7 +729,9 @@ try {
 				'Media walk lamp',
 				`${ FEED_BASE }/flux-e2e-images/walk-lamp-red.png`,
 				'  A red lamp  ',
-				'<p>The lamp, in blue:</p><p><img src="../flux-e2e-images/walk-lamp-blue.png" alt="A blue lamp"></p>',
+				// A lazy-loaded image: a `data:` placeholder, its real source relative in `data-src`.
+				'<p>The lamp, in blue:</p><p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" ' +
+					'data-src="../flux-e2e-images/walk-lamp-blue.png" alt="A blue lamp"></p>',
 			]
 				.map( quote )
 				.join( ',' ) +
@@ -861,6 +863,9 @@ try {
 				throw new Error(
 					'the content image does not point at its attachment'
 				);
+			}
+			if ( /data:|data-src/.test( post.body.content.raw ?? '' ) ) {
+				throw new Error( 'the lazy placeholder stayed in the content' );
 			}
 
 			// The post's featured image in the editor, and the media library's entries, at both widths.
@@ -1019,7 +1024,7 @@ try {
 			return (
 				`import ${ realJob.body.id } (dry run ${ dry.body.id }, ${ dryDone.counters.created } to create) set ` +
 				`featured image ${ made.attachments[ 0 ] } (alt "A red lamp") and content image ${ made.attachments[ 1 ] } ` +
-				`(relative src resolved); rollback ${ rolledBackBy } trashed post ${ made.post } and deleted both images`
+				`(lazy data-src, relative, resolved); rollback ${ rolledBackBy } trashed post ${ made.post } and deleted both images`
 			);
 		} finally {
 			if ( ! page.url().includes( 'page=flux-importer' ) ) {

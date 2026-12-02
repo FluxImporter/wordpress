@@ -123,7 +123,8 @@ final class RecordMedia
 
     /**
      * Downloads what waits (spec I12): the mappings first, stopping at the first failure, which fails the record; then
-     * the images in document order. `$parentPostId` is the post the record updates (0 for a create).
+     * the images in document order, stopping at the first that fails the record. `$parentPostId` is the post the
+     * record updates (0 for a create).
      *
      * @return bool Whether the record can still be written.
      * @throws MediaDeferred    When the step has no time left for the next download.
@@ -147,6 +148,11 @@ final class RecordMedia
             $got = $media->fromUrl($url, $this->images[$url]['alt'], false, $parentPostId, 'image');
             unset($this->waiting[$url]);
             $this->settle($url, $this->images[$url], $got);
+            if ($this->mapped->failed()) {
+                // An image of a field with `imageErrors: "fail"` failed: nothing more is downloaded (EmDash returns at
+                // the first such failure; fix round 1, M2).
+                return false;
+            }
         }
         $this->rewrite();
 

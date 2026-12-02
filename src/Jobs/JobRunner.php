@@ -364,7 +364,8 @@ final class JobRunner
             return self::progress($job, false);
         }
         $budgetSeconds = null === $seconds ? StepBudget::seconds() : min(StepBudget::seconds(), max(0.0, $seconds));
-        $now = (int) floor(($this->clock)());
+        $startedAt = ($this->clock)();
+        $now = (int) floor($startedAt);
         $holder = bin2hex(random_bytes(8));
         $expires = $now + (int) ceil($budgetSeconds) + self::LEASE_GRACE_SECONDS;
         if (! $this->jobs->acquireLease($jobId, $holder, $expires, $now)) {
@@ -379,7 +380,7 @@ final class JobRunner
             }
         });
         try {
-            return $this->run($job, $holder, $budgetSeconds);
+            return $this->run($job, $holder, $budgetSeconds, $startedAt);
         } finally {
             $lease['held'] = false;
             $this->jobs->releaseLease($jobId, $holder);
@@ -634,7 +635,7 @@ final class JobRunner
      *
      * @param array<string, mixed> $job
      */
-    private function run(array $job, string $holder, float $seconds): JobProgress
+    private function run(array $job, string $holder, float $seconds, float $startedAt): JobProgress
     {
         $id = (int) $job['id'];
         if ('created' === $job['status']) {
@@ -680,14 +681,20 @@ final class JobRunner
         $budget->start($seconds);
         $counters = $job['counters'];
         $read = (int) $job['cursor']['seq'];
-        // Parity slice 9 (spec I10): downloads may run 20 s past the step's budget, within its lease.
+        // Parity slice 9 (spec I10): downloads may run 20 s past the step's budget, within its lease, which counts from
+        // the step's start as this does (fix round 1, M4).
         $media = $this->media?->session(
             $id,
             true === ($job['stats']['journal'] ?? false),
             (int) ($job['createdBy'] ?? 0),
             (int) ($job['stats']['mediaMaxBytes'] ?? wp_max_upload_size()),
-            ($this->clock)() + $seconds + MediaImporter::DEADLINE_GRACE_SECONDS,
+            $startedAt + $seconds + MediaImporter::DEADLINE_GRACE_SECONDS,
+            (bool) $job['dryRun'],
         );
+        $carried = $job['stats']['mediaCarried'] ?? null;
+        if (null !== $media && is_array($carried) && is_array($carried['failed'] ?? null)) {
+            $media->carry((int) ($carried['seq'] ?? -1), self::failures($carried['failed']));
+        }
 
         foreach ($reader->records($path, $template->source(), $options) as $seq => $value) {
             if ($value instanceof ReaderError && $value->fatal) {
@@ -696,9 +703,16 @@ final class JobRunner
             }
             try {
                 $counter = $this->record($job, $template, $ctx, (int) $seq, $value, $media);
-            } catch (MediaDeferred) {
-                // The record waits for the next step, which reads it again (EmDash's `MediaDeferred`).
-                $saved = $this->jobs->update($id, ['counters' => $counters], $holder, ['running']);
+            } catch (MediaDeferred $e) {
+                // The record waits for the next step, which reads it again (EmDash's `MediaDeferred`), with what failed
+                // for good (fix round 1, I2).
+                $job['stats']['mediaCarried'] = ['seq' => (int) $seq, 'failed' => $e->failed];
+                $saved = $this->jobs->update(
+                    $id,
+                    ['counters' => $counters, 'stats' => $job['stats']],
+                    $holder,
+                    ['running'],
+                );
                 $job = (array) $this->jobs->find($id);
                 return self::progress($job, $saved && 'running' === $job['status']);
             } catch (MediaConfigError $e) {
@@ -1372,6 +1386,24 @@ final class JobRunner
     public function forget(array $job): void
     {
         $this->release($job);
+    }
+
+    /**
+     * The carried failures as stored, kept only where well formed.
+     *
+     * @param  array<mixed> $failed
+     * @return array<string, array{code: string, message: string}>
+     */
+    private static function failures(array $failed): array
+    {
+        $out = [];
+        foreach ($failed as $url => $issue) {
+            if (is_array($issue) && is_string($issue['code'] ?? null) && is_string($issue['message'] ?? null)) {
+                $out[(string) $url] = ['code' => $issue['code'], 'message' => $issue['message']];
+            }
+        }
+
+        return $out;
     }
 
     /**

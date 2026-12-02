@@ -26,6 +26,8 @@ final class HtmlImagesTest extends TestCase
         wp_set_current_user(1);
         $this->server = MediaServer::start([
             '/news/pics/sun.png' => ['body' => MediaServer::png(250, 200, 0), 'headers' => ['Content-Type' => 'image/png']],
+            '/news/pics/lazy.png' => ['body' => MediaServer::png(0, 200, 250), 'headers' => ['Content-Type' => 'image/png']],
+            '/news/pics/big.png' => ['body' => MediaServer::png(0, 250, 0), 'headers' => ['Content-Type' => 'image/png']],
         ]);
     }
 
@@ -118,5 +120,63 @@ final class HtmlImagesTest extends TestCase
         self::assertSame(RecordRow::FAILED, $row->status);
         self::assertSame('media_http_error', $row->errors[0]['code'] ?? null, (string) wp_json_encode($row->errors));
         self::assertSame([], self::postsFor('F1'), 'nothing is written');
+    }
+
+    public function test_lazy_and_srcset_images_are_imported_from_their_real_source(): void
+    {
+        $templateId = $this->saveTemplate('Html images lazy', $this->template());
+        $html = '<p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="pics/lazy.png" alt="Lazy">'
+            . '<img srcset="pics/sun.png 480w, pics/big.png 960w" sizes="100vw" alt="Wide"></p>';
+
+        $job = $this->import($templateId, $this->upload(self::csv('L1', $html)));
+
+        self::assertSame(1, $job['counters']['created'], (string) wp_json_encode($job));
+        $row = self::rows((int) $job['id'])[0];
+        self::assertSame([], $row->warnings, 'nothing removed, nothing dropped');
+        $content = self::postFor('L1')->post_content;
+        self::assertSame(2, substr_count($content, 'wp-image-'), $content);
+        self::assertStringNotContainsString('data:', $content);
+        self::assertStringNotContainsString('srcset', $content);
+        self::assertSame([1, 1, 0], [
+            $this->server?->hits('/news/pics/lazy.png'),
+            $this->server?->hits('/news/pics/big.png'),
+            $this->server?->hits('/news/pics/sun.png'),
+        ], 'the lazy source, and the widest srcset candidate');
+    }
+
+    public function test_fail_mode_stops_at_the_first_failed_image(): void
+    {
+        $templateId = $this->saveTemplate('Html images first fail', $this->template(['imageErrors' => 'fail']));
+        $html = '<p><img src="pics/gone.png"><img src="pics/sun.png"><img src="pics/lazy.png"></p>';
+
+        $job = $this->import($templateId, $this->upload(self::csv('FF1', $html)));
+
+        self::assertSame(1, $job['counters']['failed'], (string) wp_json_encode($job));
+        self::assertSame(1, $this->server?->hits(), 'nothing is downloaded after the record failed');
+        self::assertSame([], MediaImporterTest::importedIds(), 'and nothing is stored');
+    }
+
+    public function test_dead_images_that_defer_the_record_are_not_fetched_again(): void
+    {
+        $templateId = $this->saveTemplate('Html images dead', $this->template());
+        $html = '<p><img src="pics/d1.png"><img src="pics/d2.png"><img src="pics/d3.png"><img src="pics/d4.png"></p>';
+        $dry = $this->dryRun($templateId, $this->upload(self::csv('DD1', $html)));
+        $id = (int) $this->call('POST', '/jobs/' . $dry['id'] . '/start')->get_data()['id'];
+        // Each failed download takes most of a step's window, as a dead host's timeout would.
+        $server = $this->server;
+        $runner = ThumbnailTest::runnerWithMedia(static fn (): float => microtime(true) + 15.0 * (int) $server?->hits());
+
+        $steps = 0;
+        do {
+            $progress = $runner->step($id, 1.0);
+            ++$steps;
+        } while ($progress->more && $steps < 8);
+
+        $job = $runner->get($id);
+        self::assertSame(['completed', 1], [$job['status'] ?? null, $job['counters']['created'] ?? null], (string) wp_json_encode($job));
+        self::assertGreaterThan(1, $steps, 'the record was deferred');
+        self::assertSame(4, $this->server?->hits(), 'each dead image is fetched once');
+        $row = self::rows($id)[0];
+        self::assertCount(4, array_filter($row->warnings, static fn (array $w): bool => 'image_dropped' === $w['code']));
     }
 }

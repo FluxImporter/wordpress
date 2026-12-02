@@ -81,6 +81,11 @@ final class MediaImporterTest extends TestCase
         self::assertNotNull($first->attachmentId);
         self::assertSame($first->attachmentId, $second->attachmentId, 'the same bytes reuse the attachment');
         self::assertSame(hash('sha256', $red), get_post_meta((int) $first->attachmentId, MediaImporter::META_SHA256, true));
+        self::assertSame(
+            '1',
+            get_post_meta((int) $first->attachmentId, MediaImporter::META_SHA256 . '_' . hash('sha256', $red), true),
+            'the hash is in a meta key too, so the dedupe is one index probe',
+        );
         self::assertSame('A red dot', get_post_meta((int) $first->attachmentId, '_wp_attachment_image_alt', true));
         self::assertSame(wp_get_attachment_url((int) $first->attachmentId), $first->url);
         self::assertSame('image/png', get_post_mime_type((int) $first->attachmentId));
@@ -176,5 +181,125 @@ final class MediaImporterTest extends TestCase
         self::assertNull($result->attachmentId);
         self::assertSame('media_too_large', $result->warning['code'] ?? null);
         self::assertSame('The file is larger than the limit of 300 bytes', $result->warning['message'] ?? null);
+    }
+
+    public function test_too_large_refused_while_streaming(): void
+    {
+        $big = MediaServer::png(9, 9, 9) . str_repeat("\0", 400);
+        $this->server = MediaServer::start([
+            '/big.png' => ['body' => $big, 'headers' => ['Content-Type' => 'image/png'], 'chunked' => true],
+        ]);
+        $before = self::tempFiles();
+
+        $result = self::session(self::importer(), 0, 300)->fromUrl($this->server->url('/big.png'), null, false, 0);
+
+        self::assertSame('media_too_large', $result->warning['code'] ?? null, (string) wp_json_encode($result->warning));
+        self::assertSame([], array_diff(self::tempFiles(), $before), 'the cut download leaves no temporary file');
+    }
+
+    public function test_a_redirect_to_a_blocked_address_is_refused(): void
+    {
+        $this->server = MediaServer::start([
+            '/hop.png' => ['body' => '', 'status' => 302, 'headers' => ['Location' => 'ftp://127.0.0.1/x.png']],
+        ]);
+
+        $result = self::session(self::importer())->fromUrl($this->server->url('/hop.png'), null, false, 0);
+
+        self::assertNull($result->attachmentId);
+        self::assertSame('media_blocked', $result->warning['code'] ?? null);
+        self::assertSame(1, $this->server->hits());
+    }
+
+    public function test_failed_downloads_leave_no_temporary_files_and_old_ones_are_swept(): void
+    {
+        $this->server = MediaServer::start([
+            '/text.png' => ['body' => 'plain text', 'headers' => ['Content-Type' => 'image/png']],
+        ]);
+        $stale = get_temp_dir() . 'flux-media-stale-test.upload';
+        file_put_contents($stale, 'left by a crash');
+        touch($stale, time() - 7200);
+        $fresh = get_temp_dir() . 'flux-media-fresh-test';
+        file_put_contents($fresh, 'another step\'s download');
+        $before = self::tempFiles();
+
+        try {
+            $media = self::session(self::importer());
+            $missing = $media->fromUrl($this->server->url('/none.png'), null, false, 0);
+            $refused = $media->fromUrl($this->server->url('/text.png'), null, false, 0);
+
+            self::assertSame(['media_http_error', 'media_type_not_allowed'], [$missing->warning['code'] ?? null, $refused->warning['code'] ?? null]);
+            self::assertFileDoesNotExist($stale, 'a session sweeps temporary files older than an hour');
+            self::assertFileExists($fresh, 'a recent one may be another step\'s');
+            self::assertSame([], array_diff(self::tempFiles(), $before));
+        } finally {
+            @unlink($stale);
+            @unlink($fresh);
+        }
+    }
+
+    public function test_a_crash_while_making_sizes_leaves_one_tracked_attachment(): void
+    {
+        global $wpdb;
+        $this->server = MediaServer::start([
+            '/huge.png' => ['body' => MediaServer::png(1, 2, 3), 'headers' => ['Content-Type' => 'image/png']],
+        ]);
+        $url = $this->server->url('/huge.png');
+        // As a fatal error in the image editor would: every time.
+        $crash = static function (): never {
+            throw new \RuntimeException('Allowed memory size exhausted');
+        };
+        add_filter('wp_generate_attachment_metadata', $crash);
+        try {
+            $media = self::importer()->session(77, true, 1, (int) wp_max_upload_size(), microtime(true) + 60);
+            try {
+                $media->fromUrl($url, null, false, 0);
+                self::fail('the crash should have stopped the download');
+            } catch (\RuntimeException $e) {
+                self::assertSame('Allowed memory size exhausted', $e->getMessage());
+            }
+            $stored = self::importedIds();
+            self::assertCount(1, $stored, 'the attachment exists');
+            $id = $stored[0];
+            self::assertNotNull((new Journal($wpdb))->forObject(77, Journal::ATTACHMENT, $id), 'journalled before sizes');
+            self::assertSame($id, self::importer()->lookup($url)->attachmentId, 'mapped before sizes');
+
+            // The next step: the URL is the attachment, and the sizes that crashed are not tried again.
+            $again = self::importer()->session(77, true, 1, (int) wp_max_upload_size(), microtime(true) + 60)
+                ->fromUrl($url, null, false, 0);
+        } finally {
+            remove_filter('wp_generate_attachment_metadata', $crash);
+        }
+
+        self::assertSame($id, $again->attachmentId, (string) wp_json_encode($again->warning));
+        self::assertSame([$id], self::importedIds(), 'no second copy');
+        self::assertSame(1, $this->server->hits());
+        self::assertSame('', get_post_meta($id, MediaImporter::META_SIZES, true), 'the marker is gone');
+        $meta = wp_get_attachment_metadata($id);
+        self::assertSame([1, 1], [$meta['width'] ?? null, $meta['height'] ?? null], 'it has its dimensions');
+    }
+
+    /**
+     * The attachments the importer stored, oldest first.
+     *
+     * @return list<int>
+     */
+    public static function importedIds(): array
+    {
+        global $wpdb;
+
+        return array_map('intval', $wpdb->get_col($wpdb->prepare(
+            "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s ORDER BY post_id",
+            MediaImporter::META_SHA256,
+        )));
+    }
+
+    /**
+     * The importer's temporary files.
+     *
+     * @return list<string>
+     */
+    private static function tempFiles(): array
+    {
+        return array_values(array_filter(glob(get_temp_dir() . 'flux-media-*') ?: [], 'is_file'));
     }
 }

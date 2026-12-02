@@ -4,64 +4,46 @@ declare(strict_types=1);
 
 namespace FluxImporter\Media;
 
-use Closure;
+use WP_HTML_Tag_Processor;
+use WP_HTML_Text_Replacement;
 
 /**
- * Rewrites the opening tags of one element name in sanitised HTML (parity slice 9): each tag's attributes are read
- * (names lower-cased, values decoded), and the callback keeps the tag as it is (`true`), drops it (`null`), or gives
- * the attributes to write instead.
+ * WordPress's HTML API (`WP_HTML_Tag_Processor`) for the importer's own rewrites of `<a>` and `<img>` (parity slice
+ * 9, fix round 1, I1 and M1): it reads and writes attributes as the browser parses them, and adds what the API leaves
+ * out, removing the tag it stands on. Only a void element (`<img>`) is removed this way: it has no closing tag.
  */
-final class HtmlTags
+final class HtmlTags extends WP_HTML_Tag_Processor
 {
+    private const BOOKMARK = 'flux-importer-remove';
+
     /**
-     * @param Closure(array<string, string>): (array<string, string>|bool|null) $fn
+     * Removes the tag the processor stands on, from the HTML `get_updated_html()` returns.
      */
-    public static function map(string $html, string $tag, Closure $fn): string
+    public function removeTag(): bool
     {
-        $pattern = '/<(' . preg_quote($tag, '/') . ')(?=[\s\/>])((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>/i';
+        if (! $this->set_bookmark(self::BOOKMARK)) {
+            return false;
+        }
+        $span = $this->bookmarks[self::BOOKMARK];
+        $length = $span->length;
+        // WordPress 6.5 ends a tag's span before its closing `>`; later versions include it.
+        $end = $span->start + $length;
+        if (substr($this->html, $end - 1, 1) !== '>' && substr($this->html, $end, 1) === '>') {
+            $length++;
+        }
+        $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $length, '');
+        $this->release_bookmark(self::BOOKMARK);
 
-        return (string) preg_replace_callback($pattern, static function (array $m) use ($fn): string {
-            $inner = $m[2];
-            $selfClosing = 1 === preg_match('/\/\s*$/', $inner);
-            $result = $fn(self::attributes($selfClosing ? (string) preg_replace('/\/\s*$/', '', $inner) : $inner));
-            if (null === $result || false === $result) {
-                return '';
-            }
-            if (true === $result) {
-                return $m[0];
-            }
-            $out = '<' . $m[1];
-            foreach ($result as $name => $value) {
-                $out .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
-            }
-
-            return $out . ($selfClosing ? ' />' : '>');
-        }, $html);
+        return true;
     }
 
     /**
-     * The tag's attributes in order, names lower-cased, values decoded; an attribute without a value is empty.
-     *
-     * @return array<string, string>
+     * The attribute's text, trimmed: empty when it is missing or has no value.
      */
-    public static function attributes(string $inner): array
+    public function text(string $name): string
     {
-        preg_match_all(
-            '/([^\s"\'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+)))?/',
-            $inner,
-            $found,
-            PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL,
-        );
-        $attributes = [];
-        foreach ($found as $a) {
-            $name = strtolower((string) $a[1]);
-            if (isset($attributes[$name])) {
-                continue;
-            }
-            $value = $a[2] ?? $a[3] ?? $a[4] ?? '';
-            $attributes[$name] = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        }
+        $value = $this->get_attribute($name);
 
-        return $attributes;
+        return is_string($value) ? trim($value) : '';
     }
 }

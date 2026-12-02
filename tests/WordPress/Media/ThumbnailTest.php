@@ -264,12 +264,118 @@ final class ThumbnailTest extends TestCase
         self::assertGreaterThan(0, (int) get_post_thumbnail_id(self::postFor('TD2')));
     }
 
+    public function test_rollback_keeps_an_image_another_import_reused(): void
+    {
+        // Two feeds share a placeholder image (Ruling 39): the second reuses the first one's attachment.
+        $posts = $this->saveTemplate('Placeholder posts', self::template());
+        $first = $this->import($posts, $this->upload($this->csv('PA1', '/img/red.png')));
+        $postA = self::postFor('PA1')->ID;
+        $image = (int) get_post_thumbnail_id($postA);
+        $products = $this->saveTemplate('Placeholder products', [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'post', 'postType' => 'page'],
+            'key' => ['from' => 'sku'],
+            'fields' => [
+                'post_title' => ['type' => 'text', 'from' => 'name'],
+                'meta:image_id' => ['type' => 'image', 'from' => 'photo'],
+            ],
+        ]);
+        $second = $this->import($products, $this->upload($this->csv('PB1', '/img/red.png')));
+        self::assertSame(1, $second['counters']['created'], (string) wp_json_encode($second));
+        $page = (int) get_posts(['post_type' => 'page', 'title' => 'Lamp PB1', 'fields' => 'ids'])[0];
+        self::assertSame((string) $image, get_post_meta($page, 'image_id', true), 'the second feed reused it');
+        self::assertSame(1, $this->server?->hits(), 'downloaded once');
+
+        $rollback = Plugin::getInstance()->container()->get(Rollback::class);
+        $done = self::runner()->runToEnd($rollback->start((int) $first['id']));
+
+        self::assertSame('completed', $done['status'], (string) wp_json_encode($done));
+        self::assertSame('trash', get_post_status($postA));
+        self::assertInstanceOf(\WP_Post::class, get_post($image), 'the other import still uses it');
+        $kept = array_values(array_filter(
+            self::rows((int) $done['id']),
+            static fn (RecordRow $r): bool => RecordRow::CONFLICT === $r->status,
+        ));
+        self::assertSame('attachment_in_use', $kept[0]->errors[0]['code'] ?? null);
+        self::assertStringContainsString('import ' . $second['id'], $kept[0]->errors[0]['message']);
+    }
+
+    public function test_rollback_keeps_an_image_a_gallery_or_a_plugin_uses(): void
+    {
+        $templateId = $this->saveTemplate('Thumbnail galleries', self::template());
+        $csv = "sku,name,photo,alt\nTG1,Lamp 1," . $this->server?->url('/img/red.png') . ",\n"
+            . 'TG2,Lamp 2,' . $this->server?->url('/img/blue.png') . ",\n";
+        $job = $this->import($templateId, $this->upload($csv));
+        $red = (int) get_post_thumbnail_id(self::postFor('TG1'));
+        $blue = (int) get_post_thumbnail_id(self::postFor('TG2'));
+        $gallery = (int) wp_insert_post([
+            'post_title' => 'A gallery',
+            'post_status' => 'publish',
+            'post_content' => '[gallery ids="1,' . $red . ',2"]',
+        ]);
+        $veto = static fn (array $users, int $id): array => $id === $blue ? [...$users, 'the gallery plugin'] : $users;
+        add_filter('flux_importer/attachment_in_use', $veto, 10, 2);
+        try {
+            $rollback = Plugin::getInstance()->container()->get(Rollback::class);
+            $done = self::runner()->runToEnd($rollback->start((int) $job['id']));
+        } finally {
+            remove_filter('flux_importer/attachment_in_use', $veto, 10);
+        }
+
+        self::assertSame('completed', $done['status'], (string) wp_json_encode($done));
+        self::assertInstanceOf(\WP_Post::class, get_post($red), 'a gallery shortcode shows it');
+        self::assertInstanceOf(\WP_Post::class, get_post($blue), 'a plugin said it uses it');
+        $messages = [];
+        foreach (self::rows((int) $done['id']) as $row) {
+            if (RecordRow::CONFLICT === $row->status) {
+                $messages[(int) $row->entityId] = $row->errors[0]['message'] ?? '';
+            }
+        }
+        self::assertSame('Used by post ' . $gallery . '; it is kept', $messages[$red] ?? null);
+        self::assertSame('Used by the gallery plugin; it is kept', $messages[$blue] ?? null);
+    }
+
+    public function test_update_fields_and_protect_edited_cover_the_featured_image(): void
+    {
+        $narrow = self::template();
+        $narrow['rules'] = ['updateFields' => ['post_title']];
+        $templateId = $this->saveTemplate('Thumbnail not updated', $narrow);
+        $this->import($templateId, $this->upload($this->csv('TF1', '/img/red.png')));
+        $red = (int) get_post_thumbnail_id(self::postFor('TF1'));
+
+        $job = $this->import($templateId, $this->upload($this->csv('TF1', '/img/blue.png')));
+
+        self::assertSame(1, $job['counters']['unchanged'], (string) wp_json_encode($job));
+        self::assertSame($red, (int) get_post_thumbnail_id(self::postFor('TF1')), 'not in updateFields: kept');
+        self::assertSame(0, $this->server?->hits('/img/blue.png'), 'and not downloaded');
+
+        $guarded = self::template();
+        $guarded['rules'] = ['protectEdited' => true];
+        $protected = $this->saveTemplate('Thumbnail protected', $guarded);
+        $this->import($protected, $this->upload($this->csv('TP1', '/img/red.png')));
+        $post = self::postFor('TP1')->ID;
+        // An editor picks another featured image.
+        $chosen = self::factoryAttachment();
+        set_post_thumbnail($post, $chosen);
+
+        $job = $this->import($protected, $this->upload($this->csv('TP1', '/img/blue.png')));
+
+        self::assertSame($chosen, (int) get_post_thumbnail_id($post), 'the editor\'s choice is kept');
+        self::assertSame(0, $this->server?->hits('/img/blue.png'), (string) wp_json_encode($job));
+    }
+
+    private static function factoryAttachment(): int
+    {
+        return (int) wp_insert_attachment(['post_title' => 'Chosen', 'post_mime_type' => 'image/png'], 'chosen.png');
+    }
+
     /**
      * The container's runner with a media importer on `$clock`.
      *
      * @param \Closure(): float $clock
      */
-    private static function runnerWithMedia(\Closure $clock): JobRunner
+    public static function runnerWithMedia(\Closure $clock): JobRunner
     {
         $base = self::runner();
         $class = new \ReflectionClass(JobRunner::class);

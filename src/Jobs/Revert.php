@@ -7,6 +7,7 @@ namespace FluxImporter\Jobs;
 use Closure;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\StepBudget;
+use FluxImporter\Media\MediaImporter;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\Template;
 use RuntimeException;
@@ -379,7 +380,23 @@ final class Revert
             $this->records->entityIds((int) $job['id'], 'delete'),
             $this->records->entityIds((int) $job['id'], 'restore'),
         );
+        $import = (int) $row['jobId'];
         $users = $this->usedBy($id, $own, $t);
+        // Another import reused it (Ruling 39): it is always kept.
+        foreach ((array) get_post_meta($id, MediaImporter::META_USED_BY) as $user) {
+            if ((int) $user !== $import) {
+                $users[] = 'import ' . (int) $user;
+            }
+        }
+        /**
+         * Whatever else uses an attachment the rollback would delete: a non-empty list keeps it (fix round 1, M5).
+         *
+         * @param list<string> $users        What uses it, as shown ("post 12"); add a short name to keep it.
+         * @param int          $attachmentId The attachment.
+         * @param int          $importId     The import being rolled back.
+         */
+        $users = apply_filters('flux_importer/attachment_in_use', $users, $id, $import);
+        $users = is_array($users) ? array_values(array_map('strval', $users)) : [];
         if ([] !== $users) {
             return new RecordRow(RecordRow::CONFLICT, $key, $id, 'delete', [], [[
                 'code' => 'attachment_in_use',
@@ -418,9 +435,10 @@ final class Revert
 
     /**
      * What uses the attachment, besides the rollback's own posts `$except` (parity slice 9, spec I16): another
-     * post's featured image, content (`wp-image-<id>`, the file's path, a block's `"id":<id>`), parent, or WooCommerce
-     * gallery; the template's own media meta on another entity; a term's `thumbnail_id`; the site icon, site logo or
-     * custom logo. Each as it is shown ("post 12", "user 3", "the site logo").
+     * post's featured image, content (`wp-image-<id>`, the file's path or a sized copy's, a block's `"id":<id>`, a
+     * gallery's ids), parent, or WooCommerce gallery; the template's own media meta on another entity; a term's
+     * `thumbnail_id`; the site icon, site logo or custom logo. Each as it is shown ("post 12", "user 3", "the site
+     * logo").
      *
      * @param  list<int> $except
      * @return list<string>
@@ -433,9 +451,13 @@ final class Revert
         $like = static fn (string $text): string => '%' . $wpdb->esc_like($text) . '%';
         $patterns = [$like('wp-image-' . $id), $like('"id":' . $id . ','), $like('"id":' . $id . '}')];
         if ('' !== $file) {
-            $patterns[] = $like($file);
+            // The path without its extension (or `-scaled`), so a sized copy (`photo-300x200.jpg`) counts too.
+            $patterns[] = $like((string) preg_replace('/(-scaled)?\.[^.\/]+$/', '', $file));
         }
-        $content = implode(' OR ', array_fill(0, count($patterns), 'post_content LIKE %s'));
+        $content = implode(' OR ', array_fill(0, count($patterns), 'post_content LIKE %s'))
+            // A gallery's ids: `[gallery ids="1,2"]`, and the block editor's older `"ids":[1,2]`.
+            . ' OR post_content REGEXP %s';
+        $patterns[] = '(ids="|"ids": *\\[)([0-9, ]*,)? *' . $id . ' *(,|"|\\])';
         // phpcs:disable WordPress.DB.PreparedSQLPlaceholders, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- built above
         $posts = $wpdb->get_col($wpdb->prepare(
             "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_thumbnail_id' AND meta_value = %s"

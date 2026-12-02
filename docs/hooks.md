@@ -99,8 +99,9 @@ A rollback removes only what its journal shows the import created, and keeps an 
 post with comments, menu items or child entries, a user who has posts or comments or has ever signed in or set a
 password (noted in the user meta `_flux_importer_signed_in`), a term with entries filed under it. The images and files the import itself stored for a post are not counted as built
 on it: once the posts are rolled back, each attachment the import created is deleted unless something else still uses
-it (another post's featured image, content, gallery or meta, a term's image, the site icon or logo). A kept entity fires
-nothing. A rollback can be closed in the admin: the scheduler's tick carries it on
+it (another post's featured image, content, gallery or meta, a term's image, the site icon or logo, or another import
+that reused it, which a rollback always keeps), and the `flux_importer/attachment_in_use` filter below can keep one
+too. A kept entity fires nothing. A rollback can be closed in the admin: the scheduler's tick carries it on
 in the background, so these hooks may run in a cron request, as the user who started the rollback.
 
 ## `flux_importer/job_finished`
@@ -140,3 +141,15 @@ stores), so the run journal keeps those keys and a rollback puts them back. One 
 wrote it, and the rollback's row warns `rollback_partial`. The actions `flux_importer/before_import`, `flux_importer/after_import`
 and `flux_importer/import/*` of the development versions were removed, with the engine that fired them, before 1.0.0;
 use the hooks above instead.
+
+### `flux_importer/attachment_in_use`
+
+```php
+apply_filters( 'flux_importer/attachment_in_use', array $users, int $attachment_id, int $import_id );
+```
+
+Runs before a rollback deletes an image or file the import stored. `$users` lists what the importer found using it,
+as its row shows them (`post 12`, `term 3`, `import 41`, `the site logo`); it is deleted only when the list comes back
+empty. A plugin that keeps attachment ids where the importer can't see them (its own meta or tables) adds a short name,
+and the rollback keeps the attachment with `attachment_in_use` "Used by <name>; it is kept". The deletion is
+permanent, so add a name when unsure.

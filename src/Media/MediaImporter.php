@@ -17,8 +17,13 @@ use WP_Post;
  *
  * - The URL map: each attachment the importer stored keeps, per URL it came from, `META_URL_PREFIX` + the SHA-256 of
  *   the URL = `{url, etag, lastModified, jobId, fetchedAt}`, so a lookup reads the `meta_key` index.
- * - The SHA-256 of its bytes (`META_SHA256`): a download whose bytes an attachment already has reuses it.
+ * - The SHA-256 of its bytes (`META_SHA256`, and in the key `META_SHA256_<hex>` for a one-probe lookup): a download
+ *   whose bytes an attachment already has reuses it.
  * - `refresh` asks again with the stored validators, at most once per job.
+ * - Each real job that reuses an attachment it did not create is noted on it (`META_USED_BY`): a rollback keeps it
+ *   (WordPress Ruling 39).
+ * - A new attachment is tracked (journalled, hashed, mapped) before its image sizes are made, under `META_SIZES`: a
+ *   crash while making them leaves a tracked attachment, whose sizes are not tried again (fix round 1, I3).
  *
  * A job's step works through a `session()`: its job, journal, author, upload limit and media deadline. Within one,
  * each URL is obtained once, a failing URL is fetched once, and a download other than the step's first needs at least
@@ -29,6 +34,15 @@ final class MediaImporter
     public const META_SHA256 = '_flux_importer_sha256';
 
     public const META_URL_PREFIX = '_flux_importer_url_';
+
+    /** One row per real job that reused the attachment without creating it (Ruling 39). */
+    public const META_USED_BY = '_flux_importer_used_by_job';
+
+    /** `pending` while the sizes wait for a later step; `running` while they are made (a crash leaves it). */
+    public const META_SIZES = '_flux_importer_sizes';
+
+    /** Temporary files older than this are a crashed step's, and swept. */
+    private const STALE_TEMP_SECONDS = 3600;
 
     /** The step's media deadline is its end plus this much (EmDash's `mediaDeadline`, the budget plus 20 s). */
     public const DEADLINE_GRACE_SECONDS = 20.0;
@@ -55,6 +69,11 @@ final class MediaImporter
 
     private int $downloads = 0;
 
+    private bool $dryRun = false;
+
+    /** @var array{seq: int, failed: array<string, array{code: string, message: string}>}|null */
+    private ?array $carried = null;
+
     /** @var array<string, int> Attachments obtained in this session, by URL. */
     private array $obtained = [];
 
@@ -79,10 +98,18 @@ final class MediaImporter
 
     /**
      * A session for one step of a job: `$journaled` journals each new attachment at the record's seq, `$authorId`
-     * owns it, `$maxBytes` limits a download, and no download outlives `$deadline` (Unix seconds).
+     * owns it, `$maxBytes` limits a download, and no download outlives `$deadline` (Unix seconds). A dry run's session
+     * writes nothing. Each session sweeps the temporary files a crashed step left.
      */
-    public function session(int $jobId, bool $journaled, int $authorId, int $maxBytes, float $deadline): self
-    {
+    public function session(
+        int $jobId,
+        bool $journaled,
+        int $authorId,
+        int $maxBytes,
+        float $deadline,
+        bool $dryRun = false
+    ): self {
+        self::sweep();
         $session = clone $this;
         $session->jobId = $jobId;
         $session->journaled = $journaled;
@@ -94,8 +121,21 @@ final class MediaImporter
         $session->obtained = [];
         $session->failed = [];
         $session->created = [];
+        $session->dryRun = $dryRun;
+        $session->carried = null;
 
         return $session;
+    }
+
+    /**
+     * What a deferred record's downloads failed with in the step before (`MediaDeferred::$failed`): the record at
+     * `$seq` fails them again without a download.
+     *
+     * @param array<string, array{code: string, message: string}> $failed
+     */
+    public function carry(int $seq, array $failed): void
+    {
+        $this->carried = ['seq' => $seq, 'failed' => array_slice($failed, 0, MediaDeferred::MAX_CARRIED, true)];
     }
 
     /**
@@ -104,6 +144,9 @@ final class MediaImporter
     public function at(int $seq): void
     {
         $this->seq = $seq;
+        if (null !== $this->carried && $this->carried['seq'] === $seq) {
+            $this->failed = $this->carried['failed'] + $this->failed;
+        }
     }
 
     /**
@@ -167,7 +210,7 @@ final class MediaImporter
         $now = ($this->clock)();
         $first = 0 === $this->downloads;
         if (! $first && $this->deadline - $now < self::MIN_LEFT_SECONDS) {
-            throw new MediaDeferred();
+            throw $this->deferred();
         }
         $this->downloads++;
         $fetched = null;
@@ -202,6 +245,7 @@ final class MediaImporter
             }
             $sha = (string) hash_file('sha256', $fetched['path']);
             $id = $this->byHash($sha);
+            $new = null === $id;
             if (null === $id) {
                 $filename = MediaTypes::filename($fetched['finalUrl'], $mime);
                 $id = $this->store($fetched['path'], $filename, $sha, $parentPostId);
@@ -224,12 +268,20 @@ final class MediaImporter
                 'jobId' => $this->jobId,
             ]);
             $this->obtained[$url] = $id;
+            if ($new) {
+                // Tracked and mapped: now the sizes, unless the step is past its deadline (the step's first download
+                // always gets them), when the record waits and the next step makes them as it reuses the attachment.
+                if (! $first && ($this->clock)() > $this->deadline) {
+                    throw $this->deferred();
+                }
+                $this->sizes($id);
+            }
 
             return $this->reuse($url, $id, $kind);
         } catch (MediaError $e) {
             // A download the step's deadline cut short is not the file's fault: the next step tries again.
             if ($e->deadline && ! $first) {
-                throw new MediaDeferred();
+                throw $this->deferred();
             }
             $this->failed[$url] = $e->issue();
             return MediaResult::failed($e->errorCode, $e->getMessage());
@@ -275,6 +327,10 @@ final class MediaImporter
         if (null !== $problem) {
             return MediaResult::failed('media_type_not_allowed', $url . ': ' . $problem);
         }
+        if (! $this->dryRun && $this->jobId > 0 && ! isset($this->created[$id])) {
+            $this->used($id);
+            $this->finishSizes($id);
+        }
         $src = wp_get_attachment_url($id);
 
         return new MediaResult($id, false === $src ? null : $src, null);
@@ -306,8 +362,8 @@ final class MediaImporter
     }
 
     /**
-     * The attachment the importer stored with these bytes (spec I6): `meta_key` and `meta_value`, over the importer's
-     * own attachments only.
+     * The attachment the importer stored with these bytes (spec I6): one probe of the `meta_key` index (fix round 1,
+     * M3), over the importer's own attachments only.
      */
     private function byHash(string $sha): ?int
     {
@@ -315,56 +371,136 @@ final class MediaImporter
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the dedupe after a download
         $ids = $wpdb->get_col($wpdb->prepare(
             "SELECT m.post_id FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id"
-            . " WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_type = 'attachment' AND p.post_status <> 'trash'"
+            . " WHERE m.meta_key = %s AND p.post_type = 'attachment' AND p.post_status <> 'trash'"
             . ' ORDER BY m.post_id LIMIT 1',
-            self::META_SHA256,
-            $sha,
+            self::META_SHA256 . '_' . $sha,
         ));
 
         return [] === $ids ? null : (int) $ids[0];
     }
 
     /**
-     * Stores the file as an attachment and journals it before anything else.
+     * Stores the file as an attachment without its image sizes, and tracks it at once: journalled, hashed, its sizes
+     * marked `pending` (fix round 1, I3). The caller maps the URL, then makes the sizes (`sizes()`).
      *
      * @throws MediaConfigError When the uploads folder can't be used.
      */
     private function store(string $path, string $filename, string $sha, int $parent): int|MediaError
     {
-        if (! function_exists('media_handle_sideload')) {
-            require_once ABSPATH . 'wp-admin/includes/media.php';
+        if (! function_exists('wp_handle_sideload') || ! function_exists('wp_generate_attachment_metadata')) {
             require_once ABSPATH . 'wp-admin/includes/file.php';
             require_once ABSPATH . 'wp-admin/includes/image.php';
+            require_once ABSPATH . 'wp-admin/includes/media.php';
         }
         $uploads = wp_upload_dir();
         if (false !== $uploads['error'] && '' !== (string) $uploads['error']) {
             throw new MediaConfigError('WordPress cannot store media: ' . $uploads['error']);
         }
-        // `media_handle_sideload()` moves the file it is given: a copy keeps the download for the caller to delete.
+        // `wp_handle_sideload()` moves the file it is given: a copy keeps the download for the caller to delete. Its
+        // name starts as the download's, so a crash leaves it to the sweep.
         $copy = $path . '.upload';
         if (! copy($path, $copy)) {
             return new MediaError('media_upload_failed', 'WordPress refused the upload: the file could not be copied');
         }
-        $id = media_handle_sideload(
-            ['name' => $filename, 'tmp_name' => $copy],
-            max(0, $parent),
-            null,
-            ['post_author' => $this->authorId],
-        );
+        $upload = ['name' => $filename, 'tmp_name' => $copy, 'error' => 0, 'size' => (int) filesize($copy)];
+        $file = wp_handle_sideload($upload, ['test_form' => false]);
         if (is_file($copy)) {
             wp_delete_file($copy);
         }
+        if (isset($file['error'])) {
+            return new MediaError('media_upload_failed', 'WordPress refused the upload: ' . $file['error']);
+        }
+        $id = wp_insert_attachment([
+            'post_mime_type' => $file['type'],
+            'guid' => $file['url'],
+            'post_title' => sanitize_text_field((string) preg_replace('/\.[^.]+$/', '', wp_basename($file['file']))),
+            'post_content' => '',
+            'post_status' => 'inherit',
+            'post_author' => $this->authorId,
+        ], $file['file'], max(0, $parent), true);
         if ($id instanceof WP_Error) {
+            wp_delete_file($file['file']);
             return new MediaError('media_upload_failed', 'WordPress refused the upload: ' . $id->get_error_message());
         }
-        $id = (int) $id;
         $this->created[$id] = true;
         if ($this->journaled) {
             $this->journal->attachment($this->jobId, $this->seq, $id);
         }
         update_post_meta($id, self::META_SHA256, $sha);
+        update_post_meta($id, self::META_SHA256 . '_' . $sha, '1');
+        update_post_meta($id, self::META_SIZES, 'pending');
 
         return $id;
+    }
+
+    /**
+     * Makes the attachment's image sizes and metadata. `META_SIZES` says `running` meanwhile, so a crash in the image
+     * editor (memory, time) is not repeated: `finishSizes()` then settles for the dimensions.
+     */
+    private function sizes(int $id): void
+    {
+        update_post_meta($id, self::META_SIZES, 'running');
+        $file = (string) get_attached_file($id);
+        wp_update_attachment_metadata($id, wp_generate_attachment_metadata($id, $file));
+        delete_post_meta($id, self::META_SIZES);
+    }
+
+    /**
+     * An attachment whose sizes are not made yet: `pending` ones are made now, while the step has time; `running` ones
+     * crashed before and get only their dimensions.
+     */
+    private function finishSizes(int $id): void
+    {
+        $state = get_post_meta($id, self::META_SIZES, true);
+        if ('pending' === $state && $this->deadline - ($this->clock)() >= self::MIN_LEFT_SECONDS) {
+            $this->sizes($id);
+        } elseif ('running' === $state) {
+            $file = (string) get_attached_file($id);
+            $meta = ['file' => _wp_relative_upload_path($file)];
+            $size = is_file($file) ? wp_getimagesize($file) : false;
+            if (is_array($size)) {
+                $meta['width'] = (int) $size[0];
+                $meta['height'] = (int) $size[1];
+            }
+            if (is_file($file)) {
+                $meta['filesize'] = (int) filesize($file);
+            }
+            wp_update_attachment_metadata($id, $meta);
+            delete_post_meta($id, self::META_SIZES);
+        }
+    }
+
+    /**
+     * Notes that this job uses an attachment it did not create (Ruling 39): a rollback of the job that created it
+     * keeps it.
+     */
+    private function used(int $id): void
+    {
+        $jobs = array_map('intval', (array) get_post_meta($id, self::META_USED_BY));
+        if (! in_array($this->jobId, $jobs, true)) {
+            add_post_meta($id, self::META_USED_BY, (string) $this->jobId);
+        }
+    }
+
+    /**
+     * The deferral, carrying what failed for good in this step.
+     */
+    private function deferred(): MediaDeferred
+    {
+        return new MediaDeferred(array_slice($this->failed, 0, MediaDeferred::MAX_CARRIED, true));
+    }
+
+    /**
+     * Deletes the importer's temporary files a crashed step left (older than an hour; fix round 1, M10).
+     */
+    private static function sweep(): void
+    {
+        $limit = time() - self::STALE_TEMP_SECONDS;
+        foreach (glob(get_temp_dir() . 'flux-media-*') ?: [] as $file) {
+            if (is_file($file) && (int) filemtime($file) < $limit) {
+                wp_delete_file($file);
+            }
+        }
     }
 
     /**

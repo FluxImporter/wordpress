@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace FluxImporter\Tests\Unit\Media;
+namespace FluxImporter\Tests\WordPress\Media;
 
 use FluxImporter\Media\HtmlImages;
-use PHPUnit\Framework\TestCase;
+use FluxImporter\Tests\WordPress\TestCase;
 
 /**
  * Images in a `portableText` field's HTML (parity slice 9, spec I14): listed once each, then pointed at their
- * attachments or left out.
+ * attachments or left out, read with WordPress's HTML API (fix round 1, M1).
  */
-final class HtmlImagesTest extends TestCase
+final class HtmlImagesRewriteTest extends TestCase
 {
     private const HTML = '<p><img src="https://x.test/a.png" alt="First" /> and <img class="big" src="https://x.test/a.png">'
         . ' and <img src="https://x.test/b.png" alt=""> and <img src="https://x.test/c.png"></p>';
@@ -34,10 +34,11 @@ final class HtmlImagesTest extends TestCase
         );
 
         self::assertSame(
-            '<p><img src="https://site.test/up/a.png?v=1&amp;w=2" alt="First" class="wp-image-7" /> and '
+            // The HTML API writes a new attribute after the tag's name; WordPress 6.5 escapes `&` as `&amp;`, later ones `&#038;`.
+            '<p><img class="wp-image-7" src="https://site.test/up/a.png?v=1&amp;w=2" alt="First" /> and '
             . '<img class="big wp-image-7" src="https://site.test/up/a.png?v=1&amp;w=2"> and  and '
             . '<img src="https://x.test/c.png"></p>',
-            $out,
+            str_replace('&#038;', '&amp;', $out),
         );
     }
 }

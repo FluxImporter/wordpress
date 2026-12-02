@@ -68,7 +68,9 @@ final class MediaResult {
 final class MediaImporter {
     public const DEADLINE_GRACE_SECONDS = 20.0, MIN_LEFT_SECONDS = 5.0;
     /** The job's settings for the step: its id, journal, author, upload limit and media deadline. */
-    public function session(int $jobId, bool $journaled, int $authorId, int $maxBytes, float $deadline): self;
+    public function session(int $jobId, bool $journaled, int $authorId, int $maxBytes, float $deadline,
+        bool $dryRun = false): self;
+    public function carry(int $seq, array $failed): void;              // a deferred record's failed downloads
     public function at(int $seq): void;                                  // the record whose media follow
     /** The URL map, without the network: the attachment, or why the URL can't be used (`media_blocked`, a type the
      *  mapping refuses). */
@@ -78,8 +80,9 @@ final class MediaImporter {
     public function refreshedByJob(string $url): bool;
     public function attach(int $attachmentId, int $postId): void;       // the job's own new attachment, parentless
 }
-/** One element's opening tags in sanitised HTML: the callback keeps (true), drops (null) or rewrites a tag. */
-final class HtmlTags { static map(string $html, string $tag, Closure $fn): string; static attributes(string $inner): array }
+/** WordPress's HTML API, plus removing the (void) tag it stands on. */
+final class HtmlTags extends WP_HTML_Tag_Processor { removeTag(): bool; text(string $name): string }
+final class MediaDeferred extends RuntimeException { public readonly array $failed; }  // url => {code, message}, ≤ 50
 final class HtmlImages {
     static urls(string $html): array;                              // url => alt of its first image, in order
     static rewrite(string $html, array $stored /* url => {id, src} */, array $dropped /* url => true */): string;
@@ -139,3 +142,39 @@ final class MediaTypes { static of(string $path, ?string $type, string $url): ar
 2. **A failed download never removes what the entity has**: `MediaImporterTest`, `ThumbnailTest`.
 3. **Rollback deletes only the import's own, unused attachments**, and still trashes the posts it created.
 4. **The production guard holds for media**: `MediaImporterTest::test_refuses_private_host_in_production`.
+
+## 7. Fix round 1
+
+The review's four Important findings, and the minors taken:
+
+- **I1, image sources before the sanitiser.** `PortableTextHtml` settles links and images on the HTML as written
+  (Markdown after rendering), with WordPress's HTML API, and only then runs `wp_kses_post`. An image's source is `src`;
+  for an empty or `data:` one, `data-src` or `data-lazy-src`; else the widest `srcset` candidate (`srcset`,
+  `data-srcset`, `data-lazy-srcset`). The others are removed on purpose, so they raise no `removed_markup`. Both
+  rewrites (here and `HtmlImages` after the downloads) use the HTML API (M1).
+- **I2, failures carried across a deferral.** `MediaDeferred` carries the step's failed downloads (at most 50); the job
+  keeps them in `stats.mediaCarried` with the record's seq, and the next step's session fails them again for that
+  record without a download (EmDash's `e.failed`).
+- **I3, tracked before sizes.** A new attachment is stored with `wp_handle_sideload()` and `wp_insert_attachment()`,
+  then journalled, hashed and mapped, and only then are its sizes made, under `_flux_importer_sizes` (`running`). A
+  crash there leaves a tracked attachment; the next use finds `running` and writes only its dimensions, so a
+  repeatable crash can't add copies. A download past the step's deadline (not the step's first) defers its record
+  after tracking (`pending`), and the next step makes the sizes as it reuses the attachment. Temporary files older
+  than an hour are swept at each session (M10).
+- **I4, Ruling 39.** A real job that reuses an attachment it did not create adds `_flux_importer_used_by_job`; a
+  rollback never deletes an attachment another import used ("Used by import N; it is kept").
+- **M2.** Downloads stop at the first image whose failure fails the record.
+- **M3.** The hash is also in the meta key (`_flux_importer_sha256_<hex>`): the dedupe is one index probe.
+- **M4.** The media deadline counts from the step's start, as the lease does.
+- **M5.** `flux_importer/attachment_in_use` lets a plugin keep an attachment; gallery ids (`[gallery ids="…"]`,
+  `"ids":[…]`) and the path without its extension (sized copies) count as uses.
+- **M6.** The rollback dialog says images and files are deleted for good.
+- **M8.** I18's owner clause is coded: an unmarked post another template owns now is `missing_unverified`.
+- **M9.** Tests: the streaming cap without `Content-Length`, a redirect to a refused address, `updateFields` and
+  `protectEdited` on `post_thumbnail`, and temporary files after failures.
+
+Deferred: M7 (alt counted in code points in HTML, UTF-16 units in mappings); M5's prefixed targets and other
+plugins' meta beyond the filter, and trashing under `MEDIA_TRASH`; M11's cross-step cache of other records' failures;
+attachments the slice-9 build stored before the hash key, which the bytes dedupe no longer finds (their URL map
+still does); no release carried that build.
+

@@ -8,7 +8,7 @@ namespace FluxImporter\Media;
  * The images of a `portableText` field's HTML (EmDash's `portable-text-images.ts`; parity slice 9, spec I14). The HTML
  * comes from `PortableTextHtml`, so each `<img>` has a `src` normalized for the URL map. `urls()` lists them, and
  * `rewrite()` points each stored one at its attachment, as the block editor's image markup does (`src` and the class
- * `wp-image-<id>`), and leaves the dropped ones out.
+ * `wp-image-<id>`), and leaves the dropped ones out. Both read the HTML with WordPress's HTML API (`HtmlTags`).
  */
 final class HtmlImages
 {
@@ -20,14 +20,14 @@ final class HtmlImages
     public static function urls(string $html): array
     {
         $urls = [];
-        HtmlTags::map($html, 'img', static function (array $a) use (&$urls): bool {
-            $src = $a['src'] ?? '';
+        $tags = new HtmlTags($html);
+        while ($tags->next_tag(['tag_name' => 'img'])) {
+            $src = $tags->text('src');
             if ('' !== $src && ! array_key_exists($src, $urls)) {
-                $alt = trim($a['alt'] ?? '');
+                $alt = $tags->text('alt');
                 $urls[$src] = '' === $alt ? null : $alt;
             }
-            return true;
-        });
+        }
 
         return $urls;
     }
@@ -41,25 +41,26 @@ final class HtmlImages
      */
     public static function rewrite(string $html, array $stored, array $dropped): string
     {
-        return HtmlTags::map($html, 'img', static function (array $a) use ($stored, $dropped): array|bool|null {
-            $src = $a['src'] ?? '';
+        $tags = new HtmlTags($html);
+        while ($tags->next_tag(['tag_name' => 'img'])) {
+            $src = $tags->text('src');
             if (isset($dropped[$src])) {
-                return null;
+                $tags->removeTag();
+                continue;
             }
             $item = $stored[$src] ?? null;
             if (null === $item) {
-                return true;
+                continue;
             }
-            $a['src'] = $item['src'];
-            $class = 'wp-image-' . $item['id'];
+            $tags->set_attribute('src', $item['src']);
             $classes = array_values(array_filter(
-                preg_split('/\s+/', trim($a['class'] ?? '')) ?: [],
+                preg_split('/\s+/', $tags->text('class')) ?: [],
                 static fn (string $c): bool => '' !== $c && 1 !== preg_match('/^wp-image-\d+$/D', $c),
             ));
-            $classes[] = $class;
-            $a['class'] = implode(' ', $classes);
+            $classes[] = 'wp-image-' . $item['id'];
+            $tags->set_attribute('class', implode(' ', $classes));
+        }
 
-            return $a;
-        });
+        return $tags->get_updated_html();
     }
 }
