@@ -60,4 +60,12 @@ interface ScheduleJobs
      * window that started it closes. True when one has more to do.
      */
     public function stepRollbacks(float $seconds): bool;
+
+    /**
+     * What waits for the tick's background work: an unfinished real rollback, and retention that is due. The tick
+     * keeps a share of its budget for each, so busy schedules can't starve them.
+     *
+     * @return array{rollbacks: bool, retention: bool}
+     */
+    public function waiting(): array;
 }

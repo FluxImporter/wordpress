@@ -240,17 +240,22 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 	};
 
 	const asking = 'checking' === phase || 'ready' === phase;
+	const count = plan ? changesOf( plan ) : 0;
+	// Nothing to roll back: the summary is all there is.
+	const nothing = 'ready' === phase && 0 === count;
+	const closing = ! asking || nothing;
 
-	// Confirming replaces the buttons: focus, lost with the one pressed, goes to Close.
+	// Confirming, or a check that finds nothing to change, replaces the buttons: focus, lost with
+	// the one that had it, goes to Close.
 	useEffect( () => {
-		if ( asking ) {
+		if ( ! closing ) {
 			return;
 		}
 		const doc = closeButton.current?.ownerDocument;
 		if ( ! doc?.activeElement || doc.activeElement === doc.body ) {
 			closeButton.current?.focus();
 		}
-	}, [ asking ] );
+	}, [ closing ] );
 	const title = asking
 		? sprintf(
 				/* translators: %s: the import's name. */
@@ -262,9 +267,6 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 				__( 'Rolling back %s', 'flux-importer' ),
 				name
 		  );
-	const count = plan ? changesOf( plan ) : 0;
-	// Nothing to roll back: the summary is all there is.
-	const nothing = 'ready' === phase && 0 === count;
 	const close = () => onClose( started.current || 'done' === phase );
 
 	return (

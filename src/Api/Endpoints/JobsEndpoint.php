@@ -149,8 +149,14 @@ final class JobsEndpoint extends BaseEndpoint
 
     public function transition(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
+        $id = (int) $request->get_param('id');
+        $action = (string) $request->get_param('action');
         try {
-            $job = $this->jobs->transition((int) $request->get_param('id'), (string) $request->get_param('action'));
+            if ('resume' === $action) {
+                // Continue takes up a rollback whose import was never marked (WordPress Ruling 34).
+                $this->rollback->adopt($id);
+            }
+            $job = $this->jobs->transition($id, $action);
         } catch (JobException $e) {
             return $this->fromException($e);
         }

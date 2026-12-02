@@ -54,6 +54,18 @@ final class Plugin
         add_filter('cron_schedules', [self::class, 'cronSchedules']); // phpcs:ignore WordPress.WP.CronInterval
         add_action(\FluxImporter\Schedules\Scheduler::HOOK, [$this, 'tick']);
         add_action('init', [self::class, 'scheduleTick']);
+        // A rollback keeps the imported users who have signed in (WordPress Ruling 30).
+        add_action('wp_login', [self::class, 'signedIn'], 10, 2);
+        add_action('after_password_reset', [\FluxImporter\Jobs\Revert::class, 'signedIn']);
+    }
+
+    /**
+     * `wp_login`: notes an imported user's sign-in for the rollback (`Revert::SIGNED_IN`).
+     */
+    public static function signedIn(string $login, mixed $user): void
+    {
+        unset($login);
+        \FluxImporter\Jobs\Revert::signedIn($user);
     }
 
     /**

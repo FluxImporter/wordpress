@@ -102,6 +102,61 @@ final class RevertTest extends TestCase
         self::assertSame([[$first, 'trash'], [$second, 'trash']], $removed);
     }
 
+    public function test_a_cut_off_draft_create_is_kept(): void
+    {
+        $t = self::template();
+        self::assertNull(self::journal()->begin(self::IMPORT, 0, $t, 'K5', null, Journal::CREATE));
+        $row = self::journal()->next(self::IMPORT, false, 0, 10)[0];
+        // A draft's date floats: WordPress leaves its GMT save time at zero, so the write's window can't match it.
+        $post = self::post('K5', 'draft');
+        self::records()->put(self::IMPORT, 0, new RecordRow(RecordRow::WRITING, 'K5', null, 'create'));
+
+        $result = self::revert()->row($row, self::job(false), $t, null, self::mark());
+
+        self::assertSame([RecordRow::CONFLICT, $post, 'rollback_unconfirmed'], [
+            $result->status,
+            $result->entityId,
+            $result->errors[0]['code'] ?? null,
+        ]);
+        self::assertSame('draft', get_post_status($post), 'the draft is kept');
+    }
+
+    public function test_a_created_post_deleted_with_the_trash_turned_off_reports_delete(): void
+    {
+        $t = self::template();
+        $created = self::created($t, 'K6', 0);
+        self::assertNull(self::journal()->begin(self::IMPORT, 1, $t, 'K7', null, Journal::CREATE));
+        $cutOff = self::post('K7');
+        self::records()->put(self::IMPORT, 1, new RecordRow(RecordRow::WRITING, 'K7', null, 'create'));
+        $removed = [];
+        $listen = static function (int $id, array $context) use (&$removed): void {
+            $removed[] = [$id, $context['action']];
+        };
+        // `EMPTY_TRASH_DAYS` 0: `wp_trash_post()` deletes the post for good.
+        $noTrash = static fn (mixed $check, \WP_Post $post): mixed => wp_delete_post($post->ID, true);
+        add_action(Hooks::RECORD_REMOVED, $listen, 10, 2);
+        add_filter('pre_trash_post', $noTrash, 10, 2);
+        try {
+            $rows = self::journal()->next(self::IMPORT, false, 0, 10);
+            $results = array_map(
+                static fn (array $row): RecordRow => self::revert()->row($row, self::job(false), $t, null, self::mark()),
+                $rows,
+            );
+        } finally {
+            remove_filter('pre_trash_post', $noTrash, 10);
+            remove_action(Hooks::RECORD_REMOVED, $listen, 10);
+        }
+
+        self::assertSame([RecordRow::REVERTED, RecordRow::REVERTED], array_map(
+            static fn (RecordRow $r): string => $r->status,
+            $results,
+        ));
+        self::assertNull(get_post($created));
+        self::assertNull(get_post($cutOff));
+        self::assertSame([[$cutOff, 'delete'], [$created, 'delete']], $removed, 'the hook says what happened');
+        self::assertSame('rollback_deleted', $results[0]->warnings[0]['code'] ?? null);
+    }
+
     public function test_a_prefixed_field_comes_back_when_its_destination_names_its_keys(): void
     {
         $shop = new class implements JournaledFieldInterface {
@@ -179,11 +234,11 @@ final class RevertTest extends TestCase
         return $post;
     }
 
-    private static function post(string $key): int
+    private static function post(string $key, string $status = 'publish'): int
     {
         return (int) wp_insert_post([
             'post_title'  => 'Post ' . $key,
-            'post_status' => 'publish',
+            'post_status' => $status,
             'meta_input'  => ['_flux_importer_key' => $key],
         ]);
     }

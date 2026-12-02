@@ -52,6 +52,12 @@ final class FakeScheduleJobs implements ScheduleJobs
     /** Whether a rollback is left unfinished after the tick steps the rollbacks (WordPress Ruling 31). */
     public bool $rollbacksLeft = false;
 
+    /** Whether an unfinished rollback waits for the tick, before it runs (WordPress Ruling 31). */
+    public bool $rollbacksWaiting = false;
+
+    /** Whether retention is due at this tick. */
+    public bool $retentionDue = false;
+
     /**
      * @param (Closure(JobSource): ?array{path: string, sha256: string, stagedId: string})|null $fetchOf The source's
      *        fetched file.
@@ -145,6 +151,11 @@ final class FakeScheduleJobs implements ScheduleJobs
     {
         ++$this->prunes;
         $this->calls[] = sprintf('prune %.1f', $seconds);
+    }
+
+    public function waiting(): array
+    {
+        return ['rollbacks' => $this->rollbacksWaiting, 'retention' => $this->retentionDue];
     }
 
     public function stepRollbacks(float $seconds): bool

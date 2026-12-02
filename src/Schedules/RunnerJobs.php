@@ -87,6 +87,14 @@ final class RunnerJobs implements ScheduleJobs
         }
     }
 
+    public function waiting(): array
+    {
+        return [
+            'rollbacks' => [] !== $this->jobs->unfinishedRollbacks(1),
+            'retention' => false === get_transient(self::PRUNED_TRANSIENT),
+        ];
+    }
+
     public function stepRollbacks(float $seconds): bool
     {
         $deadline = microtime(true) + $seconds;
