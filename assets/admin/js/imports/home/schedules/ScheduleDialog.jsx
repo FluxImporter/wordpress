@@ -15,6 +15,9 @@ import { clock, dayNames, fromCron, runsLabel, toCron } from './cron.js';
 /** `schedules/create`'s longest name. */
 const NAME_MAX = 100;
 
+/** `rules.missing.maxPercent` when a template leaves it out (the runner's `Rules::MAX_PERCENT_DEFAULT`). */
+const MISSING_MAX_PERCENT_DEFAULT = 25;
+
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/;
 
 /** The errors a change to each form key clears: editing a field drops its own error. */
@@ -26,6 +29,8 @@ const CLEARS = {
 	time: [ 'time' ],
 	cron: [ 'cron' ],
 	kind: [ 'minute', 'time', 'cron' ],
+	missing: [ 'percent' ],
+	maxPercent: [ 'percent' ],
 };
 
 /**
@@ -60,10 +65,13 @@ function initialForm( s ) {
 		day: '1',
 		cron: '',
 		publish: true,
+		missing: 'template',
+		maxPercent: '',
 	};
 	if ( null === s ) {
 		return base;
 	}
+	const missing = s.missing ?? 'template';
 	const t = fromCron( s.cron );
 	return {
 		...base,
@@ -81,7 +89,38 @@ function initialForm( s ) {
 			  } ),
 		...( 'weekly' === t.kind ? { day: String( t.day ) } : {} ),
 		publish: s.publish,
+		missing: missingChoice( missing ),
+		maxPercent:
+			'object' === typeof missing ? String( missing.maxPercent ) : '',
 	};
+}
+
+/**
+ * The dialog's choice for a stored `missing` setting.
+ *
+ * @param {*} missing False, "template" or `{ maxPercent }`.
+ * @return {string} `off`, `lower` or `template`.
+ */
+function missingChoice( missing ) {
+	if ( false === missing ) {
+		return 'off';
+	}
+	return 'object' === typeof missing ? 'lower' : 'template';
+}
+
+/**
+ * Whether two `missing` settings run the same (EmDash `sameMissing`): none stored is the
+ * template's own. `strict` tells them apart, for a move to another template, which the server
+ * checks against the stored value as it is.
+ *
+ * @param {*}       a      One setting: false, "template", `{ maxPercent }` or undefined.
+ * @param {*}       b      The other.
+ * @param {boolean} strict Whether none and "template" differ.
+ * @return {boolean} Whether they are the same.
+ */
+function sameMissing( a, b, strict ) {
+	const read = ( m ) => ( strict ? m : m ?? 'template' );
+	return JSON.stringify( read( a ) ) === JSON.stringify( read( b ) );
 }
 
 /**
@@ -237,6 +276,11 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 		} );
 	}
 
+	// What the chosen template asks of `missing` (its `rules.missing`, from the list).
+	const listed = templates.find( ( t ) => t.id === form.templateId );
+	const rule = listed?.missing ?? null;
+	const templateMax = rule?.maxPercent ?? MISSING_MAX_PERCENT_DEFAULT;
+
 	const reload = async () => {
 		setReloading( true );
 		try {
@@ -276,6 +320,29 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 			found.source = __( 'Choose a source.', 'flux-importer' );
 		}
 		const timing = timingOf( form, found );
+		let missing;
+		if ( null !== rule ) {
+			if ( 'template' === form.missing ) {
+				missing = 'template';
+			} else if ( 'off' === form.missing ) {
+				missing = false;
+			} else {
+				const text = form.maxPercent.trim();
+				const n = /^\d+$/.test( text ) ? Number( text ) : -1;
+				if ( n < 0 || n > templateMax ) {
+					found.percent = sprintf(
+						/* translators: %d: the template's own threshold, the highest a schedule may set. */
+						__(
+							'Enter a whole number from 0 to %d.',
+							'flux-importer'
+						),
+						templateMax
+					);
+				} else {
+					missing = { maxPercent: n };
+				}
+			}
+		}
 		setErrors( found );
 		setFailure( null );
 		setChanged( false );
@@ -283,7 +350,6 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 			setRefused( ( n ) => n + 1 );
 			return;
 		}
-		const listed = templates.find( ( t ) => t.id === form.templateId );
 		const cron = toCron( timing );
 		let send;
 		if ( null === base ) {
@@ -295,6 +361,7 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 					sourceId: form.sourceId,
 					cron,
 					publish: form.publish,
+					...( undefined === missing ? {} : { missing } ),
 				} );
 		} else {
 			const patch = {};
@@ -318,6 +385,18 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 			}
 			if ( form.publish !== base.publish ) {
 				patch.publish = form.publish;
+			}
+			// Only when the template is listed: else what it asks of `missing` is unknown. A rename
+			// sends none, so it never moves the schedule or arms it again.
+			if (
+				listed &&
+				! sameMissing(
+					missing,
+					base.missing,
+					undefined !== patch.templateId
+				)
+			) {
+				patch.missing = missing ?? null;
 			}
 			if ( 0 === Object.keys( patch ).length ) {
 				onClose();
@@ -522,6 +601,67 @@ function ScheduleForm( { initial, templates, sources, onClose, onSaved } ) {
 					},
 				] }
 			/>
+			{ null === rule ? null : (
+				<>
+					<SelectControl
+						__nextHasNoMarginBottom
+						label={ __(
+							'Entries missing from the feed',
+							'flux-importer'
+						) }
+						value={ form.missing }
+						disabled={ busy }
+						onChange={ ( m ) => set( { missing: m } ) }
+						options={ [
+							{
+								value: 'template',
+								label: __(
+									'As the template sets',
+									'flux-importer'
+								),
+							},
+							{
+								value: 'off',
+								label: __( 'Off', 'flux-importer' ),
+							},
+							{
+								value: 'lower',
+								label: __(
+									'A lower threshold',
+									'flux-importer'
+								),
+							},
+						] }
+					/>
+					{ 'lower' === form.missing ? (
+						<TextControl
+							__nextHasNoMarginBottom
+							type="number"
+							inputMode="numeric"
+							min={ 0 }
+							max={ templateMax }
+							label={ __(
+								'Stop when more than this percent is missing',
+								'flux-importer'
+							) }
+							value={ form.maxPercent }
+							disabled={ busy }
+							{ ...invalid(
+								errors.percent,
+								sprintf(
+									/* translators: %d: the template's own threshold. */
+									__(
+										"At most %d, the template's own threshold.",
+										'flux-importer'
+									),
+									templateMax
+								)
+							) }
+							onChange={ ( maxPercent ) => set( { maxPercent } ) }
+						/>
+					) : null }
+				</>
+			) }
 			{ changed ? (
 				<div
 					className="notice notice-error inline flux-imports-notice"

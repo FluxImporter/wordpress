@@ -66,6 +66,27 @@ final class ScheduleRepositoryTest extends TestCase
         self::assertNull($repo->find((string) $row['id']));
     }
 
+    public function test_keeps_the_missing_setting(): void
+    {
+        $repo = new ScheduleRepository(new wpdb());
+        $none = $repo->create(self::fields('None'));
+        self::assertIsArray($none);
+        self::assertNull($none['missing'], 'none set: the template\'s own, as for a template without rules.missing');
+
+        foreach (['Off' => false, 'Template' => 'template', 'Lower' => ['maxPercent' => 10]] as $name => $missing) {
+            $row = $repo->create(['missing' => $missing] + self::fields($name));
+            self::assertIsArray($row);
+            self::assertSame($missing, $row['missing'], $name);
+            self::assertSame($missing, $repo->find((string) $row['id'])['missing'] ?? null, $name);
+        }
+
+        $written = $repo->write((string) $none['id'], 1, ['missing' => ['maxPercent' => 0]]);
+        self::assertSame(['maxPercent' => 0], $written['missing'] ?? null);
+        $cleared = $repo->write((string) $none['id'], 2, ['missing' => null]);
+        self::assertIsArray($cleared);
+        self::assertNull($cleared['missing']);
+    }
+
     /**
      * @return array<string, mixed>
      */

@@ -9,16 +9,24 @@ use FluxImporter\Jobs\JobSource;
 /**
  * The jobs a schedule's launch creates and runs (slice 4 spec C12; parity slice 6, spec J15): `RunnerJobs` over the
  * job runner.
+ *
+ * @phpstan-type LaunchOptions array{
+ *     publish?: bool,
+ *     force?: bool,
+ *     launch?: string,
+ *     scheduleId?: string,
+ *     missing?: false|array{maxPercent: int}
+ * }
  */
 interface ScheduleJobs
 {
     /**
      * Creates a real job of the template over the source's last fetch and returns its id. `launch` is the launch's
-     * marker, which the job keeps and `active()` returns.
+     * marker, which the job keeps and `active()` returns; `missing` is the job option of the schedule's setting.
      *
-     * @param  string                                                                    $templateId The template.
-     * @param  JobSource                                                                 $source     The source.
-     * @param  array{publish?: bool, force?: bool, launch?: string, scheduleId?: string} $options    The options.
+     * @param  string        $templateId The template.
+     * @param  JobSource     $source     The source.
+     * @param  LaunchOptions $options    The options.
      * @throws \FluxImporter\Importer\JobException When it can't be created.
      */
     public function create(string $templateId, JobSource $source, array $options): int;
@@ -43,6 +51,12 @@ interface ScheduleJobs
      * @return array{sha256: string, stagedId: string}|null
      */
     public function fetched(int $jobId): ?array;
+
+    /**
+     * Why a completed job pauses its schedule (EmDash `runVerdict`; parity slice 8, Ruling 37): `empty_feed` when its
+     * first pass read no record, `missing_refused` when its missing phase refused; null otherwise, or when it is gone.
+     */
+    public function verdict(int $jobId): ?string;
 
     /**
      * Clears the dry runs left idle (spec J12); the tick calls it.

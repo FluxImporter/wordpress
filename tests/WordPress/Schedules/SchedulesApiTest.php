@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Schedules;
 
+use FluxImporter\Api\Endpoints\SchedulesEndpoint;
 use FluxImporter\Plugin;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
@@ -188,6 +189,87 @@ final class SchedulesApiTest extends TestCase
         }
     }
 
+    public function test_missing_is_required_with_rules_missing_and_never_above_it(): void
+    {
+        $ruled = (array) (new TemplateRepository($GLOBALS['wpdb']))->create('Ruled ' . wp_rand(), '', [
+            'version' => 1,
+            'source'  => ['format' => 'csv'],
+            'target'  => ['entity' => 'post', 'postType' => 'post'],
+            'key'     => ['from' => 'sku'],
+            'fields'  => ['post_title' => ['type' => 'text', 'from' => 'name']],
+            'rules'   => ['owner' => 'feed', 'missing' => ['action' => 'trash', 'maxPercent' => 20]],
+        ]);
+        $withRule = ['templateId' => $ruled['id'], 'templateRevision' => $ruled['revision']];
+
+        // The dialog reads the template's rule from the list.
+        $listed = array_column($this->call('GET', '/templates')->get_data()['items'], null, 'id');
+        self::assertSame(['action' => 'trash', 'maxPercent' => 20], $listed[$ruled['id']]['missing'] ?? null);
+        self::assertArrayHasKey('missing', $listed[$this->template['id']]);
+        self::assertNull($listed[$this->template['id']]['missing']);
+
+        $required = $this->call('POST', '/schedules', $this->input($withRule));
+        self::assertSame(400, $required->get_status());
+        self::assertSame('missing_required', $required->get_data()['code'] ?? null);
+        self::assertSame(
+            'The template removes missing entries (rules.missing); set missing to false, "template" or { maxPercent }',
+            $required->get_data()['message'] ?? null,
+        );
+        $above = $this->call('POST', '/schedules', $this->input($withRule + ['missing' => ['maxPercent' => 21]]));
+        self::assertSame(400, $above->get_status());
+        self::assertSame('invalid_options', $above->get_data()['code'] ?? null);
+        self::assertSame(
+            'missing.maxPercent 21 is over the template\'s 20; a schedule can lower the threshold, never raise it',
+            $above->get_data()['message'] ?? null,
+        );
+        foreach ([true, 'off', ['maxPercent' => 101], ['maxPercent' => 5, 'x' => 1], ['maxPercent' => '5']] as $bad) {
+            $refused = $this->call('POST', '/schedules', $this->input($withRule + ['missing' => $bad]));
+            self::assertSame('invalid_options', $refused->get_data()['code'] ?? null, (string) wp_json_encode($bad));
+        }
+        $none = $this->call('POST', '/schedules', $this->input(['name' => 'Plain', 'missing' => 'template']));
+        self::assertSame(400, $none->get_status());
+        self::assertSame('invalid_options', $none->get_data()['code'] ?? null);
+        self::assertSame('The template has no rules.missing; leave missing out', $none->get_data()['message'] ?? null);
+        self::assertNull(self::schedules()->findByName('Nightly'), 'nothing was saved');
+
+        $created = $this->call('POST', '/schedules', $this->input($withRule + ['missing' => 'template']));
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+        $s = $created->get_data()['schedule'];
+        self::assertSame('template', $s['missing']);
+        $plain = $this->call('POST', '/schedules', $this->input(['name' => 'Plain']))->get_data()['schedule'];
+        self::assertArrayNotHasKey('missing', $plain, 'shown only when set');
+
+        $lower = $this->call('PATCH', '/schedules/' . $s['id'], ['revision' => 1, 'missing' => ['maxPercent' => 0]]);
+        self::assertSame(200, $lower->get_status(), (string) wp_json_encode($lower->get_data()));
+        self::assertSame(['maxPercent' => 0], $lower->get_data()['schedule']['missing']);
+        $off = $this->call('PATCH', '/schedules/' . $s['id'], ['revision' => 2, 'missing' => false]);
+        self::assertFalse($off->get_data()['schedule']['missing']);
+        $dropped = $this->call('PATCH', '/schedules/' . $s['id'], ['revision' => 3, 'missing' => null]);
+        self::assertSame('missing_required', $dropped->get_data()['code'] ?? null, 'it can\'t be removed');
+
+        // Moved to a template without the rule, the setting must go with it.
+        $moved = ['revision' => 3, 'templateId' => $this->template['id'], 'templateRevision' => $this->template['revision']];
+        $kept = $this->call('PATCH', '/schedules/' . $s['id'], $moved);
+        self::assertSame('invalid_options', $kept->get_data()['code'] ?? null);
+        $gone = $this->call('PATCH', '/schedules/' . $s['id'], $moved + ['missing' => null]);
+        self::assertSame(200, $gone->get_status(), (string) wp_json_encode($gone->get_data()));
+        self::assertArrayNotHasKey('missing', $gone->get_data()['schedule']);
+
+        // A move back needs it again.
+        $back = ['revision' => 4] + $withRule;
+        self::assertSame('missing_required', $this->call('PATCH', '/schedules/' . $s['id'], $back)->get_data()['code'] ?? null);
+        $again = $this->call('PATCH', '/schedules/' . $s['id'], $back + ['missing' => ['maxPercent' => 20]]);
+        self::assertSame(200, $again->get_status(), (string) wp_json_encode($again->get_data()));
+        self::assertSame(['maxPercent' => 20], $again->get_data()['schedule']['missing']);
+    }
+
+    public function test_pause_words_for_a_refused_phase_and_an_empty_feed(): void
+    {
+        $view = static fn (string $reason): ?string => SchedulesEndpoint::view(['version' => 1, 'lastImport' => null,
+            'missing' => null, 'pause' => ['reason' => $reason, 'at' => '2026-12-02T06:00:00.000Z']])['pause']['message'];
+        self::assertSame('too many entries were missing from the feed', $view('missing_refused'));
+        self::assertSame('the feed was empty', $view('empty_feed'));
+    }
+
     /**
      * @param  array<string, mixed> $change
      * @return array<string, mixed>
@@ -221,5 +303,10 @@ final class SchedulesApiTest extends TestCase
         }
 
         return rest_ensure_response(rest_do_request($request));
+    }
+
+    private static function schedules(): ScheduleRepository
+    {
+        return Plugin::getInstance()->container()->get(ScheduleRepository::class);
     }
 }

@@ -92,4 +92,4 @@ phase (count, then act) that `JobRunner::run()` steps after a completed first pa
 - [x] Failing tests: `SchedulesApiTest` (`missing_required`, above the template's, refused without `rules.missing`),
   `SchedulerTest` (the option passed, `empty_feed`, `missing_refused`), the dialog's Jest test.
 - [x] The column and the records key, the checks, the launch option, the pauses, the select.
-- [x] Definition of done, the browser walk twice; open PR 2 on PR 1's branch, merge after PR 1.
+- [x] Definition of done, the browser walk twice; open PR 2, branched from PR 1, against `main` once PR 1 merged.

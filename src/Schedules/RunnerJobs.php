@@ -69,6 +69,24 @@ final class RunnerJobs implements ScheduleJobs
         return ['sha256' => $job['sha256'], 'stagedId' => $stagedId];
     }
 
+    public function verdict(int $jobId): ?string
+    {
+        $job = $this->jobs->find($jobId);
+        if (null === $job || 'completed' !== $job['status']) {
+            return null;
+        }
+        $missing = $job['stats']['missing'] ?? null;
+        // The first pass read no record: the runner skipped the missing phase (EmDash Fact E2).
+        $read = is_array($missing) && isset($missing['fromSeq'])
+            ? (int) $missing['fromSeq']
+            : (int) ($job['cursor']['seq'] ?? 0);
+        if (0 === $read) {
+            return 'empty_feed';
+        }
+
+        return is_array($missing) && 'refused' === ($missing['verdict'] ?? null) ? 'missing_refused' : null;
+    }
+
     public function clearDryRuns(): void
     {
         $this->runner->clearDryRuns();

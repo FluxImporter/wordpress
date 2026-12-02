@@ -879,6 +879,77 @@ try {
 		}
 	} );
 
+	// ---------------------------------------------------------- a schedule's missing setting
+	// A template that removes missing entries asks the dialog what a schedule does with them;
+	// a lower threshold above the template's is refused before anything is sent.
+	await step( page, 'schedules-missing-setting', async () => {
+		const stamp = Date.now();
+		const name = `E2E Missing ${ stamp }`;
+		const feed = `E2E Missing Feed ${ stamp }`;
+		const ruled = `${ NAME } schedule missing`;
+		try {
+			const saved = await rest( 'POST', 'templates', {
+				name: ruled,
+				template: {
+					version: 1,
+					source: { format: 'csv' },
+					target: { entity: 'post', postType: 'post' },
+					key: { from: 'sku' },
+					fields: { post_title: { type: 'text', from: 'name' } },
+					rules: { owner: `walk-sched-${ stamp }`, missing: { action: 'unpublish', maxPercent: 50 } },
+				},
+			} );
+			const source = await rest( 'POST', 'sources', { name: feed, url: 'https://feeds.example.com/e2e-missing.csv' } );
+			if ( 201 !== saved.status || 201 !== source.status ) {
+				throw new Error( `the template answered ${ saved.status }, the source ${ source.status }` );
+			}
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: 'New schedule' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: 'New schedule' } );
+			await dialog.waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'Name' ).fill( name );
+			await dialog.getByLabel( 'Template' ).selectOption( { label: NAME } );
+			if ( ( await dialog.getByLabel( 'Entries missing from the feed' ).count() ) > 0 ) {
+				throw new Error( 'a template without rules.missing asks about missing entries' );
+			}
+			await dialog.getByLabel( 'Template' ).selectOption( { label: ruled } );
+			await dialog.getByLabel( 'Source' ).selectOption( { label: feed } );
+			const select = dialog.getByLabel( 'Entries missing from the feed' );
+			if ( 'template' !== ( await select.inputValue() ) ) {
+				throw new Error( `the setting starts at ${ await select.inputValue() }` );
+			}
+			await select.selectOption( { label: 'A lower threshold' } );
+			const percent = dialog.getByLabel( 'Stop when more than this percent is missing' );
+			await percent.fill( '60' );
+			await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+			await dialog.getByText( 'Enter a whole number from 0 to 50.' ).waitFor( { timeout: 5000 } );
+			await percent.fill( '10' );
+			await shot( page, `schedules-missing-setting-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Created ${ name }.` } ).waitFor( { timeout: 10000 } );
+			const listed = await rest( 'GET', 'schedules' );
+			const row = listed.body.items.find( ( item ) => item.name === name );
+			if ( 10 !== row?.missing?.maxPercent ) {
+				throw new Error( `the schedule keeps ${ JSON.stringify( row?.missing ) }` );
+			}
+			return 'the select shows only for the ruled template; 60 is refused (at most 50); saved with { maxPercent: 10 }';
+		} finally {
+			const left = await rest( 'GET', 'schedules' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === name ) ) {
+				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+			}
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => t.name === ruled ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
 	// ------------------------------------------------------------ templates as files
 	// The walk's template is exported through its menu (the download is read back), then the
 	// shared EmDash file is imported through the dialog: it waits to be re-mapped (parity slice 5,
