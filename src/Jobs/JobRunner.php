@@ -48,7 +48,8 @@ use Throwable;
  *     scheduleId?: string|null,
  *     launch?: string|null,
  *     dryRunOf?: int,
- *     missing?: mixed
+ *     missing?: mixed,
+ *     missingUnset?: bool
  * }
  */
 final class JobRunner
@@ -198,6 +199,9 @@ final class JobRunner
                 // Parity slice 8 (spec M7, M8): the missing phase's limit, and the sheet rows read without a key.
                 'missingLimit' => $missingLimit,
                 'skipped' => $skipped > 0 ? $skipped : null,
+                // Ruling 38: a schedule saved before it could choose never runs the phase until someone chooses.
+                'missingSkip' => is_array($missingLimit) && true === ($options['missingUnset'] ?? false)
+                    && ! array_key_exists('missing', $options) ? Missing::UNCHOSEN_WARNING : null,
             ], static fn (mixed $v): bool => null !== $v),
             'created_by' => get_current_user_id(),
         ]);
@@ -443,6 +447,9 @@ final class JobRunner
             }
             if (! $written) {
                 continue;
+            }
+            if ('cancel' === $action) {
+                $this->settle($jobId);
             }
             $after = (array) $this->jobs->find($jobId);
             if ('cancel' === $action) {
@@ -743,10 +750,62 @@ final class JobRunner
         $result = $this->missing->run($job, $template, $job['stats']['missing'], $counters, $budget, $save);
         if ($result['stopped'] || ! $result['done']) {
             $now = (array) $this->jobs->find($id);
+            if ($result['stopped'] && in_array($now['status'], ['cancelled', 'failed'], true)) {
+                // Cancelled while this step held it (fix round 1, I2): it settles what it began, under its lease.
+                $this->settleHeld($now, $holder);
+                $now = (array) $this->jobs->find($id);
+            }
             return self::progress($now, ! $result['stopped'] && 'running' === $now['status']);
         }
 
         return $this->complete($job, $holder, $result['counters'], $result['m']);
+    }
+
+    /**
+     * Settles a stopped import's missing phase (EmDash's `settleStopped`, fix round 1, I2): what a step that died in
+     * the act stage began is counted and finished, so a removal that landed carries its mark, its journal's written
+     * state and its hook. Run when the import is cancelled and before it is rolled back. A step that holds the job
+     * settles it itself when it finds the job cancelled.
+     */
+    public function settle(int $jobId): void
+    {
+        $job = $this->jobs->find($jobId);
+        if (null === $job || ! Missing::settles($job) || in_array($job['status'], ['created', 'running'], true)) {
+            return;
+        }
+        $holder = bin2hex(random_bytes(8));
+        $now = (int) floor(($this->clock)());
+        if (! $this->jobs->acquireLease($jobId, $holder, $now + self::LEASE_GRACE_SECONDS, $now)) {
+            return;
+        }
+        try {
+            $this->settleHeld((array) $this->jobs->find($jobId), $holder);
+        } finally {
+            $this->jobs->releaseLease($jobId, $holder);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     */
+    private function settleHeld(array $job, string $holder): void
+    {
+        if (! Missing::settles($job)) {
+            return;
+        }
+        try {
+            $template = Template::fromValidated(self::object(JsonValue::decodeTemplate((string) $job['template'])));
+        } catch (Throwable) {
+            return;
+        }
+        $this->missing ??= new Missing($GLOBALS['wpdb'], $this->records, $this->journal, $this->planner);
+        [$m, $counters, $moved] = $this->missing->settle($job, $template, $job['stats']['missing'], $job['counters']);
+        if ($moved) {
+            $this->jobs->update((int) $job['id'], [
+                'counters' => $counters,
+                'stats' => ['missing' => $m] + $job['stats'],
+            ], $holder, [(string) $job['status']]);
+        }
     }
 
     /**
@@ -860,17 +919,16 @@ final class JobRunner
         $entity = $template->entity() ?? 'post';
         $owner = $template->owner();
         if ($mapped->failed()) {
-            if (! $job['dryRun'] && null !== $mapped->key) {
+            $found = null === $mapped->key ? null : $this->writer->find($template, $mapped->key);
+            if (! $job['dryRun'] && null !== $found) {
                 // A record of another owner takes the stamp away whatever its outcome (parity slice 8, spec M5).
-                $found = $this->writer->find($template, $mapped->key);
-                if (null !== $found) {
-                    Owner::drop($entity, $found, $owner);
-                }
+                Owner::drop($entity, $found, $owner);
             }
+            // The row names the entity it reached, so the missing phase knows the feed has it (fix round 1, I3).
             return $this->saved($id, $seq, new RecordRow(
                 RecordRow::FAILED,
                 $mapped->key,
-                null,
+                $found,
                 null,
                 [],
                 $mapped->errors,

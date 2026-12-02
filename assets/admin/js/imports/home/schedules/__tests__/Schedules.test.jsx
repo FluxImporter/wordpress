@@ -920,3 +920,238 @@ describe( 'After review', () => {
 		);
 	} );
 } );
+
+describe( 'Fix round 1: missing entries', () => {
+	const RULED = {
+		...TEMPLATE,
+		revision: 4,
+		missing: { action: 'trash', maxPercent: 20 },
+	};
+	const ASK =
+		'This template removes entries missing from the feed, so choose what this schedule does about them, then save.';
+
+	it( 'shows the pause words for a refused missing phase and an empty feed', () => {
+		renderTab(
+			ready( [
+				row( {
+					enabled: false,
+					nextRunAt: null,
+					pause: {
+						reason: 'missing_refused',
+						message: 'too many entries were missing from the feed',
+					},
+				} ),
+				row( {
+					id: 'a2',
+					name: 'Empty one',
+					enabled: false,
+					nextRunAt: null,
+					pause: {
+						reason: 'empty_feed',
+						message: 'the feed was empty',
+					},
+				} ),
+			] )
+		);
+		const rows = screen.getAllByRole( 'row' );
+		expect( rows[ 1 ] ).toHaveTextContent(
+			'Paused Because too many entries were missing from the feed.'
+		);
+		expect( rows[ 2 ] ).toHaveTextContent(
+			'Paused Because the feed was empty.'
+		);
+	} );
+
+	it( 'opens Edit on the missing setting when switching on needs one, and sends it', async () => {
+		apiFetch
+			.mockRejectedValueOnce( {
+				code: 'missing_required',
+				message:
+					'The template removes missing entries (rules.missing); set missing to false, "template" or { maxPercent }',
+			} )
+			.mockResolvedValueOnce( {
+				schedule: row( { templateRevision: 4, missing: 'template' } ),
+			} );
+		const list = ready( [
+			row( { enabled: false, nextRunAt: null, templateRevision: 3 } ),
+		] );
+		renderTab( list, { templates: [ RULED ] } );
+
+		fireEvent.click( screen.getByLabelText( 'Active: Nightly' ) );
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Edit Nightly',
+		} );
+		const select = within( dialog ).getByLabelText(
+			'Entries missing from the feed'
+		);
+		await waitFor( () => expect( select ).toHaveFocus() );
+		expect( select ).toHaveAttribute( 'aria-invalid', 'true' );
+		expect( within( dialog ).getByText( ASK ) ).toBeTruthy();
+		expect( screen.queryByText( /rules\.missing/ ) ).toBeNull();
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save changes' } )
+		);
+		await screen.findByText( 'Saved Nightly.' );
+		expect( apiFetch ).toHaveBeenLastCalledWith( {
+			path: '/flux-importer/v1/schedules/a1',
+			method: 'PATCH',
+			data: {
+				revision: 1,
+				templateId: 't1',
+				templateRevision: 4,
+				missing: 'template',
+			},
+		} );
+	} );
+
+	it( 'says what to do in words when "Use the current version" needs a setting', async () => {
+		apiFetch.mockRejectedValueOnce( {
+			code: 'missing_required',
+			message: 'The template removes missing entries (rules.missing)',
+		} );
+		renderTab( ready( [ row( { templateRevision: 3 } ) ] ), {
+			templates: [ RULED ],
+		} );
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Use the current version for Nightly',
+			} )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Edit Nightly',
+		} );
+		await waitFor( () =>
+			expect(
+				within( dialog ).getByLabelText(
+					'Entries missing from the feed'
+				)
+			).toHaveFocus()
+		);
+		expect( within( dialog ).getByText( ASK ) ).toBeTruthy();
+	} );
+
+	it( "maps a save refused over the template's threshold to the percent field", async () => {
+		apiFetch.mockRejectedValueOnce( {
+			code: 'invalid_options',
+			message:
+				"missing.maxPercent 15 is over the template's 10; a schedule can lower the threshold, never raise it",
+		} );
+		const templates = ready( [ RULED ] );
+		render(
+			<SchedulesTab
+				list={ ready( [
+					row( { templateRevision: 4, missing: 'template' } ),
+				] ) }
+				templates={ templates }
+				sources={ ready( [ SOURCE ] ) }
+			/>
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Edit' } )
+		);
+		const form = within(
+			await screen.findByRole( 'dialog', { name: 'Edit Nightly' } )
+		);
+		fireEvent.change(
+			form.getByLabelText( 'Entries missing from the feed' ),
+			{
+				target: { value: 'lower' },
+			}
+		);
+		const percent = form.getByLabelText(
+			'Stop when more than this percent is missing'
+		);
+		fireEvent.change( percent, { target: { value: '15' } } );
+		fireEvent.click( form.getByRole( 'button', { name: 'Save changes' } ) );
+
+		expect(
+			await form.findByText(
+				"The template's threshold changed since this form opened. Enter a lower number."
+			)
+		).toBeTruthy();
+		await waitFor( () => expect( percent ).toHaveFocus() );
+		expect( screen.queryByText( /never raise it/ ) ).toBeNull();
+		expect( templates.refresh ).toHaveBeenCalled();
+	} );
+
+	it( 'clears the percent error when the template changes', async () => {
+		const OTHER = {
+			id: 't3',
+			name: 'Wide',
+			revision: 1,
+			missing: { action: 'trash', maxPercent: 50 },
+		};
+		renderTab( ready(), { templates: [ RULED, OTHER ] } );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'New schedule' } )
+		);
+		const form = within(
+			await screen.findByRole( 'dialog', { name: 'New schedule' } )
+		);
+		fireEvent.change( form.getByLabelText( 'Template' ), {
+			target: { value: 't1' },
+		} );
+		fireEvent.change(
+			form.getByLabelText( 'Entries missing from the feed' ),
+			{
+				target: { value: 'lower' },
+			}
+		);
+		fireEvent.change(
+			form.getByLabelText(
+				'Stop when more than this percent is missing'
+			),
+			{ target: { value: '30' } }
+		);
+		fireEvent.click(
+			form.getByRole( 'button', { name: 'Create schedule' } )
+		);
+		expect(
+			await form.findByText( 'Enter a whole number from 0 to 20.' )
+		).toBeTruthy();
+
+		fireEvent.change( form.getByLabelText( 'Template' ), {
+			target: { value: 't3' },
+		} );
+		expect(
+			form.queryByText( 'Enter a whole number from 0 to 20.' )
+		).toBeNull();
+	} );
+
+	it( 'keeps the missing fields focusable while saving', async () => {
+		apiFetch.mockReturnValue( new Promise( () => {} ) );
+		renderTab(
+			ready( [
+				row( { templateRevision: 4, missing: { maxPercent: 5 } } ),
+			] ),
+			{
+				templates: [ RULED ],
+			}
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Edit' } )
+		);
+		const form = within(
+			await screen.findByRole( 'dialog', { name: 'Edit Nightly' } )
+		);
+		const percent = form.getByLabelText(
+			'Stop when more than this percent is missing'
+		);
+		fireEvent.change( percent, { target: { value: '6' } } );
+		fireEvent.click( form.getByRole( 'button', { name: 'Save changes' } ) );
+		await waitFor( () =>
+			expect( percent ).toHaveAttribute( 'aria-disabled', 'true' )
+		);
+		expect( percent ).not.toBeDisabled();
+		expect(
+			form.getByLabelText( 'Entries missing from the feed' )
+		).not.toBeDisabled();
+	} );
+} );

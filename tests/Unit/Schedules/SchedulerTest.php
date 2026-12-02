@@ -44,7 +44,7 @@ final class SchedulerTest extends TestCase
         self::assertNotNull($job);
         self::assertSame($template, $job['templateId']);
         self::assertSame("sku,name\nA-1,Lamp\n", $job['body']);
-        self::assertSame(['publish' => false, 'force' => false, 'scheduleId' => $id], $job['options']);
+        self::assertSame(['publish' => false, 'force' => false, 'scheduleId' => $id, 'missingUnset' => true], $job['options']);
         self::assertSame(ScheduleHarness::OWNER, $job['user'], 'the job is created as the owner');
         self::assertSame([ScheduleHarness::OWNER, ScheduleHarness::OWNER], $this->h->jobs->stepUsers);
         self::assertSame(0, get_current_user_id(), 'the user before is restored');
@@ -199,7 +199,9 @@ final class SchedulerTest extends TestCase
 
         $options = array_column($this->h->jobs->created, 'options');
         self::assertCount(4, $options);
-        self::assertArrayNotHasKey('missing', $options[0], 'none set: the template\'s own');
+        self::assertArrayNotHasKey('missing', $options[0]);
+        self::assertTrue($options[0]['missingUnset'] ?? null, 'none set: saved before it could choose (Ruling 38)');
+        self::assertArrayNotHasKey('missingUnset', $options[1]);
         self::assertArrayNotHasKey('missing', $options[1], '"template": the template\'s own');
         self::assertFalse($options[2]['missing'] ?? null);
         self::assertSame(['maxPercent' => 5], $options[3]['missing'] ?? null);

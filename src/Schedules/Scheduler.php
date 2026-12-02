@@ -597,6 +597,10 @@ final class Scheduler
             $options['missing'] = false;
         } elseif (is_array($row['missing'])) {
             $options['missing'] = ['maxPercent' => (int) ($row['missing']['maxPercent'] ?? 0)];
+        } elseif (null === $row['missing']) {
+            // Ruling 38: none chosen (a schedule saved before database version 13): a template that removes missing
+            // entries skips its phase, with a warning, until someone chooses.
+            $options['missingUnset'] = true;
         }
         $marker = self::launchMarker($row);
         if (null !== $marker) {

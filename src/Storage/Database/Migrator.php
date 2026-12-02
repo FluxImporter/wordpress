@@ -42,6 +42,12 @@ final class Migrator
      */
     public const SCHEDULE_MISSING_VERSION = 13;
 
+    /**
+     * Version 14 (parity slice 8 fix round 1): the records' `(job_id, entity_id)` key, by which the missing phase asks
+     * whether a first-pass record reached a post.
+     */
+    public const RECORDS_ENTITY_VERSION = 14;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -211,7 +217,8 @@ final class Migrator
             updated_at datetime NOT NULL,
             PRIMARY KEY  (job_id,seq),
             KEY idx_job_status (job_id, status),
-            KEY idx_job_key (job_id, source_key(191))
+            KEY idx_job_key (job_id, source_key(191)),
+            KEY idx_job_entity (job_id, entity_id)
         ) {$charsetCollate};";
 
         // Version 12 (parity slice 7): what each real import's first write to an entity found there (spec R1).

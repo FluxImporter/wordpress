@@ -178,6 +178,21 @@ final class Journal
     }
 
     /**
+     * Deletes the job's write-ahead row for the key while it holds no written state: no write of the job's landed, so
+     * a rollback has nothing of it to undo (EmDash's `dropJournal`; parity slice 8 fix round 1).
+     */
+    public function drop(int $jobId, Template $t, string $key): void
+    {
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "DELETE FROM {$this->table()} WHERE job_id = %d AND row_key = %s AND written IS NULL",
+            $jobId,
+            self::rowKey($t->entity() ?? 'post', $key),
+        );
+        $this->wpdb->query((string) $sql);
+    }
+
+    /**
      * Whether a journal row of a job other than `$exceptJobId` names the entity: another import wrote it.
      *
      * @phpstan-impure

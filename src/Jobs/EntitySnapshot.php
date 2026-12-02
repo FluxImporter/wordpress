@@ -198,8 +198,10 @@ final class EntitySnapshot
             $parts['core.' . $field] = $value;
         }
         foreach ($snapshot['meta'] as $key => $values) {
-            // The importer's bookkeeping a refresh rewrites is no change (parity slice 8: the job and written state).
-            if (! in_array($key, [Fingerprints::META_KEY, Owner::META_JOB, Owner::META_WRITTEN], true)) {
+            // The importer's bookkeeping a refresh rewrites is no change (parity slice 8: the job and written state,
+            // and the missing phase's mark, set after its journal's written state, fix round 1).
+            $bookkeeping = [Fingerprints::META_KEY, Owner::META_JOB, Owner::META_WRITTEN, Owner::META_MISSING];
+            if (! in_array($key, $bookkeeping, true)) {
                 $parts['meta.' . $key] = $values;
             }
         }

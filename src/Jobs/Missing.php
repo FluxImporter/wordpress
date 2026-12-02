@@ -9,6 +9,7 @@ use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\Template;
+use Throwable;
 use WP_Post;
 use wpdb;
 
@@ -32,7 +33,8 @@ use wpdb;
  *     verdict: ?string,
  *     warning?: string
  * }
- * @phpstan-type Candidate array{id: int, key: string, source: ?string}
+ * @phpstan-type Candidate array{id: int, key: string, source: ?string, status: string}
+ * @phpstan-type Page array{items: list<Candidate>, more: bool, last: int}
  */
 final class Missing
 {
@@ -55,6 +57,17 @@ final class Missing
     public const LOCKED_MESSAGE = 'Not changed: the entry is being edited (locked)';
 
     public const DELETED_MESSAGE = 'Deleted: WordPress deleted the post instead of moving it to the Trash';
+
+    /** A `writing` row whose call can't be proven (EmDash's `UNVERIFIED_MESSAGE`). */
+    public const UNVERIFIED_MESSAGE =
+        'Maybe changed: the import stopped while changing this entry and cannot tell whether someone changed it since';
+
+    /** Ruling 38: a schedule saved before it could choose what its runs do with missing entries. */
+    public const UNCHOSEN_WARNING = 'Missing entries were not checked: the schedule was saved before it could say '
+        . 'what to do with entries missing from the feed; edit the schedule and choose a setting';
+
+    /** Decisions between two flushes of WordPress's runtime cache in the act stage. */
+    private const FLUSH_EVERY = 10;
 
     /** Candidates a page. */
     public const PAGE = 100;
@@ -159,17 +172,59 @@ final class Missing
     }
 
     /**
-     * Why the feed this job read may not be the whole feed, so the phase is skipped (spec M9), or null: the job's
-     * `stats.partialFeed`, which nothing sets yet. Paging (`partial_feed`), `minRecords` and `onlyKey` answer here
-     * when they arrive.
+     * Why the phase is skipped before it starts, or null: a schedule saved without a setting (Ruling 38,
+     * `stats.missingSkip`), or a feed this job read that may not be whole (spec M9, `stats.partialFeed`, which nothing
+     * sets yet: paging's `partial_feed`, `minRecords` and `onlyKey` answer here when they arrive).
      *
      * @param array<string, mixed> $job
      */
     public static function wholeFeed(array $job): ?string
     {
-        $partial = $job['stats']['partialFeed'] ?? null;
+        foreach (['missingSkip', 'partialFeed'] as $why) {
+            $warning = $job['stats'][$why] ?? null;
+            if (is_string($warning) && '' !== $warning) {
+                return $warning;
+            }
+        }
 
-        return is_string($partial) && '' !== $partial ? $partial : null;
+        return null;
+    }
+
+    /**
+     * The refused state when a page's candidates came from another saved source than the job's (EmDash's mixed-source
+     * refusal), or null.
+     *
+     * @param  State         $m
+     * @param  list<?string> $sources The page's candidates' saved sources.
+     * @return State|null
+     */
+    public static function foreignRefusal(array $m, string $owner, array $sources, ?string $jobSource): ?array
+    {
+        foreach ($sources as $source) {
+            if (null !== $source && $source !== $jobSource) {
+                return [
+                    'stage' => 'done',
+                    'cursor' => 0,
+                    'owned' => 0,
+                    'found' => 0,
+                    'verdict' => 'refused',
+                    'warning' => self::foreignWarning($owner, $source),
+                ] + $m;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a stopped job has a missing phase's work to settle (EmDash's `settles`): a real import in its act stage.
+     *
+     * @param array<string, mixed> $job
+     */
+    public static function settles(array $job): bool
+    {
+        return 'import' === ($job['kind'] ?? 'import') && ! $job['dryRun']
+            && 'act' === ($job['stats']['missing']['stage'] ?? null);
     }
 
     /**
@@ -219,6 +274,7 @@ final class Missing
         ImportBudget $budget,
         Closure $save
     ): array {
+        $repaired = false;
         while ('done' !== $m['stage']) {
             if ('count' === $m['stage']) {
                 $m = $this->countPage($job, $t, $m, $counters);
@@ -226,37 +282,45 @@ final class Missing
                     return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => true];
                 }
             } else {
-                $page = $this->candidates($job, $t, $m['cursor']);
-                if ([] === $page) {
-                    $m['stage'] = 'done';
-                    $m['cursor'] = 0;
+                if (! $repaired) {
+                    // What a stopped step saved past `rows` (fix round 1, I2): counted, settled, never overwritten.
+                    [$m, $counters] = $this->repair($job, $t, $m, $counters, true);
+                    $repaired = true;
                     if (! $save($m, $counters)) {
                         return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => true];
                     }
-                    break;
                 }
-                $seen = $this->records->seen((int) $job['id'], $m['fromSeq'], array_column($page, 'key'));
-                foreach ($page as $candidate) {
+                $page = $this->candidates($job, $t, $m['cursor']);
+                $seen = $this->records->seen((int) $job['id'], $m['fromSeq'], $page['items']);
+                $decided = 0;
+                foreach ($page['items'] as $candidate) {
                     $m['cursor'] = $candidate['id'];
-                    if (in_array($candidate['key'], $seen, true)) {
+                    $id = $candidate['id'];
+                    if (in_array($id, $seen['imported'], true) || in_array($id, $seen['own'], true)) {
+                        // In the feed, or decided by this phase already (a resumed step's row).
                         continue;
                     }
-                    $row = $this->decide($job, $t, $m, $candidate);
-                    $counter = $row->counter();
-                    if (null !== $counter) {
-                        $counters[$counter] = ($counters[$counter] ?? 0) + 1;
-                    }
-                    if ('removed' === $counter) {
-                        ++$m['removed'];
-                    }
+                    $row = $this->decide($job, $t, $m, $candidate, $m['fromSeq'] + $m['rows']);
+                    [$m, $counters] = self::tally($row, $m, $counters);
                     ++$m['rows'];
                     if (! $save($m, $counters)) {
                         return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => true];
+                    }
+                    ++$decided;
+                    if (0 === $decided % self::FLUSH_EVERY) {
+                        self::flush();
                     }
                     if ($budget->exhausted()) {
                         return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => false];
                     }
                 }
+                // The raw page decides the last one (fix round 1, I1), however many of its posts were candidates.
+                $m['cursor'] = $page['last'];
+                if (! $page['more']) {
+                    $m['stage'] = 'done';
+                    $m['cursor'] = 0;
+                }
+                self::flush();
                 if (! $save($m, $counters)) {
                     return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => true];
                 }
@@ -286,27 +350,21 @@ final class Missing
         }
         $page = $this->candidates($job, $t, $m['cursor']);
         $source = JobSource::SOURCE === $job['sourceKind'] ? (string) $job['sourceRef'] : null;
-        foreach ($page as $candidate) {
-            if (null !== $candidate['source'] && $candidate['source'] !== $source) {
-                return [
-                    'stage' => 'done',
-                    'cursor' => 0,
-                    'owned' => 0,
-                    'found' => 0,
-                    'verdict' => 'refused',
-                    'warning' => self::foreignWarning($owner, $candidate['source']),
-                ] + $m;
-            }
+        $refused = self::foreignRefusal($m, $owner, array_column($page['items'], 'source'), $source);
+        if (null !== $refused) {
+            return $refused;
         }
-        $seen = $this->records->seen((int) $job['id'], $m['fromSeq'], array_column($page, 'key'));
-        foreach ($page as $candidate) {
+        $seen = $this->records->seen((int) $job['id'], $m['fromSeq'], $page['items']);
+        foreach ($page['items'] as $candidate) {
             ++$m['owned'];
-            if (! in_array($candidate['key'], $seen, true) && 'trash' !== get_post_status($candidate['id'])) {
+            // The status is the query's: no post is loaded to count it (fix round 1, I4).
+            if (! in_array($candidate['id'], $seen['imported'], true) && 'trash' !== $candidate['status']) {
                 ++$m['found'];
             }
-            $m['cursor'] = $candidate['id'];
         }
-        if (count($page) >= self::PAGE) {
+        $m['cursor'] = $page['last'];
+        self::flush();
+        if ($page['more']) {
             return $m;
         }
         $limit = $job['stats']['missingLimit'] ?? null;
@@ -331,17 +389,19 @@ final class Missing
 
     /**
      * One page of candidates after the post `$after` (spec M10): the owner's posts of the template's type, unmarked,
-     * written by no later job.
+     * written by no later job, with their status. `more` and `last` are the raw page's (EmDash's `hasMore` and cursor):
+     * a page whose posts a later job wrote is no last page (fix round 1, I1).
      *
      * @param  array<string, mixed> $job
-     * @return list<Candidate>
+     * @return Page
      */
     private function candidates(array $job, Template $t, int $after): array
     {
         $w = $this->wpdb;
         $sql = $w->prepare(
             // @phpstan-ignore argument.type
-            "SELECT p.ID AS id, k.meta_value AS skey, s.meta_value AS source, j.meta_value AS job FROM {$w->posts} p"
+            'SELECT p.ID AS id, p.post_status AS status, MAX(k.meta_value) AS skey, MAX(s.meta_value) AS source,'
+            . " MAX(j.meta_value) AS job FROM {$w->posts} p"
             . " JOIN {$w->postmeta} o ON o.post_id = p.ID AND o.meta_key = %s AND o.meta_value = %s"
             . " JOIN {$w->postmeta} k ON k.post_id = p.ID AND k.meta_key = %s"
             . " LEFT JOIN {$w->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s"
@@ -361,9 +421,12 @@ final class Missing
         );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- prepared above, read fresh
         $rows = $w->get_results((string) $sql, ARRAY_A);
+        $rows = is_array($rows) ? $rows : [];
         $out = [];
         $jobId = (int) $job['id'];
-        foreach (is_array($rows) ? $rows : [] as $row) {
+        $last = $after;
+        foreach ($rows as $row) {
+            $last = (int) $row['id'];
             if (null !== $row['job'] && (int) $row['job'] > $jobId) {
                 // Written by a later job: not this one's to judge (EmDash's `laterJob`).
                 continue;
@@ -372,46 +435,147 @@ final class Missing
                 'id' => (int) $row['id'],
                 'key' => (string) $row['skey'],
                 'source' => null === $row['source'] || '' === $row['source'] ? null : (string) $row['source'],
+                'status' => (string) $row['status'],
             ];
         }
-        if ([] === $out && is_array($rows) && count($rows) >= self::PAGE) {
-            // A whole page of later jobs' posts: go on from its last one.
-            $last = end($rows);
-            return $this->candidates($job, $t, (int) $last['id']);
-        }
 
-        return $out;
+        return ['items' => $out, 'more' => count($rows) >= self::PAGE, 'last' => $last];
     }
 
     /**
-     * Decides an unseen candidate and saves its row at the phase's next `seq` (EmDash's `decideNew`); a real run's
-     * removal is journalled first (spec M13).
+     * Counts a decided row on the job's counters, and `removed` on the phase (EmDash's `tally`).
+     *
+     * @param  State              $m
+     * @param  array<string, int> $counters
+     * @return array{0: State, 1: array<string, int>}
+     */
+    private static function tally(RecordRow $row, array $m, array $counters): array
+    {
+        $counter = $row->counter();
+        if (null !== $counter) {
+            $counters[$counter] = ($counters[$counter] ?? 0) + 1;
+        }
+        if ('removed' === $counter) {
+            ++$m['removed'];
+        }
+
+        return [$m, $counters];
+    }
+
+    /**
+     * Lets go of the posts and meta WordPress cached for the page (fix round 1, I4), as the first pass does.
+     */
+    private static function flush(): void
+    {
+        if (wp_cache_supports('flush_runtime')) {
+            wp_cache_flush_runtime();
+        }
+    }
+
+    /**
+     * The rows a stopped step saved from the phase's next `seq` on (EmDash's `repair`, fix round 1, I2): each final
+     * one is counted, each `writing` one settled (`settleWriting`), and `rows` moves past the last, so no row is
+     * overwritten. With `$restart`, a `writing` row whose call did not land is decided again at its `seq`; without, it
+     * is left for a resume, and the repair stops there.
+     *
+     * @param  array<string, mixed> $job
+     * @param  State                $m
+     * @param  array<string, int>   $counters
+     * @return array{0: State, 1: array<string, int>}
+     */
+    private function repair(array $job, Template $t, array $m, array $counters, bool $restart): array
+    {
+        foreach ($this->records->from((int) $job['id'], $m['fromSeq'] + $m['rows']) as $seq => $row) {
+            if (RecordRow::WRITING === $row->status) {
+                $row = $this->settleWriting($job, $t, $m, $seq, $row, $restart);
+                if (null === $row) {
+                    break;
+                }
+            }
+            [$m, $counters] = self::tally($row, $m, $counters);
+            $m['rows'] = max($m['rows'], $seq + 1 - $m['fromSeq']);
+        }
+
+        return [$m, $counters];
+    }
+
+    /**
+     * Settles a stopped job's phase before it ends, cancelled, or is rolled back (EmDash's `settleStopped`): the rows a
+     * lost save left out are counted and their `writing` rows settled, so a removal that landed always carries its
+     * mark and its journal's written state. Nothing is decided anew.
+     *
+     * @param  array<string, mixed> $job
+     * @param  State                $m
+     * @param  array<string, int>   $counters
+     * @return array{0: State, 1: array<string, int>, 2: bool} The state, the counters, and whether they moved.
+     */
+    public function settle(array $job, Template $t, array $m, array $counters): array
+    {
+        $rows = $m['rows'];
+        [$m, $counters] = $this->repair($job, $t, $m, $counters, false);
+
+        return [$m, $counters, $m['rows'] !== $rows];
+    }
+
+    /**
+     * A `writing` row a stopped step left (EmDash's `settleWriting`), by what the post shows: marked by this job (a
+     * stop after the mark), the row is finished, the hook fired again; the action shown and unmarked (a stop after the
+     * call), it is finished; gone, or marked by another job, `missing_unverified`, its journal row kept for a rollback;
+     * the call not landed, decided again with `$restart` (its journal row dropped), else null, left for a resume.
+     *
+     * @param array<string, mixed> $job
+     * @param State                $m
+     */
+    private function settleWriting(
+        array $job,
+        Template $t,
+        array $m,
+        int $seq,
+        RecordRow $row,
+        bool $restart
+    ): ?RecordRow {
+        $jobId = (int) $job['id'];
+        $id = (int) $row->entityId;
+        $key = (string) $row->sourceKey;
+        $action = self::action($t);
+        $post = $id > 0 ? get_post($id) : null;
+        $mark = $post instanceof WP_Post ? Owner::mark($id) : null;
+        if (! $post instanceof WP_Post || (null !== $mark && $mark['jobId'] !== $jobId)) {
+            $unverified = new RecordRow(RecordRow::CONFLICT, $key, $id > 0 ? $id : null, $action, [], [
+                ['code' => 'missing_unverified', 'message' => self::UNVERIFIED_MESSAGE],
+            ]);
+            $this->records->put($jobId, $seq, $unverified);
+            return $unverified;
+        }
+        if (null !== $mark || self::shows($post, $action)) {
+            return $this->finish($job, $t, $seq, $id, $key, $action, true, $row->changes);
+        }
+        if (! $restart) {
+            return null;
+        }
+        $this->journal->drop($jobId, $t, $key);
+
+        return $this->decide($job, $t, $m, ['id' => $id, 'key' => $key, 'source' => null, 'status' => ''], $seq);
+    }
+
+    /**
+     * Decides an unseen candidate and saves its row at `$seq` (EmDash's `decideNew`); a real run's removal is
+     * journalled first (spec M13). The row names the post even when it is gone, so a resumed step knows it decided it.
      *
      * @param array<string, mixed> $job
      * @param State                $m
      * @param Candidate            $candidate
      */
-    private function decide(array $job, Template $t, array $m, array $candidate): RecordRow
+    private function decide(array $job, Template $t, array $m, array $candidate, int $seq): RecordRow
     {
         $jobId = (int) $job['id'];
-        $seq = $m['fromSeq'] + $m['rows'];
         $id = $candidate['id'];
         $key = $candidate['key'];
         $action = self::action($t);
-        $prior = $this->records->find($jobId, $seq);
-        if (null !== $prior && RecordRow::WRITING !== $prior->status && $prior->entityId === $id) {
-            // Decided before a step was killed, its state not saved yet.
-            return $prior;
-        }
-        $resuming = null !== $prior && RecordRow::WRITING === $prior->status && $prior->entityId === $id;
         $post = get_post($id);
-        if ($resuming && (! $post instanceof WP_Post || self::shows($post, $action))) {
-            // The killed step's call landed: finish it.
-            return $this->finish($job, $t, $seq, $id, $key, $action, $post instanceof WP_Post, (array) $prior->changes);
-        }
         $code = $this->verdict($t, $post, $action, $m);
         if (null !== $code) {
-            $row = new RecordRow(RecordRow::UNCHANGED, $key, $post instanceof WP_Post ? $id : null, null, [], [], [
+            $row = new RecordRow(RecordRow::UNCHANGED, $key, $id, null, [], [], [
                 ['code' => $code, 'message' => self::MESSAGES[$code]],
             ]);
             $this->records->put($jobId, $seq, $row);
@@ -442,8 +606,24 @@ final class Missing
             return $row;
         }
         $this->records->put($jobId, $seq, new RecordRow(RecordRow::WRITING, $key, $id, $action, $changes));
-        $error = self::send($id, $action);
+        try {
+            $error = self::send($id, $action);
+        } catch (Throwable $e) {
+            // A listener of WordPress's own hooks threw: the call may have landed.
+            $now = get_post($id);
+            if (! $now instanceof WP_Post || ! self::shows($now, $action)) {
+                $this->journal->drop($jobId, $t, $key);
+                $row = new RecordRow(RecordRow::FAILED, $key, $id, $action, [], [
+                    ['code' => 'missing_blocked', 'message' => 'Not changed: a plugin failed: ' . $e->getMessage()],
+                ]);
+                $this->records->put($jobId, $seq, $row);
+                return $row;
+            }
+            $error = null;
+        }
         if (null !== $error) {
+            // No call landed: the write-ahead row goes (EmDash's `dropJournal`), so a rollback never lists it.
+            $this->journal->drop($jobId, $t, $key);
             $row = new RecordRow(RecordRow::FAILED, $key, $id, $action, [], [
                 ['code' => 'missing_blocked', 'message' => 'Not changed: a plugin refused: ' . $error],
             ]);
@@ -523,7 +703,9 @@ final class Missing
     }
 
     /**
-     * After the call: the mark and the job on the post, the journal's written state, the hook, and the `removed` row.
+     * After the call: the job and the journal's written state on the post, then the mark (so a marked post always has
+     * the written state a rollback needs, fix round 1, I2), the hook, and the `removed` row. Run again for a stopped
+     * step's row, it fires the hook again: at least once for each removal.
      *
      * @param array<string, mixed>                                    $job
      * @param list<array{field: string, before: mixed, after: mixed}> $changes
@@ -542,9 +724,11 @@ final class Missing
         $warnings = [];
         $fired = $action;
         if ($exists) {
-            Owner::setMark($id, $jobId, $action);
             update_post_meta($id, Owner::META_JOB, (string) $jobId);
             $this->journal->wrote($jobId, $t, $key, $id);
+            if (null === Owner::mark($id)) {
+                Owner::setMark($id, $jobId, $action);
+            }
         } else {
             $fired = 'delete';
             $warnings[] = ['code' => 'missing_deleted', 'message' => self::DELETED_MESSAGE];

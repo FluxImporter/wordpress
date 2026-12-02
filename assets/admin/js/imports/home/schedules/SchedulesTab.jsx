@@ -47,6 +47,15 @@ function refusal( s, e ) {
 				__( '%s is paused; switch it on first.', 'flux-importer' ),
 				s.name
 			);
+		case 'missing_required':
+			return sprintf(
+				/* translators: %s: the schedule's name. */
+				__(
+					'%s: its template removes entries missing from the feed, so the schedule must say what to do about them. Choose a setting under "Entries missing from the feed" and save.',
+					'flux-importer'
+				),
+				s.name
+			);
 		case 'schedule_not_found':
 			return sprintf(
 				/* translators: %s: the schedule's name. */
@@ -521,6 +530,8 @@ const returnTo = ( s ) =>
 export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 	// `undefined`: closed; null: a new schedule; a row: that schedule.
 	const [ editing, setEditing ] = useState( undefined );
+	// Whether the Edit dialog opened to ask for the missing setting (`missing_required`).
+	const [ asking, setAsking ] = useState( false );
 	const [ deleting, setDeleting ] = useState( null );
 	const [ working, setWorking ] = useState( null );
 	const [ status, setStatus ] = useState( null );
@@ -559,6 +570,13 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 			return null;
 		} catch ( e ) {
 			const why = refusal( s, e );
+			if ( 'missing_required' === e?.code ) {
+				// Switched on or moved to the current version, it needs a missing setting:
+				// Edit opens on it (the dialog says why), as the server can't run it without.
+				setEditing( s );
+				setAsking( true );
+				return why;
+			}
 			if ( banner ) {
 				setFailure( why );
 			}
@@ -632,6 +650,7 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 						onClick={ () => {
 							setStatus( null );
 							setFailure( null );
+							setAsking( false );
 							setEditing( null );
 						} }
 					>
@@ -729,6 +748,7 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 					onEdit={ ( s ) => {
 						setStatus( null );
 						setFailure( null );
+						setAsking( false );
 						setEditing( s );
 					} }
 					onDelete={ ( s ) => {
@@ -744,6 +764,7 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 					templates={ templates }
 					sources={ sources }
 					goTo={ goTo }
+					required={ asking }
 					onClose={ () => {
 						setFocusAfter( returnTo( editing ) );
 						setEditing( undefined );
