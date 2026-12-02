@@ -278,6 +278,138 @@ final class MediaImporterTest extends TestCase
         self::assertSame([1, 1], [$meta['width'] ?? null, $meta['height'] ?? null], 'it has its dimensions');
     }
 
+    public function test_sizes_cut_short_once_are_made_on_the_next_use(): void
+    {
+        $this->server = MediaServer::start([
+            '/wide.png' => ['body' => self::picture(400, 300), 'headers' => ['Content-Type' => 'image/png']],
+        ]);
+        $url = $this->server->url('/wide.png');
+        // The step is killed while WordPress makes the sizes, once.
+        $crashes = 1;
+        $crash = static function (array $sizes) use (&$crashes): array {
+            if ($crashes-- > 0) {
+                throw new \RuntimeException('Maximum execution time exceeded');
+            }
+            return $sizes;
+        };
+        add_filter('intermediate_image_sizes_advanced', $crash);
+        add_filter('wp_get_missing_image_subsizes', $crash);
+        try {
+            $killed = self::crashed(static fn () => self::sizesSession()->fromUrl($url, null, false, 0));
+            self::assertSame('Maximum execution time exceeded', $killed, 'the step is killed');
+            $again = self::sizesSession()->fromUrl($url, null, false, 0);
+        } finally {
+            remove_filter('intermediate_image_sizes_advanced', $crash);
+            remove_filter('wp_get_missing_image_subsizes', $crash);
+        }
+
+        self::assertNotNull($again->attachmentId, (string) wp_json_encode($again->warning));
+        self::assertNull($again->notice);
+        $meta = wp_get_attachment_metadata($again->attachmentId);
+        self::assertArrayHasKey('thumbnail', $meta['sizes'] ?? [], 'the sizes are made on the second try');
+        self::assertSame('', get_post_meta($again->attachmentId, MediaImporter::META_SIZES, true));
+    }
+
+    public function test_sizes_that_crash_twice_are_skipped_with_a_warning_and_keep_what_wordpress_saved(): void
+    {
+        $this->server = MediaServer::start([
+            '/wide.png' => ['body' => self::picture(400, 300), 'headers' => ['Content-Type' => 'image/png']],
+        ]);
+        $url = $this->server->url('/wide.png');
+        $crash = static function (): never {
+            throw new \RuntimeException('Allowed memory size exhausted');
+        };
+        add_filter('intermediate_image_sizes_advanced', $crash);
+        add_filter('wp_get_missing_image_subsizes', $crash);
+        try {
+            foreach ([1, 2] as $attempt) {
+                $crashed = self::crashed(static fn () => self::sizesSession()->fromUrl($url, null, false, 0));
+                self::assertSame('Allowed memory size exhausted', $crashed, 'attempt ' . $attempt);
+            }
+            $third = self::sizesSession()->fromUrl($url, null, false, 0);
+        } finally {
+            remove_filter('intermediate_image_sizes_advanced', $crash);
+            remove_filter('wp_get_missing_image_subsizes', $crash);
+        }
+
+        $id = (int) $third->attachmentId;
+        self::assertSame([$id], self::importedIds(), 'one attachment');
+        self::assertSame(1, $this->server->hits());
+        self::assertSame('media_sizes_skipped', $third->notice['code'] ?? null);
+        self::assertStringStartsWith($url . ': ', $third->notice['message'] ?? '');
+        self::assertSame('', get_post_meta($id, MediaImporter::META_SIZES, true), 'not tried again');
+        $meta = wp_get_attachment_metadata($id);
+        self::assertSame([400, 300], [$meta['width'] ?? null, $meta['height'] ?? null]);
+        self::assertArrayHasKey('image_meta', $meta, 'what WordPress saved before the crash is kept');
+    }
+
+    public function test_a_photo_keeps_its_embedded_title_and_caption(): void
+    {
+        $this->server = MediaServer::start([
+            '/harbour.jpg' => ['body' => self::photo('Harbour at dawn', 'Boats leaving at first light'), 'headers' => [
+                'Content-Type' => 'image/jpeg',
+            ]],
+            '/plain.png' => ['body' => MediaServer::png(1, 2, 3), 'headers' => ['Content-Type' => 'image/png']],
+        ]);
+
+        $photo = (int) self::session(self::importer())->fromUrl($this->server->url('/harbour.jpg'), null, false, 0)
+            ->attachmentId;
+        $plain = (int) self::session(self::importer())->fromUrl($this->server->url('/plain.png'), null, false, 0)
+            ->attachmentId;
+
+        self::assertSame('Harbour at dawn', get_post($photo)?->post_title);
+        self::assertSame('Boats leaving at first light', get_post($photo)?->post_content);
+        self::assertSame('plain', get_post($plain)?->post_title, 'without one, the file\'s name');
+    }
+
+    /**
+     * What the step crashed with, or null.
+     */
+    private static function crashed(\Closure $step): ?string
+    {
+        try {
+            $step();
+        } catch (\RuntimeException $e) {
+            return $e->getMessage();
+        }
+
+        return null;
+    }
+
+    private static function sizesSession(): MediaImporter
+    {
+        return self::importer()->session(78, true, 1, (int) wp_max_upload_size(), microtime(true) + 60);
+    }
+
+    /**
+     * A PNG of `$width` by `$height`, large enough for WordPress's image sizes.
+     */
+    private static function picture(int $width, int $height): string
+    {
+        $image = imagecreatetruecolor($width, $height);
+        imagefill($image, 0, 0, (int) imagecolorallocate($image, 30, 120, 200));
+        ob_start();
+        imagepng($image);
+
+        return (string) ob_get_clean();
+    }
+
+    /**
+     * A JPEG whose IPTC data holds a title and a caption, as a camera or a photo library writes them.
+     */
+    private static function photo(string $title, string $caption): string
+    {
+        $image = imagecreatetruecolor(20, 20);
+        $file = (string) wp_tempnam('flux-photo');
+        imagejpeg($image, $file);
+        $tag = static fn (int $number, string $value): string => "\x1C\x02" . chr($number) . pack('n', strlen($value))
+            . $value;
+        $jpeg = (string) iptcembed($tag(5, $title) . $tag(120, $caption), $file);
+        wp_delete_file($file);
+
+        return $jpeg;
+    }
+
     /**
      * The attachments the importer stored, oldest first.
      *

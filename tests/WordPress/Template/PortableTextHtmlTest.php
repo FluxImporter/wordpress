@@ -55,6 +55,113 @@ final class PortableTextHtmlTest extends TestCase
         self::assertSame([], $out['warnings'], 'srcset and sizes go on purpose: no removed_markup');
     }
 
+    public function test_a_noscript_fallback_gives_one_image(): void
+    {
+        // WP Rocket's lazy markup, then lazysizes' and a3 Lazy Load's.
+        $rocket = self::convert(
+            '<p>A <img src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E" data-lazy-src="https://cdn.test/a.jpg" alt="A">'
+            . '<noscript><img src="https://cdn.test/a.jpg" alt="A"></noscript> b</p>',
+        );
+        $lazysizes = self::convert(
+            '<p><img data-src="pics/b.jpg" class="lazyload" src="data:image/gif;base64,R0lGOD" alt="B">'
+            . '<NoScript><img src="pics/b.jpg" alt="B"></NoScript></p>'
+            . '<p><img class="lazy lazy-hidden" src="data:image/gif;base64,R0lGOD" data-src="pics/c.jpg">'
+            . '<noscript><p><img class="lazy" src="pics/c.jpg"></p></noscript></p>',
+        );
+
+        self::assertSame('<p>A <img src="https://cdn.test/a.jpg" alt="A"> b</p>', $rocket['html']);
+        self::assertSame(
+            '<p><img class="lazyload" src="https://news.test/a/pics/b.jpg" alt="B"></p>'
+            . '<p><img class="lazy lazy-hidden" src="https://news.test/a/pics/c.jpg"></p>',
+            $lazysizes['html'],
+        );
+        self::assertSame(
+            [['code' => 'removed_markup', 'message' => 'Removed markup WordPress does not allow: <noscript>']],
+            $rocket['warnings'],
+        );
+    }
+
+    public function test_images_inside_active_content_are_left_out_with_it(): void
+    {
+        $source = '<p>a</p><script><img src="https://t.test/x.png"></script>'
+            . '<style><img src="data:image/png;base64,AA" data-src="https://t.test/y.png"></style>'
+            . '<iframe src="https://v.test/"><img src="/rel.png"></iframe>'
+            . '<object data="m.swf"><object><img src="https://t.test/z.png"></object><embed src="e.swf"></object>'
+            . '<template><template><img src="https://t.test/t.png"></template><img src="https://t.test/u.png"></template>'
+            . '<svg><svg/><image href="https://t.test/s.png"/></svg>'
+            . '<form><input type="image" src="https://t.test/f.png"><button><img src="https://t.test/b.png"></button></form>'
+            . '<p>b <img src="https://t.test/kept.png"></p>';
+
+        foreach (['import' => '<p>a</p><p>b <img src="https://t.test/kept.png"></p>', 'skip' => '<p>a</p><p>b </p>'] as $images => $want) {
+            $out = self::convert($source, ['images' => $images]);
+
+            self::assertSame($want, $out['html'], $images);
+            self::assertSame([[
+                'code' => 'removed_markup',
+                'message' => 'Removed markup WordPress does not allow: <script>, <style>, <iframe>, <object>, <template>, '
+                    . '<svg>, <form>',
+            ]], $out['warnings'], $images);
+        }
+    }
+
+    public function test_active_content_is_reported_and_fails_on_request(): void
+    {
+        $source = '<p onclick="x()">Hi</p><script>alert(1)</script><iframe src="x"></iframe>';
+
+        $warned = self::convert($source);
+        $failed = self::convert($source, ['unknownMarkup' => 'fail']);
+        $empty = self::convert('<script>x()</script>');
+
+        self::assertSame('<p>Hi</p>', $warned['html']);
+        self::assertSame([[
+            'code' => 'removed_markup',
+            'message' => 'Removed markup WordPress does not allow: <script>, <iframe>, onclick on <p>',
+        ]], $warned['warnings']);
+        self::assertNull($failed['html']);
+        self::assertSame('unknown_markup', $failed['errors'][0]['code'] ?? null);
+        self::assertNull($empty['html'], 'markup that leaves nothing is empty');
+    }
+
+    public function test_an_unclosed_active_element_takes_the_rest_of_the_html(): void
+    {
+        $noscript = self::convert('<p>a</p><noscript><p>b <img src="https://t.test/x.png"></p>');
+        $script = self::convert('<p>a</p><script>let x = 1;<img src="https://t.test/x.png">');
+
+        self::assertSame('<p>a</p>', $noscript['html']);
+        self::assertStringStartsWith('<p>a</p>', (string) $script['html']);
+        self::assertStringNotContainsString('<img', (string) $script['html'], 'an image the importer did not read never stays');
+    }
+
+    public function test_an_image_the_pipeline_did_not_read_does_not_survive_the_sanitiser(): void
+    {
+        $sneaky = new PortableTextHtml(
+            static fn (string $html): string => wp_kses_post($html) . '<img src="https://evil.test/x.png" alt="x">',
+        );
+
+        $out = $sneaky->convert('<p>a <img src="https://t.test/a.png"></p>', ['format' => 'html']);
+        $skipped = $sneaky->convert('<p>a</p>', ['format' => 'html', 'images' => 'skip']);
+
+        self::assertSame('<p>a <img src="https://t.test/a.png"></p>', $out['html']);
+        self::assertSame([[
+            'code' => 'image_dropped',
+            'message' => 'Left out 1 image the importer did not read',
+        ]], $out['warnings']);
+        self::assertSame('<p>a</p>', $skipped['html']);
+    }
+
+    public function test_srcset_urls_may_hold_commas(): void
+    {
+        $out = self::convert(
+            '<p><img srcset="https://res.test/c_scale,w_480/x.jpg 480w, https://res.test/c_scale,w_960/x.jpg 960w,'
+            . 'https://res.test/c_scale,w_720/x.jpg 720w"><img srcset="one.jpg,, two,x.jpg 2x"></p>',
+        );
+
+        self::assertSame(
+            '<p><img src="https://res.test/c_scale,w_960/x.jpg"><img src="https://news.test/a/two,x.jpg"></p>',
+            $out['html'],
+        );
+    }
+
     public function test_a_data_image_without_another_source_is_dropped(): void
     {
         $out = self::convert('<p>A <img src="data:image/gif;base64,R0lGOD" alt="Dot"> b</p>');

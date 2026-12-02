@@ -63,7 +63,7 @@ media settings (Task 15), `reference` (Task 14), paging (Task 28).
 ```php
 final class MediaResult {
     public function __construct(public readonly ?int $attachmentId, public readonly ?string $url,
-        public readonly ?array $warning /* {code, message} */) {}
+        public readonly ?array $warning /* {code, message} */, public readonly ?array $notice = null) {}
 }
 final class MediaImporter {
     public const DEADLINE_GRACE_SECONDS = 20.0, MIN_LEFT_SECONDS = 5.0;
@@ -79,13 +79,19 @@ final class MediaImporter {
     public function fromUrl(string $url, ?string $alt, bool $refresh, int $parentPostId, string $kind = 'image'): MediaResult;
     public function refreshedByJob(string $url): bool;
     public function attach(int $attachmentId, int $postId): void;       // the job's own new attachment, parentless
+    public function used(int $attachmentId): void;                       // a written record uses it (one row, N1)
 }
-/** WordPress's HTML API, plus removing the (void) tag it stands on. */
-final class HtmlTags extends WP_HTML_Tag_Processor { removeTag(): bool; text(string $name): string }
+/** WordPress's HTML API, plus removing what it stands on: a void or raw-text tag, an image (else its sources), an
+ *  element with its content. `removable()` checks a span holds exactly the tag. */
+final class HtmlTags extends WP_HTML_Tag_Processor {
+    removeTag(): bool; removeImage(): bool; removeElement(bool $nested): bool; text(string $name): string;
+    static removable(string $html, int $start, int $length, string $tag, bool $closer = false): ?int;
+}
 final class MediaDeferred extends RuntimeException { public readonly array $failed; }  // url => {code, message}, ≤ 50
 final class HtmlImages {
     static urls(string $html): array;                              // url => alt of its first image, in order
-    static rewrite(string $html, array $stored /* url => {id, src} */, array $dropped /* url => true */): string;
+    static rewrite(string $html, array $stored /* url => {id, src} */, array $dropped /* url => true */,
+        int &$unremoved = 0): string;
 }
 /** One record's media: its image/file fields and the distinct images of its portableText fields. */
 final class RecordMedia {
@@ -95,6 +101,7 @@ final class RecordMedia {
     waiting(): bool;                                               // anything left to download
     obtain(MediaImporter $media, int $parentPostId): bool;         // downloads; false when the record failed
     attachTo(MediaImporter $media, int $postId): void;             // parents the created post's new attachments
+    usedBy(MediaImporter $media): void;                            // after a write: notes each attachment it uses
 }
 final class MediaUrl { static normalize(string $url): string; static resolve(string $ref, ?string $base): ?string }
 final class MediaTypes { static of(string $path, ?string $type, string $url): array; static problem(…): ?string;
@@ -178,3 +185,37 @@ plugins' meta beyond the filter, and trashing under `MEDIA_TRASH`; M11's cross-s
 attachments the slice-9 build stored before the hash key, which the bytes dedupe no longer finds (their URL map
 still does); no release carried that build.
 
+## 8. Fix round 2
+
+The re-review's two Important findings, and the minors taken:
+
+- **N1, bounded reuse rows.** `_flux_importer_used_by_job` is written when a job writes a record that uses an
+  attachment the importer stored and the job did not create (after the write, beside `attachTo()`), never at lookup,
+  and only while the attachment has no such row: one row at most. A rollback keeps an attachment with a row naming
+  another job, so Ruling 39 holds, and a later run that wrote nothing leaves the original import free to delete its
+  own unused images.
+- **N2, active content first.** Before links and images are read, `PortableTextHtml` removes EmDash's `REMOVED`
+  elements (`script`, `style`, `noscript`, `template`, `iframe`, `frame`, `object`, `embed`, `video`, `audio`,
+  `canvas`, `svg`, `math`, `form`, `input`, `button`, `select`, `textarea`, `link`, `meta`, `base`, `noembed`,
+  `noframes`, `xmp`, `plaintext`, `title`) with everything inside them, reported as `removed_markup` as EmDash
+  reports them. A lazy image's `<noscript>` fallback no longer shows it twice, and an image inside `<script>`,
+  `<style>` or `<iframe>` no longer escapes `images: "skip"`. An element without a closer takes the rest of the HTML.
+  After `wp_kses_post`, any `<img>` whose `src` the pass did not write is removed (`image_dropped`, "Left out N image
+  the importer did not read").
+- **N3.** `HtmlTags` removes a span only when it reads as exactly the tag it stands on (`removable()`: the 6.5 and
+  later span ends, then a re-parse). When it doesn't, an image loses its sources instead (`image_dropped`, "Removed
+  the source of N image: WordPress's HTML API could not remove the tag"), and active content fails the field
+  (`portable_text_failed`). CI also runs the real-WordPress suite on `latest`.
+- **N4.** A size run cut short (`running`) is tried once more with core's `wp_update_image_subsizes()`, which resumes
+  from the metadata WordPress saved (`retrying`). Only a second cut leaves the image without sizes: it keeps
+  WordPress's metadata (sizes made, `original_image`), with its dimensions added, and the record warns
+  `media_sizes_skipped`.
+- **N6.** A filter return that isn't an array is ignored: the list the importer found stands.
+- **N8.** `srcset` is read as the HTML standard reads it: a URL is a run of non-space characters and may hold commas.
+- **N9.** A new attachment takes the IPTC/EXIF title and caption as `media_handle_sideload()` gave it, and its upload
+  goes in the month folder of the post it belongs to.
+
+Deferred: N5 (the pre-size check is `clock() > deadline`, so sizes started just before it can run past the lease);
+N7 (the deferral carries the step's whole failure cache, oldest first, rather than the record's own, and
+`stats.mediaCarried` is not cleared); a `pending` attachment reused with under 5 s left is written without
+metadata until a later use (N4's related note).

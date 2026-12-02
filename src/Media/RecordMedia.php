@@ -37,6 +37,9 @@ final class RecordMedia
     /** @var array<string, true> */
     private array $waiting = [];
 
+    /** @var array<string, true> The fields warned of images the HTML API could not remove. */
+    private array $unremoved = [];
+
     private function __construct(private readonly MappedRecord $mapped)
     {
     }
@@ -96,6 +99,7 @@ final class RecordMedia
             $stays = null !== $found->attachmentId
                 && ($dryRun || ! $f['refresh'] || $media->refreshedByJob($f['url']));
             $this->mapped->media[$name] = $stays ? (int) $found->attachmentId : $f['url'];
+            $this->notice($name, $found);
         }
         $over = array_slice($this->images, self::MAX_IMAGES, null, true);
         foreach (array_slice($this->images, 0, self::MAX_IMAGES, true) as $url => $image) {
@@ -143,6 +147,7 @@ final class RecordMedia
                 return false;
             }
             $this->mapped->media[$name] = $got->attachmentId;
+            $this->notice($name, $got);
         }
         foreach (array_keys($this->waiting) as $url) {
             $got = $media->fromUrl($url, $this->images[$url]['alt'], false, $parentPostId, 'image');
@@ -160,17 +165,50 @@ final class RecordMedia
     }
 
     /**
+     * Notes each attachment the record uses on it, once the record is written (Ruling 39; fix round 2, N1): a
+     * rollback of the job that created one keeps it.
+     */
+    public function usedBy(MediaImporter $media): void
+    {
+        foreach ($this->ids() as $id) {
+            $media->used($id);
+        }
+    }
+
+    /**
      * Gives the post the record created the attachments it stored for it.
      */
     public function attachTo(MediaImporter $media, int $postId): void
     {
+        foreach ($this->ids() as $id) {
+            $media->attach($id, $postId);
+        }
+    }
+
+    /**
+     * The attachments the record uses.
+     *
+     * @return list<int>
+     */
+    private function ids(): array
+    {
+        $ids = array_column($this->stored, 'id');
         foreach ($this->mapped->media as $value) {
             if (is_int($value)) {
-                $media->attach($value, $postId);
+                $ids[] = $value;
             }
         }
-        foreach ($this->stored as $item) {
-            $media->attach($item['id'], $postId);
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Tells the record what the attachment's result notes (`media_sizes_skipped`).
+     */
+    private function notice(string $field, MediaResult $result): void
+    {
+        if (null !== $result->notice) {
+            $this->mapped->addWarning($field, $result->notice['code'], $result->notice['message']);
         }
     }
 
@@ -196,6 +234,7 @@ final class RecordMedia
             return;
         }
         $this->stored[$url] = ['id' => $found->attachmentId, 'src' => (string) $found->url];
+        $this->notice($image['field'], $found);
     }
 
     /**
@@ -227,7 +266,13 @@ final class RecordMedia
     private function rewrite(): void
     {
         foreach ($this->html as $name => $html) {
-            $this->mapped->fields[$name] = HtmlImages::rewrite($html, $this->stored, $this->dropped);
+            $unremoved = 0;
+            $this->mapped->fields[$name] = HtmlImages::rewrite($html, $this->stored, $this->dropped, $unremoved);
+            if ($unremoved > 0 && ! isset($this->unremoved[$name])) {
+                $this->unremoved[$name] = true;
+                $warning = PortableTextHtml::unremoved($unremoved);
+                $this->mapped->addWarning($name, $warning['code'], $warning['message']);
+            }
         }
     }
 }

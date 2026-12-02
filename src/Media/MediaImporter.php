@@ -20,10 +20,11 @@ use WP_Post;
  * - The SHA-256 of its bytes (`META_SHA256`, and in the key `META_SHA256_<hex>` for a one-probe lookup): a download
  *   whose bytes an attachment already has reuses it.
  * - `refresh` asks again with the stored validators, at most once per job.
- * - Each real job that reuses an attachment it did not create is noted on it (`META_USED_BY`): a rollback keeps it
- *   (WordPress Ruling 39).
+ * - A real job that writes a record using an attachment it did not create notes that on it (`META_USED_BY`, one row
+ *   at most: fix round 2, N1): a rollback of the job that created it keeps it (WordPress Ruling 39).
  * - A new attachment is tracked (journalled, hashed, mapped) before its image sizes are made, under `META_SIZES`: a
- *   crash while making them leaves a tracked attachment, whose sizes are not tried again (fix round 1, I3).
+ *   crash while making them leaves a tracked attachment. Its sizes are tried once more, from what WordPress saved,
+ *   and after a second crash it keeps its dimensions without them (fix round 1, I3; fix round 2, N4).
  *
  * A job's step works through a `session()`: its job, journal, author, upload limit and media deadline. Within one,
  * each URL is obtained once, a failing URL is fetched once, and a download other than the step's first needs at least
@@ -35,10 +36,13 @@ final class MediaImporter
 
     public const META_URL_PREFIX = '_flux_importer_url_';
 
-    /** One row per real job that reused the attachment without creating it (Ruling 39). */
+    /** The first real job, other than the one that created it, that wrote a record using the attachment (Ruling 39). */
     public const META_USED_BY = '_flux_importer_used_by_job';
 
-    /** `pending` while the sizes wait for a later step; `running` while they are made (a crash leaves it). */
+    /**
+     * `pending` while the sizes wait for a later step; `running` while they are made, and `retrying` while they are
+     * made again after a crash (a crash leaves either).
+     */
     public const META_SIZES = '_flux_importer_sizes';
 
     /** Temporary files older than this are a crashed step's, and swept. */
@@ -302,12 +306,35 @@ final class MediaImporter
         if (! $attachment instanceof WP_Post || 0 !== $attachment->post_parent || $postId <= 0) {
             return;
         }
-        $own = isset($this->created[$attachmentId]) || (
-            $this->journaled && null !== $this->journal->forObject($this->jobId, Journal::ATTACHMENT, $attachmentId)
-        );
-        if ($own) {
+        if ($this->own($attachmentId)) {
             wp_update_post(['ID' => $attachmentId, 'post_parent' => $postId]);
         }
+    }
+
+    /**
+     * Notes that this job wrote a record using an attachment the importer stored and this job did not create (Ruling
+     * 39): a rollback of the job that created it keeps it. One row says it, whichever job wrote it, so scheduled runs
+     * add none (fix round 2, N1).
+     */
+    public function used(int $attachmentId): void
+    {
+        if (
+            $this->dryRun || $this->jobId <= 0 || '' === get_post_meta($attachmentId, self::META_SHA256, true)
+            || [] !== get_post_meta($attachmentId, self::META_USED_BY) || $this->own($attachmentId)
+        ) {
+            return;
+        }
+        add_post_meta($attachmentId, self::META_USED_BY, (string) $this->jobId, true);
+    }
+
+    /**
+     * Whether this job created the attachment.
+     */
+    private function own(int $attachmentId): bool
+    {
+        return isset($this->created[$attachmentId]) || (
+            $this->journaled && null !== $this->journal->forObject($this->jobId, Journal::ATTACHMENT, $attachmentId)
+        );
     }
 
     /**
@@ -327,13 +354,13 @@ final class MediaImporter
         if (null !== $problem) {
             return MediaResult::failed('media_type_not_allowed', $url . ': ' . $problem);
         }
+        $notice = null;
         if (! $this->dryRun && $this->jobId > 0 && ! isset($this->created[$id])) {
-            $this->used($id);
-            $this->finishSizes($id);
+            $notice = $this->finishSizes($id, $url);
         }
         $src = wp_get_attachment_url($id);
 
-        return new MediaResult($id, false === $src ? null : $src, null);
+        return new MediaResult($id, false === $src ? null : $src, null, $notice);
     }
 
     /**
@@ -387,11 +414,7 @@ final class MediaImporter
      */
     private function store(string $path, string $filename, string $sha, int $parent): int|MediaError
     {
-        if (! function_exists('wp_handle_sideload') || ! function_exists('wp_generate_attachment_metadata')) {
-            require_once ABSPATH . 'wp-admin/includes/file.php';
-            require_once ABSPATH . 'wp-admin/includes/image.php';
-            require_once ABSPATH . 'wp-admin/includes/media.php';
-        }
+        self::admin();
         $uploads = wp_upload_dir();
         if (false !== $uploads['error'] && '' !== (string) $uploads['error']) {
             throw new MediaConfigError('WordPress cannot store media: ' . $uploads['error']);
@@ -403,18 +426,30 @@ final class MediaImporter
             return new MediaError('media_upload_failed', 'WordPress refused the upload: the file could not be copied');
         }
         $upload = ['name' => $filename, 'tmp_name' => $copy, 'error' => 0, 'size' => (int) filesize($copy)];
-        $file = wp_handle_sideload($upload, ['test_form' => false]);
+        // As `media_handle_sideload()`: the upload goes in the month folder of the post it belongs to.
+        $post = $parent > 0 ? get_post($parent) : null;
+        $time = $post instanceof WP_Post && (int) substr($post->post_date, 0, 4) > 0 ? $post->post_date : null;
+        $file = wp_handle_sideload($upload, ['test_form' => false], $time);
         if (is_file($copy)) {
             wp_delete_file($copy);
         }
         if (isset($file['error'])) {
             return new MediaError('media_upload_failed', 'WordPress refused the upload: ' . $file['error']);
         }
+        // As `media_handle_sideload()`: the title and caption a photo carries (IPTC, EXIF), else the file's name.
+        $title = (string) preg_replace('/\.[^.]+$/', '', wp_basename($file['file']));
+        $caption = '';
+        $embedded = wp_read_image_metadata($file['file']);
+        if (is_array($embedded)) {
+            $named = trim((string) ($embedded['title'] ?? ''));
+            $title = '' !== $named && ! is_numeric(sanitize_title($named)) ? $named : $title;
+            $caption = trim((string) ($embedded['caption'] ?? ''));
+        }
         $id = wp_insert_attachment([
             'post_mime_type' => $file['type'],
             'guid' => $file['url'],
-            'post_title' => sanitize_text_field((string) preg_replace('/\.[^.]+$/', '', wp_basename($file['file']))),
-            'post_content' => '',
+            'post_title' => sanitize_text_field($title),
+            'post_content' => $caption,
             'post_status' => 'inherit',
             'post_author' => $this->authorId,
         ], $file['file'], max(0, $parent), true);
@@ -439,6 +474,7 @@ final class MediaImporter
      */
     private function sizes(int $id): void
     {
+        self::admin();
         update_post_meta($id, self::META_SIZES, 'running');
         $file = (string) get_attached_file($id);
         wp_update_attachment_metadata($id, wp_generate_attachment_metadata($id, $file));
@@ -446,40 +482,77 @@ final class MediaImporter
     }
 
     /**
-     * An attachment whose sizes are not made yet: `pending` ones are made now, while the step has time; `running` ones
-     * crashed before and get only their dimensions.
+     * An attachment whose sizes are not made yet, while the step has time: `pending` ones are made now; `running` ones
+     * were cut short (a crash, a killed step) and are made once more from what WordPress saved (`retrying`); ones whose
+     * second try was cut short too keep what WordPress saved and get their dimensions, with a notice
+     * (`media_sizes_skipped`; fix round 2, N4).
+     *
+     * @return array{code: string, message: string}|null
      */
-    private function finishSizes(int $id): void
+    private function finishSizes(int $id, string $url): ?array
     {
         $state = get_post_meta($id, self::META_SIZES, true);
-        if ('pending' === $state && $this->deadline - ($this->clock)() >= self::MIN_LEFT_SECONDS) {
-            $this->sizes($id);
-        } elseif ('running' === $state) {
-            $file = (string) get_attached_file($id);
-            $meta = ['file' => _wp_relative_upload_path($file)];
-            $size = is_file($file) ? wp_getimagesize($file) : false;
-            if (is_array($size)) {
-                $meta['width'] = (int) $size[0];
-                $meta['height'] = (int) $size[1];
-            }
-            if (is_file($file)) {
-                $meta['filesize'] = (int) filesize($file);
-            }
-            wp_update_attachment_metadata($id, $meta);
+        if ('retrying' === $state) {
+            $this->dimensions($id);
             delete_post_meta($id, self::META_SIZES);
+            return ['code' => 'media_sizes_skipped', 'message' => $url
+                . ': WordPress stopped twice while making its image sizes; it is used at its full size'];
+        }
+        $short = $this->deadline - ($this->clock)() < self::MIN_LEFT_SECONDS;
+        if ($short || ! in_array($state, ['pending', 'running'], true)) {
+            return null;
+        }
+        if ('pending' === $state) {
+            $this->sizes($id);
+            return null;
+        }
+        self::admin();
+        update_post_meta($id, self::META_SIZES, 'retrying');
+        if (wp_attachment_is_image($id)) {
+            // Core's own resume: it makes only the sizes the saved metadata lacks.
+            $resumed = wp_update_image_subsizes($id);
+            if ($resumed instanceof WP_Error) {
+                $this->dimensions($id);
+            }
+        } else {
+            wp_update_attachment_metadata($id, wp_generate_attachment_metadata($id, (string) get_attached_file($id)));
+        }
+        delete_post_meta($id, self::META_SIZES);
+
+        return null;
+    }
+
+    /**
+     * WordPress's upload and image functions, which only wp-admin loads.
+     */
+    private static function admin(): void
+    {
+        if (! function_exists('wp_handle_sideload') || ! function_exists('wp_generate_attachment_metadata')) {
+            require_once ABSPATH . 'wp-admin/includes/file.php';
+            require_once ABSPATH . 'wp-admin/includes/image.php';
+            require_once ABSPATH . 'wp-admin/includes/media.php';
         }
     }
 
     /**
-     * Notes that this job uses an attachment it did not create (Ruling 39): a rollback of the job that created it
-     * keeps it.
+     * Adds the file's path, dimensions and size to the metadata WordPress saved, keeping the rest (the sizes it made,
+     * a `-scaled` copy's `original_image`), so deleting the attachment deletes all its files.
      */
-    private function used(int $id): void
+    private function dimensions(int $id): void
     {
-        $jobs = array_map('intval', (array) get_post_meta($id, self::META_USED_BY));
-        if (! in_array($this->jobId, $jobs, true)) {
-            add_post_meta($id, self::META_USED_BY, (string) $this->jobId);
+        $file = (string) get_attached_file($id);
+        $meta = wp_get_attachment_metadata($id);
+        $meta = is_array($meta) ? $meta : [];
+        $meta['file'] ??= _wp_relative_upload_path($file);
+        $size = ! isset($meta['width'], $meta['height']) && is_file($file) ? wp_getimagesize($file) : false;
+        if (is_array($size)) {
+            $meta['width'] = (int) $size[0];
+            $meta['height'] = (int) $size[1];
         }
+        if (! isset($meta['filesize']) && is_file($file)) {
+            $meta['filesize'] = (int) filesize($file);
+        }
+        wp_update_attachment_metadata($id, $meta);
     }
 
     /**

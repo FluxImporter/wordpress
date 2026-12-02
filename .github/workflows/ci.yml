@@ -57,6 +57,9 @@ jobs:
           # .wp-env.json's own core, the latest 6.x when it was pinned. Bump both together.
           - wp: '6.9.12'
             core: ''
+          # Whatever wordpress.org ships now: the HTML API internals HtmlTags reads change with core.
+          - wp: 'latest'
+            core: https://wordpress.org/latest.zip
     steps:
       - uses: actions/checkout@v4
 
@@ -85,7 +88,7 @@ jobs:
         run: |
           installed="$(npm run --silent wp-env run tests-cli wp core version 2>/dev/null)"
           echo "Installed WordPress: $installed"
-          if [ "$installed" != "${{ matrix.wp }}" ]; then
+          if [ "${{ matrix.wp }}" != "latest" ] && [ "$installed" != "${{ matrix.wp }}" ]; then
             echo "::error::Expected WordPress ${{ matrix.wp }}, but wp-env installed $installed."
             exit 1
           fi

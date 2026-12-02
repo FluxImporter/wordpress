@@ -1114,9 +1114,12 @@ final class JobRunner
             foreach ($result->warnings as $warning) {
                 $warnings[] = self::error($warning);
             }
-            if (null !== $files && null !== $media && 'post' === $entity) {
-                // A create's media was stored before its post existed.
-                $files->attachTo($media, $entityId);
+            if (null !== $files && null !== $media) {
+                if ('post' === $entity) {
+                    // A create's media was stored before its post existed.
+                    $files->attachTo($media, $entityId);
+                }
+                $files->usedBy($media);
             }
         }
         if ($plan['republish']) {

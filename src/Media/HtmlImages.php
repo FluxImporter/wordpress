@@ -34,18 +34,19 @@ final class HtmlImages
 
     /**
      * The HTML with each image of `$stored` (URL => attachment id and URL) pointing at its attachment, and each image
-     * of `$dropped` (URL => true) left out; any other image stays as it is.
+     * of `$dropped` (URL => true) left out; any other image stays as it is. `$unremoved` counts the dropped images
+     * whose tag the HTML API could not remove: only their sources went (fix round 2, N3).
      *
      * @param array<string, array{id: int, src: string}> $stored
      * @param array<string, true>                        $dropped
      */
-    public static function rewrite(string $html, array $stored, array $dropped): string
+    public static function rewrite(string $html, array $stored, array $dropped, int &$unremoved = 0): string
     {
         $tags = new HtmlTags($html);
         while ($tags->next_tag(['tag_name' => 'img'])) {
             $src = $tags->text('src');
             if (isset($dropped[$src])) {
-                $tags->removeTag();
+                $unremoved += $tags->removeImage() ? 0 : 1;
                 continue;
             }
             $item = $stored[$src] ?? null;
