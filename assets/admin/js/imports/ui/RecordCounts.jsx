@@ -14,6 +14,9 @@ const COUNTS = {
 	reverted: ( n ) => _n( '%s restored', '%s restored', n, 'flux-importer' ),
 	/* translators: %s: a number of entries a rollback deleted. */
 	removed: ( n ) => _n( '%s deleted', '%s deleted', n, 'flux-importer' ),
+	recovered: ( n ) =>
+		/* translators: %s: a number of entries a rollback brought back from the Trash. */
+		_n( '%s brought back', '%s brought back', n, 'flux-importer' ),
 	/* translators: %s: a number of entries a rollback kept. */
 	kept: ( n ) => _n( '%s kept', '%s kept', n, 'flux-importer' ),
 	unchanged: ( n ) =>
@@ -36,6 +39,7 @@ const ORDER = [
 	'updated',
 	'reverted',
 	'removed',
+	'recovered',
 	'kept',
 	'unchanged',
 	'filtered',

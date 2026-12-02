@@ -33,6 +33,9 @@ final class Migrator
     /** Version 11 (fix round 2): a record row keeps where its create began (`write_after`). */
     public const RECORD_WRITE_AFTER_VERSION = 11;
 
+    /** Version 12 (parity slice 7): the run journal, `fluximporter_journal` (spec R1). */
+    public const JOURNAL_VERSION = 12;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -203,7 +206,28 @@ final class Migrator
             KEY idx_job_status (job_id, status)
         ) {$charsetCollate};";
 
-        dbDelta([$templates, $files, $sources, $schedules, $jobs, $records]);
+        // Version 12 (parity slice 7): what each real import's first write to an entity found there (spec R1).
+        $journal = "CREATE TABLE {$prefix}fluximporter_journal (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            job_id bigint(20) unsigned NOT NULL,
+            seq bigint(20) unsigned NOT NULL,
+            row_key char(32) NOT NULL,
+            kind varchar(16) NOT NULL,
+            entity varchar(16) NOT NULL,
+            object_id bigint(20) unsigned,
+            source_key varchar(1024),
+            scope longtext,
+            prior longtext,
+            written longtext,
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (id),
+            UNIQUE KEY job_row (job_id,row_key),
+            KEY job_id (job_id,id),
+            KEY entity_object (entity,object_id)
+        ) {$charsetCollate};";
+
+        dbDelta([$templates, $files, $sources, $schedules, $jobs, $records, $journal]);
         if ($stored >= self::SCHEDULES_VERSION && $stored < self::JOBS_VERSION) {
             $this->forgetLogIds($wpdb);
         }

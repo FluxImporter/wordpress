@@ -43,6 +43,9 @@ final class FakeScheduleJobs implements ScheduleJobs
     /** How many times the tick cleared dry runs. */
     public int $clears = 0;
 
+    /** How many times the tick asked for retention (parity slice 7). */
+    public int $prunes = 0;
+
     /**
      * @param (Closure(JobSource): ?array{path: string, sha256: string, stagedId: string})|null $fetchOf The source's
      *        fetched file.
@@ -129,6 +132,11 @@ final class FakeScheduleJobs implements ScheduleJobs
     public function clearDryRuns(): void
     {
         ++$this->clears;
+    }
+
+    public function prune(): void
+    {
+        ++$this->prunes;
     }
 
     /**

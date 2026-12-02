@@ -59,6 +59,21 @@ export const changeJob = ( id, action ) =>
 	} );
 
 /**
+ * A rollback of an import: `POST flux-importer/v1/jobs/{id}/rollback`, dry (what it would do, to
+ * step to its end) or real.
+ *
+ * @param {number}  id     The import.
+ * @param {boolean} dryRun Whether it only counts.
+ * @return {Promise<Object>} The rollback job, not yet stepped.
+ */
+export const rollbackJob = ( id, dryRun ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/jobs/${ id }/rollback`,
+		method: 'POST',
+		data: { dryRun, origin: 'wizard' },
+	} );
+
+/**
  * A page of a job's record rows: `GET flux-importer/v1/jobs/{id}/records`.
  *
  * @param {number}  id          The job.

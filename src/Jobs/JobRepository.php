@@ -71,18 +71,7 @@ final class JobRepository
      */
     public function update(int $id, array $columns, ?string $holder = null, ?array $statuses = null): bool
     {
-        $columns = self::encode($columns + ['updated_at' => gmdate('Y-m-d H:i:s')]);
-        $set = [];
-        $args = [];
-        foreach ($columns as $column => $value) {
-            if (null === $value) {
-                $set[] = "`{$column}` = NULL";
-                continue;
-            }
-            $set[] = "`{$column}` = " . (is_int($value) ? '%d' : '%s');
-            $args[] = $value;
-        }
-        $set[] = '`version` = `version` + 1';
+        [$set, $args] = self::assignments($columns);
         $where = ' WHERE id = %d';
         $args[] = $id;
         if (null !== $holder) {
@@ -151,7 +140,7 @@ final class JobRepository
     }
 
     /**
-     * The template's newest real job that has not ended.
+     * The template's newest real import that has not ended (a rollback never blocks an import, parity slice 7 R10).
      *
      * @phpstan-impure
      * @return array<string, mixed>|null
@@ -162,7 +151,7 @@ final class JobRepository
         // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- spread statuses.
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
-            "SELECT * FROM {$t} WHERE template_id = %s AND dry_run = 0 AND status IN (%s, %s, %s)"
+            "SELECT * FROM {$t} WHERE template_id = %s AND kind = 'import' AND dry_run = 0 AND status IN (%s, %s, %s)"
             . ' ORDER BY id DESC LIMIT 1',
             $templateId,
             ...self::UNFINISHED,
@@ -173,7 +162,8 @@ final class JobRepository
     }
 
     /**
-     * Real jobs or dry runs, newest first, after the id `$before` (0: from the newest), with the count of all of them.
+     * Real jobs (imports and rollbacks) or import dry runs, newest first, after the id `$before` (0: from the newest),
+     * with the count of all of them. Dry rollbacks are the rollback dialog's own.
      *
      * @phpstan-impure
      * @return array{items: list<array<string, mixed>>, hasMore: bool, total: int}
@@ -182,9 +172,10 @@ final class JobRepository
     {
         $t = $this->table();
         $flag = $dryRun ? 1 : 0;
+        $kind = $dryRun ? " AND kind = 'import'" : '';
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
-            "SELECT * FROM {$t} WHERE dry_run = %d AND (%d = 0 OR id < %d) ORDER BY id DESC LIMIT %d",
+            "SELECT * FROM {$t} WHERE dry_run = %d{$kind} AND (%d = 0 OR id < %d) ORDER BY id DESC LIMIT %d",
             $flag,
             $before,
             $before,
@@ -194,7 +185,7 @@ final class JobRepository
         $rows = is_array($rows) ? array_values($rows) : [];
         $total = (int) $this->wpdb->get_var(
             // @phpstan-ignore argument.type
-            (string) $this->wpdb->prepare("SELECT COUNT(*) FROM {$t} WHERE dry_run = %d", $flag),
+            (string) $this->wpdb->prepare("SELECT COUNT(*) FROM {$t} WHERE dry_run = %d{$kind}", $flag),
         );
 
         return [
@@ -304,6 +295,62 @@ final class JobRepository
         return false;
     }
 
+    /**
+     * Writes `$columns` only while the job is still at `$version` (compare-and-set): true when it was.
+     *
+     * @param array<string, mixed> $columns
+     */
+    public function writeAt(int $id, int $version, array $columns): bool
+    {
+        [$set, $args] = self::assignments($columns);
+        array_push($args, $id, $version);
+        $t = $this->table();
+        $query = "UPDATE {$t} SET " . implode(', ', $set) . ' WHERE id = %d AND version = %d';
+        $sql = $this->wpdb->prepare($query, ...$args); // @phpstan-ignore argument.type
+
+        return 1 === $this->wpdb->query((string) $sql);
+    }
+
+    /**
+     * Finished jobs created before `$cutoff` (a `Y-m-d H:i:s` UTC time) whose lease isn't live at `$now`, rollbacks
+     * first, then oldest first (retention, parity slice 7 spec R13).
+     *
+     * @phpstan-impure
+     * @return list<array<string, mixed>>
+     */
+    public function expired(string $cutoff, int $now, int $limit): array
+    {
+        $t = $this->table();
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- spread statuses.
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$t} WHERE status IN (%s, %s, %s) AND created_at < %s"
+            . " AND (lease_expires IS NULL OR lease_expires < %d) ORDER BY kind = 'rollback' DESC, id ASC LIMIT %d",
+            ...[...self::FINISHED, $cutoff, $now, max(1, $limit)],
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+
+        return array_values(array_map([self::class, 'decode'], is_array($rows) ? $rows : []));
+    }
+
+    /**
+     * Whether a rollback job (dry or real) other than `$except` names the import.
+     *
+     * @phpstan-impure
+     */
+    public function hasRollback(int $importId, int $except = 0): bool
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT COUNT(*) FROM {$t} WHERE kind = 'rollback' AND source_ref = %s AND id <> %d",
+            (string) $importId,
+            $except,
+        );
+
+        return (int) $this->wpdb->get_var((string) $sql) > 0;
+    }
+
     public function delete(int $id): void
     {
         $this->wpdb->delete($this->table(), ['id' => $id], ['%d']);
@@ -312,6 +359,29 @@ final class JobRepository
     private function table(): string
     {
         return $this->wpdb->prefix . self::TABLE_SUFFIX;
+    }
+
+    /**
+     * The `SET` of a write of `$columns`, with `updated_at` and one more `version`, and its arguments.
+     *
+     * @param  array<string, mixed> $columns
+     * @return array{0: list<string>, 1: list<mixed>}
+     */
+    private static function assignments(array $columns): array
+    {
+        $set = [];
+        $args = [];
+        foreach (self::encode($columns + ['updated_at' => gmdate('Y-m-d H:i:s')]) as $column => $value) {
+            if (null === $value) {
+                $set[] = "`{$column}` = NULL";
+                continue;
+            }
+            $set[] = "`{$column}` = " . (is_int($value) ? '%d' : '%s');
+            $args[] = $value;
+        }
+        $set[] = '`version` = `version` + 1';
+
+        return [$set, $args];
     }
 
     /**

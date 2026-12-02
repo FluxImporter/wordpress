@@ -1,0 +1,384 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Jobs;
+
+use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Template\Template;
+use wpdb;
+
+// The plugin's own table, written around every real write: nothing to cache.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+
+/**
+ * The run journal (`fluximporter_journal`, spec R1-R4): one row per real import and entity, written before the job's
+ * first write to it (`begin`, first touch wins) and finished after each write (`wrote`), so a rollback knows what the
+ * entity held before the import and whether it changed since. Rows read in camelCase with JSON decoded.
+ *
+ * @phpstan-import-type Scope from EntitySnapshot
+ * @phpstan-import-type Snapshot from EntitySnapshot
+ * @phpstan-type Row array{
+ *     id: int,
+ *     jobId: int,
+ *     seq: int,
+ *     kind: string,
+ *     entity: string,
+ *     objectId: ?int,
+ *     sourceKey: ?string,
+ *     scope: Scope,
+ *     prior: Snapshot|null,
+ *     written: array<string, string>|null
+ * }
+ */
+final class Journal
+{
+    public const TABLE_SUFFIX = 'fluximporter_journal';
+
+    /** The job created the entity: rolling back deletes it. */
+    public const CREATE = 'create';
+
+    /** The job updated the entity: rolling back puts its prior values back. */
+    public const UPDATE = 'update';
+
+    /** The job's missing phase trashed or unpublished the entity (slice 8): rolling back brings it back. */
+    public const REMOVE = 'remove';
+
+    /** The job created the attachment (Task 12): rolling back deletes it when nothing uses it. */
+    public const ATTACHMENT = 'attachment';
+
+    /** A row's JSON is at most this many bytes (EmDash's `MAX_JOURNAL_BYTES`, spec R4). */
+    public const MAX_BYTES = 1048576;
+
+    /**
+     * @param array<string, \FluxImporter\Destination\PrefixedFieldInterface>|null $prefixes The registry's by default.
+     */
+    public function __construct(private readonly wpdb $wpdb, private readonly ?array $prefixes = null)
+    {
+    }
+
+    /**
+     * Write-ahead (spec R3): stores what the entity holds before the job's write, or that it doesn't exist yet
+     * (`$objectId` null). A row already there is kept when the job may have written the entity (it created it, an
+     * earlier write of it finished, or `$mayHaveWritten`); otherwise its snapshot is taken again. Returns the
+     * `journal_too_large` error when the snapshot can't be kept, else null.
+     *
+     * @return array{field: string, code: string, message: string}|null
+     */
+    public function begin(
+        int $jobId,
+        int $seq,
+        Template $t,
+        string $key,
+        ?int $objectId,
+        bool $mayHaveWritten,
+        string $kind = self::UPDATE
+    ): ?array {
+        $entity = $t->entity() ?? 'post';
+        $rowKey = self::rowKey($entity, $key);
+        $stored = $this->find($jobId, $rowKey);
+        if (null !== $stored && (self::CREATE === $stored['kind'] || null !== $stored['written'] || $mayHaveWritten)) {
+            return null;
+        }
+        $scope = EntitySnapshot::scope($t, $this->prefixes);
+        $prior = null;
+        if (null === $objectId) {
+            $kind = self::CREATE;
+        } else {
+            $prior = EntitySnapshot::read($entity, $objectId, $scope);
+            if (null === $prior) {
+                // Gone since the plan read it: the write will say so.
+                return null;
+            }
+        }
+        $priorJson = null === $prior ? null : JsonValue::encode($prior);
+        $bytes = strlen($priorJson ?? '') + strlen($key);
+        if ($bytes > self::MAX_BYTES) {
+            return [
+                'field' => 'key',
+                'code' => 'journal_too_large',
+                'message' => sprintf(
+                    'Not imported: what the entity holds now is %d bytes, more than the journal keeps (%d), so a '
+                    . 'rollback could not restore it',
+                    $bytes,
+                    self::MAX_BYTES,
+                ),
+            ];
+        }
+        $now = gmdate('Y-m-d H:i:s');
+        $objectSql = null === $objectId ? 'NULL' : (string) $objectId;
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "INSERT INTO {$this->table()} (job_id, seq, row_key, kind, entity, object_id, source_key, scope, prior,"
+            . ' written, created_at, updated_at)'
+            . " VALUES (%d, %d, %s, %s, %s, {$objectSql}, %s, %s, %s, NULL, %s, %s)"
+            . ' ON DUPLICATE KEY UPDATE seq = VALUES(seq), kind = VALUES(kind), object_id = VALUES(object_id),'
+            . ' scope = VALUES(scope), prior = VALUES(prior), written = NULL, updated_at = VALUES(updated_at)',
+            $jobId,
+            $seq,
+            $rowKey,
+            $kind,
+            $entity,
+            $key,
+            JsonValue::encode($scope),
+            $priorJson ?? '',
+            $now,
+            $now,
+        );
+        $this->wpdb->query((string) $sql);
+
+        return null;
+    }
+
+    /**
+     * After the job's write to the entity (spec R3): its id, and the fingerprints of what it holds now, which a
+     * rollback compares to tell whether it changed since.
+     */
+    public function wrote(int $jobId, Template $t, string $key, int $objectId): void
+    {
+        $entity = $t->entity() ?? 'post';
+        $stored = $this->find($jobId, self::rowKey($entity, $key));
+        if (null === $stored) {
+            return;
+        }
+        $now = EntitySnapshot::read($entity, $objectId, $stored['scope']);
+        if (null === $now) {
+            return;
+        }
+        $created = self::CREATE === $stored['kind'];
+        $this->wpdb->update(
+            $this->table(),
+            [
+                'object_id' => $objectId,
+                'written' => JsonValue::encode(EntitySnapshot::fingerprints($now, $created && 'post' === $entity)),
+                'updated_at' => gmdate('Y-m-d H:i:s'),
+            ],
+            ['id' => $stored['id']],
+            ['%d', '%s', '%s'],
+            ['%d'],
+        );
+    }
+
+    /**
+     * An attachment the job created (Task 12 calls it as it creates one): a rollback deletes it when nothing uses it.
+     */
+    public function attachment(int $jobId, int $seq, int $attachmentId): void
+    {
+        $now = gmdate('Y-m-d H:i:s');
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "INSERT IGNORE INTO {$this->table()} (job_id, seq, row_key, kind, entity, object_id, scope,"
+            . ' created_at, updated_at) VALUES (%d, %d, %s, %s, %s, %d, %s, %s, %s)',
+            $jobId,
+            $seq,
+            self::rowKey(self::ATTACHMENT, (string) $attachmentId),
+            self::ATTACHMENT,
+            self::ATTACHMENT,
+            $attachmentId,
+            JsonValue::encode(['meta' => [], 'taxonomies' => []]),
+            $now,
+            $now,
+        );
+        $this->wpdb->query((string) $sql);
+    }
+
+    /**
+     * The job's rows newest first, below the row id `$beforeId` (0: from the newest): its entities, or its attachments.
+     *
+     * @phpstan-impure
+     * @return list<Row>
+     */
+    public function next(int $jobId, bool $attachments, int $beforeId, int $limit): array
+    {
+        $kind = $attachments ? '=' : '<>';
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$this->table()} WHERE job_id = %d AND kind {$kind} %s AND (%d = 0 OR id < %d)"
+            . ' ORDER BY id DESC LIMIT %d',
+            $jobId,
+            self::ATTACHMENT,
+            $beforeId,
+            $beforeId,
+            max(1, $limit),
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+
+        return array_values(array_map([self::class, 'decode'], is_array($rows) ? $rows : []));
+    }
+
+    /**
+     * The job's row for the entity, if any.
+     *
+     * @phpstan-impure
+     * @return Row|null
+     */
+    public function forObject(int $jobId, string $entity, int $objectId): ?array
+    {
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$this->table()} WHERE job_id = %d AND entity = %s AND object_id = %d LIMIT 1",
+            $jobId,
+            $entity,
+            $objectId,
+        );
+        $row = $this->wpdb->get_row((string) $sql, ARRAY_A);
+
+        return is_array($row) ? self::decode($row) : null;
+    }
+
+    /**
+     * How many rows the job has.
+     *
+     * @phpstan-impure
+     */
+    public function count(int $jobId): int
+    {
+        // @phpstan-ignore argument.type
+        $sql = $this->wpdb->prepare("SELECT COUNT(*) FROM {$this->table()} WHERE job_id = %d", $jobId);
+
+        return (int) $this->wpdb->get_var((string) $sql);
+    }
+
+    /**
+     * After a rollback put an entity back: the newest earlier import whose row says it created the post gets the
+     * post's new `post_modified_gmt`, when the post is again as that import left it, so rolling back newest first
+     * chains (EmDash's link hand-over, spec §4).
+     *
+     * @param array<string, string> $now The post's fingerprints now, with `modified`.
+     */
+    public function handOver(string $entity, int $objectId, int $exceptJobId, array $now): void
+    {
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$this->table()} WHERE entity = %s AND object_id = %d AND job_id <> %d"
+            . ' AND written IS NOT NULL ORDER BY id DESC LIMIT 1',
+            $entity,
+            $objectId,
+            $exceptJobId,
+        );
+        $row = $this->wpdb->get_row((string) $sql, ARRAY_A);
+        if (! is_array($row)) {
+            return;
+        }
+        $earlier = self::decode($row);
+        $written = $earlier['written'] ?? [];
+        if (! isset($written['modified'], $now['modified']) || $written['modified'] === $now['modified']) {
+            return;
+        }
+        if ([] !== EntitySnapshot::changedParts($written, $now, true)) {
+            return;
+        }
+        $written['modified'] = $now['modified'];
+        $this->wpdb->update(
+            $this->table(),
+            ['written' => JsonValue::encode($written)],
+            ['id' => $earlier['id']],
+            ['%s'],
+            ['%d'],
+        );
+    }
+
+    /**
+     * Deletes up to `$limit` of the job's rows; returns how many went (retention, spec R13).
+     */
+    public function deleteSome(int $jobId, int $limit): int
+    {
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "DELETE FROM {$this->table()} WHERE job_id = %d LIMIT %d",
+            $jobId,
+            max(1, $limit),
+        );
+        $deleted = $this->wpdb->query((string) $sql);
+
+        return is_int($deleted) ? $deleted : 0;
+    }
+
+    /**
+     * The row's unique key within its job: the entity type and the record key, hashed to fit an index.
+     */
+    public static function rowKey(string $entity, string $key): string
+    {
+        return md5($entity . "\0" . $key);
+    }
+
+    /**
+     * @phpstan-impure
+     * @return Row|null
+     */
+    private function find(int $jobId, string $rowKey): ?array
+    {
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$this->table()} WHERE job_id = %d AND row_key = %s",
+            $jobId,
+            $rowKey,
+        );
+        $row = $this->wpdb->get_row((string) $sql, ARRAY_A);
+
+        return is_array($row) ? self::decode($row) : null;
+    }
+
+    private function table(): string
+    {
+        return $this->wpdb->prefix . self::TABLE_SUFFIX;
+    }
+
+    /**
+     * @param  array<string, mixed> $row
+     * @return Row
+     */
+    private static function decode(array $row): array
+    {
+        $json = static function (mixed $text): mixed {
+            return is_string($text) && '' !== $text ? json_decode($text, true) : null;
+        };
+        $scope = $json($row['scope'] ?? null);
+        $prior = $json($row['prior'] ?? null);
+        $written = $json($row['written'] ?? null);
+
+        /** @var Row */
+        return [
+            'id' => (int) $row['id'],
+            'jobId' => (int) $row['job_id'],
+            'seq' => (int) $row['seq'],
+            'kind' => (string) $row['kind'],
+            'entity' => (string) $row['entity'],
+            'objectId' => null === ($row['object_id'] ?? null) ? null : (int) $row['object_id'],
+            'sourceKey' => null === ($row['source_key'] ?? null) ? null : (string) $row['source_key'],
+            'scope' => [
+                'meta' => array_values(array_map('strval', (array) ($scope['meta'] ?? []))),
+                'taxonomies' => array_values(array_map('strval', (array) ($scope['taxonomies'] ?? []))),
+            ],
+            'prior' => is_array($prior) ? self::snapshot($prior) : null,
+            'written' => is_array($written) ? array_map('strval', $written) : null,
+        ];
+    }
+
+    /**
+     * A stored snapshot, its JSON objects back as PHP arrays (an empty object reads back as an empty list).
+     *
+     * @param  array<string, mixed> $prior
+     * @return Snapshot
+     */
+    private static function snapshot(array $prior): array
+    {
+        $snapshot = [
+            'core' => (array) ($prior['core'] ?? []),
+            'meta' => array_map(
+                static fn (mixed $values): array => array_values(array_map('strval', (array) $values)),
+                (array) ($prior['meta'] ?? []),
+            ),
+            'terms' => array_map(
+                static fn (mixed $ids): array => array_values(array_map('intval', (array) $ids)),
+                (array) ($prior['terms'] ?? []),
+            ),
+        ];
+        if (isset($prior['modified'])) {
+            $snapshot['modified'] = (string) $prior['modified'];
+        }
+
+        return $snapshot;
+    }
+}

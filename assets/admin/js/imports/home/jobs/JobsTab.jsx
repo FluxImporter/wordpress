@@ -9,6 +9,7 @@ import { When } from '../../ui/When.jsx';
 import { TabContent, TabSummary } from '../TabContent.jsx';
 import { changeJob, listDryRuns, moreJobs } from './api.js';
 import { PlanDialog } from './PlanDialog.jsx';
+import { RollbackDialog } from './RollbackDialog.jsx';
 import { useDriver } from './useDriver.js';
 import { useList } from '../useList.js';
 import {
@@ -37,6 +38,83 @@ function focusRow( id ) {
 const count = ( items, status ) =>
 	items.filter( ( job ) => status === job.status ).length;
 
+/** The statuses an import can be rolled back from (parity slice 7). */
+const ENDED = [ 'completed', 'failed', 'cancelled' ];
+
+/**
+ * A row's name: the import's template, or "Rollback of" it for a rollback.
+ *
+ * @param {Object} job The job.
+ * @return {string} The name.
+ */
+const rowName = ( job ) =>
+	'rollback' === job.kind
+		? sprintf(
+				/* translators: %s: the name of the import a rollback undoes. */
+				__( 'Rollback of %s', 'flux-importer' ),
+				jobName( job )
+		  )
+		: jobName( job );
+
+/**
+ * A rollback's counts as the Records cell shows them: deleted, restored, brought back, kept.
+ *
+ * @param {Object} job The rollback job.
+ * @return {Object} Counts by `RecordCounts` key.
+ */
+const rollbackCounts = ( job ) => ( {
+	removed: job.plan?.toDelete ?? 0,
+	reverted: job.plan?.toRestore ?? 0,
+	recovered: job.plan?.toBringBack ?? 0,
+	kept: job.plan?.kept ?? 0,
+} );
+
+/**
+ * How far a job that has not ended has got: records read, or a rollback's entries done.
+ *
+ * @param {Object} job The job.
+ * @return {string} The words.
+ */
+function howFar( job ) {
+	const read = job.read ?? 0;
+	const total = job.recordTotal;
+	if ( 'rollback' === job.kind ) {
+		return sprintf(
+			/* translators: 1: entries rolled back, 2: entries in all. */
+			_n(
+				'%1$s of %2$s entry',
+				'%1$s of %2$s entries',
+				total ?? 0,
+				'flux-importer'
+			),
+			formatNumber( read ),
+			formatNumber( total ?? 0 )
+		);
+	}
+	return Number.isInteger( total )
+		? sprintf(
+				/* translators: 1: records read, 2: records in all. */
+				_n(
+					'%1$s of %2$s record read',
+					'%1$s of %2$s records read',
+					total,
+					'flux-importer'
+				),
+				formatNumber( read ),
+				formatNumber( total )
+		  )
+		: sprintf(
+				/* translators: %s: a number of records. */
+				_n(
+					'%s record read',
+					'%s records read',
+					read,
+					'flux-importer'
+				),
+				formatNumber( read )
+		  );
+}
+
 /**
  * The Records cell: the counts, and while the job has not ended, how far it has read.
  *
@@ -54,7 +132,11 @@ function Progress( { job } ) {
 		<>
 			{ counted || ! unfinished ? (
 				<RecordCounts
-					counts={ job.counters ?? {} }
+					counts={
+						'rollback' === job.kind
+							? rollbackCounts( job )
+							: job.counters ?? {}
+					}
 					quiet={ [ 'unchanged' ] }
 				/>
 			) : null }
@@ -64,33 +146,14 @@ function Progress( { job } ) {
 						<progress
 							max={ total }
 							value={ Math.min( read, total ) }
-							aria-label={ __( 'Records read', 'flux-importer' ) }
+							aria-label={
+								'rollback' === job.kind
+									? __( 'Rollback progress', 'flux-importer' )
+									: __( 'Records read', 'flux-importer' )
+							}
 						/>
 					) : null }
-					<span className="description">
-						{ Number.isInteger( total )
-							? sprintf(
-									/* translators: 1: records read, 2: records in all. */
-									_n(
-										'%1$s of %2$s record read',
-										'%1$s of %2$s records read',
-										total,
-										'flux-importer'
-									),
-									formatNumber( read ),
-									formatNumber( total )
-							  )
-							: sprintf(
-									/* translators: %s: a number of records. */
-									_n(
-										'%s record read',
-										'%s records read',
-										read,
-										'flux-importer'
-									),
-									formatNumber( read )
-							  ) }
-					</span>
+					<span className="description">{ howFar( job ) }</span>
 				</span>
 			) : null }
 		</>
@@ -165,19 +228,31 @@ function ConfirmCancel( { job, busy, error, onKeep, onConfirm } ) {
  * The imports' table (Jobs.dc.html): Import, Started, Status, Records and the row's actions.
  * An import that has not ended (one a request left mid-way included) offers Run, which runs it
  * from this page, and Cancel; a paused or failed one offers Resume. Run and Resume need the file
- * the import reads (`sourceStored`). Each row's name takes focus when an action removes the
- * button that had it.
+ * the import reads (`sourceStored`). An import that ended and kept a journal offers Roll back; a
+ * rolled-back one says so. A rollback's row ("Rollback of …") offers Continue the rollback while
+ * it has not finished. Each row's name takes focus when an action removes the button that had it.
  *
  * @param {Object}   props
- * @param {Object[]} props.items    The imports.
- * @param {number[]} props.driving  The imports this page is running.
- * @param {?number}  props.working  The import an action is under way on.
- * @param {Function} props.onRun    Runs an import from the page.
- * @param {Function} props.onResume Resumes a paused or failed import.
- * @param {Function} props.onCancel Asks to cancel an import.
+ * @param {Object[]} props.items      The imports and rollbacks.
+ * @param {number[]} props.driving    The imports this page is running.
+ * @param {?number}  props.working    The import an action is under way on.
+ * @param {Function} props.onRun      Runs an import from the page.
+ * @param {Function} props.onResume   Resumes a paused or failed import.
+ * @param {Function} props.onCancel   Asks to cancel an import.
+ * @param {Function} props.onRollback Opens the rollback dialog on an import.
+ * @param {Function} props.onContinue Opens the rollback dialog on an unfinished rollback.
  * @return {JSX.Element} The table.
  */
-function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
+function JobsTable( {
+	items,
+	driving,
+	working,
+	onRun,
+	onResume,
+	onCancel,
+	onRollback,
+	onContinue,
+} ) {
 	const col = {
 		name: __( 'Import', 'flux-importer' ),
 		started: __( 'Started', 'flux-importer' ),
@@ -207,14 +282,23 @@ function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
 			</thead>
 			<tbody>
 				{ items.map( ( job ) => {
-					const name = jobName( job );
+					const name = rowName( job );
+					const rollback = 'rollback' === job.kind;
 					const running = driving.includes( job.id );
 					const busy = running || working === job.id;
 					const unfinished = UNFINISHED.includes( job.status );
 					const stored = false !== job.sourceStored;
 					const stopped =
 						'paused' === job.status || 'failed' === job.status;
-					const resumable = stopped && stored;
+					const resumable = stopped && stored && ! rollback;
+					const rolledBack =
+						! rollback && Boolean( job.rolledBackBy );
+					const canRollBack =
+						! rollback &&
+						! rolledBack &&
+						true === job.journal &&
+						ENDED.includes( job.status ) &&
+						! busy;
 					return (
 						<tr key={ job.id } className="is-expanded">
 							<td
@@ -240,16 +324,22 @@ function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
 							</td>
 							<td data-colname={ col.status }>
 								<span
-									className={ `flux-imports-badge is-${ job.status }` }
+									className={ `flux-imports-badge is-${
+										rolledBack ? 'rolled-back' : job.status
+									}` }
 								>
-									{ statusLabel( job.status ) }
+									{ rolledBack
+										? __( 'Rolled back', 'flux-importer' )
+										: statusLabel( job.status ) }
 								</span>
 								{ job.error?.message ? (
 									<span className="description flux-imports-note is-error">
 										{ job.error.message }
 									</span>
 								) : null }
-								{ ! stored && ! job.error?.message ? (
+								{ ! stored &&
+								! rollback &&
+								! job.error?.message ? (
 									<span className="description flux-imports-note">
 										{ __(
 											'The file this import reads is no longer stored.',
@@ -265,7 +355,10 @@ function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
 								data-colname={ col.actions }
 								className="flux-imports-jobs__actions"
 							>
-								{ unfinished && ! stopped && stored ? (
+								{ unfinished &&
+								! stopped &&
+								stored &&
+								! rollback ? (
 									<Button
 										variant="secondary"
 										isBusy={ running }
@@ -298,7 +391,45 @@ function JobsTable( { items, driving, working, onRun, onResume, onCancel } ) {
 										{ __( 'Resume', 'flux-importer' ) }
 									</Button>
 								) : null }
-								{ unfinished || 'failed' === job.status ? (
+								{ rollback &&
+								( unfinished || 'failed' === job.status ) ? (
+									<Button
+										variant="secondary"
+										aria-label={ sprintf(
+											/* translators: %s: the rollback's name, such as "Rollback of Products". */
+											__(
+												'Continue the rollback: %s',
+												'flux-importer'
+											),
+											name
+										) }
+										onClick={ () => onContinue( job ) }
+									>
+										{ __(
+											'Continue the rollback',
+											'flux-importer'
+										) }
+									</Button>
+								) : null }
+								{ canRollBack ? (
+									<Button
+										variant="tertiary"
+										isDestructive
+										aria-label={ sprintf(
+											/* translators: %s: the import's name. */
+											__(
+												'Roll back %s',
+												'flux-importer'
+											),
+											name
+										) }
+										onClick={ () => onRollback( job ) }
+									>
+										{ __( 'Roll back', 'flux-importer' ) }
+									</Button>
+								) : null }
+								{ ! rollback &&
+								( unfinished || 'failed' === job.status ) ? (
 									<Button
 										variant="tertiary"
 										isDestructive
@@ -415,6 +546,7 @@ export function JobsTab( { list } ) {
 	const [ cancelling, setCancelling ] = useState( null );
 	const [ cancelError, setCancelError ] = useState( null );
 	const [ plan, setPlan ] = useState( null );
+	const [ rollingBack, setRollingBack ] = useState( null );
 	const refreshJobs = list.refresh ?? list.retry;
 	const refreshDryRuns = dryRuns.refresh;
 	const refresh = useCallback( () => {
@@ -442,14 +574,23 @@ export function JobsTab( { list } ) {
 	const firstLast = list.items[ list.items.length - 1 ]?.id;
 
 	// The rows below the first page, read from its last row until `want` of them or the end. Only the latest read
-	// counts; it resolves with the rows, or null when a later one took over.
+	// counts; it resolves with the rows, or null when a later one took over, even when it failed: an older read's
+	// failure must not clear the focus a later Load more is waiting to give.
 	const readExtra = useCallback( async ( from, want ) => {
 		const mine = ++extraRead.current;
 		let rows = [];
 		let more = true;
 		let cursor = from;
 		while ( more && rows.length < want ) {
-			const page = await moreJobs( cursor );
+			let page;
+			try {
+				page = await moreJobs( cursor );
+			} catch ( e ) {
+				if ( mine !== extraRead.current ) {
+					return null;
+				}
+				throw e;
+			}
 			const got = page.items ?? [];
 			rows = [ ...rows, ...got ];
 			more = Boolean( page.hasMore ) && got.length > 0;
@@ -474,7 +615,7 @@ export function JobsTab( { list } ) {
 			return;
 		}
 		readExtra( firstLast, wanted.current ).catch( () => {
-			// A failed read may have taken over a Load more: its row is not focused by a later read.
+			// The latest read failed after it took over a Load more: its row is not focused by a later read.
 			focusAt.current = null;
 		} );
 		// Read again only when the first page changes.
@@ -710,6 +851,21 @@ export function JobsTab( { list } ) {
 						setCancelError( null );
 						setCancelling( job );
 					} }
+					onRollback={ ( job ) => {
+						setStatus( '' );
+						setFailure( null );
+						setRollingBack( { kind: 'start', job } );
+					} }
+					onContinue={ ( job ) => {
+						setStatus( '' );
+						setFailure( null );
+						// A rollback has its import's template: its name is the import's.
+						setRollingBack( {
+							kind: 'continue',
+							job,
+							name: jobName( job ),
+						} );
+					} }
 				/>
 				{ hasMore ? (
 					<div className="flux-imports-more">
@@ -740,6 +896,19 @@ export function JobsTab( { list } ) {
 					error={ cancelError }
 					onKeep={ () => setCancelling( null ) }
 					onConfirm={ confirmCancel }
+				/>
+			) : null }
+			{ rollingBack ? (
+				<RollbackDialog
+					target={ rollingBack }
+					onChanged={ refresh }
+					onClose={ () => {
+						const id = rollingBack.job.id;
+						setRollingBack( null );
+						refresh();
+						// Focus goes back to the row the dialog opened on.
+						setTimeout( () => focusRow( id ) );
+					} }
 				/>
 			) : null }
 			{ plan ? (

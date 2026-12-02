@@ -10,14 +10,15 @@ use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\RecordRepository;
 use FluxImporter\Jobs\RecordRow;
+use FluxImporter\Jobs\Rollback;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
 
 /**
  * `flux-importer/v1/jobs` (parity slice 6, spec J16): the paged lists of imports and dry runs, creating a dry run, one
- * step of a job, the real run of a dry run, pause, resume and cancel, and a job's record rows. A real run starts only
- * from a dry run here (spec J11): `POST jobs` makes dry runs.
+ * step of a job, the real run of a dry run, pause, resume and cancel, a job's record rows, and an import's rollback
+ * (parity slice 7). A real run starts only from a dry run here (spec J11): `POST jobs` makes dry runs.
  */
 final class JobsEndpoint extends BaseEndpoint
 {
@@ -26,8 +27,11 @@ final class JobsEndpoint extends BaseEndpoint
     private const RECORDS_LIMIT = 50;
     private const RECORDS_MAX = 200;
 
-    public function __construct(private readonly JobRunner $jobs, private readonly RecordRepository $records)
-    {
+    public function __construct(
+        private readonly JobRunner $jobs,
+        private readonly RecordRepository $records,
+        private readonly Rollback $rollback
+    ) {
     }
 
     public function register(): void
@@ -43,6 +47,7 @@ final class JobsEndpoint extends BaseEndpoint
             ['methods' => 'POST', 'callback' => [$this, 'transition']],
         );
         $this->registerRoute('jobs/(?P<id>\d+)/records', ['methods' => 'GET', 'callback' => [$this, 'listRecords']]);
+        $this->registerRoute('jobs/(?P<id>\d+)/rollback', ['methods' => 'POST', 'callback' => [$this, 'rollback']]);
     }
 
     public function list(WP_REST_Request $request): WP_REST_Response
@@ -151,6 +156,24 @@ final class JobsEndpoint extends BaseEndpoint
         }
 
         return new WP_REST_Response($job);
+    }
+
+    /**
+     * A rollback of the import (parity slice 7, spec R15): a dry one (`dryRun`), which the caller steps to count what a
+     * rollback would do, or the real one, which the caller steps to its end.
+     */
+    public function rollback(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = (int) $request->get_param('id');
+        $dryRun = rest_sanitize_boolean((string) ($request->get_param('dryRun') ?? ''));
+        $origin = 'wizard' === $request->get_param('origin') ? 'wizard' : 'api';
+        try {
+            $rollbackId = $dryRun ? $this->rollback->dry($id, $origin) : $this->rollback->start($id, $origin);
+        } catch (JobException $e) {
+            return $this->fromException($e);
+        }
+
+        return new WP_REST_Response($this->jobs->get($rollbackId), 201);
     }
 
     public function listRecords(WP_REST_Request $request): WP_REST_Response|WP_Error
