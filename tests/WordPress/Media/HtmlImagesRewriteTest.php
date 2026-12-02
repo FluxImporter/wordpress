@@ -34,11 +34,11 @@ final class HtmlImagesRewriteTest extends TestCase
         );
 
         self::assertSame(
-            // The HTML API writes a new attribute after the tag's name, and `&` as WordPress escapes it.
-            '<p><img class="wp-image-7" src="https://site.test/up/a.png?v=1&#038;w=2" alt="First" /> and '
-            . '<img class="big wp-image-7" src="https://site.test/up/a.png?v=1&#038;w=2"> and  and '
+            // The HTML API writes a new attribute after the tag's name; WordPress 6.5 escapes `&` as `&amp;`, later ones `&#038;`.
+            '<p><img class="wp-image-7" src="https://site.test/up/a.png?v=1&amp;w=2" alt="First" /> and '
+            . '<img class="big wp-image-7" src="https://site.test/up/a.png?v=1&amp;w=2"> and  and '
             . '<img src="https://x.test/c.png"></p>',
-            $out,
+            str_replace('&#038;', '&amp;', $out),
         );
     }
 }

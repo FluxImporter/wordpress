@@ -25,7 +25,13 @@ final class HtmlTags extends WP_HTML_Tag_Processor
             return false;
         }
         $span = $this->bookmarks[self::BOOKMARK];
-        $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $span->length, '');
+        $length = $span->length;
+        // WordPress 6.5 ends a tag's span before its closing `>`; later versions include it.
+        $end = $span->start + $length;
+        if (substr($this->html, $end - 1, 1) !== '>' && substr($this->html, $end, 1) === '>') {
+            $length++;
+        }
+        $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $length, '');
         $this->release_bookmark(self::BOOKMARK);
 
         return true;
