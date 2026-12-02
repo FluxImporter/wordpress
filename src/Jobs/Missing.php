@@ -520,8 +520,8 @@ final class Missing
     /**
      * A `writing` row a stopped step left (EmDash's `settleWriting`), by what the post shows: marked by this job (a
      * stop after the mark), the row is finished, the hook fired again; the action shown and unmarked (a stop after the
-     * call), it is finished; gone, marked by another job, or unmarked and written by a later job since (EmDash's
-     * `isCandidate`), `missing_unverified`, its journal row kept for a rollback;
+     * call), it is finished; gone, marked by another job, or unmarked and written by a later job since or owned by
+     * another template now (EmDash's `isCandidate`), `missing_unverified`, its journal row kept for a rollback;
      * the call not landed, decided again with `$restart` (its journal row dropped), else null, left for a resume.
      *
      * @param array<string, mixed> $job
@@ -541,7 +541,11 @@ final class Missing
         $action = self::action($t);
         $post = $id > 0 ? get_post($id) : null;
         $mark = $post instanceof WP_Post ? Owner::mark($id) : null;
-        $later = null === $mark && (int) get_post_meta($id, Owner::META_JOB, true) > $jobId;
+        // Unmarked, and since written by a later job or taken by another owner (EmDash's `isCandidate`; spec I18).
+        $later = null === $mark && $post instanceof WP_Post && (
+            (int) get_post_meta($id, Owner::META_JOB, true) > $jobId
+            || (string) get_post_meta($id, Migrator::META_OWNER, true) !== (string) $t->owner()
+        );
         if (! $post instanceof WP_Post || (null !== $mark && $mark['jobId'] !== $jobId) || $later) {
             $unverified = new RecordRow(RecordRow::CONFLICT, $key, $id > 0 ? $id : null, $action, [], [
                 ['code' => 'missing_unverified', 'message' => self::UNVERIFIED_MESSAGE],

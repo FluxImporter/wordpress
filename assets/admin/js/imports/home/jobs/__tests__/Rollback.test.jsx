@@ -152,6 +152,10 @@ describe( 'Rolling back an import', () => {
 		const tiles = within( dialog ).getByRole( 'list' );
 		expect( tiles ).toHaveTextContent( '2 to delete' );
 		expect( tiles ).toHaveTextContent( 'Created by this import' );
+		// Attachments are deleted for good, not moved to the Trash.
+		expect( tiles ).toHaveTextContent(
+			'Posts go to the Trash; images and files it stored are deleted for good.'
+		);
 		expect( tiles ).toHaveTextContent( '1 to restore' );
 		expect( tiles ).toHaveTextContent( '1 kept' );
 		expect( tiles ).not.toHaveTextContent( 'to bring back' );

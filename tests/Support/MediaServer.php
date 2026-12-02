@@ -8,8 +8,8 @@ use RuntimeException;
 
 /**
  * PHP's built-in web server on 127.0.0.1 serving files by path, for the media tests: each route has its bytes, its
- * headers, its status and optionally an `ETag` that a matching `If-None-Match` answers with 304. Every request is
- * logged, so a test can count what was downloaded.
+ * headers, its status and optionally an `ETag` that a matching `If-None-Match` answers with 304; a body is sent with
+ * its `Content-Length`, or `chunked` without one. Every request is logged, so a test can count what was downloaded.
  */
 final class MediaServer
 {
@@ -25,7 +25,8 @@ final class MediaServer
     }
 
     /**
-     * @param array<string, array{body: string, headers?: array<string, string>, status?: int, etag?: string}> $routes
+     * @param array<string, array{body: string, headers?: array<string, string>, status?: int, etag?: string,
+     *     chunked?: bool}> $routes
      */
     public static function start(array $routes): self
     {
@@ -43,7 +44,11 @@ final class MediaServer
             . 'http_response_code($route["status"] ?? 200); '
             . 'foreach ($route["headers"] ?? [] as $n => $v) { header($n . ": " . $v); } '
             . 'if (isset($route["etag"])) { header("ETag: " . $route["etag"]); } '
-            . 'echo base64_decode($route["body"]); return true;');
+            . '$body = base64_decode($route["body"]); '
+            // A chunked route sends its body in two flushed halves, with no Content-Length.
+            . 'if (! empty($route["chunked"])) { $half = intdiv(strlen($body), 2); echo substr($body, 0, $half); '
+            . 'flush(); echo substr($body, $half); return true; } '
+            . 'header("Content-Length: " . strlen($body)); echo $body; return true;');
         $server = null;
         $socket = stream_socket_server('tcp://127.0.0.1:0');
         if (false === $socket) {
@@ -79,7 +84,8 @@ final class MediaServer
     /**
      * Replaces the routes from the next request on.
      *
-     * @param array<string, array{body: string, headers?: array<string, string>, status?: int, etag?: string}> $routes
+     * @param array<string, array{body: string, headers?: array<string, string>, status?: int, etag?: string,
+     *     chunked?: bool}> $routes
      */
     public function routes(array $routes): void
     {

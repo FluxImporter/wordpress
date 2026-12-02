@@ -109,9 +109,16 @@ final class PortableTextHtml
                 ]], 'warnings' => []];
             }
         }
+        // Each image's source and each link's address are settled on the HTML as written, before the sanitiser drops
+        // what it doesn't allow (a `data:` placeholder, `srcset`), so a lazy image keeps its real source (fix round 1,
+        // I1).
+        $addressed = self::addresses($html, $options);
+        if ([] !== $addressed['errors']) {
+            return ['html' => null, 'errors' => $addressed['errors'], 'warnings' => $addressed['warnings']];
+        }
+        $html = $addressed['html'];
         $clean = ($this->sanitize)($html);
         $removed = self::removed($html, $clean);
-        $errors = [];
         $warnings = [];
         if ([] !== $removed) {
             $shown = array_slice($removed, 0, self::LISTED);
@@ -125,44 +132,89 @@ final class PortableTextHtml
             }
             $warnings[] = $issue;
         }
-        $addressed = self::addresses($clean, $options);
         $warnings = array_merge($warnings, $addressed['warnings']);
-        if ([] !== $addressed['errors']) {
-            return ['html' => null, 'errors' => $addressed['errors'], 'warnings' => $warnings];
-        }
-        $clean = $addressed['html'];
 
-        return ['html' => '' === trim($clean) ? null : $clean, 'errors' => $errors, 'warnings' => $warnings];
+        return ['html' => '' === trim($clean) ? null : $clean, 'errors' => [], 'warnings' => $warnings];
     }
 
     /**
      * Links and images against the mapping's `baseUrl` (parity slice 9, spec I14, I15; EmDash's `safeHref` and the
-     * walker's `image()`): a relative link resolves, or without a base keeps its text and loses its address
-     * (`link_dropped`); `images: "skip"` leaves every image out; an image's `src` (or `data-src` for an empty or
-     * `data:` one) is resolved and normalized for the URL map, alt cut to 1,000 characters (`alt_truncated`), and one
-     * that can't be is left out (`image_dropped`) or, with `imageErrors: "fail"`, fails `invalid_media_url`.
+     * walker's `image()`), on the HTML before it is sanitised, read with WordPress's HTML API: a relative link
+     * resolves, or without a base keeps its text and loses its address (`link_dropped`); `images: "skip"` leaves every
+     * image out. An image's source is its `src`, else (for an empty or `data:` one) `data-src` or `data-lazy-src`,
+     * else the widest candidate of `srcset` (or `data-srcset`, `data-lazy-srcset`); it is resolved and normalized for
+     * the URL map, the image's other sources go, and alt is cut to 1,000 characters (`alt_truncated`). An image whose
+     * source can't be used is left out (`image_dropped`) or, with `imageErrors: "fail"`, fails `invalid_media_url`.
      *
      * @param  array<string, mixed> $options
      * @return array{html: string, errors: list<Issue>, warnings: list<Issue>}
      */
     private static function addresses(string $html, array $options): array
     {
+        if (false === stripos($html, '<a') && false === stripos($html, '<img')) {
+            return ['html' => $html, 'errors' => [], 'warnings' => []];
+        }
         $base = is_string($options['baseUrl'] ?? null) ? $options['baseUrl'] : null;
+        $skip = 'skip' === ($options['images'] ?? 'import');
         $dropped = 0;
-        $html = HtmlTags::map($html, 'a', static function (array $a) use ($base, &$dropped): array|bool {
-            $href = trim($a['href'] ?? '');
-            if ('' === $href || str_starts_with($href, '#') || MediaUrl::hasScheme($href)) {
-                return true;
+        $invalid = [];
+        $cut = 0;
+        $tags = new HtmlTags($html);
+        while ($tags->next_tag()) {
+            $tag = $tags->get_tag();
+            if ('A' === $tag) {
+                $href = $tags->text('href');
+                if ('' === $href || str_starts_with($href, '#') || MediaUrl::hasScheme($href)) {
+                    continue;
+                }
+                $resolved = MediaUrl::resolve($href, $base);
+                if (null === $resolved) {
+                    ++$dropped;
+                    $tags->remove_attribute('href');
+                } else {
+                    $tags->set_attribute('href', $resolved);
+                }
+                continue;
             }
-            $resolved = MediaUrl::resolve($href, $base);
-            if (null === $resolved) {
-                ++$dropped;
-                unset($a['href']);
-                return $a;
+            if ('IMG' !== $tag) {
+                continue;
             }
-            $a['href'] = $resolved;
-            return $a;
-        });
+            $raw = $skip ? '' : self::imageSource($tags);
+            if ('' === $raw) {
+                $tags->removeTag();
+                continue;
+            }
+            $absolute = MediaUrl::resolve($raw, $base);
+            $url = null;
+            $problem = 'A relative URL needs the mapping\'s baseUrl';
+            if (null !== $absolute) {
+                try {
+                    $url = MediaUrl::normalize($absolute);
+                } catch (MediaError $e) {
+                    $problem = $e->getMessage();
+                }
+            }
+            if (null === $url) {
+                $invalid[] = self::shownUrl($raw) . ': ' . $problem;
+                $tags->removeTag();
+                continue;
+            }
+            // The image is the attachment the URL becomes: the remote file's other sources go.
+            $tags->set_attribute('src', $url);
+            foreach (['srcset', 'sizes', 'data-src', 'data-lazy-src', 'data-srcset', 'data-lazy-srcset'] as $name) {
+                $tags->remove_attribute($name);
+            }
+            $alt = $tags->get_attribute('alt');
+            if (is_string($alt)) {
+                $alt = trim($alt);
+                if (mb_strlen($alt) > self::MAX_ALT_LENGTH) {
+                    $alt = mb_substr($alt, 0, self::MAX_ALT_LENGTH);
+                    ++$cut;
+                }
+                $tags->set_attribute('alt', $alt);
+            }
+        }
+        $html = $tags->get_updated_html();
         $warnings = [];
         if ($dropped > 0) {
             $warnings[] = ['code' => 'link_dropped', 'message' => sprintf(
@@ -170,42 +222,6 @@ final class PortableTextHtml
                 self::plural($dropped, 'link'),
             )];
         }
-        if ('skip' === ($options['images'] ?? 'import')) {
-            return ['html' => HtmlTags::map($html, 'img', static fn (): ?array => null), 'errors' => [],
-                'warnings' => $warnings];
-        }
-        $invalid = [];
-        $cut = 0;
-        $html = HtmlTags::map($html, 'img', static function (array $a) use ($base, &$invalid, &$cut): ?array {
-            $src = trim($a['src'] ?? '');
-            $lazy = trim($a['data-src'] ?? '');
-            $raw = ('' === $src || 1 === preg_match('/^data:/i', $src)) && '' !== $lazy ? $lazy : $src;
-            if ('' === $raw) {
-                return null;
-            }
-            $absolute = MediaUrl::resolve($raw, $base);
-            try {
-                if (null === $absolute) {
-                    throw new MediaError('invalid_media_url', 'A relative URL needs the mapping\'s baseUrl');
-                }
-                $url = MediaUrl::normalize($absolute);
-            } catch (MediaError $e) {
-                $invalid[] = self::shownUrl($raw) . ': ' . $e->getMessage();
-                return null;
-            }
-            // The image is the attachment the URL becomes: other sources of the remote file go.
-            unset($a['data-src'], $a['srcset'], $a['sizes']);
-            $a = ['src' => $url] + $a;
-            $alt = trim($a['alt'] ?? '');
-            if (mb_strlen($alt) > self::MAX_ALT_LENGTH) {
-                $alt = mb_substr($alt, 0, self::MAX_ALT_LENGTH);
-                ++$cut;
-            }
-            if (isset($a['alt'])) {
-                $a['alt'] = $alt;
-            }
-            return $a;
-        });
         if ($cut > 0) {
             $warnings[] = ['code' => 'alt_truncated', 'message' => sprintf(
                 'Cut the alt text of %s to %d characters',
@@ -231,6 +247,55 @@ final class PortableTextHtml
         return $fail
             ? ['html' => $html, 'errors' => $issues, 'warnings' => $warnings]
             : ['html' => $html, 'errors' => [], 'warnings' => array_merge($warnings, $issues)];
+    }
+
+    /**
+     * The image's source as written: `src`; for an empty or `data:` one, a lazy loader's `data-src` or
+     * `data-lazy-src`, else the widest `srcset` candidate; else `src` as it is.
+     */
+    private static function imageSource(HtmlTags $tags): string
+    {
+        $src = $tags->text('src');
+        if ('' !== $src && 1 !== preg_match('/^data:/i', $src)) {
+            return $src;
+        }
+        foreach (['data-src', 'data-lazy-src'] as $name) {
+            $lazy = $tags->text($name);
+            if ('' !== $lazy && 1 !== preg_match('/^data:/i', $lazy)) {
+                return $lazy;
+            }
+        }
+        foreach (['srcset', 'data-srcset', 'data-lazy-srcset'] as $name) {
+            $widest = self::widest($tags->text($name));
+            if (null !== $widest) {
+                return $widest;
+            }
+        }
+
+        return $src;
+    }
+
+    /**
+     * The `srcset` candidate with the largest width (`480w`) or density (`2x`); the first when none says.
+     */
+    private static function widest(string $srcset): ?string
+    {
+        $best = null;
+        $bestSize = -1.0;
+        foreach (preg_split('/,\s+|,(?=\S+\s)/', $srcset) ?: [] as $candidate) {
+            $parts = preg_split('/\s+/', trim($candidate)) ?: [];
+            $url = $parts[0] ?? '';
+            if ('' === $url || 1 === preg_match('/^data:/i', $url)) {
+                continue;
+            }
+            $size = 1 === preg_match('/^(\d+(?:\.\d+)?)[wx]$/i', $parts[1] ?? '', $m) ? (float) $m[1] : 0.0;
+            if ($size > $bestSize) {
+                $best = $url;
+                $bestSize = $size;
+            }
+        }
+
+        return $best;
     }
 
     private static function plural(int $n, string $word): string
