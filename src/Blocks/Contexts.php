@@ -60,11 +60,19 @@ final class Contexts
 
     /**
      * What a layout holds (spec B14): the paths of its placeholders in supported contexts, in order and once each; how
-     * many image contexts it has (each counts toward the template's image and file mappings, spec B1); and, by block
-     * name, the placeholders left as written.
+     * many image contexts it has (each counts toward the template's image and file mappings, spec B1); by block name,
+     * the placeholders left as written, and those inside a larger link or image URL (fix round 1, M1); and by pattern,
+     * the placeholders of the synced or registered patterns it references, which are never filled (M7).
      *
      * @param  array<array<string, mixed>> $blocks
-     * @return array{placeholders: list<string>, images: int, unsupported: array<string, list<string>>}
+     * @return array{
+     *     placeholders: list<string>,
+     *     images: int,
+     *     unsupported: array<string, list<string>>,
+     *     partialLinks: array<string, list<string>>,
+     *     partialImages: array<string, list<string>>,
+     *     nested: array<string, list<string>>
+     * }
      */
     public static function scan(array $blocks): array
     {

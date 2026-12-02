@@ -238,6 +238,39 @@ final class BlockLayoutJobTest extends TestCase
         self::assertSame(RecordRow::CREATED, self::rows((int) $job['id'])[0]->status);
     }
 
+    public function test_a_cover_alt_with_an_ampersand_under_kses_is_kept_as_kses_writes_it(): void
+    {
+        // Spec §5 (fix round 1, M2): kses writes a comment attribute's `&` as `&amp;` for a runner without
+        // `unfiltered_html`, as when that user saves the block in the editor; the background image's alt still reads
+        // right on the page.
+        $cover = '<!-- wp:cover {"url":"https://cdn.test/wide.jpg","alt":"{{name}}","dimRatio":50} --><div '
+            . 'class="wp-block-cover"><span aria-hidden="true" class="wp-block-cover__background has-background-dim">'
+            . '</span><img class="wp-block-cover__image-background" alt="{{name}}" src="https://cdn.test/wide.jpg" '
+            . 'data-object-fit="cover"/><div class="wp-block-cover__inner-container"><!-- wp:paragraph --><p>{{name}}</p>'
+            . '<!-- /wp:paragraph --></div></div><!-- /wp:cover -->';
+        $templateId = $this->saveTemplate('Block layout cover kses', self::example((string) self::pattern($cover)));
+        $this->import($templateId, $this->upload($this->csv($this->row('CK1', 'Black & Decker'))));
+        $author = wp_insert_user(['user_login' => 'flux-cover-author', 'user_pass' => wp_generate_password(),
+            'role' => 'author', 'user_email' => 'flux-cover-author@example.test']);
+        self::assertIsInt($author);
+        $dry = $this->dryRun($templateId, $this->upload($this->csv($this->row('CK2', 'Black & Decker'))));
+        $started = $this->call('POST', '/jobs/' . $dry['id'] . '/start');
+        wp_set_current_user($author);
+        $job = self::runner()->runToEnd((int) $started->get_data()['id']);
+        wp_set_current_user(1);
+        self::assertSame(1, $job['counters']['created'] ?? null, (string) wp_json_encode($job));
+
+        $alts = [];
+        foreach (['CK1', 'CK2'] as $key) {
+            $content = self::postFor($key)->post_content;
+            $tags = new \WP_HTML_Tag_Processor($content);
+            $tags->next_tag(['tag_name' => 'img']);
+            $alts[$key] = [parse_blocks($content)[0]['attrs']['alt'] ?? null, $tags->get_attribute('alt')];
+        }
+        self::assertSame(['Black & Decker', 'Black & Decker'], $alts['CK1'], 'an administrator\'s import');
+        self::assertSame(['Black &amp; Decker', 'Black & Decker'], $alts['CK2'], 'kses encodes the comment attribute');
+    }
+
     public function test_layout_fields_are_protected_and_rolled_back_like_any_field(): void
     {
         $pattern = (string) self::pattern('<!-- wp:paragraph --><p>{{description}}</p><!-- /wp:paragraph -->');

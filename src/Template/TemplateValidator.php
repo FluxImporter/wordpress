@@ -220,20 +220,83 @@ final class TemplateValidator
             if ('blocks' !== ($mapping['type'] ?? null)) {
                 continue;
             }
-            // Parity slice 10 (spec B14): the placeholders the layout leaves as written.
-            foreach ($this->site->layout(self::pattern($mapping))['unsupported'] ?? [] as $block => $paths) {
+            $layout = $this->site->layout(self::pattern($mapping));
+            if (null === $layout) {
+                continue;
+            }
+            $partialImages = $layout['partialImages'] ?? [];
+            // Parity slice 10 (spec B14): the placeholders the layout leaves as written; those inside a larger image
+            // URL get their own warning below (fix round 1, M1).
+            foreach ($layout['unsupported'] as $block => $paths) {
+                $paths = self::without($paths, $partialImages[$block] ?? []);
+                if ([] !== $paths) {
+                    $warnings[] = sprintf(
+                        '%s holds %s, where placeholders are left as written',
+                        $block,
+                        self::named($paths),
+                    );
+                }
+            }
+            foreach ($partialImages as $block => $paths) {
                 $warnings[] = sprintf(
-                    '%s holds %s, where placeholders are left as written',
+                    '%s has %s inside a larger image URL; an image placeholder must be the whole URL, so it is left as '
+                        . 'written',
                     $block,
-                    implode(', ', array_map(
-                        static fn (string $path): string => '{{' . $path . '}}',
-                        array_values(array_unique($paths)),
-                    )),
+                    self::named($paths),
+                );
+            }
+            foreach ($layout['partialLinks'] ?? [] as $block => $paths) {
+                $warnings[] = sprintf(
+                    '%s has %s inside a larger link URL; a link placeholder inserts only a whole absolute URL, so it '
+                        . 'inserts nothing unless its value is one',
+                    $block,
+                    self::named($paths),
+                );
+            }
+            // Fix round 1, M7: a referenced pattern stays a reference, so its placeholders are never filled.
+            foreach ($layout['nested'] ?? [] as $pattern => $paths) {
+                $warnings[] = sprintf(
+                    '%s %s, used in the layout, holds %s; placeholders inside a nested pattern are not filled',
+                    1 === preg_match('/^[0-9]+$/D', (string) $pattern) ? 'Synced pattern' : 'Pattern',
+                    $pattern,
+                    self::named($paths),
                 );
             }
         }
 
         return $warnings;
+    }
+
+    /**
+     * Placeholder paths as a warning shows them, once each: `{{a}}, {{b}}`.
+     *
+     * @param list<string> $paths
+     */
+    private static function named(array $paths): string
+    {
+        return implode(', ', array_map(
+            static fn (string $path): string => '{{' . $path . '}}',
+            array_values(array_unique($paths)),
+        ));
+    }
+
+    /**
+     * `$paths` without one occurrence of each of `$taken`.
+     *
+     * @param  list<string> $paths
+     * @param  list<string> $taken
+     * @return list<string>
+     */
+    private static function without(array $paths, array $taken): array
+    {
+        foreach ($taken as $path) {
+            $at = array_search($path, $paths, true);
+            if (false !== $at) {
+                unset($paths[$at]);
+            }
+        }
+
+        return array_values($paths);
     }
 
     /**

@@ -89,3 +89,18 @@ Playwright for the browser walk.
 
 - [x] Definition of done and the filters; the browser walk twice with the screenshots; open and merge the PR.
 - Carried to Task 15: the Map step's "a block layout" picker, which reads `GET layouts`.
+
+## Fix round 1 (review of PR #73; spec B19-B25)
+
+- [x] I2: emdash PR #120 amends template-format.md §4 (Ruling 44): partial image URLs and video covers are unsupported
+  contexts, warned at save; nested pattern references stay references.
+- [x] RED: `test_empty_optional_parts_are_left_out_as_save_writes_them`, `test_an_image_takes_the_url_of_its_size`,
+  `test_a_video_cover_is_not_an_image_context`, `test_scan_lists_partial_urls_and_nested_patterns`,
+  `test_pages_through_every_pattern`, `test_lists_partial_urls_and_nested_patterns`,
+  `test_partial_urls_and_nested_patterns_are_warned`, the unclosed form-then-style case; the pins
+  `test_a_link_that_is_not_an_absolute_web_url_inserts_nothing` (M8) and the cover alt under kses (M2).
+- [x] I1 (B20), M1 (B19), M3 (B21), M4 (B25), M6 (B24), M7 (B23), M9 (B22).
+- [x] The walk imports a second record without the optional values; both posts open with every block valid. Its first
+  run found a dropped media-text image overlapping its alt edit (RED, then fixed).
+- Left: M5 (reflection in `cutIncomplete()`, fails safe) and the M10 nits.
+

@@ -27,9 +27,16 @@ interface SiteInterface
 
     /**
      * A `blocks` mapping's layout as `Contexts::scan()` reads it (parity slice 10, spec B1, B14): how many image
-     * placeholders it has and, by block, the placeholders it leaves as written. Null when the pattern doesn't exist.
+     * placeholders it has and, by block, the placeholders it leaves as written, and those inside a larger link or image
+     * URL; by pattern, the placeholders of the patterns it references. Null when the pattern doesn't exist.
      *
-     * @return array{images: int, unsupported: array<string, list<string>>}|null
+     * @return array{
+     *     images: int,
+     *     unsupported: array<string, list<string>>,
+     *     partialLinks?: array<string, list<string>>,
+     *     partialImages?: array<string, list<string>>,
+     *     nested?: array<string, list<string>>
+     * }|null
      */
     public function layout(string $pattern): ?array;
 

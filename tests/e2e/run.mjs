@@ -1057,13 +1057,15 @@ try {
 
 	// ----------------------------------------------------------- block layout
 	// A `blocks` mapping (parity slice 10): a synced pattern made in the editor's own block API (so its markup is
-	// what this WordPress's `save()` writes) holds placeholders in a heading, an image, a paragraph, a button, a
-	// media-text and a cover. The template and dry run go through the REST API; the import runs from the Jobs tab.
-	// The filled post opens in the block editor with every block valid (screenshots at 1280 and 390 px).
+	// what this WordPress's `save()` writes) holds placeholders in a heading, an image (with a link and a caption),
+	// a paragraph with a link, a button, a media-text, a cover, a quote, a pullquote, a details and a table. The
+	// template and dry run go through the REST API; the import runs from the Jobs tab. One record has every value,
+	// the other none of the optional ones (no images, captions, citations or summary, a relative link). Both posts
+	// open in the block editor with every block valid (screenshots at 1280 and 390 px; fix round 1, I1).
 	await step( page, 'block-layout-import', async () => {
 		const layoutName = `${ NAME } layout`;
 		const stamp = Date.now();
-		const made = { pattern: null, post: null, attachments: [] };
+		const made = { pattern: null, posts: [], attachments: [] };
 		const core = async ( method, route, body ) =>
 			page.evaluate(
 				async ( [ m, r, b ] ) => {
@@ -1115,9 +1117,12 @@ try {
 						url: '{{ photo }}',
 						alt: '{{ name }}',
 						sizeSlug: 'large',
+						href: '{{ link }}',
+						linkDestination: 'custom',
+						caption: '{{ credit }}',
 					} ),
 					createBlock( 'core/paragraph', {
-						content: '{{ description }}',
+						content: '{{ description }} <a href="{{ link }}">More</a>',
 					} ),
 					createBlock( 'core/buttons', {}, [
 						createBlock( 'core/button', {
@@ -1131,6 +1136,7 @@ try {
 							mediaUrl: '{{ detail }}',
 							mediaType: 'image',
 							mediaAlt: 'Detail of {{ name }}',
+							href: '{{ link }}',
 						},
 						[
 							createBlock( 'core/paragraph', {
@@ -1147,6 +1153,31 @@ try {
 							} ),
 						]
 					),
+					createBlock( 'core/quote', { citation: '{{ author }}' }, [
+						createBlock( 'core/paragraph', {
+							content: '{{ description }}',
+						} ),
+					] ),
+					createBlock( 'core/pullquote', {
+						value: '{{ name }}',
+						citation: '{{ author }}',
+					} ),
+					createBlock( 'core/details', { summary: '{{ question }}' }, [
+						createBlock( 'core/paragraph', {
+							content: 'Made in {{ origin }}',
+						} ),
+					] ),
+					createBlock( 'core/table', {
+						caption: '{{ credit }}',
+						body: [
+							{
+								cells: [
+									{ content: '{{ name }}', tag: 'td' },
+									{ content: '{{ origin }}', tag: 'td' },
+								],
+							},
+						],
+					} ),
 				] );
 			} );
 			await page.goto(
@@ -1201,20 +1232,40 @@ try {
 				);
 			}
 			const quote = ( v ) => `"${ String( v ).replace( /"/g, '""' ) }"`;
+			const full = [
+				`walk-layout-${ stamp }`,
+				'Layout walk lamp',
+				'A <b>bright</b> lamp --> for desks & shelves',
+				`${ FEED_BASE }/flux-e2e-images/walk-layout-red.png`,
+				`${ FEED_BASE }/flux-e2e-images/walk-layout-blue.png`,
+				`${ FEED_BASE }/flux-e2e-images/walk-layout-green.png`,
+				'https://shop.example/lamp?colour=red&size=s',
+				'Cluj',
+				'https://shop.example/lamp',
+				'Photo: Ana',
+				'Ion Creangă',
+				'What size?',
+			];
+			// No images, caption, citation, summary or origin; links that are not absolute URLs.
+			const bare = [
+				`walk-layout-bare-${ stamp }`,
+				'Layout walk bare lamp',
+				'Plain',
+				'',
+				'',
+				'',
+				'not a url',
+				'',
+				'/relative',
+				'',
+				'',
+				'',
+			];
 			const csv =
-				'sku,name,description,photo,detail,banner,shop_url,origin\n' +
-				[
-					`walk-layout-${ stamp }`,
-					'Layout walk lamp',
-					'A <b>bright</b> lamp --> for desks & shelves',
-					`${ FEED_BASE }/flux-e2e-images/walk-layout-red.png`,
-					`${ FEED_BASE }/flux-e2e-images/walk-layout-blue.png`,
-					`${ FEED_BASE }/flux-e2e-images/walk-layout-green.png`,
-					'https://shop.example/lamp?colour=red&size=s',
-					'Cluj',
-				]
-					.map( quote )
-					.join( ',' ) +
+				'sku,name,description,photo,detail,banner,shop_url,origin,link,credit,author,question\n' +
+				[ full, bare ]
+					.map( ( row ) => row.map( quote ).join( ',' ) )
+					.join( '\n' ) +
 				'\n';
 			const fileIdLayout = await page.evaluate( async ( body ) => {
 				const { restUrl, restNonce } = window.fluxImporterMain;
@@ -1262,7 +1313,7 @@ try {
 			const tiles = await dialog
 				.locator( '.flux-imports-plan__tiles' )
 				.innerText();
-			if ( ! /1\s+to create/.test( tiles ) ) {
+			if ( ! /2\s+to create/.test( tiles ) ) {
 				throw new Error(
 					`the plan's counts read "${ tiles.replace( /\n/g, ' ' ) }"`
 				);
@@ -1276,7 +1327,7 @@ try {
 				.filter( { hasText: layoutName } )
 				.first();
 			await row.getByText( 'Completed' ).waitFor( { timeout: 60000 } );
-			if ( ! /1 created/.test( await row.innerText() ) ) {
+			if ( ! /2 created/.test( await row.innerText() ) ) {
 				throw new Error(
 					`the import's row reads "${ (
 						await row.innerText()
@@ -1286,10 +1337,25 @@ try {
 			const real = ( await rest( 'GET', `jobs/${ dry.body.id }` ) ).body
 				.startedAs;
 			const rows = await rest( 'GET', `jobs/${ real }/records?limit=5` );
-			made.post = rows.body.items?.[ 0 ]?.entityId ?? null;
-			const post = await core( 'GET', `posts/${ made.post }?context=edit` );
-			const raw = post.body.content?.raw ?? '';
-			made.attachments = [ ...raw.matchAll( /wp-image-(\d+)/g ) ]
+			made.posts = ( rows.body.items ?? [] )
+				.map( ( r ) => r.entityId )
+				.filter( Boolean );
+			const posts = {};
+			for ( const id of made.posts ) {
+				const got = await core( 'GET', `posts/${ id }?context=edit` );
+				posts[ got.body.title?.raw ] = {
+					id,
+					raw: got.body.content?.raw ?? '',
+				};
+			}
+			const filled = posts[ 'Layout walk lamp' ];
+			const empty = posts[ 'Layout walk bare lamp' ];
+			if ( ! filled || ! empty ) {
+				throw new Error(
+					`the import made ${ JSON.stringify( Object.keys( posts ) ) }`
+				);
+			}
+			made.attachments = [ ...filled.raw.matchAll( /wp-image-(\d+)/g ) ]
 				.map( ( m ) => Number( m[ 1 ] ) )
 				.filter( ( id, i, all ) => all.indexOf( id ) === i );
 			const expected = [
@@ -1298,69 +1364,112 @@ try {
 				'>Buy Layout walk lamp</a>',
 				'Made in Cluj',
 				'Layout walk lamp, Cluj',
+				'<figcaption class="wp-element-caption">Photo: Ana</figcaption>',
+				'<cite>Ion Creangă</cite>',
+				'<summary>What size?</summary>',
+				'<a href="https://shop.example/lamp">More</a>',
 			];
-			const missing = expected.filter( ( s ) => ! raw.includes( s ) );
-			if ( missing.length || /\{\{/.test( raw ) || 3 !== made.attachments.length ) {
+			const missing = expected.filter( ( s ) => ! filled.raw.includes( s ) );
+			if (
+				missing.length ||
+				/\{\{/.test( filled.raw ) ||
+				3 !== made.attachments.length
+			) {
 				throw new Error(
 					`the post's content misses ${ JSON.stringify(
 						missing
 					) } or keeps a placeholder, with images ${ made.attachments.join(
 						', '
-					) }: ${ raw.slice( 0, 400 ) }`
+					) }: ${ filled.raw.slice( 0, 400 ) }`
+				);
+			}
+			// The record without the optional values: what each block's save() writes for them.
+			const left = [
+				/\{\{/,
+				/<figcaption/,
+				/<cite/,
+				/wp-image-/,
+				/<img[^>]*src=/,
+				/href="\/relative"/,
+			].filter( ( re ) => re.test( empty.raw ) );
+			if (
+				left.length ||
+				! empty.raw.includes( '<summary>Details</summary>' )
+			) {
+				throw new Error(
+					`the bare post keeps ${ left.join( ', ' ) }: ${ empty.raw.slice(
+						0,
+						600
+					) }`
 				);
 			}
 
-			// The filled post in the block editor: every block valid, at both widths.
-			let checked = '';
-			for ( const width of [ 1280, 390 ] ) {
-				await page.setViewportSize( { width, height: 900 } );
-				await openEditor(
-					`${ ADMIN }/post.php?post=${ made.post }&action=edit`
-				);
-				await page
-					.locator( 'iframe[name="editor-canvas"]' )
-					.first()
-					.waitFor( { timeout: 30000 } );
-				const blocks = await page.evaluate( () => {
-					const all = [];
-					const walk = ( list ) =>
-						list.forEach( ( b ) => {
-							all.push( { name: b.name, valid: b.isValid } );
-							walk( b.innerBlocks );
-						} );
-					walk( window.wp.data.select( 'core/block-editor' ).getBlocks() );
-					return all;
-				} );
-				const invalid = blocks.filter( ( b ) => ! b.valid );
-				if ( blocks.length < 9 || invalid.length ) {
-					throw new Error(
-						`the editor reads ${ blocks.length } blocks, invalid: ${ JSON.stringify(
-							invalid
-						) }`
+			// Both posts in the block editor: every block valid, at both widths.
+			const checked = [];
+			for ( const [ label, post ] of [
+				[ 'post', filled ],
+				[ 'bare-post', empty ],
+			] ) {
+				for ( const width of [ 1280, 390 ] ) {
+					await page.setViewportSize( { width, height: 900 } );
+					await openEditor(
+						`${ ADMIN }/post.php?post=${ post.id }&action=edit`
 					);
+					await page
+						.locator( 'iframe[name="editor-canvas"]' )
+						.first()
+						.waitFor( { timeout: 30000 } );
+					const blocks = await page.evaluate( () => {
+						const all = [];
+						const walk = ( list ) =>
+							list.forEach( ( b ) => {
+								all.push( { name: b.name, valid: b.isValid } );
+								walk( b.innerBlocks );
+							} );
+						walk(
+							window.wp.data.select( 'core/block-editor' ).getBlocks()
+						);
+						return all;
+					} );
+					const invalid = blocks.filter( ( b ) => ! b.valid );
+					if ( blocks.length < 15 || invalid.length ) {
+						throw new Error(
+							`the editor reads ${ label } ${ post.id } as ${
+								blocks.length
+							} blocks, invalid: ${ JSON.stringify( invalid ) }`
+						);
+					}
+					const canvas = page.frameLocator(
+						'iframe[name="editor-canvas"]'
+					);
+					await canvas
+						.locator( '.wp-block-table' )
+						.first()
+						.waitFor( { timeout: 15000 } );
+					if ( post === filled ) {
+						await canvas
+							.locator( '.wp-block-cover img' )
+							.first()
+							.waitFor( { timeout: 15000 } );
+					}
+					// The canvas scrolls inside the editor: grow the window to the whole post for the screenshot.
+					const tall = await canvas
+						.locator( 'html' )
+						.evaluate( ( el ) => el.scrollHeight );
+					await page.setViewportSize( {
+						width,
+						height: Math.min( 5000, tall + 160 ),
+					} );
+					await page.waitForTimeout( 800 );
+					await shot( page, `layout-${ label }-editor-${ SCHEME }-${ width }` );
+					checked.push( `${ label } ${ blocks.length } blocks valid at ${ width }` );
 				}
-				const canvas = page.frameLocator( 'iframe[name="editor-canvas"]' );
-				await canvas
-					.locator( '.wp-block-cover img' )
-					.first()
-					.waitFor( { timeout: 15000 } );
-				// The canvas scrolls inside the editor: grow the window to the whole post for the screenshot.
-				const tall = await canvas
-					.locator( 'html' )
-					.evaluate( ( el ) => el.scrollHeight );
-				await page.setViewportSize( {
-					width,
-					height: Math.min( 4000, tall + 160 ),
-				} );
-				await page.waitForTimeout( 800 );
-				await shot( page, `layout-post-editor-${ SCHEME }-${ width }` );
-				checked = `${ blocks.length } blocks valid`;
 			}
 			await page.setViewportSize( { width: 1280, height: 900 } );
 			return (
 				`pattern ${ made.pattern } (3 image placeholders) filled by import ${ real } (from dry run ` +
-				`${ dry.body.id } on the Jobs tab) into post ${ made.post } with images ` +
-				`${ made.attachments.join( ', ' ) }; the editor reads ${ checked }`
+				`${ dry.body.id } on the Jobs tab) into posts ${ filled.id } (images ` +
+				`${ made.attachments.join( ', ' ) }) and ${ empty.id } (no optional values); ${ checked.join( '; ' ) }`
 			);
 		} finally {
 			await page.setViewportSize( { width: 1280, height: 900 } );
@@ -1375,8 +1484,8 @@ try {
 					() => null
 				);
 			}
-			if ( made.post ) {
-				await core( 'DELETE', `posts/${ made.post }?force=true` ).catch(
+			for ( const id of made.posts ) {
+				await core( 'DELETE', `posts/${ id }?force=true` ).catch(
 					() => null
 				);
 			}

@@ -46,7 +46,13 @@ final class WordPressSite implements SiteInterface
     }
 
     /**
-     * @return array{images: int, unsupported: array<string, list<string>>}|null
+     * @return array{
+     *     images: int,
+     *     unsupported: array<string, list<string>>,
+     *     partialLinks?: array<string, list<string>>,
+     *     partialImages?: array<string, list<string>>,
+     *     nested?: array<string, list<string>>
+     * }|null
      */
     public function layout(string $pattern): ?array
     {
@@ -56,7 +62,13 @@ final class WordPressSite implements SiteInterface
         }
         $scan = Contexts::scan(parse_blocks($content));
 
-        return ['images' => $scan['images'], 'unsupported' => $scan['unsupported']];
+        return [
+            'images' => $scan['images'],
+            'unsupported' => $scan['unsupported'],
+            'partialLinks' => $scan['partialLinks'],
+            'partialImages' => $scan['partialImages'],
+            'nested' => $scan['nested'],
+        ];
     }
 
     /**

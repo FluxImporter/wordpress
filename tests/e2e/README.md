@@ -26,16 +26,21 @@ media library at 1280 and 390 px (named after `FLUX_E2E_SCHEME`). The rollback
 dialog's dry rollback counts 3 to delete, and the rollback trashes the post and
 deletes both images.
 
-It then imports a post from a block layout (a `blocks` mapping): it builds a
+It then imports two posts from a block layout (a `blocks` mapping): it builds a
 synced pattern with the editor's own block API (`wp.blocks.createBlock` and
 `serialize`, so the markup is what this WordPress's blocks save) holding
-placeholders in a heading, an image, a paragraph, a button, a media-text and a
-cover, and checks `GET layouts` counts its 3 image placeholders. The template,
-upload and dry run go through the REST API; the import runs from the dry run's
-plan on the Jobs tab (Run import). The walk checks the filled, escaped text and
-the three imported images, opens the post in the block editor with every block
-valid, and takes it at 1280 and 390 px (named after `FLUX_E2E_SCHEME`). It
-deletes the post, its images, the pattern and the template at its end.
+placeholders in a heading, an image (with a link and a caption), a paragraph
+with a link, a button, a media-text, a cover, a quote, a pullquote, a details
+and a table, and checks `GET layouts` counts its 3 image placeholders. The
+template, upload and dry run go through the REST API; the import runs from the
+dry run's plan on the Jobs tab (Run import). One record has every value; the
+other has none of the optional ones (no images, caption, citation or summary,
+a relative link). The walk checks the filled, escaped text and the three
+imported images of the first, that the second has no caption, citation, image
+or relative link and reads "Details", opens both in the block editor with every
+block valid, and takes each at 1280 and 390 px (named after
+`FLUX_E2E_SCHEME`). It deletes the posts, the images, the pattern and the
+template at its end.
 
 It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
 px wide: each tab, its count against the route's `total`, no New import while

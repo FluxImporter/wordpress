@@ -281,4 +281,15 @@ final class PortableTextHtmlTest extends TestCase
             $out['warnings'],
         );
     }
+
+    public function test_an_unclosed_element_removed_to_the_end_before_an_unclosed_raw_text_element(): void
+    {
+        // Fix round 1, M4: the form's removal already reaches the end, so the cut has nothing left to do.
+        $out = self::convert('<p>Intro</p><form><input name=q><style>.x{}');
+
+        self::assertSame('<p>Intro</p>', $out['html']);
+        self::assertSame([], $out['errors']);
+        self::assertNotSame([], $out['warnings']);
+        self::assertSame(['removed_markup'], array_values(array_unique(array_column($out['warnings'], 'code'))));
+    }
 }
