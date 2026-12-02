@@ -6,8 +6,10 @@ namespace FluxImporter\Tests\WordPress\Jobs;
 
 use FluxImporter\Importer\JobException;
 use FluxImporter\Jobs\RecordRow;
+use FluxImporter\Jobs\Retention;
 use FluxImporter\Jobs\Rollback;
 use FluxImporter\Plugin;
+use FluxImporter\Schedules\RunnerJobs;
 use FluxImporter\Tests\WordPress\TestCase;
 use WP_Session_Tokens;
 
@@ -143,6 +145,41 @@ final class RollbackOwnershipTest extends TestCase
         self::assertNotNull(get_term($used, 'category'), 'a term posts were filed under stays');
     }
 
+    public function test_members_who_signed_in_are_kept_after_they_sign_out(): void
+    {
+        $users = $this->saveTemplate('Members who left', [
+            'version' => 1,
+            'source'  => ['format' => 'csv'],
+            'target'  => ['entity' => 'user'],
+            'key'     => ['from' => 'sku'],
+            'fields'  => [
+                'user_login' => ['type' => 'text', 'from' => 'sku'],
+                'first_name' => ['type' => 'text', 'from' => 'name'],
+            ],
+        ]);
+        $prefix = 'out-' . wp_rand();
+        $job = $this->import($users, $this->upload(
+            "sku,name\n{$prefix}-quiet,Ann\n{$prefix}-left,Bea\n{$prefix}-reset,Cy\n",
+        ));
+        $quiet = get_user_by('login', $prefix . '-quiet')->ID;
+        $left = get_user_by('login', $prefix . '-left');
+        $reset = get_user_by('login', $prefix . '-reset');
+        // Bea signs in, then out: WordPress drops her last session, and with it `session_tokens`.
+        WP_Session_Tokens::get_instance($left->ID)->create(time() + HOUR_IN_SECONDS);
+        do_action('wp_login', $left->user_login, $left);
+        WP_Session_Tokens::get_instance($left->ID)->destroy_all();
+        // Cy sets a password from the reset email, which ends every session.
+        reset_password($reset, 'A-new-password-1');
+        self::assertSame('', get_user_meta($left->ID, 'session_tokens', true), 'no session is left');
+
+        $done = self::runner()->runToEnd(self::rollback()->start((int) $job['id']));
+
+        self::assertSame([1, 2], [$done['plan']['toDelete'], $done['plan']['kept']], 'to delete, kept');
+        self::assertFalse(get_userdata($quiet), 'a member who never signed in goes');
+        self::assertNotFalse(get_userdata($left->ID), 'a member who signed in and out stays');
+        self::assertNotFalse(get_userdata($reset->ID), 'a member who reset the password stays');
+    }
+
     public function test_a_journal_row_that_cannot_be_saved_fails_the_record_first(): void
     {
         global $wpdb;
@@ -225,6 +262,59 @@ final class RollbackOwnershipTest extends TestCase
         self::assertSame('publish', get_post_status(self::postFor('U1')->ID), 'nothing was rolled back');
     }
 
+    public function test_continue_adopts_a_rollback_its_import_never_named(): void
+    {
+        $templateId = $this->saveTemplate('Orphan');
+        $import = (int) $this->import($templateId, $this->upload("sku,name,price\nO1,Lamp,1\n"))['id'];
+        $post = self::postFor('O1')->ID;
+        $id = self::rollback()->start($import);
+        // The request died between the rollback's insert and the import's mark.
+        $row = (array) self::jobRows()->find($import);
+        $stats = $row['stats'];
+        unset($stats['rolledBackBy']);
+        self::assertTrue(self::jobRows()->writeAt($import, (int) $row['version'], ['stats' => $stats]));
+        self::assertTrue(self::jobRows()->update($id, ['status' => 'paused']));
+
+        self::assertFalse(self::runnerJobs()->waiting()['rollbacks'], 'nothing waits for the tick');
+        self::assertFalse(self::runnerJobs()->stepRollbacks(5.0), 'the tick has nothing to step');
+        self::assertArrayNotHasKey('rolledBackBy', (array) self::jobRows()->find($import)['stats'], 'nor adopts');
+
+        $resumed = $this->call('POST', "/jobs/{$id}/resume");
+        self::assertSame(200, $resumed->get_status());
+        self::assertSame($id, self::jobRows()->find($import)['stats']['rolledBackBy'] ?? null, 'Continue adopts it');
+        self::assertTrue(self::runnerJobs()->waiting()['rollbacks'], 'the tick would carry it on');
+        $done = self::runner()->runToEnd($id);
+        self::assertSame('completed', $done['status']);
+        self::assertSame('trash', get_post_status($post));
+    }
+
+    public function test_a_rollback_whose_start_could_not_be_saved_is_continued(): void
+    {
+        global $wpdb;
+        $templateId = $this->saveTemplate('Unstarted');
+        $import = (int) $this->import($templateId, $this->upload("sku,name,price\nS1,Lamp,1\n"))['id'];
+        $post = self::postFor('S1')->ID;
+        $table = $wpdb->prefix . 'fluximporter_jobs';
+        // Every write of the rollback's `created` status fails.
+        $fail = static fn (string $sql): string => str_starts_with($sql, 'UPDATE ' . $table)
+            && str_contains($sql, "`status` = 'created'") ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            self::rollback()->start($import);
+            self::fail('A rollback that could not be started should say so');
+        } catch (JobException $e) {
+            self::assertSame('rollback_not_started', $e->errorCode);
+        } finally {
+            remove_filter('query', $fail);
+        }
+        $id = (int) (self::jobRows()->find($import)['stats']['rolledBackBy'] ?? 0);
+        self::assertSame('paused', self::jobRows()->find($id)['status'] ?? null, 'it waits for Continue');
+
+        self::assertSame(200, $this->call('POST', "/jobs/{$id}/resume")->get_status());
+        self::assertSame('completed', self::runner()->runToEnd($id)['status']);
+        self::assertSame('trash', get_post_status($post));
+    }
+
     public function test_a_lost_race_to_mark_the_import_is_an_invalid_transition(): void
     {
         global $wpdb;
@@ -253,5 +343,10 @@ final class RollbackOwnershipTest extends TestCase
     private static function rollback(): Rollback
     {
         return Plugin::getInstance()->container()->get(Rollback::class);
+    }
+
+    private static function runnerJobs(): RunnerJobs
+    {
+        return new RunnerJobs(self::runner(), self::jobRows(), Plugin::getInstance()->container()->get(Retention::class));
     }
 }

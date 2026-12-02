@@ -148,13 +148,24 @@ final class Scheduler
     public function tick(): void
     {
         $start = $this->clock();
-        $deadline = $start + (float) ($this->budget)();
+        $budget = (float) ($this->budget)();
+        $deadline = $start + $budget;
         $this->sweep($start);
         $this->markDue($start);
+        $shares = $this->shares();
+        $reserve = $shares[0] + $shares[1];
+        $rollbacks = false;
+        $first = $reserve > 0.0 && $budget - $reserve < StepBudget::MIN_SECONDS;
+        if ($first) {
+            // Too short a tick to share: the waiting rollback and retention go first, and the first unit still runs.
+            $rollbacks = $this->background($deadline, 0, $shares);
+            $reserve = 0.0;
+        }
         $skip = [];
         $units = 0;
         while (true) {
-            $left = $deadline - $this->clock();
+            // The share kept for a waiting rollback and for retention isn't the units' to spend.
+            $left = $deadline - $reserve - $this->clock();
             if ($units > 0 && $left < StepBudget::MIN_SECONDS) {
                 // Too little for another unit: it would run past the tick's budget (spec C6). The first always runs,
                 // so a host whose budget is the 5 s minimum still makes progress.
@@ -186,34 +197,65 @@ final class Scheduler
                 $skip[$id] = true;
             }
         }
-        $rollbacks = $this->background($deadline, $units);
+        if (! $first) {
+            $rollbacks = $this->background($deadline, $units, $shares);
+        }
         if ($rollbacks || $this->workLeft()) {
             wp_schedule_single_event((int) $this->clock() + self::CONTINUE_SECONDS, self::HOOK, ['continue']);
         }
     }
 
     /**
-     * The tick's work after its due schedules, with the time they left: unfinished rollbacks stepped on (WordPress
-     * Ruling 31), then retention, at most `Retention::SECONDS` of it (parity slice 7, spec R13). True when a rollback
-     * has more to do.
+     * The seconds a tick keeps from its units for its background work, so schedules in flight starve neither:
+     * `StepBudget::MIN_SECONDS` for an unfinished rollback, and `Retention::SECONDS` for due retention.
+     *
+     * @return array{0: float, 1: float} The rollbacks' share, then retention's.
      */
-    private function background(float $deadline, int $units): bool
+    private function shares(): array
     {
+        try {
+            $waiting = $this->jobs->waiting();
+        } catch (Throwable $e) {
+            ($this->log)('Flux Importer: checking background work: ' . $e->getMessage());
+
+            return [0.0, 0.0];
+        }
+
+        return [
+            $waiting['rollbacks'] ? StepBudget::MIN_SECONDS : 0.0,
+            $waiting['retention'] ? Retention::SECONDS : 0.0,
+        ];
+    }
+
+    /**
+     * The tick's work after its due schedules, with the time they left: unfinished rollbacks stepped on (WordPress
+     * Ruling 31), then retention, at most `Retention::SECONDS` of it (parity slice 7, spec R13). Each that has a share
+     * kept (`shares()`) takes at least that share, even when the units ran over theirs, and the rollbacks leave
+     * retention its share. True when a rollback has more to do.
+     *
+     * @param float                     $deadline The tick's end.
+     * @param int                       $units    The units the tick ran.
+     * @param array{0: float, 1: float} $shares   `shares()`.
+     */
+    private function background(float $deadline, int $units, array $shares): bool
+    {
+        [$rollbackShare, $retentionShare] = $shares;
         $more = false;
         $left = $deadline - $this->clock();
-        if (0 === $units || $left >= StepBudget::MIN_SECONDS) {
-            self::allowTime($left);
+        if (0 === $units || $rollbackShare > 0.0 || $left >= StepBudget::MIN_SECONDS) {
+            $seconds = max($left - $retentionShare, $rollbackShare, 0.0);
+            self::allowTime($seconds);
             try {
-                $more = $this->jobs->stepRollbacks(max(0.0, $left));
+                $more = $this->jobs->stepRollbacks($seconds);
             } catch (Throwable $e) {
                 ($this->log)('Flux Importer: stepping rollbacks: ' . $e->getMessage());
             }
         }
         $left = $deadline - $this->clock();
-        if ($left >= self::MIN_PRUNE_SECONDS) {
+        if ($retentionShare > 0.0 || $left >= self::MIN_PRUNE_SECONDS) {
             try {
                 // Jobs past retention go with their rows and journals.
-                $this->jobs->prune(min($left, Retention::SECONDS));
+                $this->jobs->prune(min(max($left, $retentionShare), Retention::SECONDS));
             } catch (Throwable $e) {
                 ($this->log)('Flux Importer: pruning jobs: ' . $e->getMessage());
             }

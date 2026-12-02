@@ -63,6 +63,10 @@ final class Rollback
         $id = $this->create($jobId, false, $origin);
         for ($attempt = 0; $attempt < self::MARK_ATTEMPTS; ++$attempt) {
             $import = $this->jobs->find($jobId);
+            if (null !== $import && (int) ($import['stats']['rolledBackBy'] ?? 0) === $id) {
+                // Continue adopted it meanwhile (Ruling 34), and paused the schedule.
+                return $id;
+            }
             $refusal = null === $import ? 'The import is gone' : self::refusal($import);
             if (null !== $refusal || null === $import) {
                 $this->jobs->delete($id);
@@ -70,16 +74,48 @@ final class Rollback
             }
             $stats = ['rolledBackBy' => $id] + $import['stats'];
             if ($this->jobs->writeAt($jobId, (int) $import['version'], ['stats' => $stats])) {
-                $this->jobs->update($id, ['status' => 'created'], null, ['paused']);
                 $this->pauseSchedule($import);
-                // The tick carries it on in the background when no window steps it (Ruling 31).
-                wp_schedule_single_event(time(), Scheduler::HOOK, ['rollback']);
+                $this->release($id);
                 return $id;
             }
         }
         $this->jobs->delete($id);
         // EmDash's `createRollback` answer to a lost race.
         self::refuse('The job changed while its rollback was being created; try again', $this->jobs->find($jobId));
+    }
+
+    /**
+     * Continue on a real rollback whose import doesn't name it (Ruling 34): the request that started it died before
+     * the mark, so Continue marks the import under the version check and pauses its schedule, as `start()` would have.
+     * Any other job, or an import that can't be rolled back now (one another rollback marked included), is left as it
+     * is: the rollback's step then fails `rollback_not_marked`. The tick never adopts, so `start()` can't lose a race
+     * with it.
+     *
+     * @throws JobException `invalid_transition` when the import kept changing.
+     */
+    public function adopt(int $rollbackId): void
+    {
+        $job = $this->jobs->find($rollbackId);
+        if (null === $job || 'rollback' !== $job['kind'] || $job['dryRun']) {
+            return;
+        }
+        if (! in_array($job['status'], ['paused', 'failed'], true)) {
+            // Not one Continue resumes.
+            return;
+        }
+        $importId = (int) $job['sourceRef'];
+        for ($attempt = 0; $attempt < self::MARK_ATTEMPTS; ++$attempt) {
+            $import = $this->jobs->find($importId);
+            if (null === $import || null !== self::refusal($import)) {
+                return;
+            }
+            $stats = ['rolledBackBy' => $rollbackId] + $import['stats'];
+            if ($this->jobs->writeAt($importId, (int) $import['version'], ['stats' => $stats])) {
+                $this->pauseSchedule($import);
+                return;
+            }
+        }
+        self::refuse('The import kept changing while this rollback took it over; try again', $job);
     }
 
     /**
@@ -112,6 +148,31 @@ final class Rollback
         }
 
         return null;
+    }
+
+    /**
+     * Lets the marked rollback run: `paused` → `created`, tried twice, and a tick asked for, which carries it on in the
+     * background when no window steps it (Ruling 31).
+     *
+     * @throws JobException `rollback_not_started` when the status can't be saved: the rollback waits for Continue.
+     */
+    private function release(int $id): void
+    {
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            if ($this->jobs->update($id, ['status' => 'created'], null, ['paused'])) {
+                wp_schedule_single_event(time(), Scheduler::HOOK, ['rollback']);
+                return;
+            }
+            if ('paused' !== ($this->jobs->find($id)['status'] ?? null)) {
+                // Continue took it up already.
+                return;
+            }
+        }
+        throw new JobException(
+            'rollback_not_started',
+            'The rollback was saved but could not be started; continue it from Jobs',
+            500,
+        );
     }
 
     /**

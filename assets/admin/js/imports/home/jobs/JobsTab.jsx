@@ -229,7 +229,7 @@ function ConfirmCancel( { job, busy, error, onKeep, onConfirm } ) {
  * An import that has not ended (one a request left mid-way included) offers Run, which runs it
  * from this page, and Cancel; a paused or failed one offers Resume. Run and Resume need the file
  * the import reads (`sourceStored`). An import that ended and kept a journal offers Roll back; a
- * rolled-back one says so. A rollback's row ("Rollback of …") offers Continue the rollback while
+ * rolled-back one says so, and offers Continue when its rollback failed. A rollback's row ("Rollback of …") offers Continue the rollback while
  * it has not finished. Each row's name takes focus when an action removes the button that had it.
  *
  * @param {Object}   props
@@ -297,11 +297,20 @@ function JobsTable( {
 					const undoing = rolledBack
 						? items.find( ( j ) => j.id === job.rolledBackBy )
 						: null;
+					// A rollback that stopped with an error waits for Continue.
+					const rollbackFailed =
+						Boolean( undoing ) && 'failed' === undoing.status;
 					const rollingBack =
-						Boolean( undoing ) && 'completed' !== undoing.status;
+						Boolean( undoing ) &&
+						UNFINISHED.includes( undoing.status );
 					let badge = job.status;
 					if ( rolledBack ) {
-						badge = rollingBack ? 'running' : 'rolled-back';
+						badge = 'rolled-back';
+						if ( rollingBack ) {
+							badge = 'running';
+						} else if ( rollbackFailed ) {
+							badge = 'failed';
+						}
 					}
 					const canRollBack =
 						! rollback &&
@@ -339,7 +348,15 @@ function JobsTable( {
 									{ rolledBack && rollingBack
 										? __( 'Rolling back', 'flux-importer' )
 										: null }
-									{ rolledBack && ! rollingBack
+									{ rolledBack && rollbackFailed
+										? __(
+												'Rollback failed',
+												'flux-importer'
+										  )
+										: null }
+									{ rolledBack &&
+									! rollingBack &&
+									! rollbackFailed
 										? __( 'Rolled back', 'flux-importer' )
 										: null }
 									{ rolledBack
@@ -419,6 +436,30 @@ function JobsTable( {
 										) }
 										onClick={ ( e ) =>
 											onContinue( job, e.currentTarget )
+										}
+									>
+										{ __(
+											'Continue the rollback',
+											'flux-importer'
+										) }
+									</Button>
+								) : null }
+								{ rollbackFailed ? (
+									<Button
+										variant="secondary"
+										aria-label={ sprintf(
+											/* translators: %s: the import's name. */
+											__(
+												'Continue rolling back %s',
+												'flux-importer'
+											),
+											name
+										) }
+										onClick={ ( e ) =>
+											onContinue(
+												undoing,
+												e.currentTarget
+											)
 										}
 									>
 										{ __(

@@ -7,6 +7,7 @@ namespace FluxImporter\Jobs;
 use Closure;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\StepBudget;
+use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\Template;
 use RuntimeException;
 use WP_Error;
@@ -27,11 +28,31 @@ use WP_Term;
  */
 final class Revert
 {
+    /**
+     * The user meta that says an imported user has signed in (WordPress Ruling 30): `session_tokens` goes with the
+     * last session, at sign-out or a password reset, so the rollback keeps its own lasting trace.
+     */
+    public const SIGNED_IN = '_flux_importer_signed_in';
+
     public function __construct(
         private readonly RecordWriter $writer,
         private readonly Journal $journal,
         private readonly RecordRepository $records
     ) {
+    }
+
+    /**
+     * Notes that a user an import created has signed in, or set a password: `wp_login` and `after_password_reset`.
+     * One meta write, the first time only, and only for imported users.
+     */
+    public static function signedIn(mixed $user): void
+    {
+        if (! $user instanceof \WP_User || '' === (string) get_user_meta($user->ID, Migrator::META_KEY, true)) {
+            return;
+        }
+        if ('' === (string) get_user_meta($user->ID, self::SIGNED_IN, true)) {
+            update_user_meta($user->ID, self::SIGNED_IN, '1');
+        }
     }
 
     /**
@@ -147,8 +168,7 @@ final class Revert
             return new RecordRow(RecordRow::PLANNED, $key, $id, 'delete');
         }
         $mark(new RecordRow(RecordRow::WRITING, $key, $id, 'delete'));
-        self::deleteEntity($entity, $id);
-        $warnings = $this->removed($id, 'post' === $entity ? 'trash' : 'delete', $row, $job, $t, []);
+        $warnings = $this->removed($id, self::deleteEntity($entity, $id), $row, $job, $t, []);
 
         return new RecordRow(RecordRow::REVERTED, $key, $id, 'delete', [], [], $warnings);
     }
@@ -172,7 +192,9 @@ final class Revert
                 return sprintf('The user wrote %d comments', $comments);
             }
             $sessions = get_user_meta($id, 'session_tokens', true);
-            return is_array($sessions) && [] !== $sessions ? 'The user has signed in' : null;
+            $signedIn = '' !== (string) get_user_meta($id, self::SIGNED_IN, true)
+                || (is_array($sessions) && [] !== $sessions);
+            return $signedIn ? 'The user has signed in' : null;
         }
         if ('term' === $entity) {
             $term = get_term($id);
@@ -268,13 +290,12 @@ final class Revert
     private function unconfirmed(array $row, array $job, Template $t, ?int $resumed, Closure $mark): RecordRow
     {
         $key = $row['sourceKey'];
-        $warning = [
-            'code' => 'rollback_trashed',
-            'message' => 'The import may not have finished creating it, so it was moved to the Trash, not deleted',
-        ];
-        if (null !== $resumed && 'trash' === get_post_status($resumed)) {
-            // Moved to the Trash before the rollback's step was killed: finish it.
-            $warnings = $this->removed($resumed, 'trash', $row, $job, $t, [$warning]);
+        $warning = self::unconfirmedWarning('trash');
+        $left = null === $resumed ? null : get_post_status($resumed);
+        if (null !== $resumed && ('trash' === $left || false === $left)) {
+            // Moved to the Trash, or deleted with the Trash turned off, before the step was killed: finish it.
+            $action = false === $left ? 'delete' : 'trash';
+            $warnings = $this->removed($resumed, $action, $row, $job, $t, [self::unconfirmedWarning($action)]);
             return new RecordRow(RecordRow::REVERTED, $key, $resumed, 'delete', [], [], $warnings);
         }
         $write = $this->records->find($row['jobId'], $row['seq']);
@@ -302,10 +323,8 @@ final class Revert
             return new RecordRow(RecordRow::PLANNED, $key, $found, 'delete', [], [], [$warning]);
         }
         $mark(new RecordRow(RecordRow::WRITING, $key, $found, 'delete'));
-        if (! wp_trash_post($found) instanceof WP_Post) {
-            throw new RuntimeException('post: it could not be moved to the Trash');
-        }
-        $warnings = $this->removed($found, 'trash', $row, $job, $t, [$warning]);
+        $action = self::trash($found);
+        $warnings = $this->removed($found, $action, $row, $job, $t, [self::unconfirmedWarning($action)]);
 
         return new RecordRow(RecordRow::REVERTED, $key, $found, 'delete', [], [], $warnings);
     }
@@ -437,16 +456,36 @@ final class Revert
     }
 
     /**
+     * The warning of a post the journal can't show the import made, moved to the Trash (`trash`) or deleted with the
+     * Trash turned off (`delete`).
+     *
+     * @return array{code: string, message: string}
+     */
+    private static function unconfirmedWarning(string $action): array
+    {
+        return 'trash' === $action ? [
+            'code' => 'rollback_trashed',
+            'message' => 'The import may not have finished creating it, so it was moved to the Trash, not deleted',
+        ] : [
+            'code' => 'rollback_deleted',
+            'message' => 'The import may not have finished creating it; the Trash is turned off, so it was deleted',
+        ];
+    }
+
+    /**
+     * Deletes the created entity: what happened, for `record_removed`.
+     *
+     * @return string `trash` for a post moved to the Trash; `delete` for one deleted for good, and a user or term.
      * @throws RuntimeException When WordPress doesn't delete it.
      */
-    private static function deleteEntity(string $entity, int $id): void
+    private static function deleteEntity(string $entity, int $id): string
     {
         if ('user' === $entity) {
             require_once ABSPATH . 'wp-admin/includes/user.php';
             if (! wp_delete_user($id)) {
                 throw new RuntimeException('user: it could not be deleted');
             }
-            return;
+            return 'delete';
         }
         if ('term' === $entity) {
             $term = get_term($id);
@@ -455,12 +494,25 @@ final class Revert
                 $why = $deleted instanceof WP_Error ? ': ' . $deleted->get_error_message() : '';
                 throw new RuntimeException('term: it could not be deleted' . $why);
             }
-            return;
+            return 'delete';
         }
-        // Ruling 30: a created post goes to the Trash, where it can still be brought back.
+
+        return self::trash($id);
+    }
+
+    /**
+     * Moves a created post to the Trash, where it can still be brought back (Ruling 30): `trash`; or `delete` when the
+     * Trash is turned off (`EMPTY_TRASH_DAYS` 0), and WordPress deleted it for good (Ruling 33).
+     *
+     * @throws RuntimeException When WordPress does neither.
+     */
+    private static function trash(int $id): string
+    {
         if (! wp_trash_post($id) instanceof WP_Post) {
             throw new RuntimeException('post: it could not be moved to the Trash');
         }
+
+        return get_post($id) instanceof WP_Post ? 'trash' : 'delete';
     }
 
     /**

@@ -70,13 +70,17 @@ do_action( 'flux_importer/record_removed', int $object_id, array $context );
 ```
 
 Runs after a rollback removes an entity the import created: a post goes to the Trash (`action` `trash`), where an
-editor can still restore it, and a user or term is deleted (`delete`). Its context is `record_written`'s, with `job_id`
-the rollback job and `rollback_of` the import, and `changes` empty. The import's missing-records phase, in a later
-version, will fire it with `action` `trash` or `unpublish`.
+editor can still restore it, and a user or term is deleted (`delete`). With the Trash turned off (`EMPTY_TRASH_DAYS`
+0), WordPress deletes the post for good, comments included, and the action says so: `delete`. Its context is
+`record_written`'s, with `job_id` the rollback job and `rollback_of` the import, and `changes` empty. The import's
+missing-records phase, in a later version, will fire it with `action` `trash` or `unpublish`.
+
+No hook fires when an editor brings a trashed post back from the Trash; a listener that needs to know can use core's
+`untrashed_post` action.
 
 A rollback removes only what its journal shows the import created, and keeps an entity others have built on since: a
-post with comments, menu items or child entries, a user who has posts or comments or has signed in, a term with entries
-filed under it. A kept entity fires nothing. A rollback can be closed in the admin: the scheduler's tick carries it on
+post with comments, menu items or child entries, a user who has posts or comments or has ever signed in or set a
+password (noted in the user meta `_flux_importer_signed_in`), a term with entries filed under it. A kept entity fires nothing. A rollback can be closed in the admin: the scheduler's tick carries it on
 in the background, so these hooks may run in a cron request, as the user who started the rollback.
 
 ## `flux_importer/job_finished`

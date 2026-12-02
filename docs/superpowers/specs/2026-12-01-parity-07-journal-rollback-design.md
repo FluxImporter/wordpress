@@ -80,6 +80,9 @@ slice's `remove` kind and fires `record_removed` itself), media (Task 12; it jou
   otherwise a restore warns `rollback_partial` and leaves them as the import wrote them.
 - A created post goes to the Trash; a created user or term is deleted. A created entity others have built on is kept
   (`rollback_has_content`, §6); EmDash has no users.
+- A created post in the Trash keeps its `_flux_importer_key`, and a schedule's next run creates a new post for the key
+  (`find()` skips the Trash). If an editor then restores the trashed one, two posts share the key and `find()` may
+  pick either (a consequence of Ruling 30).
 - Rollbacks don't block a template's imports (R10).
 - Retention is a constant 30 days; EmDash's `retentionDays` setting has no WordPress screen yet.
 - `RollbackPlan` has `gone` beside the brief's four counts.
@@ -113,4 +116,18 @@ The review of the first cut changed these decisions. Where this section and §2 
   three: WordPress keeps locked and failed entries as well as edited ones (R6).
 - The first tile's hint adds "Posts go to the Trash." (F4).
 - A rollback that would change nothing shows Close only, where the design has no such state (F7).
-- The badge reads "Rolling back" while the rollback runs (F7).
+- The badge reads "Rolling back" while the rollback runs (F7), and "Rollback failed", with Continue, when it failed (G7).
+
+## 7. Fix round 2 (WordPress Rulings 33 and 34)
+
+Where this section and §6 differ, this section holds.
+
+| # | Change | Source |
+| --- | --- | --- |
+| G1 | **Signed in stays signed in.** `wp_login` and `after_password_reset` add the user meta `_flux_importer_signed_in` to a user an import created (one that has `_flux_importer_key`), once. A rollback keeps a user with the stamp, or with a session, as `rollback_has_content` "The user has signed in". WordPress drops `session_tokens` with the last session (sign-out, password reset), so a session alone missed members who had signed out. | Re-review N1. |
+| G2 | **No starvation.** While a real rollback is unfinished, the tick keeps `StepBudget::MIN_SECONDS` (5 s) of its budget from the due schedules' units, and as much again while retention is due; the rollback and retention then take at least that, even when the units ran over their share, and the rollback leaves retention its share. A budget too short to share (under 5 s once the shares are kept) steps the rollback and retention first, and the first unit still runs. `ScheduleJobs::waiting()` says what waits. | Re-review N2, Out-of-scope 4. |
+| G3 | **Ruling 33: what `record_removed` says.** A created post moved to the Trash is `trash`; a created user or term is `delete`; a post WordPress deleted for good because the Trash is off (`EMPTY_TRASH_DAYS` 0) is `delete`. A cut-off create deleted that way warns `rollback_deleted` instead of `rollback_trashed`. | Ruling 33; re-review concern 3, Out-of-scope 5. |
+| G4 | **Ruling 34: Continue adopts.** Continue (resume) on a real rollback that is `paused` or `failed` and whose import names no rollback marks the import with the rollback's id under the version check, and pauses its schedule, as `start()` would have; it then resumes. An import that can't be rolled back now, one another rollback marked included, is left alone and the step fails `rollback_not_marked`. The tick never adopts. `start()` treats an import already marked with its own id as done. | Ruling 34; re-review concern 1. |
+| G5 | **`start()` checks `paused` → `created`.** It tries twice; when it still can't save the status, it answers `rollback_not_started` (500) and the rollback, its import marked and schedule paused, waits for Continue. | Re-review m7. |
+| G6 | **Cut-off drafts are kept.** WordPress leaves a new draft's or pending post's `post_modified_gmt` at zero, and a mapped `post_date` or a future `publishAt` sets it to that date, so F3's window never matches them: such a cut-off create is kept, `rollback_unconfirmed`. That is the safe direction; a post watermark on the `writing` row would let F3 trash them (deferred). `RevertTest::test_a_cut_off_draft_create_is_kept` pins it. | Re-review m1. |
+| G7 | **Admin.** A check that ends with nothing to change moves focus to Close when the button that had it went. An import whose rollback failed shows "Rollback failed" (the failed badge) and offers "Continue the rollback"; "Rolling back" shows only while the rollback is `created`, `running` or `paused`. | Re-review m6, m8. |

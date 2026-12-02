@@ -251,6 +251,39 @@ final class SchedulerTest extends TestCase
         );
     }
 
+    public function test_a_waiting_rollback_and_retention_keep_a_share_of_a_busy_tick(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        // A long import in flight would take the whole budget, chunk after chunk.
+        $this->h->jobs->chunks = 100;
+        $this->h->jobs->secondsPerStep = 4.0;
+        $this->h->jobs->rollbacksWaiting = true;
+        $this->h->jobs->retentionDue = true;
+
+        $this->h->scheduler->tick();
+
+        // 5 s are kept for the rollback and 5 s for retention: the import's chunks share the other 10 s, and the
+        // rollback leaves retention its share of the 12 s left.
+        self::assertSame([10.0, 6.0], $this->h->jobs->budgets);
+        self::assertSame(['step', 'step', 'rollbacks 7.0', 'prune 5.0'], $this->h->jobs->calls);
+    }
+
+    public function test_a_tick_too_short_to_share_steps_the_rollback_first(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $this->h->schedule($this->h->template(), $this->h->s->source(self::URL));
+        $this->h->budget = 5.0;
+        $this->h->jobs->chunks = 100;
+        $this->h->jobs->secondsPerStep = 4.0;
+        $this->h->jobs->rollbacksWaiting = true;
+
+        $this->h->scheduler->tick();
+
+        // A 5 s host can't fit both: the rollback goes first, and the import's first unit still runs.
+        self::assertSame(['rollbacks 5.0', 'prune 5.0', 'step'], $this->h->jobs->calls);
+    }
+
     public function test_a_chunk_that_would_cross_the_budget_gets_only_what_is_left(): void
     {
         $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));

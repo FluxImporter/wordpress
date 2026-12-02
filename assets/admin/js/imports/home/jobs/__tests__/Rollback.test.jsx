@@ -373,6 +373,53 @@ describe( 'Rolling back an import', () => {
 		await waitFor( () => expect( opener ).toHaveFocus() );
 	} );
 
+	it( 'moves focus to Close when the check it was cancelling finds nothing to change', async () => {
+		let finish;
+		answer(
+			rollbackRoutes( {
+				'POST jobs/8/run': () =>
+					new Promise( ( resolve ) => {
+						finish = resolve;
+					} ),
+			} )
+		);
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Roll back Products' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		const cancel = within( dialog ).getByRole( 'button', {
+			name: 'Cancel',
+		} );
+		await waitFor( () => expect( finish ).toBeDefined() );
+		act( () => cancel.focus() );
+		expect( cancel ).toHaveFocus();
+
+		await act( async () =>
+			finish(
+				rollback( {
+					id: 8,
+					dryRun: true,
+					status: 'completed',
+					more: false,
+					plan: {
+						toDelete: 0,
+						toRestore: 0,
+						toBringBack: 0,
+						kept: 1,
+						gone: 0,
+					},
+				} )
+			)
+		);
+
+		await waitFor( () =>
+			expect(
+				within( dialog ).getByText( 'Close', { selector: 'button' } )
+			).toHaveFocus()
+		);
+	} );
+
 	it( 'says the rollback keeps running when the dialog is closed', async () => {
 		answer(
 			rollbackRoutes( {
@@ -529,6 +576,47 @@ describe( 'Rolling back an import', () => {
 				'POST jobs/9/run',
 			] )
 		);
+	} );
+
+	it( 'shows a failed rollback on its import, with Continue', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'POST jobs/9/resume': rollback( { id: 9, status: 'running' } ),
+			'POST jobs/9/run': () => new Promise( () => {} ),
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					rollback( {
+						id: 9,
+						status: 'failed',
+						error: {
+							code: 'rollback_original_gone',
+							message: 'Import 1 was deleted',
+						},
+					} ),
+					job( { rolledBackBy: 9 } ),
+				] ) }
+			/>
+		);
+
+		const table = screen.getByRole( 'table' );
+		expect(
+			within( table ).getByText( 'Rollback failed' )
+		).toBeInTheDocument();
+		expect(
+			within( table ).queryByText( 'Rolling back' )
+		).not.toBeInTheDocument();
+		fireEvent.click(
+			within( table ).getByRole( 'button', {
+				name: 'Continue rolling back Products',
+			} )
+		);
+		expect(
+			await screen.findByRole( 'dialog', {
+				name: 'Rolling back Products',
+			} )
+		).toBeInTheDocument();
 	} );
 
 	it( 'has no axe violations with the summary open', async () => {
