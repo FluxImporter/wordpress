@@ -36,6 +36,12 @@ final class Migrator
     /** Version 12 (parity slice 7): the run journal, `fluximporter_journal` (spec R1). */
     public const JOURNAL_VERSION = 12;
 
+    /**
+     * Version 13 (parity slice 8): a schedule's `missing` setting, and the records' `(job_id, source_key)` key the
+     * missing phase looks keys up by.
+     */
+    public const SCHEDULE_MISSING_VERSION = 13;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -132,6 +138,7 @@ final class Migrator
             launch longtext,
             last_launch longtext,
             last_import longtext,
+            missing longtext,
             launch_failures int NOT NULL DEFAULT 0,
             armed_by bigint(20) unsigned NOT NULL DEFAULT 0,
             next_run_at datetime,
@@ -203,7 +210,8 @@ final class Migrator
             write_after bigint(20) unsigned,
             updated_at datetime NOT NULL,
             PRIMARY KEY  (job_id,seq),
-            KEY idx_job_status (job_id, status)
+            KEY idx_job_status (job_id, status),
+            KEY idx_job_key (job_id, source_key(191))
         ) {$charsetCollate};";
 
         // Version 12 (parity slice 7): what each real import's first write to an entity found there (spec R1).

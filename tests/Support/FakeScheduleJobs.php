@@ -32,6 +32,9 @@ final class FakeScheduleJobs implements ScheduleJobs
     /** @var array<int, string> A status a job ends with, by job, in place of `completed`. */
     public array $endWith = [];
 
+    /** @var array<int, string> What `verdict()` answers, by job: `empty_feed` or `missing_refused`. */
+    public array $verdicts = [];
+
     /** @var array<int, true> The jobs that ended. */
     public array $ended = [];
 
@@ -140,6 +143,11 @@ final class FakeScheduleJobs implements ScheduleJobs
     public function fetched(int $jobId): ?array
     {
         return $this->created[$jobId]['fetched'] ?? null;
+    }
+
+    public function verdict(int $jobId): ?string
+    {
+        return isset($this->ended[$jobId]) ? ($this->verdicts[$jobId] ?? null) : null;
     }
 
     public function clearDryRuns(): void

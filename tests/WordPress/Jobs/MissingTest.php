@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Jobs;
 
+use FluxImporter\Api\Endpoints\SchedulesEndpoint;
 use FluxImporter\Jobs\Hooks;
 use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\Missing;
@@ -283,6 +284,56 @@ final class MissingTest extends TestCase
         self::assertSame([], $this->removed);
     }
 
+    public function test_a_refused_phase_or_an_empty_feed_pauses_the_schedule(): void
+    {
+        $this->feed = LocalHttpServer::start(self::csv('MP', 1, 2, 3, 4), ['Content-Type' => 'text/csv']);
+        $templateId = $this->saveTemplate('Missing pause', self::missingTemplate('shop-pause', ['action' => 'trash']));
+        $template = $this->call('GET', '/templates/' . $templateId)->get_data();
+        $source = Plugin::getInstance()->container()->get(SourceRepository::class)->create([
+            'name' => 'Missing pause feed',
+            'url'  => 'http://127.0.0.1:' . $this->feed->port . '/feed.csv',
+        ]);
+        self::assertIsArray($source);
+        $created = $this->call('POST', '/schedules', self::scheduleBody([
+            'name'             => 'Missing pause',
+            'templateId'       => $templateId,
+            'templateRevision' => $template['revision'],
+            'sourceId'         => $source['id'],
+            'cron'             => '0 6 * * *',
+        ]));
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+        $id = (string) $created->get_data()['schedule']['id'];
+        $scheduler = Plugin::getInstance()->container()->get(Scheduler::class);
+        $schedules = Plugin::getInstance()->container()->get(ScheduleRepository::class);
+        $this->makeDue($schedules, $id);
+        $scheduler->tick();
+        self::assertTrue($schedules->find($id)['enabled']);
+
+        // Three of the four entries go missing, over the template's 25%: the phase refuses and the schedule pauses.
+        $this->feed->serve(self::csv('MP', 1));
+        $this->makeDue($schedules, $id);
+        $scheduler->tick();
+        $row = $schedules->find($id);
+        $jobId = (int) ($row['lastLaunch']['jobId'] ?? 0);
+        self::assertSame('refused', self::runner()->get($jobId)['missing']['verdict'] ?? null);
+        self::assertFalse($row['enabled']);
+        self::assertSame(['missing_refused', $jobId], [$row['pause']['reason'] ?? null, $row['pause']['jobId'] ?? null]);
+        self::assertSame('too many entries were missing from the feed', SchedulesEndpoint::view($row)['pause']['message']);
+        self::assertSame('publish', get_post_status(self::postFor('MP4')->ID), 'nothing is removed');
+        self::assertSame([], $this->removed);
+
+        // Switched on again, an empty feed (the header alone) pauses it too, and removes nothing.
+        $on = $this->call('PATCH', '/schedules/' . $id, ['revision' => (int) $row['revision'], 'enabled' => true]);
+        self::assertSame(200, $on->get_status(), (string) wp_json_encode($on->get_data()));
+        $this->feed->serve("sku,name,price\n");
+        $this->makeDue($schedules, $id);
+        $scheduler->tick();
+        $row = $schedules->find($id);
+        self::assertSame('empty_feed', $row['pause']['reason'] ?? null);
+        self::assertSame('the feed was empty', SchedulesEndpoint::view($row)['pause']['message']);
+        self::assertSame('publish', get_post_status(self::postFor('MP4')->ID));
+    }
+
     public function test_missing_phase_fires_record_removed(): void
     {
         $trash = $this->saveTemplate('Missing hook trash', self::missingTemplate('shop-hook', ['action' => 'trash', 'maxPercent' => 50]));
@@ -397,7 +448,7 @@ final class MissingTest extends TestCase
      */
     private static function scheduleBody(array $body): array
     {
-        return $body;
+        return $body + ['missing' => 'template'];
     }
 
     private function makeDue(ScheduleRepository $schedules, string $id): void

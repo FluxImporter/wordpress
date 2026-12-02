@@ -12,9 +12,9 @@ use wpdb;
  * the fields later slices add, plus `lastImport` (C8).
  *
  * A row reads as `{id, name, templateId, templateRevision, sourceId, sourcePin, cron, publish, enabled, pause, due,
- * current, lastLaunch, lastImport, launchFailures, armedBy, nextRunAt, revision, version, createdAt, updatedAt,
- * createdBy, updatedBy}`; times are ISO 8601 in UTC. `revision` is the route revision; `version` is what every write
- * compares, so a tick's write never makes a route's revision stale.
+ * current, lastLaunch, lastImport, missing, launchFailures, armedBy, nextRunAt, revision, version, createdAt,
+ * updatedAt, createdBy, updatedBy}`; times are ISO 8601 in UTC. `revision` is the route revision; `version` is what
+ * every write compares, so a tick's write never makes a route's revision stale.
  */
 final class ScheduleRepository
 {
@@ -29,6 +29,8 @@ final class ScheduleRepository
         'current'    => 'launch',
         'lastLaunch' => 'last_launch',
         'lastImport' => 'last_import',
+        // Parity slice 8 (Ruling 37): false, "template" or {maxPercent}; null when none is set.
+        'missing'    => 'missing',
     ];
 
     private const TEXT = [
@@ -278,6 +280,7 @@ final class ScheduleRepository
             'current'          => $json($row['launch'] ?? null),
             'lastLaunch'       => $json($row['last_launch'] ?? null),
             'lastImport'       => $json($row['last_import'] ?? null),
+            'missing'          => self::missing($row['missing'] ?? null),
             'launchFailures'   => (int) ($row['launch_failures'] ?? 0),
             'armedBy'          => (int) ($row['armed_by'] ?? 0),
             'nextRunAt'        => $time($row['next_run_at'] ?? null),
@@ -288,6 +291,21 @@ final class ScheduleRepository
             'createdBy'        => (int) ($row['created_by'] ?? 0),
             'updatedBy'        => (int) ($row['updated_by'] ?? 0),
         ];
+    }
+
+    /**
+     * The stored `missing` setting: false, "template" or `{maxPercent}`; null when none is set.
+     *
+     * @return array{maxPercent: int}|false|string|null
+     */
+    private static function missing(mixed $text): array|false|string|null
+    {
+        $value = is_string($text) && '' !== $text ? json_decode($text, true) : null;
+        if (false === $value || 'template' === $value) {
+            return $value;
+        }
+
+        return is_array($value) && is_int($value['maxPercent'] ?? null) ? ['maxPercent' => $value['maxPercent']] : null;
     }
 
     private function table(): string

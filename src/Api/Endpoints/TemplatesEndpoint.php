@@ -6,6 +6,7 @@ namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Jobs\Rules;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateError;
@@ -243,11 +244,31 @@ final class TemplatesEndpoint extends BaseEndpoint
             'format'      => $template->format(),
             'target'      => $template->target(),
             'owner'       => $template->owner(),
+            // Parity slice 8 (Ruling 37): what the schedule dialog asks of a template that removes missing entries.
+            'missing'     => self::missingRule($template),
             'needsRewrite' => is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false),
             'needsRemap'  => true === $row['needs_remap'],
             'notes'       => is_array($notes) ? count((array) ($notes['notes'] ?? [])) : 0,
             'createdAt'   => $row['created_at'],
             'updatedAt'   => $row['updated_at'],
+        ];
+    }
+
+    /**
+     * The template's `rules.missing` with its threshold filled in, or null.
+     *
+     * @return array{action: string, maxPercent: int}|null
+     */
+    private static function missingRule(Template $template): ?array
+    {
+        $rule = $template->rules()['missing'] ?? null;
+        if (! is_array($rule)) {
+            return null;
+        }
+
+        return [
+            'action'     => (string) ($rule['action'] ?? ''),
+            'maxPercent' => is_int($rule['maxPercent'] ?? null) ? $rule['maxPercent'] : Rules::MAX_PERCENT_DEFAULT,
         ];
     }
 

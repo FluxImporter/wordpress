@@ -7,6 +7,7 @@ namespace FluxImporter\Api\Endpoints;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\Rules;
 use FluxImporter\Schedules\CronSyntax;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
@@ -42,7 +43,12 @@ final class SchedulesEndpoint extends BaseEndpoint
         'job_failed'         => 'an import it ran failed',
         'cancelled'          => 'an import it ran was cancelled',
         'rolled_back'        => 'an import it ran was rolled back',
+        'missing_refused'    => 'too many entries were missing from the feed',
+        'empty_feed'         => 'the feed was empty',
     ];
+
+    /** The answer to a `missing` that is no setting (EmDash's `scheduleMissing` schema). */
+    private const MISSING_RULE = 'missing is false, "template" or { maxPercent } from 0 to 100';
 
     private const WRITE_ATTEMPTS = 5;
 
@@ -98,6 +104,10 @@ final class SchedulesEndpoint extends BaseEndpoint
         if ($flags instanceof WP_Error) {
             return $flags;
         }
+        $missing = $body['missing'] ?? null;
+        if (array_key_exists('missing', $body) && ! self::validMissing($missing)) {
+            return $this->error('invalid_options', self::MISSING_RULE, 400);
+        }
         if (null !== $this->schedules->findByName($name)) {
             return $this->taken($name);
         }
@@ -119,6 +129,10 @@ final class SchedulesEndpoint extends BaseEndpoint
         if ($cron instanceof WP_Error) {
             return $cron;
         }
+        $refused = $this->checkMissing($template, $missing);
+        if (null !== $refused) {
+            return $refused;
+        }
         $user = get_current_user_id();
         $enabled = $flags['enabled'] ?? true;
         $row = $this->schedules->create([
@@ -129,6 +143,7 @@ final class SchedulesEndpoint extends BaseEndpoint
             'sourcePin'        => Scheduler::sourcePin($source),
             'cron'             => $cron,
             'publish'          => $flags['publish'] ?? true,
+            'missing'          => $missing,
             'enabled'          => $enabled,
             'nextRunAt'        => $enabled ? $this->scheduler->nextRunAt($cron) : null,
             'armedBy'          => $user,
@@ -179,6 +194,13 @@ final class SchedulesEndpoint extends BaseEndpoint
             return $flags;
         }
         $patch += $flags;
+        $missingGiven = array_key_exists('missing', $body);
+        if ($missingGiven && null !== $body['missing'] && ! self::validMissing($body['missing'])) {
+            return $this->error('invalid_options', self::MISSING_RULE, 400);
+        }
+        // `null` removes it; what the schedule runs changes with it (an open job keeps the limit it was made with).
+        $missing = $missingGiven ? $body['missing'] : $first['missing'];
+        $missingChanged = $missing !== $first['missing'];
         $enabling = true === ($flags['enabled'] ?? null) && ! $first['enabled'];
         $enabled = $flags['enabled'] ?? $first['enabled'];
         $templateId = $body['templateId'] ?? $first['templateId'];
@@ -189,21 +211,32 @@ final class SchedulesEndpoint extends BaseEndpoint
                 && $body['templateRevision'] !== $first['templateRevision']
             );
         $sourceMoving = $sourceId !== $first['sourceId'];
-        $moving = $templateMoving || $sourceMoving;
+        $moving = $templateMoving || $sourceMoving || $missingChanged;
         if ($moving && self::inFlight($first)) {
             return $this->busy($first);
         }
-        if ($templateMoving || $enabling) {
+        if ($templateMoving || $enabling || $missingGiven) {
             if ($templateId !== $first['templateId'] && ! array_key_exists('templateRevision', $body)) {
                 return $this->error('invalid_options', 'A new templateId needs its templateRevision', 400);
             }
             // Switched on, it runs the template's current version (spec C9) unless the caller names one.
-            $want = $body['templateRevision'] ?? $this->currentRevision($templateId);
+            $want = $body['templateRevision']
+                ?? ($enabling ? $this->currentRevision($templateId) : $first['templateRevision']);
             $template = $this->checkedTemplate($templateId, $want);
             if ($template instanceof WP_Error) {
                 return $template;
             }
+            // EmDash `updateSchedule`: the setting is checked against the template it will run with.
+            $runs = $template['id'] !== $first['templateId']
+                || (int) $template['revision'] !== $first['templateRevision'];
+            $refused = $runs || $missingGiven ? $this->checkMissing($template, $missing) : null;
+            if (null !== $refused) {
+                return $refused;
+            }
             $patch += ['templateId' => $template['id'], 'templateRevision' => (int) $template['revision']];
+        }
+        if ($missingChanged) {
+            $patch['missing'] = $missing;
         }
         if ($sourceMoving || $enabling) {
             $source = $this->checkedSource($sourceId);
@@ -337,6 +370,10 @@ final class SchedulesEndpoint extends BaseEndpoint
     public static function view(array $row): array
     {
         unset($row['version'], $row['lastImport']);
+        if (null === ($row['missing'] ?? null)) {
+            // Shown only when set (EmDash `viewOf`).
+            unset($row['missing']);
+        }
         if (is_array($row['pause'])) {
             $reason = (string) ($row['pause']['reason'] ?? '');
             $row['pause']['message'] = self::PAUSE_MESSAGES[$reason] ?? 'for a reason this version does not know';
@@ -408,6 +445,50 @@ final class SchedulesEndpoint extends BaseEndpoint
         }
 
         return $row;
+    }
+
+    /**
+     * The schedule's `missing` against the template (EmDash `checkMissing`, Ruling 37): required with
+     * `rules.missing`, refused without it, never above its threshold.
+     *
+     * @param array<string, mixed> $template The template's row.
+     */
+    private function checkMissing(array $template, mixed $missing): ?WP_Error
+    {
+        $plain = json_decode(JsonValue::encode($template['template']), true);
+        $rule = is_array($plain) ? ($plain['rules']['missing'] ?? null) : null;
+        if (! is_array($rule)) {
+            return null === $missing
+                ? null
+                : $this->error('invalid_options', 'The template has no rules.missing; leave missing out', 400);
+        }
+        if (null === $missing) {
+            return $this->error('missing_required', 'The template removes missing entries (rules.missing); '
+                . 'set missing to false, "template" or { maxPercent }', 400);
+        }
+        $max = is_int($rule['maxPercent'] ?? null) ? $rule['maxPercent'] : Rules::MAX_PERCENT_DEFAULT;
+        if (is_array($missing) && $missing['maxPercent'] > $max) {
+            return $this->error('invalid_options', sprintf(
+                'missing.maxPercent %d is over the template\'s %d; a schedule can lower the threshold, never raise it',
+                $missing['maxPercent'],
+                $max,
+            ), 400);
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether `$value` is a `missing` setting: false, "template" or `{maxPercent}` from 0 to 100, nothing else.
+     */
+    private static function validMissing(mixed $value): bool
+    {
+        if (false === $value || 'template' === $value) {
+            return true;
+        }
+
+        return is_array($value) && ['maxPercent'] === array_keys($value) && is_int($value['maxPercent'])
+            && $value['maxPercent'] >= 0 && $value['maxPercent'] <= 100;
     }
 
     private function currentRevision(mixed $templateId): ?int

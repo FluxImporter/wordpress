@@ -186,6 +186,52 @@ final class SchedulerTest extends TestCase
         }
     }
 
+    public function test_the_launch_passes_the_schedule_missing_setting(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $source = $this->h->s->source(self::URL);
+        $settings = ['None' => null, 'Template' => 'template', 'Off' => false, 'Lower' => ['maxPercent' => 5]];
+        foreach ($settings as $name => $missing) {
+            $this->h->schedule($this->h->template($name), $source, ['name' => $name, 'missing' => $missing]);
+        }
+
+        $this->h->scheduler->tick();
+
+        $options = array_column($this->h->jobs->created, 'options');
+        self::assertCount(4, $options);
+        self::assertArrayNotHasKey('missing', $options[0], 'none set: the template\'s own');
+        self::assertArrayNotHasKey('missing', $options[1], '"template": the template\'s own');
+        self::assertFalse($options[2]['missing'] ?? null);
+        self::assertSame(['maxPercent' => 5], $options[3]['missing'] ?? null);
+    }
+
+    public function test_an_empty_feed_or_a_refused_missing_phase_pauses_it(): void
+    {
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $source = $this->h->s->source(self::URL);
+        foreach (['empty_feed', 'missing_refused'] as $verdict) {
+            $id = $this->h->schedule($this->h->template($verdict), $source, ['name' => $verdict]);
+            $jobId = count($this->h->jobs->created) + 1;
+            $this->h->jobs->verdicts[$jobId] = $verdict;
+
+            $this->h->scheduler->tick();
+
+            $row = $this->h->row($id);
+            self::assertFalse($row['enabled'], $verdict);
+            self::assertSame($verdict, $row['pause']['reason'] ?? null);
+            self::assertSame($jobId, $row['pause']['jobId'] ?? null);
+            self::assertNull($row['nextRunAt']);
+            self::assertNull($row['current']);
+            self::assertSame($jobId, $row['lastImport']['jobId'] ?? null, 'what it imported stays imported');
+        }
+
+        // A completed job with no verdict leaves the schedule on.
+        $id = $this->h->schedule($this->h->template('Fine'), $source, ['name' => 'Fine']);
+        $this->h->scheduler->tick();
+        self::assertTrue($this->h->row($id)['enabled']);
+        self::assertNull($this->h->row($id)['pause']);
+    }
+
     public function test_a_due_schedule_with_its_launch_in_flight_is_busy(): void
     {
         $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));

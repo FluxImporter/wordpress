@@ -248,6 +248,168 @@ describe( 'New schedule', () => {
 	} );
 } );
 
+describe( 'Entries missing from the feed', () => {
+	const RULED = {
+		id: 't2',
+		name: 'Shop',
+		revision: 2,
+		missing: { action: 'trash', maxPercent: 20 },
+	};
+
+	async function openNew() {
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'New schedule' } )
+		);
+		const form = within(
+			await screen.findByRole( 'dialog', { name: 'New schedule' } )
+		);
+		fireEvent.change( form.getByLabelText( 'Name' ), {
+			target: { value: 'Shop nightly' },
+		} );
+		fireEvent.change( form.getByLabelText( 'Source' ), {
+			target: { value: 's1' },
+		} );
+		return form;
+	}
+
+	it( 'asks only for a template that removes missing entries, and sends a lower threshold', async () => {
+		apiFetch.mockResolvedValue( {
+			schedule: row( { name: 'Shop nightly' } ),
+		} );
+		const list = ready();
+		renderTab( list, { templates: [ TEMPLATE, RULED ] } );
+		const form = await openNew();
+
+		fireEvent.change( form.getByLabelText( 'Template' ), {
+			target: { value: 't1' },
+		} );
+		expect(
+			form.queryByLabelText( 'Entries missing from the feed' )
+		).toBeNull();
+
+		fireEvent.change( form.getByLabelText( 'Template' ), {
+			target: { value: 't2' },
+		} );
+		const select = form.getByLabelText( 'Entries missing from the feed' );
+		expect( select ).toHaveValue( 'template' );
+		expect(
+			Array.from( select.options ).map( ( o ) => o.textContent )
+		).toEqual( [ 'As the template sets', 'Off', 'A lower threshold' ] );
+		fireEvent.change( select, { target: { value: 'lower' } } );
+		const percent = form.getByLabelText(
+			'Stop when more than this percent is missing'
+		);
+		expect(
+			form.getByText( "At most 20, the template's own threshold." )
+		).toBeTruthy();
+
+		fireEvent.change( percent, { target: { value: '21' } } );
+		fireEvent.click(
+			form.getByRole( 'button', { name: 'Create schedule' } )
+		);
+		expect(
+			await form.findByText( 'Enter a whole number from 0 to 20.' )
+		).toBeTruthy();
+		expect( apiFetch ).not.toHaveBeenCalled();
+
+		fireEvent.change( percent, { target: { value: '10' } } );
+		fireEvent.click(
+			form.getByRole( 'button', { name: 'Create schedule' } )
+		);
+		await waitFor( () => expect( list.refresh ).toHaveBeenCalled() );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/flux-importer/v1/schedules',
+			method: 'POST',
+			data: expect.objectContaining( {
+				templateId: 't2',
+				missing: { maxPercent: 10 },
+			} ),
+		} );
+	} );
+
+	it( 'sends "template" on create unless another choice is made', async () => {
+		apiFetch.mockResolvedValue( { schedule: row() } );
+		renderTab( ready(), { templates: [ TEMPLATE, RULED ] } );
+		const form = await openNew();
+		fireEvent.change( form.getByLabelText( 'Template' ), {
+			target: { value: 't2' },
+		} );
+		fireEvent.click(
+			form.getByRole( 'button', { name: 'Create schedule' } )
+		);
+		await waitFor( () => expect( apiFetch ).toHaveBeenCalled() );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data.missing ).toBe( 'template' );
+	} );
+
+	it( 'reads the stored choice on edit, and a rename alone sends none', async () => {
+		apiFetch.mockResolvedValue( { schedule: row() } );
+		const shop = row( {
+			templateId: 't2',
+			templateRevision: 2,
+			missing: false,
+		} );
+		renderTab( ready( [ shop ] ), { templates: [ TEMPLATE, RULED ] } );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Edit' } )
+		);
+		const form = within(
+			await screen.findByRole( 'dialog', { name: 'Edit Nightly' } )
+		);
+		const select = form.getByLabelText( 'Entries missing from the feed' );
+		expect( select ).toHaveValue( 'off' );
+
+		// A rename alone sends no missing.
+		fireEvent.change( form.getByLabelText( 'Name' ), {
+			target: { value: 'Shop' },
+		} );
+		fireEvent.click( form.getByRole( 'button', { name: 'Save changes' } ) );
+		await waitFor( () => expect( apiFetch ).toHaveBeenCalledTimes( 1 ) );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
+			revision: 1,
+			name: 'Shop',
+		} );
+	} );
+
+	it( 'drops the setting when the template changes to one without the rule', async () => {
+		apiFetch.mockResolvedValue( { schedule: row() } );
+		const shop = row( {
+			templateId: 't2',
+			templateRevision: 2,
+			missing: { maxPercent: 5 },
+		} );
+		renderTab( ready( [ shop ] ), { templates: [ TEMPLATE, RULED ] } );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Edit' } )
+		);
+		const form = within(
+			await screen.findByRole( 'dialog', { name: 'Edit Nightly' } )
+		);
+		expect(
+			form.getByLabelText( 'Entries missing from the feed' )
+		).toHaveValue( 'lower' );
+		expect(
+			form.getByLabelText( 'Stop when more than this percent is missing' )
+		).toHaveValue( 5 );
+		fireEvent.change( form.getByLabelText( 'Template' ), {
+			target: { value: 't1' },
+		} );
+		fireEvent.click( form.getByRole( 'button', { name: 'Save changes' } ) );
+		await waitFor( () => expect( apiFetch ).toHaveBeenCalledTimes( 1 ) );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
+			revision: 1,
+			templateId: 't1',
+			templateRevision: 3,
+			missing: null,
+		} );
+	} );
+} );
+
 describe( 'The schedules table', () => {
 	it( 'shows each schedule with its template, source, timing and last launch', () => {
 		renderTab(

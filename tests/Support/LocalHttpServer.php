@@ -85,6 +85,14 @@ final class LocalHttpServer
         throw new RuntimeException('The server did not start');
     }
 
+    /**
+     * Serves `$body` from the next request on.
+     */
+    public function serve(string $body): void
+    {
+        file_put_contents($this->dir . '/body', $body);
+    }
+
     public function stop(): void
     {
         proc_terminate($this->process);

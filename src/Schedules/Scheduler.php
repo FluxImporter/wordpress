@@ -592,6 +592,12 @@ final class Scheduler
             return false;
         }
         $options = ['publish' => (bool) $row['publish'], 'force' => $force, 'scheduleId' => (string) $row['id']];
+        // Parity slice 8 (Ruling 37, EmDash `missingOption`): none set or "template" is the template's own.
+        if (false === $row['missing']) {
+            $options['missing'] = false;
+        } elseif (is_array($row['missing'])) {
+            $options['missing'] = ['maxPercent' => (int) ($row['missing']['maxPercent'] ?? 0)];
+        }
         $marker = self::launchMarker($row);
         if (null !== $marker) {
             $options['launch'] = $marker;
@@ -701,6 +707,8 @@ final class Scheduler
         $reason = match ($status) {
             'failed'    => 'job_failed',
             'cancelled' => 'cancelled',
+            // Parity slice 8 (Ruling 37): an empty feed, or a refused missing phase; what it imported stays.
+            'completed' => $this->jobs->verdict($jobId),
             default     => null,
         };
         if ('failed' === $status) {
