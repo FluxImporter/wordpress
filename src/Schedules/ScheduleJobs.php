@@ -48,4 +48,9 @@ interface ScheduleJobs
      * Clears the dry runs left idle (spec J12); the tick calls it.
      */
     public function clearDryRuns(): void;
+
+    /**
+     * Prunes the jobs past retention, at most once an hour (parity slice 7, spec R13); the tick calls it.
+     */
+    public function prune(): void;
 }

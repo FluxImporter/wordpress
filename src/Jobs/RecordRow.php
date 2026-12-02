@@ -6,7 +6,8 @@ namespace FluxImporter\Jobs;
 
 /**
  * One record's row (spec J2; EmDash's `RecordRow`): its status (`RecordStatus`), its key, the entity it wrote or would
- * write, the action (`create`, `update`, `unchanged`), the changes, and what went wrong or is worth knowing.
+ * write, the action (`create`, `update`, `unchanged`; a rollback's `delete`, `restore`, `recover`), the changes, and
+ * what went wrong or is worth knowing. A rollback's rows are keyed by journal row id.
  */
 final class RecordRow
 {
@@ -18,8 +19,23 @@ final class RecordRow
     public const FILTERED = 'filtered';
     public const PLANNED = 'planned';
 
+    /** A rollback's row (parity slice 7, spec R9): the entity was deleted, restored or brought back. */
+    public const REVERTED = 'reverted';
+
+    /** A rollback's row: the entity changed since the import wrote it, so it is kept. */
+    public const CONFLICT = 'conflict';
+
+    /** A rollback's row: another user holds the post's edit lock, so it is kept. */
+    public const LOCKED = 'locked';
+
     /** The statuses a row keeps once its record is done. */
-    public const FINAL = [self::CREATED, self::UPDATED, self::UNCHANGED, self::FAILED, self::FILTERED, self::PLANNED];
+    public const FINAL = [
+        self::CREATED, self::UPDATED, self::UNCHANGED, self::FAILED, self::FILTERED, self::PLANNED, self::REVERTED,
+        self::CONFLICT, self::LOCKED,
+    ];
+
+    /** A rollback row's actions (spec R9), and the `undo` count each adds to. */
+    public const UNDO = ['delete' => 'deleted', 'restore' => 'restored', 'recover' => 'recovered'];
 
     /** A row keeps at most this many errors and warnings (EmDash's `MAX_RECORD_ERRORS`, `MAX_RECORD_WARNINGS`). */
     public const MAX_ERRORS = 50;
@@ -67,6 +83,7 @@ final class RecordRow
                 'create' => 'created',
                 'update' => 'updated',
                 'unchanged' => 'unchanged',
+                'delete', 'restore', 'recover' => 'reverted',
                 default => null,
             };
         }

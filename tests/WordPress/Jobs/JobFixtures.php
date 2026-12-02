@@ -250,6 +250,7 @@ trait JobFixtures
                         \FluxImporter\Sources\StagedFiles::forSite()->delete($row['stagedId']);
                     }
                     $wpdb->delete($wpdb->prefix . 'fluximporter_records', ['job_id' => (int) $job]);
+                    $wpdb->delete($wpdb->prefix . 'fluximporter_journal', ['job_id' => (int) $job]);
                     $wpdb->delete($wpdb->prefix . 'fluximporter_jobs', ['id' => (int) $job]);
                 }
                 $wpdb->delete($wpdb->prefix . 'fluximporter_templates', ['id' => $template]);

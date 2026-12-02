@@ -18,7 +18,7 @@ final class RecordRepository
 {
     public const TABLE_SUFFIX = 'fluximporter_records';
 
-    /** `page()`'s status for the rows that create or update an entity, planned or written. */
+    /** `page()`'s status for the rows that create, update or revert an entity, planned or written. */
     public const CHANGE = 'change';
 
     public function __construct(private readonly wpdb $wpdb)
@@ -117,9 +117,43 @@ final class RecordRepository
         return (int) $this->wpdb->get_var((string) $sql);
     }
 
+    /**
+     * The entities of the job's rows with the action that are planned or done (a rollback's deletes, spec R8).
+     *
+     * @phpstan-impure
+     * @return list<int>
+     */
+    public function entityIds(int $jobId, string $action): array
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT entity_id FROM {$t} WHERE job_id = %d AND action = %s AND entity_id IS NOT NULL"
+            . " AND status IN ('planned', 'writing', 'reverted')",
+            $jobId,
+            $action,
+        );
+        $ids = $this->wpdb->get_col((string) $sql);
+
+        return array_values(array_map('intval', is_array($ids) ? $ids : []));
+    }
+
     public function deleteJob(int $jobId): void
     {
         $this->wpdb->delete($this->table(), ['job_id' => $jobId], ['%d']);
+    }
+
+    /**
+     * Deletes up to `$limit` of the job's rows; returns how many went (retention, parity slice 7 spec R13).
+     */
+    public function deleteSome(int $jobId, int $limit): int
+    {
+        $t = $this->table();
+        // @phpstan-ignore argument.type
+        $sql = $this->wpdb->prepare("DELETE FROM {$t} WHERE job_id = %d LIMIT %d", $jobId, max(1, $limit));
+        $deleted = $this->wpdb->query((string) $sql);
+
+        return is_int($deleted) ? $deleted : 0;
     }
 
     private function table(): string
@@ -137,7 +171,8 @@ final class RecordRepository
         }
         if (self::CHANGE === $status) {
             return [
-                " AND (status IN ('created', 'updated') OR (status = 'planned' AND action IN ('create', 'update')))",
+                " AND (status IN ('created', 'updated', 'reverted') OR (status = 'planned'"
+                . " AND action IN ('create', 'update', 'delete', 'restore', 'recover')))",
                 [],
             ];
         }

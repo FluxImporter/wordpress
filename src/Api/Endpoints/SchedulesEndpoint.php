@@ -41,6 +41,7 @@ final class SchedulesEndpoint extends BaseEndpoint
         'fetch_failed'       => 'the feed could not be fetched several times in a row',
         'job_failed'         => 'an import it ran failed',
         'cancelled'          => 'an import it ran was cancelled',
+        'rolled_back'        => 'an import it ran was rolled back',
     ];
 
     private const WRITE_ATTEMPTS = 5;

@@ -58,6 +58,11 @@ final class MigrationTest extends TestCase
             self::SHOP,
         ));
         $wpdb->query($wpdb->prepare(
+            "DELETE r FROM {$wpdb->prefix}fluximporter_journal r JOIN {$wpdb->prefix}fluximporter_jobs j ON j.id = r.job_id"
+            . ' WHERE j.template_id = %s',
+            self::SHOP,
+        ));
+        $wpdb->query($wpdb->prepare(
             "DELETE FROM {$wpdb->prefix}fluximporter_jobs WHERE template_id = %s",
             self::SHOP,
         ));

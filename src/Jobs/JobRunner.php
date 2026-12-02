@@ -38,6 +38,7 @@ use Throwable;
  * under the job's lease, and writes each record's row and the cursor after every record; `start()` turns a finished
  * dry run into its real run. A dry run plans every record and writes nothing.
  *
+ * @phpstan-import-type Row from Journal
  * @phpstan-type CreateOptions array{
  *     dryRun?: bool,
  *     publish?: bool,
@@ -97,6 +98,8 @@ final class JobRunner
         private readonly SourceRepository $sources,
         private readonly StagedFiles $staged,
         private readonly LockInterface $lock,
+        private readonly Journal $journal,
+        private readonly Revert $revert,
         ?Closure $clock = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
@@ -182,6 +185,8 @@ final class JobRunner
                 'delimiter' => $delimiter,
                 // The fetched file a converted workbook came from (a schedule's `lastImport`).
                 'fetched' => $converted && JobSource::SOURCE === $source->kind ? $fetchedId : null,
+                // A real import keeps a journal a rollback reads (parity slice 7, spec R3, R10).
+                'journal' => $dryRun ? null : true,
             ], static fn (mixed $v): bool => null !== $v),
             'created_by' => get_current_user_id(),
         ]);
@@ -294,7 +299,8 @@ final class JobRunner
             'record_total' => (int) $dry['cursor']['seq'],
             'counters' => JobCounters::of([]),
             'warnings' => $dry['warnings'],
-            'stats' => array_diff_key($dry['stats'], ['launch' => true, 'announced' => true, 'run' => true]),
+            'stats' => ['journal' => true]
+                + array_diff_key($dry['stats'], ['launch' => true, 'announced' => true, 'run' => true]),
             'created_by' => get_current_user_id(),
         ]);
         if (0 === $id) {
@@ -389,6 +395,13 @@ final class JobRunner
             'resume' => 'running',
             default => 'cancelled',
         };
+        $refusal = self::refusal($job, $action);
+        if (null !== $refusal) {
+            throw new JobException('invalid_transition', $refusal, 409, [
+                'jobStatus' => $job['status'],
+                'reason' => $refusal,
+            ]);
+        }
         $patch = ['status' => $to];
         if ('resume' === $action) {
             // A new run of the job: its end is announced again (spec J13).
@@ -414,6 +427,27 @@ final class JobRunner
         }
 
         return $this->view($after);
+    }
+
+    /**
+     * Why a transition is refused whatever the job's status (parity slice 7, spec R10, R13): a rollback can't be
+     * cancelled, and an import a rollback undid, or one being pruned, can't be resumed.
+     *
+     * @param array<string, mixed> $job
+     */
+    private static function refusal(array $job, string $action): ?string
+    {
+        if ('cancel' === $action && 'rollback' === $job['kind']) {
+            return 'A half-done rollback can\'t be undone cleanly; continue it';
+        }
+        if ('resume' === $action && isset($job['stats']['rolledBackBy'])) {
+            return 'The import was rolled back; run it again instead';
+        }
+        if ('resume' === $action && true === ($job['stats']['purging'] ?? false)) {
+            return 'The job is past the retention period and being deleted';
+        }
+
+        return null;
     }
 
     /**
@@ -558,6 +592,9 @@ final class JobRunner
         } catch (Throwable $e) {
             $message = 'The job\'s template can\'t be read: ' . $e->getMessage();
             return $this->fail($job, $holder, 'invalid_template', $message);
+        }
+        if ('rollback' === $job['kind']) {
+            return $this->rollback($job, $template, $holder, $seconds);
         }
         $path = $this->path($job);
         if (null === $path) {
@@ -705,6 +742,8 @@ final class JobRunner
 
         $entity = $template->entity() ?? 'post';
         $repairing = null !== $prior && RecordRow::WRITING === $prior->status;
+        $journaled = true === ($job['stats']['journal'] ?? false);
+        $key = (string) $mapped->key;
         $action = $repairing ? (string) $prior->action : $plan['action'];
         if ('unchanged' === $plan['action'] && ! $repairing) {
             if ($plan['refresh'] && null !== $plan['entityId']) {
@@ -734,6 +773,19 @@ final class JobRunner
                 // found no match, so it takes its own (Ruling 29).
                 $marked->writeAfter = $this->writer->watermark($template);
             }
+            // Write-ahead (parity slice 7, spec R3): what the entity holds before the job's first write to it.
+            $refused = $journaled ? $this->journal->begin($id, $seq, $template, $key, $entityId, $repairing) : null;
+            if (null !== $refused) {
+                return $this->saved($id, $seq, new RecordRow(
+                    RecordRow::FAILED,
+                    $mapped->key,
+                    $entityId,
+                    $action,
+                    [],
+                    [$refused],
+                    $warnings,
+                ), 'failed');
+            }
             if (RecordRow::FAILED === $this->saved($id, $seq, $marked, RecordRow::WRITING)) {
                 return RecordRow::FAILED;
             }
@@ -749,6 +801,9 @@ final class JobRunner
             foreach ($result->warnings as $warning) {
                 $warnings[] = self::error($warning);
             }
+        }
+        if ($journaled) {
+            $this->journal->wrote($id, $template, $key, $entityId);
         }
         $failed = Hooks::recordWritten($entityId, [
             'entity' => $entity,
@@ -773,6 +828,120 @@ final class JobRunner
             [],
             $warnings,
         ), $status);
+    }
+
+    /**
+     * A rollback's step under the lease (spec R9): the import's journal rows newest first, then its attachments, one
+     * row at a time within the budget, saving the cursor (the last journal row done), the counters and the `undo`
+     * split after every row.
+     *
+     * @param array<string, mixed> $job
+     */
+    private function rollback(array $job, Template $template, string $holder, float $seconds): JobProgress
+    {
+        $id = (int) $job['id'];
+        $importId = (int) $job['sourceRef'];
+        $import = $this->jobs->find($importId);
+        if (null === $import || true === ($import['stats']['purging'] ?? false)) {
+            return $this->fail($job, $holder, 'rollback_original_gone', sprintf(
+                'Import %d, which this rollback undoes, is past the retention period and was deleted',
+                $importId,
+            ));
+        }
+        $budget = new ImportBudget($this->clock, null, null, $seconds);
+        $budget->start($seconds);
+        $counters = $job['counters'];
+        $stats = $job['stats'];
+        $undo = ['deleted' => 0, 'restored' => 0, 'recovered' => 0];
+        $undo = array_map('intval', (is_array($stats['undo'] ?? null) ? $stats['undo'] : []) + $undo);
+        $phase = 'media' === ($stats['phase'] ?? null) ? 'media' : 'entities';
+        $cursor = (int) $job['cursor']['offset'];
+        $done = (int) $job['cursor']['seq'];
+        while (true) {
+            $rows = $this->journal->next($importId, 'media' === $phase, $cursor, 20);
+            if ([] === $rows && 'entities' === $phase) {
+                $phase = 'media';
+                $cursor = 0;
+                continue;
+            }
+            if ([] === $rows) {
+                break;
+            }
+            foreach ($rows as $row) {
+                $result = $this->revertRow($job, $template, $row);
+                $counter = $result->counter();
+                if (null !== $counter) {
+                    $counters[$counter] = ($counters[$counter] ?? 0) + 1;
+                }
+                if ('reverted' === $counter && isset(RecordRow::UNDO[(string) $result->action])) {
+                    ++$undo[RecordRow::UNDO[(string) $result->action]];
+                }
+                $cursor = $row['id'];
+                $saved = $this->jobs->update($id, [
+                    'cursor_offset' => $cursor,
+                    'cursor_seq' => ++$done,
+                    'counters' => $counters,
+                    'stats' => ['undo' => $undo, 'phase' => $phase] + $stats,
+                ], $holder, ['running']);
+                if (! $saved) {
+                    return self::progress((array) $this->jobs->find($id), false);
+                }
+                if (0 === ($done % 10) && wp_cache_supports('flush_runtime')) {
+                    wp_cache_flush_runtime();
+                }
+                if ($budget->exhausted()) {
+                    $job = (array) $this->jobs->find($id);
+                    return self::progress($job, 'running' === $job['status']);
+                }
+            }
+        }
+
+        $patch = ['status' => 'completed', 'finished_at' => gmdate('Y-m-d H:i:s')];
+        if ($this->jobs->update($id, $patch, $holder, ['running'])) {
+            $stats = ['undo' => $undo, 'phase' => $phase] + $stats;
+            $this->finished(['counters' => $counters, 'stats' => $stats] + $patch + $job);
+        }
+
+        return self::progress((array) $this->jobs->find($id), false);
+    }
+
+    /**
+     * One journal row of a rollback: its row as a killed step left it, or reverted (or planned) now. A row that throws
+     * fails, and its entity is kept.
+     *
+     * @param array<string, mixed> $job
+     * @param Row                  $row
+     */
+    private function revertRow(array $job, Template $template, array $row): RecordRow
+    {
+        $id = (int) $job['id'];
+        $seq = $row['id'];
+        $prior = $this->records->find($id, $seq);
+        if (null !== $prior && RecordRow::WRITING !== $prior->status) {
+            // Finished before a step was killed, its counter not saved yet.
+            return $prior;
+        }
+        $mark = function (RecordRow $writing) use ($id, $seq): bool {
+            if (! $this->records->put($id, $seq, $writing)) {
+                throw new RuntimeException('The row could not be saved: ' . $this->records->lastError());
+            }
+            return true;
+        };
+        try {
+            $result = $this->revert->row($row, $job, $template, $prior, $mark);
+        } catch (Throwable $e) {
+            $result = new RecordRow(RecordRow::FAILED, $row['sourceKey'], $row['objectId'], $prior?->action, [], [
+                ['code' => 'internal', 'message' => $e->getMessage()],
+            ]);
+        }
+        $result->seq = $seq;
+        $counter = (string) $result->counter();
+        if (RecordRow::FAILED === $this->saved($id, $seq, $result, $counter) && RecordRow::FAILED !== $counter) {
+            // The row was refused: it counts as failed, as `saved()` wrote it.
+            return new RecordRow(RecordRow::FAILED, $result->sourceKey, $result->entityId, $result->action);
+        }
+
+        return $result;
     }
 
     /**
@@ -853,6 +1022,16 @@ final class JobRunner
     private static function runOf(array $job): int
     {
         return (int) ($job['stats']['run'] ?? 0);
+    }
+
+    /**
+     * Lets go of the files only the job reads, as it is deleted (retention, parity slice 7 spec R13).
+     *
+     * @param array<string, mixed> $job
+     */
+    public function forget(array $job): void
+    {
+        $this->release($job);
     }
 
     /**
@@ -1094,6 +1273,11 @@ final class JobRunner
             'sourceStored' => null !== $this->path($job),
             'warnings' => $job['warnings'],
             'error' => $job['error'],
+            // Parity slice 7 (spec R15): whether it can be rolled back, what undoes it, what it undoes and does.
+            'journal' => true === ($job['stats']['journal'] ?? false),
+            'rolledBackBy' => isset($job['stats']['rolledBackBy']) ? (int) $job['stats']['rolledBackBy'] : null,
+            'rollbackOf' => 'rollback' === $job['kind'] ? (int) $job['sourceRef'] : null,
+            'plan' => 'rollback' === $job['kind'] ? RollbackPlan::ofJob($job)->toArray() : null,
             'createdAt' => $job['createdAt'],
             'updatedAt' => $job['updatedAt'],
             'startedAt' => $job['startedAt'],

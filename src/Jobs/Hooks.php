@@ -20,7 +20,8 @@ use Throwable;
  *     schedule_id: ?string,
  *     owner: string,
  *     key: ?string,
- *     changes: list<array{field: string, before: mixed, after: mixed}>
+ *     changes: list<array{field: string, before: mixed, after: mixed}>,
+ *     rollback_of?: int
  * }
  * @phpstan-type Summary array{
  *     status: string,
@@ -39,7 +40,8 @@ final class Hooks
 
     /**
      * After a create (`action` `create`) or update (`update`), once the entity, its meta, terms and fingerprints are
-     * written. Returns the `hook_failed` warning when a listener threw, else null.
+     * written, or after a rollback puts an entity's values back (`restore`, with `rollback_of` the import). Returns the
+     * `hook_failed` warning when a listener threw, else null.
      *
      * @param  Context $context
      * @return array{code: string, message: string}|null
@@ -62,7 +64,8 @@ final class Hooks
     }
 
     /**
-     * Once, when a real job reaches `completed`, `failed` or `cancelled`. A listener that throws is logged.
+     * Once each time a real job's run reaches `completed`, `failed` or `cancelled`, an import (`kind` `import`) or a
+     * rollback (`rollback`). A listener that throws is logged.
      *
      * @param Summary $summary
      */

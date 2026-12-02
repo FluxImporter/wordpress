@@ -29,7 +29,7 @@ final class MigratorTest extends TestCase
 
         $queries = $calls[0]['queries'];
         self::assertIsArray($queries);
-        self::assertCount(6, $queries);
+        self::assertCount(7, $queries);
 
         $joined = implode("\n", $queries);
         self::assertStringContainsString('wp_fluximporter_schedules', $joined);
@@ -37,6 +37,7 @@ final class MigratorTest extends TestCase
         self::assertStringContainsString('wp_fluximporter_templates', $joined);
         self::assertStringContainsString('wp_fluximporter_jobs', $joined);
         self::assertStringContainsString('wp_fluximporter_records', $joined);
+        self::assertStringContainsString('wp_fluximporter_journal', $joined);
         self::assertStringContainsString('wp_fluximporter_files', $joined);
         self::assertStringNotContainsString('wp_fluximporter_logs', $joined);
         self::assertContains(

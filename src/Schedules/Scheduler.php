@@ -336,6 +336,12 @@ final class Scheduler
         } catch (Throwable $e) {
             ($this->log)('Flux Importer: clearing dry runs: ' . $e->getMessage());
         }
+        try {
+            // Jobs past retention go with their rows and journals, hourly (parity slice 7, spec R13).
+            $this->jobs->prune();
+        } catch (Throwable $e) {
+            ($this->log)('Flux Importer: pruning jobs: ' . $e->getMessage());
+        }
     }
 
     /**

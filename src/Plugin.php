@@ -441,6 +441,10 @@ final class Plugin
             static fn (): \FluxImporter\Jobs\RecordRepository => new \FluxImporter\Jobs\RecordRepository($wpdbRef),
         );
         $this->container->set(
+            \FluxImporter\Jobs\Journal::class,
+            static fn (): \FluxImporter\Jobs\Journal => new \FluxImporter\Jobs\Journal($wpdbRef),
+        );
+        $this->container->set(
             \FluxImporter\Jobs\JobRunner::class,
             static function (Container $c) use ($wpdbRef): \FluxImporter\Jobs\JobRunner {
                 $terms = new \FluxImporter\Importer\TermResolver();
@@ -463,8 +467,32 @@ final class Plugin
                         null,
                         \FluxImporter\Jobs\JobRunner::LOCK_TTL_SECONDS,
                     ),
+                    $c->get(\FluxImporter\Jobs\Journal::class),
+                    new \FluxImporter\Jobs\Revert(
+                        $writer,
+                        $c->get(\FluxImporter\Jobs\Journal::class),
+                        $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                    ),
                 );
             },
+        );
+        $this->container->set(
+            \FluxImporter\Jobs\Rollback::class,
+            static fn (Container $c): \FluxImporter\Jobs\Rollback => new \FluxImporter\Jobs\Rollback(
+                $c->get(\FluxImporter\Jobs\JobRepository::class),
+                $c->get(\FluxImporter\Jobs\JobRunner::class),
+                $c->get(\FluxImporter\Jobs\Journal::class),
+                $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
+            ),
+        );
+        $this->container->set(
+            \FluxImporter\Jobs\Retention::class,
+            static fn (Container $c): \FluxImporter\Jobs\Retention => new \FluxImporter\Jobs\Retention(
+                $c->get(\FluxImporter\Jobs\JobRepository::class),
+                $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                $c->get(\FluxImporter\Jobs\Journal::class),
+                $c->get(\FluxImporter\Jobs\JobRunner::class),
+            ),
         );
         $this->container->set(
             \FluxImporter\Template\TemplateFiles::class,
@@ -489,6 +517,7 @@ final class Plugin
                 new \FluxImporter\Api\Endpoints\JobsEndpoint(
                     $c->get(\FluxImporter\Jobs\JobRunner::class),
                     $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                    $c->get(\FluxImporter\Jobs\Rollback::class),
                 ),
         );
         $this->registerSourceServices();
@@ -655,6 +684,7 @@ final class Plugin
                 new \FluxImporter\Schedules\RunnerJobs(
                     $c->get(\FluxImporter\Jobs\JobRunner::class),
                     $c->get(\FluxImporter\Jobs\JobRepository::class),
+                    $c->get(\FluxImporter\Jobs\Retention::class),
                 ),
                 $c->get(\FluxImporter\Schedules\OptionLock::class),
             ),

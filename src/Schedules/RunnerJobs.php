@@ -8,6 +8,7 @@ use FluxImporter\Importer\JobException;
 use FluxImporter\Jobs\JobRepository;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\JobSource;
+use FluxImporter\Jobs\Retention;
 
 /**
  * The job runner as a schedule drives it (spec J15): `create()` with `origin` `schedule`, then a step within the
@@ -15,8 +16,14 @@ use FluxImporter\Jobs\JobSource;
  */
 final class RunnerJobs implements ScheduleJobs
 {
-    public function __construct(private readonly JobRunner $runner, private readonly JobRepository $jobs)
-    {
+    /** The transient that spaces retention runs an hour apart. */
+    public const PRUNED_TRANSIENT = 'flux_importer_retention_ran';
+
+    public function __construct(
+        private readonly JobRunner $runner,
+        private readonly JobRepository $jobs,
+        private readonly Retention $retention
+    ) {
     }
 
     public function create(string $templateId, JobSource $source, array $options): int
@@ -58,5 +65,14 @@ final class RunnerJobs implements ScheduleJobs
     public function clearDryRuns(): void
     {
         $this->runner->clearDryRuns();
+    }
+
+    public function prune(): void
+    {
+        if (false !== get_transient(self::PRUNED_TRANSIENT)) {
+            return;
+        }
+        set_transient(self::PRUNED_TRANSIENT, 1, HOUR_IN_SECONDS);
+        $this->retention->prune();
     }
 }

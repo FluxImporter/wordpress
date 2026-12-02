@@ -27,6 +27,7 @@ $tables = [
     $wpdb->prefix . 'fluximporter_logs',
     $wpdb->prefix . 'fluximporter_jobs',
     $wpdb->prefix . 'fluximporter_records',
+    $wpdb->prefix . 'fluximporter_journal',
     $wpdb->prefix . 'fluximporter_files',
 ];
 

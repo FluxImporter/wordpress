@@ -507,5 +507,6 @@ final class SchedulerTest extends TestCase
         self::assertFileExists($young);
         self::assertFileExists($namedPath, 'a part file a fetch names is kept, however old');
         self::assertSame(1, $this->h->jobs->clears, 'the sweep clears idle dry runs too');
+        self::assertSame(1, $this->h->jobs->prunes, 'and asks for retention (parity slice 7)');
     }
 }

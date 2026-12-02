@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace FluxImporter\Jobs;
 
 /**
- * EmDash's `Counters` (engine/types.ts, spec J3): every counter, 0 when absent.
+ * EmDash's `Counters` (engine/types.ts, spec J3): every counter, 0 when absent. A rollback counts the entities it
+ * reverted (`reverted`), kept (`conflict`, `locked`, `failed`) and found gone (`unchanged`).
  */
 final class JobCounters
 {
-    public const KEYS = ['created', 'updated', 'unchanged', 'locked', 'conflict', 'failed', 'filtered'];
+    public const KEYS = ['created', 'updated', 'unchanged', 'locked', 'conflict', 'failed', 'filtered', 'reverted'];
 
     /**
      * @param  array<string, mixed> $counters

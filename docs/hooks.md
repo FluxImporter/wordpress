@@ -5,16 +5,17 @@ stable from 1.0.0: a context key may be added in a later version, and none is re
 
 | Hook | Fires |
 | --- | --- |
-| `flux_importer/record_written` | After a record creates or updates an entity |
-| `flux_importer/record_removed` | After an entity is trashed, unpublished or deleted by an import (reserved) |
-| `flux_importer/job_finished` | Once each time a real import's run ends |
+| `flux_importer/record_written` | After a record creates or updates an entity, or a rollback restores one |
+| `flux_importer/record_removed` | After a rollback deletes an entity an import created (and, later, an import's missing-records phase trashes or unpublishes one) |
+| `flux_importer/job_finished` | Once each time a real import's or rollback's run ends |
 
 The constants are on `FluxImporter\Jobs\Hooks`: `Hooks::RECORD_WRITTEN`, `Hooks::RECORD_REMOVED` and
 `Hooks::JOB_FINISHED`.
 
 ## What every listener must know
 
-- **Dry runs fire nothing.** A dry run plans every record and writes nothing, so no hook runs.
+- **Dry runs fire nothing.** A dry run plans every record and writes nothing, so no hook runs. A dry rollback, which
+  counts what a rollback would do, fires nothing either.
 - **Delivery is at least once.** An import runs in steps. If PHP stops a step after a record was written and its hook
   ran, but before the record was marked done, the next step finishes that record (writing it again only if the first
   write didn't complete) and fires its hook again. Write listeners that are safe to run twice for the same record:
@@ -39,15 +40,19 @@ An update writes only the fields that changed, so one that changes only meta or 
 | Key | Type | Value |
 | --- | --- | --- |
 | `entity` | `string` | `post`, `user` or `term` |
-| `action` | `string` | `create` or `update` |
-| `job_id` | `int` | The import job |
+| `action` | `string` | `create`, `update`, or `restore` when a rollback put back the values the entity had before an import |
+| `job_id` | `int` | The import job, or for `restore` the rollback job |
 | `template_id` | `string` | The template the job ran |
 | `schedule_id` | `?string` | The schedule that started the job (a UUID), or null |
 | `owner` | `string` | The template's `owner`, or `''` |
 | `key` | `?string` | The record's key value |
 | `changes` | `list<array{field: string, before: mixed, after: mixed}>` | The fields the record changed; on a create, every field it set, with `before` null. A mapped `user_pass` is never passed: its `after` is the marker `"[set]"`, whatever type the template gives it |
 
-A record the import finds unchanged writes nothing and fires nothing.
+| `rollback_of` | `int` | Only for `restore`: the import the rollback undoes |
+
+A record the import finds unchanged writes nothing and fires nothing. A rollback fires `restore` for each entity it
+gives its earlier values back to, including one it brings back from the Trash, after the values are written; an entity
+it keeps because it changed since the import fires nothing.
 
 ```php
 add_action( 'flux_importer/record_written', function ( int $id, array $context ): void {
@@ -65,8 +70,10 @@ add_action( 'flux_importer/record_written', function ( int $id, array $context )
 do_action( 'flux_importer/record_removed', int $object_id, array $context );
 ```
 
-Reserved for the import's missing-records phase and for rollbacks, which come in a later version. Its context is
-`record_written`'s, with `action` `trash`, `unpublish` or `delete`.
+Runs after a rollback deletes an entity the import created (`action` `delete`), or moves to the Trash a post the
+import may not have finished creating (`trash`). Its context is `record_written`'s, with `job_id` the rollback job and
+`rollback_of` the import, and `changes` empty. The import's missing-records phase, in a later version, will fire it
+with `action` `trash` or `unpublish`.
 
 ## `flux_importer/job_finished`
 
@@ -74,7 +81,7 @@ Reserved for the import's missing-records phase and for rollbacks, which come in
 do_action( 'flux_importer/job_finished', int $job_id, array $summary );
 ```
 
-Runs once each time a run ends; listeners must be idempotent. A run ends when the import reaches `completed`,
+Runs once each time a run ends; listeners must be idempotent. A run ends when the import or rollback reaches `completed`,
 `failed` or `cancelled`. A failed import that is resumed starts a new run, so when that run ends this runs again with
 its new status. Cancelling an import that had already failed ends no run, so nothing runs. The same run is never
 announced twice, however often it is finalised.
@@ -82,11 +89,11 @@ announced twice, however often it is finalised.
 | Key | Type | Value |
 | --- | --- | --- |
 | `status` | `string` | `completed`, `failed` or `cancelled` |
-| `counters` | `array<string, int>` | `created`, `updated`, `unchanged`, `locked`, `conflict`, `failed`, `filtered` |
+| `counters` | `array<string, int>` | `created`, `updated`, `unchanged`, `locked`, `conflict`, `failed`, `filtered`, `reverted` (a rollback's entities deleted, restored or brought back) |
 | `template_id` | `string` | The template the job ran |
 | `schedule_id` | `?string` | The schedule that started the job, or null |
 | `origin` | `string` | `wizard`, `schedule`, `cli` or `api` |
-| `kind` | `string` | `import` |
+| `kind` | `string` | `import`, or `rollback` (a rollback can be paused and resumed, not cancelled) |
 
 ```php
 add_action( 'flux_importer/job_finished', function ( int $job_id, array $summary ): void {
