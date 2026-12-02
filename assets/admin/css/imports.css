@@ -314,6 +314,11 @@
 	background: #f6f7f7;
 }
 
+.flux-imports-badge.is-rolled-back {
+	border-color: #8c8f94;
+	background: #f0f0f1;
+}
+
 /* The Jobs tab's table (parity slice 6). */
 .flux-imports-jobs td {
 	vertical-align: top;
@@ -489,5 +494,78 @@
 }
 
 .flux-imports-plan .flux-imports-dialog__actions {
+	flex-wrap: wrap;
+}
+
+/* Rolling back an import (parity slice 7, Rollback.dc.html). */
+.flux-imports-dialog.flux-imports-rollback {
+	width: 100%;
+	max-width: 560px;
+}
+
+.flux-imports-rollback__body {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.flux-imports-rollback__tiles {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	gap: 8px;
+	margin: 0;
+}
+
+.flux-imports-rollback__tile {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px solid #dcdcde;
+	border-radius: 2px;
+}
+
+.flux-imports-rollback__tile strong {
+	font-size: 20px;
+	line-height: 1.2;
+	font-variant-numeric: tabular-nums;
+}
+
+.flux-imports-rollback__tile.is-todelete strong {
+	color: #b32d2e;
+}
+
+.flux-imports-rollback__tile.is-kept {
+	border-color: #dba617;
+}
+
+.flux-imports-rollback__words {
+	font-weight: 600;
+}
+
+.flux-imports-rollback__meter {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.flux-imports-rollback__meter progress {
+	width: 100%;
+}
+
+.flux-imports-rollback__done {
+	margin: 0;
+}
+
+.flux-imports-rollback__line {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 0 0 2px;
+	font-variant-numeric: tabular-nums;
+}
+
+.flux-imports-rollback .flux-imports-dialog__actions {
 	flex-wrap: wrap;
 }

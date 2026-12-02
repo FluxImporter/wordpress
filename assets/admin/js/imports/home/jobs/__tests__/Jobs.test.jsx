@@ -936,4 +936,59 @@ describe( 'JobsTab after review', () => {
 			screen.getByText( 'Older', { selector: '[data-job="1"]' } )
 		).not.toHaveFocus();
 	} );
+
+	it( 'keeps the focus Load more wants when an older read fails after it', async () => {
+		let failOlder;
+		let releaseThird;
+		let fifth = 0;
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'GET jobs?cursor=5': () => {
+				fifth += 1;
+				const page = {
+					items: [ job( { id: 4, templateName: 'Fourth' } ) ],
+					hasMore: true,
+					total: 3,
+				};
+				// The second read is a poll's, which fails once Load more has taken over.
+				return 2 === fifth
+					? new Promise( ( _, reject ) => {
+							failOlder = () => reject( new Error( 'offline' ) );
+					  } )
+					: Promise.resolve( page );
+			},
+			'GET jobs?cursor=4': () =>
+				new Promise( ( resolve ) => {
+					releaseThird = () =>
+						resolve( {
+							items: [ job( { id: 3, templateName: 'Third' } ) ],
+							hasMore: false,
+							total: 3,
+						} );
+				} ),
+		} );
+		const { rerender } = render(
+			<JobsTab list={ ready( [ job( { id: 5 } ) ], 3 ) } />
+		);
+		fireEvent.click( screen.getByRole( 'button', { name: 'Load more' } ) );
+		expect( await screen.findByText( 'Fourth' ) ).toBeInTheDocument();
+
+		// A poll reads the list again; before it answers, Load more is pressed.
+		rerender( <JobsTab list={ ready( [ job( { id: 5 } ) ], 3 ) } /> );
+		await act( async () => {} );
+		const more = screen.getByRole( 'button', { name: 'Load more' } );
+		more.focus();
+		fireEvent.click( more );
+		await act( async () => {} );
+		// The poll's read fails after Load more took over: it is superseded, and says nothing.
+		await act( async () => failOlder() );
+		await act( async () => releaseThird() );
+
+		expect( await screen.findByText( 'Third' ) ).toBeInTheDocument();
+		await waitFor( () =>
+			expect(
+				screen.getByText( 'Third', { selector: '[data-job="3"]' } )
+			).toHaveFocus()
+		);
+	} );
 } );

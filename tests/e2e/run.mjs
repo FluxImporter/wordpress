@@ -45,6 +45,8 @@ if ( '1' !== process.env.FLUX_E2E_ACK_SETTINGS_RESET ) {
 
 const CSV_FIXTURE = `${ HERE }/fixture-semicolons.csv`;
 const NAME = `E2E Semicolons ${ Date.now() }`;
+// The rollback dialog's screenshots are named after the admin colour scheme the walk runs under.
+const SCHEME = process.env.FLUX_E2E_SCHEME || 'default';
 
 const consoleErrors = [];
 const pageErrors = [];
@@ -167,7 +169,8 @@ async function removeWalkPosts() {
 		}
 		return statuses;
 	}, ids );
-	if ( gone.some( ( status ) => 200 !== status ) ) {
+	// A post the walk's rollback deleted is gone already (404).
+	if ( gone.some( ( status ) => 200 !== status && 404 !== status ) ) {
 		throw new Error( `deleting posts ${ ids.join( ', ' ) } answered ${ gone.join( ', ' ) }` );
 	}
 	return `deleted posts ${ ids.join( ', ' ) || '(none)' } of job ${ real }`;
@@ -438,6 +441,79 @@ try {
 			}
 		}
 		return 'three posts, one per record';
+	} );
+
+	// The import is rolled back from its row: the dialog's dry rollback counts the 3 posts to
+	// delete, Roll back 3 entries deletes them, and the rows say Rolled back and Rollback of.
+	await step( page, 'jobs-dry-rollback-and-rollback', async () => {
+		await page.setViewportSize( { width: 1280, height: 900 } );
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		const real = ( await rest( 'GET', `jobs/${ jobId }` ) ).body.startedAs;
+		await importsApp().getByRole( 'button', { name: `Roll back ${ NAME }` } ).click();
+		const dialog = page.getByRole( 'dialog', { name: `Roll back ${ NAME }?` } );
+		await dialog.waitFor( { timeout: 10000 } );
+		await dialog.getByText( 'A dry rollback found 3 entries. 3 will change.' ).waitFor( { timeout: 30000 } );
+		const tiles = await dialog.locator( '.flux-imports-rollback__tiles' ).innerText();
+		if ( ! /3\s+to delete/.test( tiles ) || /to restore|kept/.test( tiles ) ) {
+			throw new Error( `the dry rollback's tiles read "${ tiles.replace( /\n/g, ' ' ) }"` );
+		}
+		for ( const width of [ 1280, 390 ] ) {
+			await page.setViewportSize( { width, height: 900 } );
+			await page.waitForTimeout( 500 );
+			const sideways = await page.evaluate( () => {
+				const frame = document.querySelector( '.flux-imports-rollback' );
+				return {
+					page: document.documentElement.scrollWidth - window.innerWidth,
+					frame: frame ? frame.scrollWidth - frame.clientWidth : 0,
+				};
+			} );
+			if ( sideways.page > 0 || sideways.frame > 0 ) {
+				throw new Error( `sideways scroll at ${ width }px: ${ JSON.stringify( sideways ) }` );
+			}
+			await shot( page, `rollback-dialog-${ SCHEME }-${ width }` );
+		}
+		await page.setViewportSize( { width: 1280, height: 900 } );
+		await dialog.getByRole( 'button', { name: 'Roll back 3 entries' } ).click();
+		const finished = page.getByRole( 'dialog', { name: `Rolling back ${ NAME }` } );
+		await finished.getByText( 'Rollback finished.', { exact: true } ).last().waitFor( { timeout: 30000 } );
+		const progress = await finished.innerText();
+		if ( ! /3 of 3 entries/.test( progress ) || ! /Deleted\s+3 of 3/.test( progress ) ) {
+			throw new Error( `the rollback's progress reads "${ progress.replace( /\n/g, ' ' ) }"` );
+		}
+		await page.waitForTimeout( 400 );
+		await shot( page, `rollback-finished-${ SCHEME }` );
+		await finished.getByText( 'Close', { exact: true } ).click();
+		await finished.waitFor( { state: 'detached', timeout: 10000 } );
+		await page.waitForTimeout( 300 );
+		const focused = await page.evaluate( () => document.activeElement?.getAttribute( 'data-job' ) );
+		if ( String( real ) !== focused ) {
+			throw new Error( `focus went to ${ focused }, not the import's row ${ real }` );
+		}
+		const rows = importsApp().locator( '.flux-imports-jobs tbody tr' );
+		await rows.filter( { hasText: `Rollback of ${ NAME }` } ).first().getByText( '3 deleted' ).waitFor( { timeout: 10000 } );
+		await rows.filter( { hasText: NAME } ).filter( { hasText: 'Rolled back' } ).first().waitFor( { timeout: 10000 } );
+		const view = await rest( 'GET', `jobs/${ real }` );
+		const rolledBackBy = view.body.rolledBackBy;
+		const done = await rest( 'GET', `jobs/${ rolledBackBy }/records?filter=change` );
+		const deleted = done.body.items.filter( ( r ) => 'reverted' === r.status && 'delete' === r.action );
+		if ( 3 !== deleted.length ) {
+			throw new Error( `the rollback's rows: ${ JSON.stringify( done.body ).slice( 0, 300 ) }` );
+		}
+		const again = await rest( 'POST', `jobs/${ real }/rollback`, { dryRun: true } );
+		if ( 409 !== again.status ) {
+			throw new Error( `a second rollback answered ${ again.status }` );
+		}
+		return `import ${ real } rolled back by ${ rolledBackBy }: 3 posts deleted; a second rollback refused`;
+	} );
+
+	await step( page, 'verify-posts-rolled-back', async () => {
+		await page.goto( `${ ADMIN }/edit.php?post_type=post&s=Semicolon`, { waitUntil: 'networkidle' } );
+		const left = await page.locator( '#the-list tr' ).filter( { hasText: 'Semicolon Lamp' } ).count();
+		if ( left > 0 ) {
+			throw new Error( 'a rolled-back post is still listed' );
+		}
+		return 'the three posts are gone';
 	} );
 
 	// ---------------------------------------------------------- imports home

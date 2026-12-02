@@ -7,7 +7,12 @@ CSV through `flux-importer/v1` (the wizard comes with Task 15). A real run
 without a dry run is refused. On the Jobs tab it opens the dry run's plan, which
 runs the dry run and shows the three records it would create, then Run import
 runs the import from the page; the row says Completed with 3 created, and the
-posts are checked.
+posts are checked. Roll back on the import's row then opens the rollback dialog:
+its dry rollback counts 3 to delete (screenshots at 1280 and 390 px, named
+after `FLUX_E2E_SCHEME`, with no sideways scroll), Roll back 3 entries deletes
+the posts, focus returns to the row, the rows say Rolled back and Rollback of,
+and a second rollback is refused. Since the rollback deletes what the import
+made, the walk can run twice in a row.
 
 It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
 px wide: each tab, its count against the route's `total`, no New import while
@@ -81,6 +86,7 @@ page errors or failing `wp-json` requests.
 | `WP_BASE` | `https://test.test` | A different local site |
 | `WP_USER` / `WP_PASS` | `e2ebot` / `E2eBot!Pass123` | A different login |
 | `CHROME_PATH` | Playwright's own | The installed browser build does not match the installed `playwright` version |
+| `FLUX_E2E_SCHEME` | `default` | Names the rollback dialog's screenshots after the admin colour scheme (`midnight`) |
 
 The hostname in `WP_BASE` is mapped to `127.0.0.1` with Chromium's
 `--host-resolver-rules`, so a `.test` domain works without touching
