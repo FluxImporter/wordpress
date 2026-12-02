@@ -560,6 +560,111 @@ try {
 		return 'the three posts are in the Trash, where they can be restored';
 	} );
 
+	// Parity slice 8: a template that removes missing entries. The first feed creates three posts;
+	// the second lists two, so its plan has one to remove (Move to Trash), and Run import trashes
+	// it: the row reads "1 removed". Everything it made is deleted after.
+	await step( page, 'jobs-missing-entries-removed', async () => {
+		const missingName = `${ NAME } missing`;
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+		await importsApp().waitFor( { timeout: 20000 } );
+		const upload = ( text ) =>
+			page.evaluate( async ( body ) => {
+				const { restUrl, restNonce } = window.fluxImporterMain;
+				const form = new FormData();
+				form.append( 'file', new File( [ body ], 'missing.csv', { type: 'text/csv' } ) );
+				const res = await fetch( restUrl + 'files', {
+					method: 'POST',
+					headers: { 'X-WP-Nonce': restNonce },
+					body: form,
+				} );
+				return ( await res.json() ).data.id;
+			}, text );
+		const drive = async ( id ) => {
+			for ( let i = 0; i < 50; i++ ) {
+				const ran = await rest( 'POST', `jobs/${ id }/run` );
+				if ( ! ran.body.more ) {
+					return ran.body;
+				}
+			}
+			throw new Error( `job ${ id } never ended` );
+		};
+		const stamp = Date.now();
+		const rows = ( keys ) =>
+			'sku,name\n' + keys.map( ( k ) => `walk-missing-${ stamp }-${ k },Missing walk ${ k }` ).join( '\n' ) + '\n';
+		const saved = await rest( 'POST', 'templates', {
+			name: missingName,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: { post_title: { type: 'text', from: 'name' } },
+				rules: { owner: `walk-missing-${ stamp }`, missing: { action: 'trash', maxPercent: 50 } },
+			},
+		} );
+		if ( 201 !== saved.status ) {
+			throw new Error( `the template answered ${ saved.status }: ${ JSON.stringify( saved.body ).slice( 0, 200 ) }` );
+		}
+		const missingTemplate = saved.body.template;
+		const made = [];
+		try {
+			const first = await rest( 'POST', 'jobs', { templateId: missingTemplate.id, fileId: await upload( rows( [ 1, 2, 3 ] ) ), dryRun: true } );
+			await drive( first.body.id );
+			const firstReal = await rest( 'POST', `jobs/${ first.body.id }/start` );
+			const firstDone = await drive( firstReal.body.id );
+			if ( 3 !== firstDone.counters.created ) {
+				throw new Error( `the first feed created ${ firstDone.counters.created }` );
+			}
+			const created = await rest( 'GET', `jobs/${ firstReal.body.id }/records?limit=50` );
+			made.push( ...created.body.items.map( ( r ) => r.entityId ) );
+
+			const second = await rest( 'POST', 'jobs', { templateId: missingTemplate.id, fileId: await upload( rows( [ 1, 2 ] ) ), dryRun: true } );
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().locator( '.flux-imports-dry-runs summary' ).click();
+			await importsApp().locator( `[data-dry-run="${ second.body.id }"]` ).click();
+			const dialog = page.getByRole( 'dialog', { name: `Dry run of ${ missingName }` } );
+			await dialog.waitFor( { timeout: 10000 } );
+			await dialog.getByText( 'Move to Trash' ).waitFor( { timeout: 30000 } );
+			const counts = await dialog.locator( '.flux-imports-plan__tiles' ).innerText();
+			if ( ! /1\s+to remove/.test( counts ) ) {
+				throw new Error( `the plan's counts read "${ counts.replace( /\n/g, ' ' ) }"` );
+			}
+			await dialog.getByText( 'status: publish → trashed' ).waitFor( { timeout: 10000 } );
+			await page.waitForTimeout( 400 );
+			await shot( page, `jobs-missing-plan-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Run import' } ).click();
+			await dialog.waitFor( { state: 'detached', timeout: 10000 } );
+			const row = importsApp().locator( '.flux-imports-jobs tbody tr' ).filter( { hasText: missingName } ).first();
+			await row.getByText( 'Completed' ).waitFor( { timeout: 30000 } );
+			await row.getByText( /1 removed/ ).waitFor( { timeout: 10000 } );
+			await page.waitForTimeout( 400 );
+			await shot( page, `jobs-missing-removed-${ SCHEME }` );
+			const trashed = await page.evaluate( async ( id ) => {
+				const { restUrl, restNonce } = window.fluxImporterMain;
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				const res = await fetch( `${ core }posts/${ id }?context=edit`, { headers: { 'X-WP-Nonce': restNonce } } );
+				return ( await res.json() ).status;
+			}, made[ 2 ] );
+			if ( 'trash' !== trashed ) {
+				throw new Error( `the missing post is ${ trashed }` );
+			}
+			return `plan: 1 to remove (Move to Trash); the import row reads 1 removed; post ${ made[ 2 ] } is in the Trash`;
+		} finally {
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.fluxImporterMain;
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const id of ids ) {
+					await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, made );
+			const listed = await rest( 'GET', 'templates' );
+			for ( const item of ( listed.body.items ?? [] ).filter( ( t ) => t.name === missingName ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
 	// ---------------------------------------------------------- imports home
 	// Jobs and Templates show what the run above made; Sources and Schedules are empty
 	// until the steps below add one of each.

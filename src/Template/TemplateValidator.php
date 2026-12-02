@@ -974,6 +974,10 @@ final class TemplateValidator
             }
             $seen[$name] = true;
         }
+        if (isset($rules['missing']) && 'post' !== ($t->entity() ?? 'post')) {
+            // Parity slice 8 (spec M6): users and terms have no Trash and no status to unpublish.
+            $problems[] = 'rules.missing applies only to a post target';
+        }
 
         return $problems;
     }

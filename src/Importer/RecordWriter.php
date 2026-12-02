@@ -114,10 +114,10 @@ final class RecordWriter
         }
 
         // A new entity gets its key (and owner) as it is inserted, so a step killed straight after finds it again
-        // (spec J10).
+        // (spec J10). The owner is stamped only then (parity slice 8, spec M5): an update never stamps it.
         $keys = [Migrator::META_KEY => $key];
         $owner = $t->owner();
-        if (null !== $owner) {
+        if (null !== $owner && null === $existing) {
             $keys[Migrator::META_OWNER] = $owner;
         }
         $sendSlug = null !== $mapped->slug && $sends('slug');
@@ -178,6 +178,51 @@ final class RecordWriter
         $keyField = is_string($t->key()['from'] ?? null) ? (string) $t->key()['from'] : 'key';
 
         return FindExistingPostFilter::filter($this->lookup($entity, $hint, $key), $key, $keyField, $hint);
+    }
+
+    /**
+     * The post of the template's type in the Trash whose key is `$key` (parity slice 8, spec M18), or null. Asked only
+     * when `find()` found none.
+     */
+    public function trashed(Template $t, string $key): ?int
+    {
+        if ('post' !== ($t->entity() ?? 'post')) {
+            return null;
+        }
+        // phpcs:disable WordPress.DB.SlowDBQuery.slow_db_query_meta_key, WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- the key lookup
+        $ids = get_posts([
+            'post_type' => self::hint($t),
+            'post_status' => 'trash',
+            'meta_key' => Migrator::META_KEY,
+            'meta_value' => $key,
+            'posts_per_page' => 1,
+            'fields' => 'ids',
+            'no_found_rows' => true,
+            'suppress_filters' => true,
+        ]);
+        // phpcs:enable
+
+        return [] !== $ids ? (int) $ids[0] : null;
+    }
+
+    /**
+     * Sets a post's status alone (the missing phase's unpublish, spec M13): its text is kept as it is stored, past
+     * kses, as an update that doesn't send it keeps it. Null once set; the error otherwise.
+     */
+    public static function setStatus(int $id, string $status): ?string
+    {
+        $args = ['ID' => $id, 'post_status' => $status];
+        $kept = self::keepStored($id, $args);
+        try {
+            $result = wp_update_post(wp_slash($args), true);
+        } finally {
+            remove_filter('wp_insert_post_data', $kept, PHP_INT_MAX);
+        }
+        if ($result instanceof WP_Error) {
+            return $result->get_error_message();
+        }
+
+        return (int) $result > 0 ? null : 'WordPress returned no post';
     }
 
     /**

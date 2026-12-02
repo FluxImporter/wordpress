@@ -31,7 +31,18 @@ final class EntitySnapshotTest extends TestCase
 
         self::assertSame([
             'core' => ['post_title', 'post_status', 'post_name'],
-            'meta' => ['_flux_importer_key', '_flux_importer_id', '_flux_importer_fp', 'price', 'colour', '_colour'],
+            'meta' => [
+                '_flux_importer_key',
+                '_flux_importer_id',
+                '_flux_importer_fp',
+                '_flux_importer_owner_source',
+                '_flux_importer_job',
+                '_flux_importer_written',
+                '_flux_importer_missing',
+                'price',
+                'colour',
+                '_colour',
+            ],
             'acf' => [],
             'taxonomies' => ['category'],
             'unjournaled' => [],

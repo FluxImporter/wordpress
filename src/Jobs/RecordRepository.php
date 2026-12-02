@@ -103,6 +103,48 @@ final class RecordRepository
     }
 
     /**
+     * The failed rows before `$beforeSeq` with no key (parity slice 8, spec M8): records whose key couldn't be read.
+     */
+    public function unkeyed(int $jobId, int $beforeSeq): int
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT COUNT(*) FROM {$t} WHERE job_id = %d AND seq < %d AND status = %s AND source_key IS NULL",
+            $jobId,
+            $beforeSeq,
+            RecordRow::FAILED,
+        );
+
+        return (int) $this->wpdb->get_var((string) $sql);
+    }
+
+    /**
+     * Which of `$keys` a row of the job before `$beforeSeq` has (parity slice 8, spec M10): the keys in the feed.
+     *
+     * @param  list<string> $keys
+     * @return list<string>
+     */
+    public function seen(int $jobId, int $beforeSeq, array $keys): array
+    {
+        if ([] === $keys) {
+            return [];
+        }
+        $t = $this->table();
+        $in = implode(', ', array_fill(0, count($keys), '%s'));
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- one %s a key
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT DISTINCT source_key FROM {$t} WHERE job_id = %d AND seq < %d AND source_key IN ({$in})",
+            $jobId,
+            $beforeSeq,
+            ...$keys,
+        );
+
+        return array_values(array_map('strval', (array) $this->wpdb->get_col((string) $sql)));
+    }
+
+    /**
      * How many rows the job has, all or of one status (or `CHANGE`).
      *
      * @phpstan-impure
@@ -171,8 +213,8 @@ final class RecordRepository
         }
         if (self::CHANGE === $status) {
             return [
-                " AND (status IN ('created', 'updated', 'reverted') OR (status = 'planned'"
-                . " AND action IN ('create', 'update', 'delete', 'restore', 'recover')))",
+                " AND (status IN ('created', 'updated', 'reverted', 'removed') OR (status = 'planned'"
+                . " AND action IN ('create', 'update', 'delete', 'restore', 'recover', 'trash', 'unpublish')))",
                 [],
             ];
         }

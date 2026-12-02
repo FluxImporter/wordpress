@@ -1,0 +1,152 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Jobs;
+
+use FluxImporter\Jobs\Missing;
+use FluxImporter\Jobs\Rules;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * `Rules` and `Missing`'s pure parts are EmDash's (`engine/rules.ts`, `engine/missing.ts`, `engine/jobs.ts`): every
+ * case of the shared `rules-cases.json` answers the same here (spec M1, M2, M4, M7, M8, M11).
+ */
+final class RulesTest extends TestCase
+{
+    private const FIXTURE = __DIR__ . '/../../Fixtures/shared/rules-cases.json';
+
+    /**
+     * @return array<string, array{0: string, 1: array<string, mixed>}>
+     */
+    public static function cases(): array
+    {
+        $all = json_decode((string) file_get_contents(self::FIXTURE), true, 512, JSON_THROW_ON_ERROR);
+        $rows = [];
+        foreach ((array) $all as $fn => $cases) {
+            foreach ((array) $cases as $i => $case) {
+                $rows[sprintf('%s %d', $fn, $i)] = [(string) $fn, (array) $case];
+            }
+        }
+
+        return $rows;
+    }
+
+    public function test_the_fixture_holds_every_function(): void
+    {
+        $fns = array_values(array_unique(array_column(self::cases(), 0)));
+        self::assertSame(
+            ['modeSkip', 'narrowRecord', 'editedMappings', 'sameFields', 'protectPlan', 'missingLimit', 'enterMissing', 'count'],
+            $fns,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $c
+     */
+    #[DataProvider('cases')]
+    public function test_matches_emdash_rules_cases(string $fn, array $c): void
+    {
+        match ($fn) {
+            'modeSkip' => self::assertSame($c['warning'], Rules::modeSkip(
+                (string) $c['mode'],
+                $c['entry']['id'] ?? null,
+                $c['existing']['status'] ?? null,
+                $c['existing']['entryId'] ?? null,
+            )),
+            'narrowRecord' => self::assertSame(
+                array_values(array_filter(
+                    self::recordNames($c['record']),
+                    static fn (string $n): bool => in_array($n, $c['names'], true)
+                        || ('publishAt' === $n && array_key_exists('publishAt', $c['narrowed'])),
+                )),
+                Rules::narrow(self::recordNames($c['record']), $c['keep']),
+            ),
+            'editedMappings' => self::assertSame($c['edited'], Rules::edited($c['names'], $c['stored'], $c['current'])),
+            'sameFields' => self::assertSame($c['same'], Rules::sameFields($c['a'], $c['b'])),
+            'protectPlan' => self::assertSame($c['result'], Rules::protect(
+                $c['plan'],
+                ['post_title', 'meta:price', 'post_excerpt', 'slug', 'taxonomies.category', 'taxonomies.post_tag'],
+                $c['guarded'],
+            )),
+            'missingLimit' => self::assertSame($c['limit'], Rules::missingLimit($c['missing'], $c['option'])),
+            'enterMissing' => self::assertSame($c['result'], self::entered($c)),
+            'count' => self::assertSame(self::counted($c), self::threshold($c)),
+            default => self::fail('Unknown function ' . $fn),
+        };
+    }
+
+    /**
+     * The mapping names of a fixture record, in `RecordPlanner::mappedValues()`'s order: fields, slug, `publishAt`,
+     * taxonomies.
+     *
+     * @param  array<string, mixed> $record
+     * @return list<string>
+     */
+    private static function recordNames(array $record): array
+    {
+        return array_merge(
+            array_keys($record['data']),
+            isset($record['slug']) ? ['slug'] : [],
+            array_key_exists('publishAt', $record) ? ['publishAt'] : [],
+            array_map(static fn (string $n): string => 'taxonomies.' . $n, array_keys($record['links']['taxonomies'] ?? [])),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed> $c
+     * @return array<string, mixed>
+     */
+    private static function entered(array $c): array
+    {
+        $entry = Missing::entry($c['limit'], (int) $c['unkeyed'], $c['counters']);
+
+        return [
+            'done' => ! $entry['enter'],
+            'verdict' => null === $entry['warning'] ? null : 'skipped',
+            'stage' => $entry['enter'] ? 'count' : (null === $entry['warning'] ? null : 'done'),
+            'warnings' => null === $entry['warning'] ? [] : [$entry['warning']],
+        ];
+    }
+
+    /**
+     * What the fixture's count stage ends with: the verdict, the stage after it and the warning.
+     *
+     * @param  array<string, mixed> $c
+     * @return array<string, mixed>
+     */
+    private static function counted(array $c): array
+    {
+        return [
+            'verdict' => $c['result']['verdict'],
+            'stage' => $c['result']['stage'],
+            'warnings' => $c['result']['warnings'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed> $c
+     * @return array<string, mixed>
+     */
+    private static function threshold(array $c): array
+    {
+        if ($c['foreign']) {
+            return ['verdict' => 'refused', 'stage' => 'done', 'warnings' => [Missing::foreignWarning('shop-feed', 'S2')]];
+        }
+        $t = Missing::threshold(
+            (int) $c['found'],
+            (int) $c['owned'],
+            (int) $c['created'],
+            (bool) $c['dryRun'],
+            (int) $c['maxPercent'],
+            'shop-feed',
+        );
+
+        return [
+            'verdict' => $t['verdict'],
+            'stage' => $t['stage'],
+            'warnings' => null === $t['warning'] ? [] : [$t['warning']],
+        ];
+    }
+}
