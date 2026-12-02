@@ -49,6 +49,8 @@
         <exclude-pattern>src/Jobs/*</exclude-pattern>
         <!-- Media from URLs (parity slice 9) ports EmDash's media the same way. -->
         <exclude-pattern>src/Media/*</exclude-pattern>
+        <!-- Block layouts (parity slice 10) port EmDash's layouts the same way. -->
+        <exclude-pattern>src/Blocks/*</exclude-pattern>
     </rule>
     <rule ref="Squiz.Commenting.FunctionComment.MissingParamName">
         <exclude-pattern>src/Template/*</exclude-pattern>

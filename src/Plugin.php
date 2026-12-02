@@ -530,6 +530,11 @@ final class Plugin
                 ),
         );
         $this->container->set(
+            \FluxImporter\Api\Endpoints\LayoutsEndpoint::class,
+            static fn (): \FluxImporter\Api\Endpoints\LayoutsEndpoint =>
+                new \FluxImporter\Api\Endpoints\LayoutsEndpoint(),
+        );
+        $this->container->set(
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\JobsEndpoint =>
                 new \FluxImporter\Api\Endpoints\JobsEndpoint(
@@ -568,6 +573,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
             \FluxImporter\Api\Endpoints\SettingsEndpoint::class,
             \FluxImporter\Api\Endpoints\AiEndpoint::class,
+            \FluxImporter\Api\Endpoints\LayoutsEndpoint::class,
         ];
         $this->container->set(
             RestController::class,

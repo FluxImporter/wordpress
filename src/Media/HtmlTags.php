@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Media;
 
+use ReflectionException;
+use ReflectionProperty;
 use WP_HTML_Span;
 use WP_HTML_Tag_Processor;
 use WP_HTML_Text_Replacement;
@@ -13,8 +15,14 @@ use WP_HTML_Text_Replacement;
  * M1; fix round 2, N2 and N3): it reads and writes attributes as the browser parses them, and adds what the API leaves
  * out, removing what it stands on. As core's own `remove_token()` subclass does, it reads the bookmark's span and adds
  * a text replacement; a span is removed only when it holds the whole tag (`removable()`), so a change in WordPress's
- * internals fails safe. Read the HTML back (`get_updated_html()`) only once the walk is done: WordPress 6.5 can't
- * re-parse from a token that was removed.
+ * internals fails safe. Callers read the HTML back (`get_updated_html()`) only once the walk is done: WordPress 6.5
+ * can't re-parse from a token that was removed. Core itself applies its queue in the middle of a walk once more than
+ * 1,000 edits wait, so before a removal or a text replacement this class applies the queue itself while the token it
+ * stands on is still whole (`FLUSH_AT`; Task 12 re-review N10).
+ *
+ * Parity slice 10 adds text: `token()` reads the source of the token the processor stands on and `replaceToken()`
+ * replaces it (a text node of a block layout), and `cutIncomplete()` cuts the HTML from an unfinished token to its end
+ * (Task 12 re-review N11).
  */
 final class HtmlTags extends WP_HTML_Tag_Processor
 {
@@ -23,6 +31,9 @@ final class HtmlTags extends WP_HTML_Tag_Processor
 
     private const BOOKMARK = 'flux-importer-remove';
 
+    /** The queued edits applied before a removal: under core's 1,000, with room for the tag's own attribute edits. */
+    public const FLUSH_AT = 900;
+
     /**
      * Removes the tag the processor stands on, from the HTML `get_updated_html()` returns: a void element (`<img>`),
      * or one the processor reads whole with its content and closer (`<script>`, `<style>`, `<iframe>`). False, with
@@ -30,6 +41,7 @@ final class HtmlTags extends WP_HTML_Tag_Processor
      */
     public function removeTag(): bool
     {
+        $this->room();
         $span = $this->span();
         if (null === $span) {
             return false;
@@ -73,6 +85,7 @@ final class HtmlTags extends WP_HTML_Tag_Processor
             // `<svg/>` is empty: the flag ends it in foreign content (in HTML, the browser ignores it).
             return $this->removeTag();
         }
+        $this->room();
         $open = $this->span();
         if (null === $open || null === self::removable($this->html, $open->start, $open->length, $name)) {
             return false;
@@ -101,6 +114,84 @@ final class HtmlTags extends WP_HTML_Tag_Processor
         $this->lexical_updates[] = new WP_HTML_Text_Replacement($open->start, $end - $open->start, '');
 
         return true;
+    }
+
+    /**
+     * The source of the token the processor stands on, as written (a text node keeps its character references), or
+     * null when WordPress gives no span for it.
+     */
+    public function token(): ?string
+    {
+        $span = $this->span();
+        if (null === $span || $span->start < 0 || $span->start + $span->length > strlen($this->html)) {
+            return null;
+        }
+
+        return substr($this->html, $span->start, $span->length);
+    }
+
+    /**
+     * Replaces the text node the processor stands on with `$html`, in the HTML `get_updated_html()` returns. False,
+     * with nothing changed, when it isn't a text node or its span doesn't read as one.
+     */
+    public function replaceToken(string $html): bool
+    {
+        if ('#text' !== $this->get_token_type()) {
+            return false;
+        }
+        $this->room();
+        $span = $this->span();
+        $text = null === $span ? null : $this->token();
+        if (null === $span || null === $text || '' === $text) {
+            return false;
+        }
+        $check = new WP_HTML_Tag_Processor($text);
+        $tokens = 0;
+        while ($check->next_token()) {
+            if ('#text' !== $check->get_token_type()) {
+                return false;
+            }
+            ++$tokens;
+        }
+        if (1 !== $tokens) {
+            return false;
+        }
+        $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $span->length, $html);
+
+        return true;
+    }
+
+    /**
+     * Once the walk has stopped at an unfinished token (`paused_at_incomplete_token()`), the HTML with everything from
+     * that token to its end cut, as parse5 reads an unclosed raw-text element, comment or tag to the end of the input
+     * (Task 12 re-review N11), and the tag name of that token, upper case ('' for another token). Null when the token's
+     * start can't be read: WordPress keeps it in a private property of its own class.
+     *
+     * @return array{html: string, tag: string}|null
+     */
+    public function cutIncomplete(): ?array
+    {
+        if (! $this->paused_at_incomplete_token()) {
+            return null;
+        }
+        try {
+            $start = (new ReflectionProperty(WP_HTML_Tag_Processor::class, 'bytes_already_parsed'))->getValue($this);
+        } catch (ReflectionException) {
+            return null;
+        }
+        $length = strlen($this->html);
+        if (! is_int($start) || $start < 0 || $start >= $length || '<' !== $this->html[$start]) {
+            return null;
+        }
+        $tail = substr($this->html, $start);
+        // The edits queued so far are all before the unfinished token, so its text ends the updated HTML.
+        $html = $this->get_updated_html();
+        if (! str_ends_with($html, $tail)) {
+            return null;
+        }
+        $tag = 1 === preg_match('/^<([a-z][^\s\/>]*)/i', $tail, $m) ? strtoupper($m[1]) : '';
+
+        return ['html' => substr($html, 0, strlen($html) - strlen($tail)), 'tag' => $tag];
     }
 
     /**
@@ -142,6 +233,18 @@ final class HtmlTags extends WP_HTML_Tag_Processor
         }
 
         return $length;
+    }
+
+    /**
+     * Applies the queued edits while the token the processor stands on is whole, once `FLUSH_AT` wait: core applies
+     * them itself past 1,000, on its way to the next token, and when the token it stood on was removed it then skips
+     * the next one (Task 12 re-review N10).
+     */
+    private function room(): void
+    {
+        if (count($this->lexical_updates) >= self::FLUSH_AT) {
+            $this->get_updated_html();
+        }
     }
 
     /**

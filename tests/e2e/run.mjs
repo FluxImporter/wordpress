@@ -1055,6 +1055,345 @@ try {
 		}
 	} );
 
+	// ----------------------------------------------------------- block layout
+	// A `blocks` mapping (parity slice 10): a synced pattern made in the editor's own block API (so its markup is
+	// what this WordPress's `save()` writes) holds placeholders in a heading, an image, a paragraph, a button, a
+	// media-text and a cover. The template and dry run go through the REST API; the import runs from the Jobs tab.
+	// The filled post opens in the block editor with every block valid (screenshots at 1280 and 390 px).
+	await step( page, 'block-layout-import', async () => {
+		const layoutName = `${ NAME } layout`;
+		const stamp = Date.now();
+		const made = { pattern: null, post: null, attachments: [] };
+		const core = async ( method, route, body ) =>
+			page.evaluate(
+				async ( [ m, r, b ] ) => {
+					const { restUrl, restNonce } = window.fluxImporterMain;
+					const res = await fetch(
+						restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' ) +
+							r,
+						{
+							method: m,
+							headers: {
+								'X-WP-Nonce': restNonce,
+								...( b
+									? { 'Content-Type': 'application/json' }
+									: {} ),
+							},
+							body: b ? JSON.stringify( b ) : undefined,
+						}
+					);
+					return { status: res.status, body: await res.json() };
+				},
+				[ method, route, body ]
+			);
+		const openEditor = async ( url ) => {
+			// The block editor keeps polling, so it never goes network-idle.
+			await page.goto( url, { waitUntil: 'load' } );
+			await page
+				.locator( '.editor-header, .edit-post-header' )
+				.first()
+				.waitFor( { timeout: 30000 } );
+			await page.evaluate( () => {
+				window.wp?.data
+					?.dispatch( 'core/preferences' )
+					?.set( 'core/edit-post', 'welcomeGuide', false );
+			} );
+			const guide = page.locator( '.edit-post-welcome-guide' );
+			if ( await guide.isVisible().catch( () => false ) ) {
+				await page.keyboard.press( 'Escape' );
+			}
+		};
+		await page.setViewportSize( { width: 1280, height: 900 } );
+		try {
+			// The pattern, serialized by this WordPress's own blocks.
+			await openEditor( `${ ADMIN }/post-new.php` );
+			const content = await page.evaluate( () => {
+				const { createBlock, serialize } = window.wp.blocks;
+				return serialize( [
+					createBlock( 'core/heading', { content: '{{ name }}' } ),
+					createBlock( 'core/image', {
+						url: '{{ photo }}',
+						alt: '{{ name }}',
+						sizeSlug: 'large',
+					} ),
+					createBlock( 'core/paragraph', {
+						content: '{{ description }}',
+					} ),
+					createBlock( 'core/buttons', {}, [
+						createBlock( 'core/button', {
+							text: 'Buy {{ name }}',
+							url: '{{ shop_url }}',
+						} ),
+					] ),
+					createBlock(
+						'core/media-text',
+						{
+							mediaUrl: '{{ detail }}',
+							mediaType: 'image',
+							mediaAlt: 'Detail of {{ name }}',
+						},
+						[
+							createBlock( 'core/paragraph', {
+								content: 'Made in {{ origin }}',
+							} ),
+						]
+					),
+					createBlock(
+						'core/cover',
+						{ url: '{{ banner }}', alt: '{{ name }}', dimRatio: 30 },
+						[
+							createBlock( 'core/paragraph', {
+								content: '{{ name }}, {{ origin }}',
+							} ),
+						]
+					),
+				] );
+			} );
+			await page.goto(
+				`${ ADMIN }/admin.php?page=flux-importer&tab=jobs`,
+				{ waitUntil: 'networkidle' }
+			);
+			await importsApp().waitFor( { timeout: 20000 } );
+			const pattern = await core( 'POST', 'blocks', {
+				title: `Walk layout ${ stamp }`,
+				status: 'publish',
+				content,
+			} );
+			if ( 201 !== pattern.status ) {
+				throw new Error(
+					`the pattern answered ${ pattern.status }: ${ JSON.stringify(
+						pattern.body
+					).slice( 0, 200 ) }`
+				);
+			}
+			made.pattern = pattern.body.id;
+			const listed = await rest( 'GET', 'layouts' );
+			const item = ( listed.body.items ?? [] ).find(
+				( l ) => l.pattern === String( made.pattern )
+			);
+			if ( ! item || 3 !== item.images || 'synced' !== item.kind ) {
+				throw new Error(
+					`layouts lists the pattern as ${ JSON.stringify( item ) }`
+				);
+			}
+
+			const saved = await rest( 'POST', 'templates', {
+				name: layoutName,
+				template: {
+					version: 1,
+					source: { format: 'csv' },
+					target: { entity: 'post', postType: 'post' },
+					key: { from: 'sku' },
+					fields: {
+						post_title: { type: 'text', from: 'name' },
+						post_content: {
+							type: 'blocks',
+							layout: { pattern: String( made.pattern ) },
+						},
+					},
+				},
+			} );
+			if ( 201 !== saved.status ) {
+				throw new Error(
+					`the template answered ${ saved.status }: ${ JSON.stringify(
+						saved.body
+					).slice( 0, 200 ) }`
+				);
+			}
+			const quote = ( v ) => `"${ String( v ).replace( /"/g, '""' ) }"`;
+			const csv =
+				'sku,name,description,photo,detail,banner,shop_url,origin\n' +
+				[
+					`walk-layout-${ stamp }`,
+					'Layout walk lamp',
+					'A <b>bright</b> lamp --> for desks & shelves',
+					`${ FEED_BASE }/flux-e2e-images/walk-layout-red.png`,
+					`${ FEED_BASE }/flux-e2e-images/walk-layout-blue.png`,
+					`${ FEED_BASE }/flux-e2e-images/walk-layout-green.png`,
+					'https://shop.example/lamp?colour=red&size=s',
+					'Cluj',
+				]
+					.map( quote )
+					.join( ',' ) +
+				'\n';
+			const fileIdLayout = await page.evaluate( async ( body ) => {
+				const { restUrl, restNonce } = window.fluxImporterMain;
+				const form = new FormData();
+				form.append(
+					'file',
+					new File( [ body ], 'layout-walk.csv', { type: 'text/csv' } )
+				);
+				const res = await fetch( restUrl + 'files', {
+					method: 'POST',
+					headers: { 'X-WP-Nonce': restNonce },
+					body: form,
+				} );
+				return ( await res.json() ).data.id;
+			}, csv );
+			const dry = await rest( 'POST', 'jobs', {
+				templateId: saved.body.template.id,
+				fileId: fileIdLayout,
+				dryRun: true,
+			} );
+			if ( 201 !== dry.status ) {
+				throw new Error(
+					`the dry run answered ${ dry.status }: ${ JSON.stringify(
+						dry.body
+					).slice( 0, 200 ) }`
+				);
+			}
+
+			// The import runs from the Jobs tab: the dry run's plan, then Run import.
+			await page.reload( { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().locator( '.flux-imports-dry-runs summary' ).click();
+			await importsApp()
+				.locator( `[data-dry-run="${ dry.body.id }"]` )
+				.click();
+			const dialog = page.getByRole( 'dialog', {
+				name: `Dry run of ${ layoutName }`,
+			} );
+			await dialog.waitFor( { timeout: 10000 } );
+			await dialog
+				.locator( '.flux-imports-plan__tiles' )
+				.getByText( /to create/ )
+				.first()
+				.waitFor( { timeout: 30000 } );
+			const tiles = await dialog
+				.locator( '.flux-imports-plan__tiles' )
+				.innerText();
+			if ( ! /1\s+to create/.test( tiles ) ) {
+				throw new Error(
+					`the plan's counts read "${ tiles.replace( /\n/g, ' ' ) }"`
+				);
+			}
+			await page.waitForTimeout( 400 );
+			await shot( page, `layout-dry-run-plan-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Run import' } ).click();
+			await dialog.waitFor( { state: 'detached', timeout: 10000 } );
+			const row = importsApp()
+				.locator( '.flux-imports-jobs tbody tr' )
+				.filter( { hasText: layoutName } )
+				.first();
+			await row.getByText( 'Completed' ).waitFor( { timeout: 60000 } );
+			if ( ! /1 created/.test( await row.innerText() ) ) {
+				throw new Error(
+					`the import's row reads "${ (
+						await row.innerText()
+					).replace( /\n/g, ' ' ) }"`
+				);
+			}
+			const real = ( await rest( 'GET', `jobs/${ dry.body.id }` ) ).body
+				.startedAs;
+			const rows = await rest( 'GET', `jobs/${ real }/records?limit=5` );
+			made.post = rows.body.items?.[ 0 ]?.entityId ?? null;
+			const post = await core( 'GET', `posts/${ made.post }?context=edit` );
+			const raw = post.body.content?.raw ?? '';
+			made.attachments = [ ...raw.matchAll( /wp-image-(\d+)/g ) ]
+				.map( ( m ) => Number( m[ 1 ] ) )
+				.filter( ( id, i, all ) => all.indexOf( id ) === i );
+			const expected = [
+				'Layout walk lamp</h2>',
+				'A &lt;b&gt;bright&lt;/b&gt; lamp --&gt; for desks &amp; shelves',
+				'>Buy Layout walk lamp</a>',
+				'Made in Cluj',
+				'Layout walk lamp, Cluj',
+			];
+			const missing = expected.filter( ( s ) => ! raw.includes( s ) );
+			if ( missing.length || /\{\{/.test( raw ) || 3 !== made.attachments.length ) {
+				throw new Error(
+					`the post's content misses ${ JSON.stringify(
+						missing
+					) } or keeps a placeholder, with images ${ made.attachments.join(
+						', '
+					) }: ${ raw.slice( 0, 400 ) }`
+				);
+			}
+
+			// The filled post in the block editor: every block valid, at both widths.
+			let checked = '';
+			for ( const width of [ 1280, 390 ] ) {
+				await page.setViewportSize( { width, height: 900 } );
+				await openEditor(
+					`${ ADMIN }/post.php?post=${ made.post }&action=edit`
+				);
+				await page
+					.locator( 'iframe[name="editor-canvas"]' )
+					.first()
+					.waitFor( { timeout: 30000 } );
+				const blocks = await page.evaluate( () => {
+					const all = [];
+					const walk = ( list ) =>
+						list.forEach( ( b ) => {
+							all.push( { name: b.name, valid: b.isValid } );
+							walk( b.innerBlocks );
+						} );
+					walk( window.wp.data.select( 'core/block-editor' ).getBlocks() );
+					return all;
+				} );
+				const invalid = blocks.filter( ( b ) => ! b.valid );
+				if ( blocks.length < 9 || invalid.length ) {
+					throw new Error(
+						`the editor reads ${ blocks.length } blocks, invalid: ${ JSON.stringify(
+							invalid
+						) }`
+					);
+				}
+				const canvas = page.frameLocator( 'iframe[name="editor-canvas"]' );
+				await canvas
+					.locator( '.wp-block-cover img' )
+					.first()
+					.waitFor( { timeout: 15000 } );
+				// The canvas scrolls inside the editor: grow the window to the whole post for the screenshot.
+				const tall = await canvas
+					.locator( 'html' )
+					.evaluate( ( el ) => el.scrollHeight );
+				await page.setViewportSize( {
+					width,
+					height: Math.min( 4000, tall + 160 ),
+				} );
+				await page.waitForTimeout( 800 );
+				await shot( page, `layout-post-editor-${ SCHEME }-${ width }` );
+				checked = `${ blocks.length } blocks valid`;
+			}
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			return (
+				`pattern ${ made.pattern } (3 image placeholders) filled by import ${ real } (from dry run ` +
+				`${ dry.body.id } on the Jobs tab) into post ${ made.post } with images ` +
+				`${ made.attachments.join( ', ' ) }; the editor reads ${ checked }`
+			);
+		} finally {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			if ( ! page.url().includes( 'page=flux-importer' ) ) {
+				await page.goto(
+					`${ ADMIN }/admin.php?page=flux-importer&tab=jobs`,
+					{ waitUntil: 'networkidle' }
+				);
+			}
+			for ( const id of made.attachments ) {
+				await core( 'DELETE', `media/${ id }?force=true` ).catch(
+					() => null
+				);
+			}
+			if ( made.post ) {
+				await core( 'DELETE', `posts/${ made.post }?force=true` ).catch(
+					() => null
+				);
+			}
+			if ( made.pattern ) {
+				await core( 'DELETE', `blocks/${ made.pattern }?force=true` ).catch(
+					() => null
+				);
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const t of ( templates.body.items ?? [] ).filter(
+				( x ) => x.name === layoutName
+			) ) {
+				await rest( 'DELETE', `templates/${ t.id }?revision=${ t.revision }` );
+			}
+		}
+	} );
+
 	// ---------------------------------------------------------- imports home
 	// Jobs and Templates show what the run above made; Sources and Schedules are empty
 	// until the steps below add one of each.

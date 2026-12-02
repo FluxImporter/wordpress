@@ -42,4 +42,45 @@ final class HtmlTagsTest extends TestCase
         self::assertSame([true], $removed);
         self::assertSame('<p>a  b</p>', $tags->get_updated_html());
     }
+
+    public function test_a_removal_after_a_thousand_edits_keeps_the_next_tag(): void
+    {
+        // Core applies its queue once more than 1,000 edits wait (Task 12 re-review N10): never while the tag the walk
+        // stands on is removed, or the walk skips the tag after it.
+        $tags = new HtmlTags('<p>' . str_repeat('<a title="x">l</a>', 1000) . '<img src="drop"><img src="next"></p>');
+        $seen = [];
+        while ($tags->next_tag()) {
+            if ('A' === $tags->get_tag()) {
+                $tags->set_attribute('title', 'y');
+            } elseif ('IMG' === $tags->get_tag()) {
+                $seen[] = $tags->text('src');
+                if ('drop' === $tags->text('src')) {
+                    self::assertTrue($tags->removeTag());
+                }
+            }
+        }
+
+        self::assertSame(['drop', 'next'], $seen);
+        $html = $tags->get_updated_html();
+        self::assertSame(1000, substr_count($html, '<a title="y">'));
+        self::assertStringEndsWith('</a><img src="next"></p>', $html);
+    }
+
+    public function test_text_is_replaced_after_a_thousand_edits_too(): void
+    {
+        $tags = new HtmlTags('<p>' . str_repeat('<a title="x">l</a>', 1000) . '<b>{{x}}</b><i>after</i></p>');
+        $seen = [];
+        while ($tags->next_token()) {
+            if ('#tag' === $tags->get_token_type() && 'A' === $tags->get_tag() && ! $tags->is_tag_closer()) {
+                $tags->set_attribute('title', 'y');
+            } elseif ('#text' === $tags->get_token_type() && '{{x}}' === $tags->token()) {
+                self::assertTrue($tags->replaceToken(''));
+            } elseif ('#tag' === $tags->get_token_type() && ! $tags->is_tag_closer()) {
+                $seen[] = $tags->get_tag();
+            }
+        }
+
+        self::assertSame(['P', 'B', 'I'], $seen, 'the tag after the replaced text is still visited');
+        self::assertStringEndsWith('</a><b></b><i>after</i></p>', $tags->get_updated_html());
+    }
 }

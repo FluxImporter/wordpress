@@ -61,13 +61,51 @@ final class TemplateValidatorSiteTest extends TestCase
             'target' => ['entity' => 'post', 'postType' => 'post'],
             'fields' => [
                 'meta:photo' => ['type' => 'image', 'from' => 'p'],
-                'post_content' => ['type' => 'blocks', 'layout' => ['pattern' => 'x']],
+                'meta:ref' => ['type' => 'reference', 'from' => 'r'],
+                'post_content' => ['type' => 'blocks', 'layout' => ['pattern' => 'shop/plain']],
             ],
         ]);
 
         $codes = array_map(static fn ($p) => $p->code, self::validator()->checkSite($t));
 
-        self::assertSame(['not_supported_yet'], $codes, 'image and file mappings run since parity slice 9');
+        self::assertSame(['not_supported_yet'], $codes, 'image, file (slice 9) and blocks (slice 10) mappings run');
+    }
+
+    public function test_a_block_layout_must_exist_and_its_images_count_as_media(): void
+    {
+        $blocks = static fn (string $pattern, int $media): Template => self::template([
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'fields' => ['post_content' => ['type' => 'blocks', 'layout' => ['pattern' => $pattern]]] + array_combine(
+                array_map(static fn (int $i): string => 'meta:photo' . $i, range(1, $media)),
+                array_fill(0, $media, ['type' => 'image', 'from' => 'p']),
+            ),
+        ]);
+
+        $missing = self::validator()->checkSite($blocks('shop/none', 1));
+        self::assertSame(
+            ['fields.post_content.layout.pattern: Pattern "shop/none" does not exist'],
+            array_map('strval', $missing),
+        );
+        self::assertSame('layout_not_found', $missing[0]->code);
+        self::assertSame([], self::validator()->checkSite($blocks('shop/product', 3)), '2 placeholders and 3 fields');
+        self::assertSame(
+            ['fields.post_content.layout.pattern: The layout has 2 image placeholders and the template maps 4 image and '
+                . 'file fields; at most 5 are allowed together'],
+            array_map('strval', self::validator()->checkSite($blocks('shop/product', 4))),
+        );
+    }
+
+    public function test_placeholders_a_layout_leaves_as_written_are_warned(): void
+    {
+        $t = self::template([
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'fields' => ['post_content' => ['type' => 'blocks', 'layout' => ['pattern' => 'shop/product']]],
+        ]);
+
+        self::assertSame([
+            'core/html holds {{name}}, where placeholders are left as written',
+            'core/group holds {{sku}}, where placeholders are left as written',
+        ], self::validator()->jobWarnings($t));
     }
 
     public function test_post_thumbnail_needs_a_post_type_with_featured_images(): void
@@ -154,6 +192,15 @@ final class TemplateValidatorSiteTest extends TestCase
             public function supportsThumbnails(string $postType): bool
             {
                 return 'post' === $postType;
+            }
+
+            public function layout(string $pattern): ?array
+            {
+                return match ($pattern) {
+                    'shop/product' => ['images' => 2, 'unsupported' => ['core/html' => ['name', 'name'], 'core/group' => ['sku']]],
+                    'shop/plain' => ['images' => 0, 'unsupported' => []],
+                    default => null,
+                };
             }
 
             public function timezone(): string

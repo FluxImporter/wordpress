@@ -6,6 +6,7 @@ namespace FluxImporter\Tests\WordPress\Template;
 
 use FluxImporter\Template\PortableTextHtml;
 use FluxImporter\Tests\WordPress\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Links and images in a `portableText` field's HTML under WordPress's own sanitiser (parity slice 9, spec I14, I15;
@@ -243,5 +244,41 @@ final class PortableTextHtmlTest extends TestCase
         $markdown = (new PortableTextHtml())->convert('Some [a link](javascript:alert(1)).', ['format' => 'markdown']);
         self::assertIsString($markdown['html']);
         self::assertStringNotContainsString('javascript:', $markdown['html']);
+    }
+
+    public function test_a_dropped_image_after_a_thousand_links_keeps_the_next_image(): void
+    {
+        $out = self::convert('<p>' . str_repeat('<a href="r">l</a>', 1000)
+            . '<img src="data:image/gif;base64,R0lGOD"><img src="/real.png" alt="Real"></p>');
+
+        self::assertStringContainsString('<img src="https://news.test/real.png" alt="Real">', (string) $out['html']);
+        self::assertSame(1000, substr_count((string) $out['html'], '<a href="https://news.test/a/r">'));
+        self::assertSame(['image_dropped'], array_column($out['warnings'], 'code'), 'only the data: image');
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function rawTextNames(): array
+    {
+        $names = ['script', 'style', 'iframe', 'noembed', 'noframes', 'xmp', 'textarea', 'title'];
+
+        return array_combine($names, array_map(static fn (string $n): array => [$n], $names));
+    }
+
+    #[DataProvider('rawTextNames')]
+    public function test_an_unclosed_raw_text_element_is_cut_to_the_end(string $name): void
+    {
+        // parse5 reads an unclosed raw-text element to the end of the input (Task 12 re-review N11): nothing after it
+        // reaches kses, links or images.
+        $out = self::convert('<p>a</p><' . $name . '>x <video src="https://t.test/a.mp4"></video><button>Buy</button>'
+            . '<a href="/rel">r</a><img src="https://t.test/i.png"><p>rest of post</p>');
+
+        self::assertSame('<p>a</p>', $out['html']);
+        self::assertSame([], $out['errors']);
+        self::assertSame(
+            [['code' => 'removed_markup', 'message' => 'Removed markup WordPress does not allow: <' . $name . '>']],
+            $out['warnings'],
+        );
     }
 }
