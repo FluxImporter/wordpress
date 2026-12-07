@@ -86,6 +86,9 @@ final class PortableTextHtml
         'dialog', 'search', 'br', 'hr', 'li', 'ul', 'ol', 'blockquote', 'pre', 'td', 'th',
     ];
 
+    /** EmDash's `MAX_PORTABLE_TEXT_NESTING`: open elements past it fail the field (fix round 1, I2). */
+    private const MAX_NESTING = 256;
+
     /** Elements with no content or closer. */
     private const VOID = [
         'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source',
@@ -208,6 +211,9 @@ final class PortableTextHtml
                     'code' => 'portable_text_failed',
                     'message' => 'The HTML could not be converted: WordPress\'s HTML API could not unwrap a tag',
                 ]], 'warnings' => []];
+            }
+            if (isset($narrowed['error'])) {
+                return ['html' => null, 'errors' => [$narrowed['error']], 'warnings' => []];
             }
             $stripped['html'] = $narrowed['html'];
             $unwrapped = $narrowed['unwrapped'];
@@ -467,20 +473,38 @@ final class PortableTextHtml
      * Applies `allowedTags` (template-format.md §5; EmDash's `unwrapTags`, Ruling 40), read with WordPress's HTML API:
      * each element whose tag isn't listed loses its opener and closer and keeps its content. One that is block-level
      * or line-breaking (`SPACED`) leaves a space where it ended, so words don't join; inside a kept `pre` nothing is
-     * added except for a `br`, which leaves the newline the `pre` would have given it. Elements end where the HTML
-     * parser ends them, as EmDash's `parse5` does for the common cases: at their closer, at the opener that closes an
-     * open `p`, `li`, `dd`, `dt` or heading, at a closer of an element around them, or at the end; a `tr` or cell
-     * written straight in a `table` gets the `tbody` (and `tr`) the parser adds. Active content is already gone
-     * (`strip()`). Returns the HTML and how many elements were unwrapped, or null when the API couldn't remove a tag
-     * or read where an unfinished token starts.
+     * added except for a `br`, which leaves the newline the `pre` would have given it (two when it comes first, as the
+     * parser drops a newline straight after `<pre>`). Active content is already gone (`strip()`).
+     *
+     * Elements end where the HTML parser ends them, as EmDash's `parse5` does for the common cases: at their closer,
+     * at the opener that ends an open `p`, `li`, `dd`, `dt` or heading, at a closer of an element around them, or at
+     * the end; a `tr` or cell written straight in a `table` gets the `tbody` (and `tr`) the parser adds. A kept element
+     * that ends anywhere but at its own closer gets one there (fix round 1, I1), so the unwrapped text after it stays
+     * outside it. A closer that ends nothing goes, as the parser ignores it; after the first opener `</p>` is an empty
+     * paragraph and `</br>` a `br`. A raw `<` in text is written `&lt;`, so it can't start a tag once the tag after it
+     * is gone (M1). More than `MAX_NESTING` open elements fail the field with EmDash's `portable_text_too_complex`
+     * (I2), which also bounds the walk back through open elements that ending one takes.
+     *
+     * Not reproduced (docs/shared/fixtures/README.md): formatting elements the parser reopens after a misnested closer
+     * (the adoption agency algorithm), text or elements it moves out of a table (foster parenting), and a table cell
+     * or row outside any table, which parse5's `template` context still reads as one. There the counts in the message
+     * or a space may differ from EmDash's; the text is kept.
+     *
+     * Returns the HTML and how many elements were unwrapped, an `error` when the markup nests too deep, or null when
+     * the API couldn't remove a tag or read where an unfinished token starts.
      *
      * @param  list<string> $allowed
-     * @return array{html: string, unwrapped: int}|null
+     * @return array{html: string, unwrapped: int}|array{error: Issue}|null
      */
     private static function unwrap(string $html, array $allowed): ?array
     {
         preg_match_all('/<\/?([a-zA-Z][^\s\/>]*)/', $html, $names);
-        if ([] === array_diff(array_map('strtolower', $names[1]), $allowed)) {
+        if (
+            count($names[1]) <= self::MAX_NESTING && 1 !== preg_match('/<\/br/i', $html)
+            && [] === array_diff(array_map('strtolower', $names[1]), $allowed)
+        ) {
+            // Nothing to unwrap, too few tags to nest past the limit and no `</br>`, which a browser reads as a `br`
+            // where parse5 may ignore it: the browser ends each kept element itself.
             return ['html' => $html, 'unwrapped' => 0];
         }
         $keep = array_flip($allowed);
@@ -491,7 +515,21 @@ final class PortableTextHtml
         // Whether an opener came yet: parse5 reads a fragment in a `template`, where a closer before any opener is
         // ignored, and after one as in a body, where `</p>` is an empty paragraph and `</br>` a `br`.
         $body = false;
-        while ($tags->next_tag(['tag_closers' => 'visit'])) {
+        // Whether nothing was written since a kept `<pre>` opener.
+        $preStart = false;
+        while ($tags->next_token()) {
+            $type = $tags->get_token_type();
+            if ('#text' === $type) {
+                $source = (string) $tags->token();
+                if (str_contains($source, '<') && ! $tags->replaceToken(str_replace('<', '&lt;', $source))) {
+                    return null;
+                }
+                $preStart = $preStart && '' === $source;
+                continue;
+            }
+            if ('#tag' !== $type) {
+                continue;
+            }
             $tag = strtolower((string) $tags->get_tag());
             $kept = isset($keep[$tag]);
             if (in_array($tag, ['html', 'head', 'body'], true)) {
@@ -515,32 +553,42 @@ final class PortableTextHtml
                     $at = count($open) - 1;
                 }
                 if (null === $at) {
-                    if (! $kept && ! $tags->removeTag()) {
+                    // A closer that ends nothing: the parser ignores it, kept or not.
+                    if (! $tags->removeTag()) {
                         return null;
                     }
                     continue;
                 }
-                // The elements inside it end here too, then it does.
-                $ended = self::end($open, $at + 1);
-                $ended .= self::end($open, $at);
+                // The elements inside it end here too, then it does, at its own closer when it is kept.
+                $ended = self::end($open, $at + 1) . self::end($open, $at, false);
                 $done = $kept
                     ? '' === $ended || $tags->insertBefore($ended)
                     : $tags->removeTag($ended);
                 if (! $done) {
                     return null;
                 }
+                $preStart = false;
                 continue;
             }
             $ended = self::implied($tag, $open, $keep, $count);
+            $opensPre = false;
             if (in_array($tag, self::VOID, true)) {
                 if (! $kept) {
                     ++$count;
-                    $ended .= self::inKeptPre($open)
+                    $own = self::inKeptPre($open)
                         ? ('br' === $tag ? "\n" : '')
                         : (in_array($tag, self::SPACED, true) ? ' ' : '');
+                    $ended .= $preStart && '' === $ended && "\n" === $own ? "\n\n" : $own;
                 }
             } else {
                 $count += self::push($open, $tag, $kept);
+                $opensPre = $kept && 'pre' === $tag;
+            }
+            if (count($open) > self::MAX_NESTING) {
+                return ['error' => [
+                    'code' => 'portable_text_too_complex',
+                    'message' => sprintf('The markup nests more than %d elements deep', self::MAX_NESTING),
+                ]];
             }
             $done = $kept
                 ? '' === $ended || $tags->insertBefore($ended)
@@ -548,6 +596,7 @@ final class PortableTextHtml
             if (! $done) {
                 return null;
             }
+            $preStart = $opensPre || ($preStart && ! $kept && '' === $ended);
         }
         if ($tags->paused_at_incomplete_token()) {
             // An unfinished tag or comment at the end gives no element: the parser drops it.
@@ -588,20 +637,23 @@ final class PortableTextHtml
     }
 
     /**
-     * Ends the open elements from `$from` up, innermost first, and returns what they leave: a space for each unwrapped
-     * `SPACED` element outside a kept `pre`.
+     * Ends the open elements from `$from` up, innermost first, and returns what they leave: the closer of each kept
+     * element (fix round 1, I1), as the source doesn't end it there, and a space for each unwrapped `SPACED` element
+     * outside a kept `pre`. Without `$close`, the outermost one's own closer is being read, so a kept one gets none.
      *
      * @param list<Open> $open
      */
-    private static function end(array &$open, int $from): string
+    private static function end(array &$open, int $from, bool $close = true): string
     {
         $left = '';
         for ($n = count($open); $n > $from; --$n) {
             $element = array_pop($open);
-            if (
-                null !== $element && ! $element['kept'] && ! $element['pre']
-                && in_array($element['tag'], self::SPACED, true)
-            ) {
+            if (null === $element) {
+                break;
+            }
+            if ($element['kept']) {
+                $left .= $close || $n - 1 > $from ? '</' . $element['tag'] . '>' : '';
+            } elseif (! $element['pre'] && in_array($element['tag'], self::SPACED, true)) {
                 $left .= ' ';
             }
         }
