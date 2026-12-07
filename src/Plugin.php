@@ -57,6 +57,20 @@ final class Plugin
         // A rollback keeps the imported users who have signed in (WordPress Ruling 30).
         add_action('wp_login', [self::class, 'signedIn'], 10, 2);
         add_action('after_password_reset', [\FluxImporter\Jobs\Revert::class, 'signedIn']);
+        // WordPress Task 27, fix round 1: a scheduled job that ends outside its schedule's launch is told too.
+        add_action(\FluxImporter\Jobs\Hooks::JOB_FINISHED, [$this, 'runEnded'], 10, 2);
+    }
+
+    /**
+     * `flux_importer/job_finished`: tells a schedule's recipients about its job's run that ended outside the
+     * schedule's launch (`Notifier::runEnded`).
+     *
+     * @param int                  $jobId   The job whose run ended.
+     * @param array<string, mixed> $summary The hook's summary of the job.
+     */
+    public function runEnded(int $jobId, array $summary): void
+    {
+        $this->container->get(\FluxImporter\Notifications\Notifier::class)->runEnded($jobId, $summary);
     }
 
     /**

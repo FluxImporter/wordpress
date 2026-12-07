@@ -701,11 +701,14 @@ final class Scheduler
     private function jobStep(array $row, float $seconds): bool
     {
         $jobId = (int) ($row['current']['jobId'] ?? 0);
+        $started = $this->clock();
+        $crashed = false;
         try {
             $status = $this->jobs->step($jobId, $seconds);
         } catch (Throwable $e) {
             $this->logFailure($row, 'JOB_FAILED', $e->getMessage());
             $status = 'failed';
+            $crashed = true;
         }
         if (in_array($status, ['created', 'running', 'paused'], true)) {
             return true;
@@ -740,10 +743,23 @@ final class Scheduler
         if (null !== $reason) {
             $patch += self::pausing($row, $reason, $this->clock(), $jobId);
         }
-        // WordPress Task 27 (EmDash `notifyRun`): the run's recipients are told before the run is recorded, so a
-        // request that dies in between tells them once (the notifier skips an ending it already told).
-        $this->notifier?->jobFinished($jobId, null !== $reason && $row['enabled'] ? $reason : null);
-        $this->end($row, $patch);
+        $pausing = null !== $reason && $row['enabled'];
+        if (null !== $this->notifier && ! $crashed) {
+            // WordPress Task 27 (EmDash `notifyRun`): the run's recipients are told before the run is recorded, each
+            // send recorded as it goes, so a request that dies in between tells no one twice. Out of time, the next
+            // unit tells the rest, then records the run (Fix round 1, I2). An administrator's cancel is no pause to
+            // alert about, as on EmDash, whose cancel route pauses first: the summary goes as asked (M1).
+            $pause = $pausing && 'cancelled' !== $reason ? $reason : null;
+            $left = $seconds - ($this->clock() - $started);
+            if (! $this->notifier->jobFinished($jobId, $pause, $left, $pausing)) {
+                return true;
+            }
+        }
+        $written = $this->end($row, $patch);
+        if ($crashed && $pausing && null !== $written && null !== $this->notifier) {
+            // Fix round 1 (M4): the job never finished, so there is no run to tell; the pause is told on its own.
+            $this->notifier->stepCrashed((string) $row['id'], $jobId, (string) $reason);
+        }
 
         return false;
     }
@@ -766,7 +782,8 @@ final class Scheduler
             $failures = (int) $row['launchFailures'] + 1;
             $patch['launchFailures'] = $failures;
             if ($failures >= self::LAUNCH_FAILURES_TO_PAUSE) {
-                $reason = 'fetch_failed';
+                // Fix round 1 (M3): a streak ended by a source the reader can't parse pauses in words that fit it.
+                $reason = null === $sourceCode ? 'fetch_failed' : 'source_unreadable';
             }
         }
         if (null !== $reason) {
@@ -787,7 +804,7 @@ final class Scheduler
     }
 
     /**
-     * The failed launch the row's current run of failures began with, for `AlertPolicy::shouldAlert` (EmDash
+     * The row's most recent failed launch in its current run of failures, for `AlertPolicy::shouldAlert` (EmDash
      * `streakFailure`); null when there is none. A launch that started a job, or found the feed unchanged, or a
      * switch back on resets `launchFailures`, so the failure after either is a first one. A busy launch between two
      * failures keeps the count while it replaces `lastLaunch`: the run goes on, as a fetch failure.
