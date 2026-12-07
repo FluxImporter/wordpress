@@ -561,6 +561,11 @@ final class PortableTextHtmlTest extends TestCase
             'counted before active content goes',
         );
         self::assertSame(
+            [$tooDeep],
+            self::convert('<object>' . str_repeat('<div>', 256) . 'x</object>', ['allowedTags' => ['p']])['errors'],
+            'also with allowedTags',
+        );
+        self::assertSame(
             [],
             self::convert('<noscript>' . str_repeat('<div>', 300) . 'x</noscript><p>y</p>')['errors'],
             'noscript holds text, as a browser with scripting on reads it',

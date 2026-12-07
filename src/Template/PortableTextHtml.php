@@ -201,10 +201,6 @@ final class PortableTextHtml
                 ]], 'warnings' => []];
             }
         }
-        // EmDash's parser counts open elements as it reads, before anything is removed (Ruling 46).
-        if (self::nestsTooDeep($html)) {
-            return ['html' => null, 'errors' => [self::tooComplex()], 'warnings' => []];
-        }
         // Active content goes first, with what is inside it: a lazy image's `<noscript>` fallback, an image in a
         // `<script>` (fix round 2, N2).
         $stripped = self::strip($html);
@@ -217,6 +213,11 @@ final class PortableTextHtml
         $allowed = is_array($options['allowedTags'] ?? null)
             ? array_values(array_unique(array_map('strval', $options['allowedTags'])))
             : null;
+        // EmDash's parser counts open elements as it reads, before anything is removed (Ruling 46). With `allowedTags`
+        // and nothing removed, `unwrap()` counts the same elements on the same HTML, so it isn't read twice.
+        if ((null === $allowed || $stripped['html'] !== $html) && self::nestsTooDeep($html)) {
+            return ['html' => null, 'errors' => [self::tooComplex()], 'warnings' => []];
+        }
         $unwrapped = 0;
         if (null !== $allowed) {
             // Then every tag outside the list, before an image or link outside it is read (EmDash's `unwrapTags`).
