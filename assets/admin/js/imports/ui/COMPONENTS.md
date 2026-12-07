@@ -50,7 +50,7 @@ this row.
 | New import | LinkButton `variant="primary"` | `a.page-title-action`, WordPress's own "Add New" beside the title | Built |
 | Tabs with counts | Tabs (segmented) | `TabPanel`; count `span.flux-imports-tabs__count`, `aria-hidden` | Built |
 | Tab summary line | Text | `p.flux-imports-summary`, lead in `<strong>` (`TabSummary`) | Built |
-| Narrow layout | container query or ResizeObserver | the tab strip scrolls sideways; tables follow wp-list-table's own narrow layout (`column-primary` with a toggle row) | Built (tabs) / Slice (tables) |
+| Narrow layout | container query or ResizeObserver | the tab strip scrolls sideways; tables follow wp-list-table's own narrow layout (`column-primary`; rows `is-expanded` so every cell shows; no `data-colname` on the primary cell, which WordPress 7.1 would print over it) | Built (tabs) / Slice (tables) |
 
 ## Jobs
 

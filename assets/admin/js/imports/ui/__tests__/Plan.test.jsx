@@ -56,6 +56,26 @@ describe( 'Plan', () => {
 		).toBeInTheDocument();
 	} );
 
+	it( 'says No changes when every record is unchanged', async () => {
+		apiFetch.mockResolvedValue( { items: [], hasMore: false, total: 0 } );
+		render(
+			<Plan
+				job={ {
+					id: 5,
+					status: 'completed',
+					read: 3,
+					counters: { unchanged: 3 },
+				} }
+				name="Products"
+			/>
+		);
+
+		expect( await screen.findByText( 'No changes' ) ).toBeInTheDocument();
+		expect(
+			screen.getByText( 'unchanged', { exact: false } )
+		).toBeInTheDocument();
+	} );
+
 	it( 'leaves what is not text as it is', () => {
 		expect( readableContent( null ) ).toBeNull();
 		expect( readableContent( 'plain' ) ).toBe( 'plain' );

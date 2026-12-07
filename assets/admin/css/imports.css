@@ -808,7 +808,7 @@
 	border-color: #dba617;
 }
 
-.flux-wizard-remap .description {
+.flux-wizard-remap .flux-wizard-remap__lead {
 	margin: 0;
 }
 
@@ -850,7 +850,7 @@
 	background: #f0f6fc;
 }
 
-.flux-wizard-fields__more td {
+.flux-wizard-fields tr.flux-wizard-fields__more td {
 	padding-top: 0;
 }
 
@@ -893,7 +893,7 @@
 	margin-top: 12px;
 }
 
-.flux-wizard-details--empty {
+.flux-wizard-details.is-empty {
 	border-style: dashed;
 }
 
@@ -915,7 +915,7 @@
 	gap: 8px;
 }
 
-.flux-wizard-layout__about p {
+.flux-wizard-layout .flux-wizard-layout__about p {
 	margin: 0;
 }
 
@@ -965,8 +965,22 @@
 	gap: 8px;
 }
 
-/* Narrow: one column, Details under the table, the step bar's labels for the current step only. */
+/*
+ * Narrow: one column, Details under the table, the step bar's labels
+ * for the current step only.
+ */
 @media screen and (max-width: 782px) {
+
+	/*
+	 * WordPress 7.1 makes a narrow list-table row a wrapping flex row
+	 * and gives cells from the third on their own line, expecting a
+	 * checkbox column first. These tables have none, so every cell
+	 * after the first gets its own line.
+	 */
+	.wp-list-table[class*="flux-"] tr td:nth-child(n+2),
+	.wp-list-table[class*="flux-"] tr td[colspan] {
+		flex: 0 1 100%;
+	}
 
 	.flux-wizard-map {
 		grid-template-columns: minmax(0, 1fr);

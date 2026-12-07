@@ -206,10 +206,7 @@ function TemplatesTable( { items, onExport, onDelete } ) {
 			<tbody>
 				{ items.map( ( t ) => (
 					<tr key={ t.id } className="is-expanded">
-						<td
-							className="column-primary"
-							data-colname={ col.template }
-						>
+						<td className="column-primary">
 							<strong>{ t.name }</strong>
 							{ t.needsRemap ? (
 								<>

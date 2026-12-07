@@ -4,7 +4,8 @@ import { readSample } from './api.js';
 /**
  * Reads the sample whenever the data or how it is read changed (`state.sample` is null): `POST
  * sample` with the draft's `source` block. Only the answer to the last request counts. XML waits
- * for its records path, which the reader needs.
+ * for its records path, which the reader needs. The draft's generation is part of the request: a
+ * template loaded with the same `source` block as before reads the sample again.
  *
  * @param {Object}   state    The wizard's state.
  * @param {Function} dispatch The wizard's dispatch.
@@ -15,14 +16,20 @@ export function useSample( state, dispatch ) {
 	const [ failed, setFailed ] = useState( { request: '', error: null } );
 	const [ attempt, setAttempt ] = useState( 0 );
 	const asked = useRef( '' );
-	const { source, sample, delimiter } = state;
+	const { source, sample, delimiter, generation } = state;
 	const block = state.template.source;
 	const waiting =
 		null !== source && 'xml' === block.format && ! block.records;
 	const request =
 		null === source || waiting
 			? ''
-			: JSON.stringify( { source, block, delimiter, attempt } );
+			: JSON.stringify( {
+					source,
+					block,
+					delimiter,
+					attempt,
+					generation,
+			  } );
 
 	useEffect( () => {
 		if ( '' === request || null !== sample || asked.current === request ) {
@@ -49,7 +56,7 @@ export function useSample( state, dispatch ) {
 				}
 			}
 		);
-		// `request` stands for source, block, delimiter and attempt.
+		// `request` stands for source, block, delimiter, attempt and generation.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ request, sample ] );
 

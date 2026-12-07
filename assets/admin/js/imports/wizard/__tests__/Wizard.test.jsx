@@ -477,6 +477,57 @@ describe( 'New import wizard', () => {
 		expect( create.data.template ).toBeUndefined();
 	} );
 
+	it( 'runs a saved template on the data already read', async () => {
+		const saved = {
+			id: 't3',
+			name: 'Products',
+			revision: 4,
+			needsRemap: false,
+			remap: null,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: { post_title: { type: 'text', from: 'name' } },
+				rules: { owner: 'products' },
+			},
+		};
+		const calls = answer(
+			runRoutes( {
+				'GET templates': {
+					items: [
+						{ id: 't3', name: 'Products', needsRemap: false },
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t3': saved,
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t3' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't3' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+
+		// The same data, read again with the template's settings, then straight to Preview.
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		expect( calls.filter( ( c ) => 'POST sample' === c.key ) ).toHaveLength(
+			2
+		);
+		const create = calls.find( ( c ) => 'POST jobs' === c.key );
+		expect( create.data.templateId ).toBe( 't3' );
+		expect( create.data.template ).toBeUndefined();
+	} );
+
 	it( 'has no axe violations', async () => {
 		answer( runRoutes() );
 		const { container } = open();

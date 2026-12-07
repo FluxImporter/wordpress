@@ -387,20 +387,15 @@ export function Fields( { rows, names, onAdd } ) {
 							) }`;
 							return (
 								<Fragment key={ row }>
+									{ /* `is-expanded` keeps every cell showing on a phone, where core's list-table rules show the primary column only. */ }
 									<tr
 										className={
 											shownOpen === row
-												? 'is-selected'
-												: undefined
+												? 'is-expanded is-selected'
+												: 'is-expanded'
 										}
 									>
-										<td
-											className="column-primary"
-											data-colname={ __(
-												'Field',
-												'flux-importer'
-											) }
-										>
+										<td className="column-primary">
 											<Button
 												variant="link"
 												className="flux-wizard-fields__name"
@@ -473,7 +468,7 @@ export function Fields( { rows, names, onAdd } ) {
 										</td>
 									</tr>
 									{ EXPR === value ? (
-										<tr className="flux-wizard-fields__more">
+										<tr className="flux-wizard-fields__more is-expanded">
 											<td colSpan={ 3 }>
 												<TextControl
 													__nextHasNoMarginBottom
@@ -507,7 +502,7 @@ export function Fields( { rows, names, onAdd } ) {
 										</tr>
 									) : null }
 									{ LAYOUT === value ? (
-										<tr className="flux-wizard-fields__more">
+										<tr className="flux-wizard-fields__more is-expanded">
 											<td colSpan={ 3 }>
 												<LayoutPicker
 													pattern={
@@ -558,7 +553,7 @@ export function Fields( { rows, names, onAdd } ) {
 					) }` }
 				/>
 			) : (
-				<p className="description flux-wizard-details flux-wizard-details--empty">
+				<p className="description flux-wizard-details is-empty">
 					{ __(
 						'Choose a field’s name to see its details and sample values.',
 						'flux-importer'

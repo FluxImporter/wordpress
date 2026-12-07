@@ -361,12 +361,25 @@ export function Sample() {
 				</thead>
 				<tbody>
 					{ shown.map( ( column ) => (
-						<tr key={ column.key }>
+						<tr key={ column.key } className="is-expanded">
 							<td className="column-primary">
 								<code>{ column.key }</code>
 							</td>
-							<td>{ looksLike( column.values ) }</td>
-							<td className="flux-wizard-sample__values">
+							<td
+								data-colname={ __(
+									'Looks like',
+									'flux-importer'
+								) }
+							>
+								{ looksLike( column.values ) }
+							</td>
+							<td
+								className="flux-wizard-sample__values"
+								data-colname={ __(
+									'First values',
+									'flux-importer'
+								) }
+							>
 								{ column.values
 									.slice( 0, VALUES_SHOWN )
 									.map( sampleText )

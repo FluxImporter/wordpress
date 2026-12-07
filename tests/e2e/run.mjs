@@ -119,7 +119,7 @@ const settingsApp = () => page.locator( '#flux-importer-settings' );
 async function rest( method, route, body ) {
 	return page.evaluate(
 		async ( [ m, r, b ] ) => {
-			const { restUrl, restNonce } = window.fluxImporterMain;
+			const { restUrl, restNonce } = window.__fluxRest();
 			const res = await fetch( restUrl + r, {
 				method: m,
 				headers: {
@@ -161,7 +161,7 @@ async function removeWalkPosts() {
 		.filter( ( r ) => 'created' === r.status && r.entityId )
 		.map( ( r ) => r.entityId );
 	const gone = await page.evaluate( async ( postIds ) => {
-		const { restUrl, restNonce } = window.fluxImporterMain;
+		const { restUrl, restNonce } = window.__fluxRest();
 		const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
 		const statuses = [];
 		for ( const id of postIds ) {
@@ -192,6 +192,22 @@ try {
 			page.click( '#wp-submit' ),
 		] );
 		return 'logged in';
+	} );
+
+	// The imports screen has no fluxImporterMain (Task 15): the walk's REST calls take the root from
+	// the settings screen's and the nonce from core's apiFetch on the page they run on.
+	await step( page, 'rest-root', async () => {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, { waitUntil: 'networkidle' } );
+		const root = await page.evaluate( () => window.fluxImporterMain.restUrl );
+		await context.addInitScript( ( url ) => {
+			window.__fluxRest = () =>
+				window.fluxImporterMain ?? { restUrl: url, restNonce: window.wp?.apiFetch?.nonceMiddleware?.nonce };
+		}, root );
+		const probe = await page.evaluate( () => typeof window.__fluxRest );
+		if ( 'undefined' !== probe ) {
+			throw new Error( 'the init script ran early' );
+		}
+		return root;
 	} );
 
 	// AI must be off for the post walk: the site may carry a real key from the
@@ -319,16 +335,178 @@ try {
 		return 'invalid key rejected without leaking it';
 	} );
 
-	// ------------------------------------------------------- template, dry run, run
-	// The wizard comes with Task 15; until then a template is saved and a dry run created
-	// through flux-importer/v1, and the Jobs tab shows its plan and runs the import.
+	// ------------------------------------------------------- the New import wizard
+	// Task 15: the walk's import goes through the wizard. Source takes the CSV upload (semicolons),
+	// Map fills the Key and the Title by name matching and adds the price as a custom field, Options
+	// save it as the walk's template, Preview makes and shows the dry run, and Run import runs it.
+	// The same file through the saved template again changes nothing: Preview and Run say so.
 
-	await step( page, 'rest-upload-the-csv', async () => {
+	const wizard = () => page.goto( `${ ADMIN }/admin.php?page=flux-importer&view=new`, { waitUntil: 'networkidle' } );
+	const noSideways = async ( what ) => {
+		const over = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		if ( over > 0 ) {
+			throw new Error( `${ what } scrolls sideways by ${ over }px` );
+		}
+	};
+	// Each step's pictures at the desktop and phone widths, under the walk's colour scheme.
+	// The labels of the form controls a person can see, so a phone width hides none of them.
+	const shownControls = () =>
+		importsApp()
+			.locator( 'select, textarea, input:not([type="hidden"])' )
+			.evaluateAll( ( controls ) =>
+				controls
+					.filter( ( el ) => el.checkVisibility() )
+					.map( ( el ) => el.getAttribute( 'aria-label' ) || el.labels?.[ 0 ]?.innerText || el.id || el.name )
+			);
+	const bothWidths = async ( name ) => {
+		let wide = [];
+		for ( const width of [ 1280, 390 ] ) {
+			await page.setViewportSize( { width, height: 900 } );
+			await page.waitForTimeout( 400 );
+			await noSideways( `${ name } at ${ width }px` );
+			await shot( page, `${ name }-${ SCHEME }-${ width }` );
+			const shown = await shownControls();
+			if ( 1280 === width ) {
+				wide = shown;
+			} else {
+				const hidden = wide.filter( ( label ) => ! shown.includes( label ) );
+				if ( hidden.length ) {
+					throw new Error( `${ name } at 390px hides ${ hidden.join( ', ' ) }` );
+				}
+				// WordPress 7.1 prints a cell's data-colname over the primary cell too.
+				const labelled = await importsApp()
+					.locator( 'td.column-primary' )
+					.evaluateAll( ( cells ) =>
+						cells.filter( ( td ) => /^["'].+["']$/.test( getComputedStyle( td, '::before' ).content ) ).length
+					);
+				if ( labelled ) {
+					throw new Error( `${ name } at 390px writes a column name over ${ labelled } primary cells` );
+				}
+			}
+		}
+		await page.setViewportSize( { width: 1280, height: 900 } );
+	};
+	const chooseFile = async ( file ) => {
+		await importsApp().locator( 'input[type="file"]' ).setInputFiles( file );
+		await importsApp().getByLabel( 'Delimiter' ).selectOption( ';' );
+		await importsApp().getByRole( 'cell', { name: 'price', exact: true } ).waitFor( { timeout: 20000 } );
+	};
+
+	await step( page, 'wizard-upload-map-preview-run', async () => {
+		await page.setViewportSize( { width: 1280, height: 900 } );
+		await wizard();
+		await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+		await chooseFile( CSV_FIXTURE );
+		const sample = await importsApp().locator( '.flux-wizard-sample' ).innerText();
+		if ( ! /3 records · 3 keys/.test( sample ) || ! sample.includes( 'Semicolon Lamp' ) ) {
+			throw new Error( `the sample reads "${ sample.replace( /\s+/g, ' ' ).slice( 0, 200 ) }"` );
+		}
+		await bothWidths( 'wizard-source' );
+
+		await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+		await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+		const key = await importsApp().getByLabel( 'Value for Key' ).inputValue();
+		const title = await importsApp().getByLabel( 'Value for Title' ).inputValue();
+		if ( 'sku' !== key || 'name' !== title ) {
+			throw new Error( `name matching chose Key "${ key }" and Title "${ title }"` );
+		}
+		await importsApp().getByLabel( 'Custom field key' ).fill( 'price' );
+		await importsApp().getByRole( 'button', { name: 'Add a custom field' } ).click();
+		await importsApp().getByLabel( 'Value for Custom field price' ).selectOption( 'price' );
+		const details = importsApp().getByRole( 'region', { name: 'Details: Custom field price' } );
+		await details.getByLabel( 'Mapping type' ).selectOption( 'number' );
+		await details.getByText( '19.50' ).waitFor( { timeout: 5000 } );
+		await importsApp().getByLabel( 'Save as template' ).check();
+		await importsApp().getByLabel( 'Template name' ).fill( NAME );
+		await bothWidths( 'wizard-map' );
+
+		await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+		await importsApp().getByText( 'Dry run of 3 records. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+		const tiles = await importsApp().locator( '.flux-imports-plan__tiles' ).innerText();
+		if ( ! /3\s+to create/.test( tiles ) ) {
+			throw new Error( `the plan's counts read "${ tiles.replace( /\n/g, ' ' ) }"` );
+		}
+		await importsApp().getByText( 'post_title: — → Semicolon Lamp' ).waitFor( { timeout: 10000 } );
+		await importsApp().getByText( 'Entries will be published.' ).waitFor( { timeout: 5000 } );
+		await bothWidths( 'wizard-preview' );
+
+		await importsApp().getByRole( 'button', { name: 'Run import' } ).click();
+		await importsApp().getByText( 'Import complete.' ).waitFor( { timeout: 60000 } );
+		const counts = await importsApp().locator( '.flux-imports-counts' ).innerText();
+		if ( '3 created' !== counts.trim() ) {
+			throw new Error( `the run's counts read "${ counts }"` );
+		}
+		const entries = importsApp().getByRole( 'link', { name: 'View the entries' } );
+		if ( 'edit.php?post_type=post' !== ( await entries.getAttribute( 'href' ) ) ) {
+			throw new Error( `View the entries goes to ${ await entries.getAttribute( 'href' ) }` );
+		}
+		await bothWidths( 'wizard-run' );
+
+		const templates = await rest( 'GET', 'templates' );
+		const saved = templates.body.items.find( ( t ) => t.name === NAME );
+		if ( ! saved ) {
+			throw new Error( 'the template saved from Options is not listed' );
+		}
+		templateId = saved.id;
+		const full = await rest( 'GET', `templates/${ templateId }` );
+		const fields = full.body.template.fields;
+		if ( 'number' !== fields[ 'meta:price' ]?.type || 'name' !== fields.post_title?.from ) {
+			throw new Error( `the saved template maps ${ JSON.stringify( fields ) }` );
+		}
+		const dry = await rest( 'GET', 'jobs?dryRun=1' );
+		const mine = dry.body.items.find( ( j ) => j.templateId === templateId && j.startedAs );
+		if ( ! mine ) {
+			throw new Error( 'no dry run of the template was started' );
+		}
+		jobId = mine.id;
+		const real = await rest( 'GET', `jobs/${ mine.startedAs }` );
+		if ( 'wizard' !== real.body.origin || 3 !== real.body.counters.created ) {
+			throw new Error( `the import: ${ JSON.stringify( real.body ).slice( 0, 200 ) }` );
+		}
+		return `saved "${ NAME }" (${ templateId }); dry run ${ jobId } planned 3 creates; the import ${ mine.startedAs } created 3`;
+	} );
+
+	await step( page, 'wizard-rerun-says-no-changes', async () => {
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&view=new&template=${ encodeURIComponent( templateId ) }`, {
+			waitUntil: 'networkidle',
+		} );
+		await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+		await chooseFile( CSV_FIXTURE );
+		const picker = importsApp().getByLabel( 'Saved template' );
+		if ( templateId !== ( await picker.inputValue() ) ) {
+			throw new Error( `?template= did not preselect the template: ${ await picker.inputValue() }` );
+		}
+		await importsApp().getByRole( 'button', { name: 'Load template' } ).click();
+		// A template that needs nothing re-mapped goes straight to Preview once the sample is read.
+		await importsApp().getByRole( 'heading', { level: 2, name: 'Preview' } ).waitFor( { timeout: 20000 } );
+		await importsApp().getByText( 'Dry run of 3 records. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+		await importsApp().locator( '.flux-imports-plan__none' ).getByText( 'No changes' ).waitFor( { timeout: 10000 } );
+		const tiles = await importsApp().locator( '.flux-imports-plan__tiles' ).innerText();
+		if ( ! /3\s+unchanged/.test( tiles ) ) {
+			throw new Error( `the plan's counts read "${ tiles.replace( /\n/g, ' ' ) }"` );
+		}
+		await bothWidths( 'wizard-rerun-preview' );
+		await importsApp().getByRole( 'button', { name: 'Run import' } ).click();
+		await importsApp().getByText( 'Import complete.' ).waitFor( { timeout: 60000 } );
+		const counts = await importsApp().locator( '.flux-imports-counts' ).innerText();
+		if ( 'No changes' !== counts.trim() ) {
+			throw new Error( `the re-run's counts read "${ counts }"` );
+		}
+		await importsApp().getByText( '3 records were already up to date.' ).waitFor( { timeout: 5000 } );
+		await bothWidths( 'wizard-rerun-run' );
+		return 'the same file again: Preview "No changes" (3 unchanged), Run "No changes"';
+	} );
+
+	// The REST API keeps its own rules: a template of another version is refused, a second one under
+	// a taken name too, and a real run starts only from a finished dry run.
+	await step( page, 'rest-rules', async () => {
 		await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
 		await importsApp().waitFor( { timeout: 20000 } );
 		const csv = readFileSync( CSV_FIXTURE, 'utf8' );
 		const answer = await page.evaluate( async ( text ) => {
-			const { restUrl, restNonce } = window.fluxImporterMain;
+			const { restUrl, restNonce } = window.__fluxRest();
 			const form = new FormData();
 			form.append( 'file', new File( [ text ], 'fixture-semicolons.csv', { type: 'text/csv' } ) );
 			const res = await fetch( restUrl + 'files', {
@@ -342,94 +520,33 @@ try {
 			throw new Error( `upload answered ${ answer.status }: ${ JSON.stringify( answer.body ).slice( 0, 200 ) }` );
 		}
 		fileId = answer.body.data.id;
-		return `file ${ fileId }`;
-	} );
-
-	await step( page, 'rest-save-a-template', async () => {
-		const template = {
-			version: 1,
-			source: { format: 'csv' },
-			target: { entity: 'post', postType: 'post' },
-			key: { from: 'sku' },
-			fields: {
-				post_title: { type: 'text', from: 'name' },
-				'meta:price': { type: 'number', from: 'price' },
-			},
-			rules: { mode: 'upsert', updateFields: [ 'post_title', 'meta:price' ] },
-		};
-		const bad = await rest( 'POST', 'templates', { name: NAME, template: { ...template, version: 2 } } );
+		const template = ( await rest( 'GET', `templates/${ templateId }` ) ).body.template;
+		const bad = await rest( 'POST', 'templates', { name: `${ NAME } v2`, template: { ...template, version: 2 } } );
 		if ( 400 !== bad.status || 'unsupported_template_version' !== bad.body.code ) {
 			throw new Error( `a version 2 template answered ${ bad.status } ${ bad.body.code }` );
 		}
-		const answer = await rest( 'POST', 'templates', { name: NAME, description: 'Browser walk', template } );
-		if ( 201 !== answer.status ) {
-			throw new Error( `save answered ${ answer.status }: ${ JSON.stringify( answer.body ).slice( 0, 200 ) }` );
-		}
-		templateId = answer.body.template.id;
 		const again = await rest( 'POST', 'templates', { name: NAME, template } );
 		if ( 409 !== again.status || 'name_taken' !== again.body.code ) {
 			throw new Error( `a second save under the name answered ${ again.status } ${ again.body.code }` );
 		}
-		return `template ${ templateId }; problems ${ answer.body.check.problems.length }; invalid and duplicate refused`;
-	} );
-
-	await step( page, 'rest-create-a-dry-run', async () => {
-		// Over REST a real run starts only from a finished dry run.
 		const real = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';' } );
 		if ( 409 !== real.status || 'dry_run_required' !== real.body.code ) {
 			throw new Error( `a real run without a dry run answered ${ real.status } ${ real.body.code }` );
 		}
+		const both = await rest( 'POST', 'jobs', { templateId, template, fileId, dryRun: true } );
+		if ( 400 !== both.status ) {
+			throw new Error( `a saved and an inline template together answered ${ both.status }` );
+		}
 		const created = await rest( 'POST', 'jobs', { templateId, fileId, delimiter: ';', dryRun: true } );
-		if ( 201 !== created.status ) {
-			throw new Error( `create answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
-		}
-		jobId = created.body.id;
-		if ( ! created.body.dryRun || 'created' !== created.body.status ) {
-			throw new Error( `expected a waiting dry run, got ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
-		}
-		const early = await rest( 'POST', `jobs/${ jobId }/start` );
+		const early = await rest( 'POST', `jobs/${ created.body.id }/start` );
 		if ( 409 !== early.status || 'dry_run_incomplete' !== early.body.code ) {
 			throw new Error( `starting an unfinished dry run answered ${ early.status } ${ early.body.code }` );
 		}
-		return `dry run ${ jobId } waiting; a real run without it refused`;
-	} );
-
-	// The Jobs tab runs the dry run from its plan, shows what it would do, and runs the import.
-	await step( page, 'jobs-dry-run-plan-and-run', async () => {
-		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
-		await importsApp().waitFor( { timeout: 20000 } );
-		await importsApp().locator( '.flux-imports-dry-runs summary' ).click();
-		await importsApp().locator( `[data-dry-run="${ jobId }"]` ).click();
-		const dialog = page.getByRole( 'dialog', { name: `Dry run of ${ NAME }` } );
-		await dialog.waitFor( { timeout: 10000 } );
-		await dialog.getByText( 'Dry run of 3 records. Nothing is written yet.' ).waitFor( { timeout: 30000 } );
-		const counts = await dialog.locator( '.flux-imports-plan__tiles' ).innerText();
-		if ( ! /3\s+to create/.test( counts ) ) {
-			throw new Error( `the plan's counts read "${ counts.replace( /\n/g, ' ' ) }"` );
+		const started = await rest( 'POST', `jobs/${ jobId }/start` );
+		if ( 200 !== started.status ) {
+			throw new Error( `starting the wizard's dry run again answered ${ started.status }` );
 		}
-		await dialog.getByText( 'post_title: — → Semicolon Lamp' ).waitFor( { timeout: 10000 } );
-		const posts = await rest( 'GET', 'jobs?dryRun=1' );
-		const listed = posts.body.items.find( ( j ) => j.id === jobId );
-		if ( ! listed || 'completed' !== listed.status ) {
-			throw new Error( 'the dry run did not complete' );
-		}
-		await page.waitForTimeout( 400 );
-		await shot( page, 'jobs-dry-run-plan' );
-		await dialog.getByRole( 'button', { name: 'Run import' } ).click();
-		await dialog.waitFor( { state: 'detached', timeout: 10000 } );
-		const row = importsApp().locator( '.flux-imports-jobs tbody tr' ).filter( { hasText: NAME } ).first();
-		await row.getByText( 'Completed' ).waitFor( { timeout: 30000 } );
-		const text = await row.innerText();
-		if ( ! /3 created/.test( text ) ) {
-			throw new Error( `the import's row reads "${ text.replace( /\n/g, ' ' ) }"` );
-		}
-		await page.waitForTimeout( 400 );
-		await shot( page, 'jobs-after-run' );
-		const again = await rest( 'POST', `jobs/${ jobId }/start` );
-		if ( 200 !== again.status ) {
-			throw new Error( `starting the dry run again answered ${ again.status }` );
-		}
-		return `dry run ${ jobId } planned 3 creates; Run import created 3; starting it again returns job ${ again.body.id }`;
+		return 'version 2 and a taken name refused; no real run without a finished dry run; a started dry run answers its import';
 	} );
 
 	await step( page, 'verify-posts-created', async () => {
@@ -456,7 +573,11 @@ try {
 		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
 		await importsApp().waitFor( { timeout: 20000 } );
 		const real = ( await rest( 'GET', `jobs/${ jobId }` ) ).body.startedAs;
-		const opener = importsApp().getByRole( 'button', { name: `Roll back ${ NAME }` } );
+		// The walk's first import, not the re-run after it that changed nothing.
+		const firstRow = importsApp()
+			.locator( '.flux-imports-jobs tbody tr' )
+			.filter( { has: page.locator( `[data-job="${ real }"]` ) } );
+		const opener = firstRow.getByRole( 'button', { name: `Roll back ${ NAME }` } );
 		await opener.click();
 		const dialog = page.getByRole( 'dialog', { name: `Roll back ${ NAME }?` } );
 		await dialog.waitFor( { timeout: 10000 } );
@@ -573,7 +694,7 @@ try {
 		await importsApp().waitFor( { timeout: 20000 } );
 		const upload = ( text ) =>
 			page.evaluate( async ( body ) => {
-				const { restUrl, restNonce } = window.fluxImporterMain;
+				const { restUrl, restNonce } = window.__fluxRest();
 				const form = new FormData();
 				form.append( 'file', new File( [ body ], 'missing.csv', { type: 'text/csv' } ) );
 				const res = await fetch( restUrl + 'files', {
@@ -659,7 +780,7 @@ try {
 			await page.waitForTimeout( 400 );
 			await shot( page, `jobs-missing-removed-${ SCHEME }` );
 			const trashed = await page.evaluate( async ( id ) => {
-				const { restUrl, restNonce } = window.fluxImporterMain;
+				const { restUrl, restNonce } = window.__fluxRest();
 				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
 				const res = await fetch( `${ core }posts/${ id }?context=edit`, { headers: { 'X-WP-Nonce': restNonce } } );
 				return ( await res.json() ).status;
@@ -670,7 +791,7 @@ try {
 			return `plan: 1 to remove (Move to Trash), its tiles wrap at 390 px; the import row reads 1 removed; post ${ made[ 2 ] } is in the Trash`;
 		} finally {
 			await page.evaluate( async ( ids ) => {
-				const { restUrl, restNonce } = window.fluxImporterMain;
+				const { restUrl, restNonce } = window.__fluxRest();
 				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
 				for ( const id of ids ) {
 					await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
@@ -699,7 +820,7 @@ try {
 		const core = async ( method, route ) =>
 			page.evaluate(
 				async ( [ m, r ] ) => {
-					const { restUrl, restNonce } = window.fluxImporterMain;
+					const { restUrl, restNonce } = window.__fluxRest();
 					const res = await fetch(
 						restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' ) +
 							r,
@@ -769,7 +890,7 @@ try {
 		const mediaTemplate = saved.body.template;
 		try {
 			const fileIdMedia = await page.evaluate( async ( body ) => {
-				const { restUrl, restNonce } = window.fluxImporterMain;
+				const { restUrl, restNonce } = window.__fluxRest();
 				const form = new FormData();
 				form.append(
 					'file',
@@ -1059,7 +1180,7 @@ try {
 	// A `blocks` mapping (parity slice 10): a synced pattern made in the editor's own block API (so its markup is
 	// what this WordPress's `save()` writes) holds placeholders in a heading, an image (with a link and a caption),
 	// a paragraph with a link, a button, a media-text, a cover, a quote, a pullquote, a details and a table. The
-	// template and dry run go through the REST API; the import runs from the Jobs tab. One record has every value,
+	// wizard picks it for the Content (Task 15), saves the template, previews and runs it. One record has every value,
 	// the other none of the optional ones (no images, captions, citations or summary, a relative link). Both posts
 	// open in the block editor with every block valid (screenshots at 1280 and 390 px; fix round 1, I1).
 	await step( page, 'block-layout-import', async () => {
@@ -1069,7 +1190,7 @@ try {
 		const core = async ( method, route, body ) =>
 			page.evaluate(
 				async ( [ m, r, b ] ) => {
-					const { restUrl, restNonce } = window.fluxImporterMain;
+					const { restUrl, restNonce } = window.__fluxRest();
 					const res = await fetch(
 						restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' ) +
 							r,
@@ -1208,29 +1329,6 @@ try {
 				);
 			}
 
-			const saved = await rest( 'POST', 'templates', {
-				name: layoutName,
-				template: {
-					version: 1,
-					source: { format: 'csv' },
-					target: { entity: 'post', postType: 'post' },
-					key: { from: 'sku' },
-					fields: {
-						post_title: { type: 'text', from: 'name' },
-						post_content: {
-							type: 'blocks',
-							layout: { pattern: String( made.pattern ) },
-						},
-					},
-				},
-			} );
-			if ( 201 !== saved.status ) {
-				throw new Error(
-					`the template answered ${ saved.status }: ${ JSON.stringify(
-						saved.body
-					).slice( 0, 200 ) }`
-				);
-			}
 			const quote = ( v ) => `"${ String( v ).replace( /"/g, '""' ) }"`;
 			const full = [
 				`walk-layout-${ stamp }`,
@@ -1267,75 +1365,62 @@ try {
 					.map( ( row ) => row.map( quote ).join( ',' ) )
 					.join( '\n' ) +
 				'\n';
-			const fileIdLayout = await page.evaluate( async ( body ) => {
-				const { restUrl, restNonce } = window.fluxImporterMain;
-				const form = new FormData();
-				form.append(
-					'file',
-					new File( [ body ], 'layout-walk.csv', { type: 'text/csv' } )
-				);
-				const res = await fetch( restUrl + 'files', {
-					method: 'POST',
-					headers: { 'X-WP-Nonce': restNonce },
-					body: form,
-				} );
-				return ( await res.json() ).data.id;
-			}, csv );
-			const dry = await rest( 'POST', 'jobs', {
-				templateId: saved.body.template.id,
-				fileId: fileIdLayout,
-				dryRun: true,
-			} );
-			if ( 201 !== dry.status ) {
-				throw new Error(
-					`the dry run answered ${ dry.status }: ${ JSON.stringify(
-						dry.body
-					).slice( 0, 200 ) }`
-				);
-			}
 
-			// The import runs from the Jobs tab: the dry run's plan, then Run import.
-			await page.reload( { waitUntil: 'networkidle' } );
-			await importsApp().waitFor( { timeout: 20000 } );
-			await importsApp().locator( '.flux-imports-dry-runs summary' ).click();
-			await importsApp()
-				.locator( `[data-dry-run="${ dry.body.id }"]` )
-				.click();
-			const dialog = page.getByRole( 'dialog', {
-				name: `Dry run of ${ layoutName }`,
+			// The layout is chosen in the wizard's Map step: Content, A block layout, then the pattern.
+			await wizard();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			await importsApp().locator( 'input[type="file"]' ).setInputFiles( {
+				name: 'layout-walk.csv',
+				mimeType: 'text/csv',
+				buffer: Buffer.from( csv ),
 			} );
-			await dialog.waitFor( { timeout: 10000 } );
-			await dialog
-				.locator( '.flux-imports-plan__tiles' )
-				.getByText( /to create/ )
-				.first()
-				.waitFor( { timeout: 30000 } );
-			const tiles = await dialog
-				.locator( '.flux-imports-plan__tiles' )
-				.innerText();
+			await importsApp().getByRole( 'cell', { name: 'question', exact: true } ).waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+			await importsApp().getByLabel( 'Value for Content' ).selectOption( '__layout' );
+			const picker = importsApp().getByLabel( 'Block layout' );
+			await picker.locator( `option[value="${ made.pattern }"]` ).waitFor( { state: 'attached', timeout: 20000 } );
+			await picker.selectOption( String( made.pattern ) );
+			const about = await importsApp().locator( '.flux-wizard-layout__about' ).innerText();
+			if ( ! /Placeholders: .*name/.test( about ) ) {
+				throw new Error( `the chosen layout reads "${ about.replace( /\s+/g, ' ' ) }"` );
+			}
+			await importsApp().getByLabel( 'Save as template' ).check();
+			await importsApp().getByLabel( 'Template name' ).fill( layoutName );
+			await importsApp().locator( '.flux-wizard-layout' ).scrollIntoViewIfNeeded();
+			await bothWidths( 'wizard-layout-map' );
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			await importsApp().getByText( 'Dry run of 2 records. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+			const tiles = await importsApp().locator( '.flux-imports-plan__tiles' ).innerText();
 			if ( ! /2\s+to create/.test( tiles ) ) {
-				throw new Error(
-					`the plan's counts read "${ tiles.replace( /\n/g, ' ' ) }"`
-				);
+				throw new Error( `the plan's counts read "${ tiles.replace( /\n/g, ' ' ) }"` );
 			}
-			await page.waitForTimeout( 400 );
-			await shot( page, `layout-dry-run-plan-${ SCHEME }` );
-			await dialog.getByRole( 'button', { name: 'Run import' } ).click();
-			await dialog.waitFor( { state: 'detached', timeout: 10000 } );
-			const row = importsApp()
-				.locator( '.flux-imports-jobs tbody tr' )
-				.filter( { hasText: layoutName } )
-				.first();
-			await row.getByText( 'Completed' ).waitFor( { timeout: 60000 } );
-			if ( ! /2 created/.test( await row.innerText() ) ) {
-				throw new Error(
-					`the import's row reads "${ (
-						await row.innerText()
-					).replace( /\n/g, ' ' ) }"`
-				);
+			// The plan reads the post's content as text, not block markup (carry from slice 10).
+			const shownContent = await importsApp()
+				.locator( '.flux-imports-changes li' )
+				.filter( { hasText: /^post_content:/ } )
+				.first()
+				.innerText();
+			if ( /<!--|wp:/.test( shownContent ) || ! shownContent.includes( 'Layout walk lamp' ) ) {
+				throw new Error( `the plan shows the content as "${ shownContent.slice( 0, 200 ) }"` );
 			}
-			const real = ( await rest( 'GET', `jobs/${ dry.body.id }` ) ).body
-				.startedAs;
+			await bothWidths( 'wizard-layout-preview' );
+			await importsApp().getByRole( 'button', { name: 'Run import' } ).click();
+			await importsApp().getByText( 'Import complete.' ).waitFor( { timeout: 120000 } );
+			const counts = await importsApp().locator( '.flux-imports-counts' ).innerText();
+			if ( '2 created' !== counts.trim() ) {
+				throw new Error( `the import's counts read "${ counts }"` );
+			}
+			const listedTemplates = await rest( 'GET', 'templates' );
+			const layoutTemplate = listedTemplates.body.items.find( ( t ) => t.name === layoutName );
+			const dryRuns = await rest( 'GET', 'jobs?dryRun=1' );
+			const dry = {
+				body: dryRuns.body.items.find( ( j ) => j.templateId === layoutTemplate?.id && j.startedAs ),
+			};
+			if ( ! dry.body ) {
+				throw new Error( 'no started dry run of the layout template' );
+			}
+			const real = dry.body.startedAs;
 			const rows = await rest( 'GET', `jobs/${ real }/records?limit=5` );
 			made.posts = ( rows.body.items ?? [] )
 				.map( ( r ) => r.entityId )
@@ -1468,7 +1553,7 @@ try {
 			await page.setViewportSize( { width: 1280, height: 900 } );
 			return (
 				`pattern ${ made.pattern } (3 image placeholders) filled by import ${ real } (from dry run ` +
-				`${ dry.body.id } on the Jobs tab) into posts ${ filled.id } (images ` +
+				`${ dry.body.id }, chosen in the wizard's Map step) into posts ${ filled.id } (images ` +
 				`${ made.attachments.join( ', ' ) }) and ${ empty.id } (no optional values); ${ checked.join( '; ' ) }`
 			);
 		} finally {
@@ -1522,9 +1607,10 @@ try {
 			if ( ( await tabs.count() ) !== 4 ) {
 				throw new Error( `expected 4 tabs, got ${ await tabs.count() }` );
 			}
-			// No wizard until Task 15, so no New import leading nowhere.
-			if ( ( await importsApp().getByRole( 'link', { name: 'New import' } ).count() ) > 0 ) {
-				throw new Error( 'New import is shown with no wizard to open' );
+			// New import opens the wizard (Task 15).
+			const newImport = await importsApp().getByRole( 'link', { name: 'New import' } ).getAttribute( 'href' );
+			if ( 'admin.php?page=flux-importer&view=new' !== newImport ) {
+				throw new Error( `New import goes to ${ newImport }` );
 			}
 			const seen = [];
 			for ( const [ id, [ label, expected ] ] of Object.entries( HOME_TABS ) ) {
@@ -1966,7 +2052,7 @@ try {
 				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
 			}
 			await page.evaluate( async ( ids ) => {
-				const { restUrl, restNonce } = window.fluxImporterMain;
+				const { restUrl, restNonce } = window.__fluxRest();
 				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
 				for ( const id of ids ) {
 					await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
@@ -2037,6 +2123,59 @@ try {
 			}
 			await shot( page, 'templates-imported' );
 
+			// Ruling 23: the badge's link opens the wizard on the template; Map asks for each field's
+			// WordPress target, and Next saves the answers, which clears needs_remap, then makes the dry run.
+			const importedId = ( await rest( 'GET', 'templates' ) ).body.items.find( ( t ) => t.name === imported ).id;
+			await tableRow.getByRole( 'link', { name: 'Re-map it in the wizard' } ).click();
+			await page.waitForURL( /view=new/, { timeout: 20000 } );
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			const remapCsv =
+				'id,title,summary,minutes,featured,body,categories,tags,published\n' +
+				`remap-${ Date.now() },Remap walk post,A short summary,5,yes,Some **bold** text,Walk,walk,2026-01-02 10:00\n`;
+			await importsApp().locator( 'input[type="file"]' ).setInputFiles( {
+				name: 'remap-walk.csv',
+				mimeType: 'text/csv',
+				buffer: Buffer.from( remapCsv ),
+			} );
+			await importsApp().getByRole( 'cell', { name: 'published', exact: true } ).waitFor( { timeout: 20000 } );
+			const picked = await importsApp().getByLabel( 'Saved template' ).inputValue();
+			if ( importedId !== picked ) {
+				throw new Error( `the badge's link did not preselect the template: ${ picked }` );
+			}
+			await importsApp().getByRole( 'button', { name: 'Load template' } ).click();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Map' } ).waitFor( { timeout: 20000 } );
+			const remapGroup = importsApp().getByRole( 'group', { name: 'Fields to re-map' } );
+			const blocked = importsApp().locator( '.flux-wizard-header__blocked' );
+			if ( ! /Choose a WordPress field for title/.test( await blocked.innerText() ) ) {
+				throw new Error( `Next is held by "${ await blocked.innerText() }"` );
+			}
+			for ( const [ label, target ] of [
+				[ 'title (text)', 'post_title' ],
+				[ 'excerpt (text)', 'post_excerpt' ],
+				[ 'reading_minutes (number)', 'meta:reading_minutes' ],
+				[ 'featured (boolean)', 'meta:featured' ],
+				[ 'content (portableText)', 'post_content' ],
+			] ) {
+				await remapGroup.getByLabel( label ).selectOption( target );
+			}
+			// EmDash's "tag" is no taxonomy on this site: it is left out.
+			await importsApp().getByLabel( 'Value for tag', { exact: true } ).selectOption( '' );
+			await bothWidths( 'wizard-remap-map' );
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			await importsApp().getByText( 'Dry run of 1 record. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+			await bothWidths( 'wizard-remap-preview' );
+			const remapped = await rest( 'GET', `templates/${ importedId }` );
+			const keys = Object.keys( remapped.body.template.fields ).sort().join( ',' );
+			if (
+				remapped.body.needsRemap ||
+				'meta:featured,meta:reading_minutes,post_content,post_excerpt,post_title' !== keys ||
+				'post' !== remapped.body.template.target?.entity
+			) {
+				throw new Error( `after the re-map: ${ JSON.stringify( remapped.body ).slice( 0, 300 ) }` );
+			}
+
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=templates`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
 			await importsApp().getByRole( 'button', { name: `Actions for ${ imported }` } ).click();
 			await page.getByRole( 'menuitem', { name: 'Delete' } ).click();
 			const confirm = page.getByRole( 'dialog', { name: `Delete ${ imported }`, exact: true } );
@@ -2046,7 +2185,8 @@ try {
 			if ( after.body.items.some( ( item ) => item.name === imported ) ) {
 				throw new Error( 'the imported template is still listed after Delete' );
 			}
-			return `exported "${ NAME }" (${ download.suggestedFilename() }); imported the EmDash file as "${ imported }", waiting to be re-mapped; deleted it`;
+			return `exported "${ NAME }" (${ download.suggestedFilename() }); imported the EmDash file as "${ imported }", `
+				+ 're-mapped it in the wizard (needs_remap cleared, its dry run made); deleted it';
 		} finally {
 			const left = await rest( 'GET', 'templates' );
 			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === imported ) ) {

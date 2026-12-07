@@ -326,10 +326,7 @@ function JobsTable( {
 						! busy;
 					return (
 						<tr key={ job.id } className="is-expanded">
-							<td
-								className="column-primary"
-								data-colname={ col.name }
-							>
+							<td className="column-primary">
 								<strong data-job={ job.id } tabIndex={ -1 }>
 									{ name }
 								</strong>

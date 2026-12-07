@@ -68,7 +68,7 @@ function Remap() {
 			<legend className="flux-wizard-section__title">
 				{ __( 'Fields to re-map', 'flux-importer' ) }
 			</legend>
-			<p className="description">
+			<p className="description flux-wizard-remap__lead">
 				{ __(
 					'This template was made on another platform. Choose the WordPress field each of its fields writes. Next saves the template with your answers.',
 					'flux-importer'

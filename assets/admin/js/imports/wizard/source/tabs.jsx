@@ -465,7 +465,7 @@ export function SavedTab() {
 					</thead>
 					<tbody>
 						{ list.map( ( s ) => (
-							<tr key={ s.id }>
+							<tr key={ s.id } className="is-expanded">
 								<td className="column-primary">
 									<strong>{ s.name }</strong>
 									{ s.lastError ? (
@@ -485,7 +485,12 @@ export function SavedTab() {
 										</span>
 									) : null }
 								</td>
-								<td>
+								<td
+									data-colname={ __(
+										'Address',
+										'flux-importer'
+									) }
+								>
 									<code>{ s.url }</code>
 								</td>
 								<td>

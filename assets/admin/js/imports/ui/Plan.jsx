@@ -288,6 +288,10 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 
 	const counters = job.counters ?? {};
 	const tiles = TILES.filter( ( [ key ] ) => ( counters[ key ] ?? 0 ) > 0 );
+	// Unchanged and filtered-out records write nothing: a plan of only those changes nothing.
+	const changes = tiles.some(
+		( [ key ] ) => 'unchanged' !== key && 'filtered' !== key
+	);
 
 	return (
 		<>
@@ -318,7 +322,7 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 						} ) }
 					</ul>
 				) : null }
-				{ 0 === tiles.length && ! checking ? (
+				{ ! changes && ! checking ? (
 					<p className="flux-imports-plan__none">
 						{ __( 'No changes', 'flux-importer' ) }
 					</p>
@@ -367,10 +371,6 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 								<tr key={ row.seq } className="is-expanded">
 									<td
 										className="column-primary"
-										data-colname={ __(
-											'Record',
-											'flux-importer'
-										) }
 										data-seq={ row.seq }
 										tabIndex={ -1 }
 									>
