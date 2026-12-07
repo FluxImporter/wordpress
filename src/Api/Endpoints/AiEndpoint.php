@@ -149,10 +149,14 @@ final class AiEndpoint extends BaseEndpoint
     {
         $body = $this->jsonBody($request);
         // The New import wizard (Task 15) sends the records it sampled with the template's own readers, as it does
-        // for suggest-mappings; nothing else of the source travels.
+        // for suggest-mappings; nothing else of the source travels. `record_path_set` says its records path already
+        // picked them out, so the model is not asked for one.
         $sampled = $this->listOfArrays($body['sample_records'] ?? null);
         if ([] !== $sampled) {
-            return $this->detectFrom(array_slice($sampled, 0, SetupDetector::MAX_RECORDS), false);
+            return $this->detectFrom(
+                array_slice($sampled, 0, SetupDetector::MAX_RECORDS),
+                true === ($body['record_path_set'] ?? false),
+            );
         }
         $type = is_string($body['type'] ?? null) ? $body['type'] : '';
         if ('' === $type) {

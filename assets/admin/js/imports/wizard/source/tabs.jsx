@@ -241,7 +241,7 @@ async function takeSaved( source, dispatch, live, onStep ) {
  * @return {JSX.Element} The tab.
  */
 export function UrlTab() {
-	const { dispatch } = useWizard();
+	const { state, dispatch } = useWizard();
 	const [ url, setUrl ] = useState( '' );
 	const [ name, setName ] = useState( '' );
 	const [ named, setNamed ] = useState( false );
@@ -296,6 +296,7 @@ export function UrlTab() {
 				name: name.trim(),
 				url: url.trim(),
 				...( credential ? { credential } : {} ),
+				...( state.delimiter ? { delimiter: state.delimiter } : {} ),
 			} );
 		} catch ( e ) {
 			if ( ! live.current ) {

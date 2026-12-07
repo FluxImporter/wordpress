@@ -15,7 +15,11 @@ opens the wizard again on the saved template (`?template=<id>`), uploads the sam
 file and loads the template: Preview and Run both say "No changes" (3 unchanged,
 "3 records were already up to date."). Each step is taken at 1280 and 390 px
 (named after `FLUX_E2E_SCHEME`) with no sideways scroll, and every form control
-shown at 1280 px must still show at 390 px. Over REST it then checks the rules
+shown at 1280 px must still show at 390 px. It then holds the AI provider's
+answer (`page.route`), goes Back to Source and to Map again, and expects the
+suggestions by name with Next: Preview enabled; and it pauses a dry run over
+REST while holding its first step, expects the "paused" lead with no "No
+changes" and Run import held, then Try again to finish it. Over REST it then checks the rules
 the wizard relies on: a template of format version 2 and a taken name are
 refused, a real run without a finished dry run is refused, and `templateId` with
 `template` together is refused.
@@ -66,12 +70,17 @@ counts it, checks a second source by the same name is refused, and deletes it
 through the route. It then schedules the walk's template on a new source
 through the Schedules tab's New schedule dialog (daily at 06:00 UTC, as drafts),
 checks the route and the table show it, pauses it with its Active switch and
-deletes it through its menu. On the Templates tab it exports the walk's template
+deletes it through its menu. It then fetches the feed with semicolons
+(`&sep=semicolon`) From a URL in the wizard, chooses Delimiter `;`, checks the
+saved source keeps it, saves and runs the template, then schedules it on that
+source and runs the schedule: its run reads the same 2 records (2 unchanged,
+none failed). On the Templates tab it exports the walk's template
 through its menu and reads the download back, imports the shared EmDash posts
 template through Import a template and checks the row says Needs re-mapping.
 "Re-map it in the wizard" opens the wizard on it: after an upload and Load
-template, Map is blocked until each field and taxonomy is re-mapped to a
-WordPress target; Preview then runs a dry run of 1 record, and the route says
+template, Fields to re-map asks Import as first (nothing chosen, Next held by
+"Choose what each record becomes"), then Map is blocked until each field and
+taxonomy is re-mapped to a WordPress target; Preview then runs a dry run of 1 record, and the route says
 the template no longer needs re-mapping. The walk deletes it through its menu. The retired Create, Run and
 Edit screens must no longer mount. However the walk ends, a `finally` deletes the
 posts its import created (its real job's `created` rows, through the core REST

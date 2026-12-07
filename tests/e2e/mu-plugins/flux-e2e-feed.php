@@ -11,7 +11,8 @@ declare(strict_types=1);
 // Copied into wp-content/mu-plugins/ for the browser walk only; never shipped with the plugin.
 // `/?flux_e2e_feed=<prefix>` answers `sku,name` rows `<prefix>-<n>,Feed walk <n>` for the keys last set
 // with `/?flux_e2e_feed_set=<prefix>&keys=1,2,3` (by a signed-in administrator), and the header alone
-// for none (an empty feed); the feed's address stays the same, as a schedule's source must. It answers
+// for none (an empty feed); the feed's address stays the same, as a schedule's source must. `&sep=semicolon`
+// answers the same rows with semicolons. It answers
 // before WordPress routes the request, so the site's own address inside its container
 // (http://localhost on wp-env) serves it.
 // `/flux-e2e-images/<name>-<colour>.png` (red, blue or green) answers a 480 x 320 PNG in that colour, for the
@@ -62,10 +63,11 @@ add_action(
         }
         $prefix = preg_replace( '/[^A-Za-z0-9-]/', '', (string) wp_unslash( $_GET['flux_e2e_feed'] ) );
         // phpcs:enable
+        $sep  = 'semicolon' === ( $_GET['sep'] ?? '' ) ? ';' : ','; // phpcs:ignore WordPress.Security
         $keys = array_filter( explode( ',', (string) get_option( 'flux_e2e_feed_' . $prefix, '' ) ), 'ctype_digit' );
-        $csv = "sku,name\n";
+        $csv = "sku{$sep}name\n";
         foreach ( $keys as $n ) {
-            $csv .= sprintf( "%s-%d,Feed walk %d\n", $prefix, (int) $n, (int) $n );
+            $csv .= sprintf( "%s-%d%sFeed walk %d\n", $prefix, (int) $n, $sep, (int) $n );
         }
         header( 'Content-Type: text/csv' );
         header( 'Content-Length: ' . strlen( $csv ) );

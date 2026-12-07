@@ -1,7 +1,8 @@
 import { SelectControl, Spinner, TextControl } from '@wordpress/components';
-import { useEffect, useState } from '@wordpress/element';
+import { useEffect, useId, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
+import { updateSource } from '../api.js';
 import { useWizard } from '../context.js';
 import { delimiterOptions, formatOptions, xmlRecordsPath } from './formats.js';
 import { failure, Problem } from './tabs.jsx';
@@ -25,7 +26,7 @@ const VALUES_SHOWN = 5;
 function CommitField( { label, help, value, onCommit, error = null } ) {
 	const [ text, setText ] = useState( value );
 	useEffect( () => setText( value ), [ value ] );
-	const id = `flux-wizard-${ label.replace( /\W+/g, '-' ).toLowerCase() }`;
+	const id = `flux-wizard-field-${ useId() }`;
 	return (
 		<div className="flux-wizard-field">
 			<TextControl
@@ -63,6 +64,27 @@ export function HowToRead() {
 	const { state, dispatch } = useWizard();
 	const block = state.template.source;
 	const [ xmlError, setXmlError ] = useState( null );
+	const [ kept, setKept ] = useState( null );
+	// A saved source keeps the delimiter, so its scheduled runs read the file the same way.
+	const keepDelimiter = ( delimiter ) => {
+		if ( 'saved' !== state.source?.kind ) {
+			return;
+		}
+		setKept( null );
+		updateSource( state.source.id, { delimiter: delimiter || null } ).catch(
+			( e ) =>
+				setKept(
+					sprintf(
+						/* translators: %s: why the change was refused. */
+						__(
+							'The saved source did not keep this delimiter: %s',
+							'flux-importer'
+						),
+						failure( e )
+					)
+				)
+		);
+	};
 	const set = ( patch ) => {
 		const next = { ...block, ...patch };
 		for ( const [ k, v ] of Object.entries( next ) ) {
@@ -106,15 +128,17 @@ export function HowToRead() {
 						label={ __( 'Delimiter', 'flux-importer' ) }
 						value={ state.delimiter }
 						options={ delimiterOptions() }
-						onChange={ ( delimiter ) =>
+						onChange={ ( delimiter ) => {
 							dispatch( {
 								type: 'sourceBlockChanged',
 								sourceBlock: block,
 								delimiter,
-							} )
-						}
+							} );
+							keepDelimiter( delimiter );
+						} }
 					/>
 				) : null }
+				{ kept ? <Problem text={ kept } /> : null }
 				{ 'json' === block.format ? (
 					<CommitField
 						label={ __( 'Records path', 'flux-importer' ) }
@@ -271,6 +295,12 @@ export function sampleText( value ) {
 export function Sample() {
 	const { state, sampling } = useWizard();
 	const { sample } = state;
+	// The key mapped to a password is never shown (spec §4.2, Ruling 28).
+	const fields = state.template.fields ?? {};
+	const secret =
+		'user' === state.template.target?.entity
+			? fields.user_pass?.from ?? null
+			: null;
 	if ( sampling.waiting ) {
 		return (
 			<p className="description">
@@ -380,11 +410,13 @@ export function Sample() {
 									'flux-importer'
 								) }
 							>
-								{ column.values
-									.slice( 0, VALUES_SHOWN )
-									.map( sampleText )
-									.filter( Boolean )
-									.join( ' · ' ) }
+								{ column.key === secret
+									? __( '[set]', 'flux-importer' )
+									: column.values
+											.slice( 0, VALUES_SHOWN )
+											.map( sampleText )
+											.filter( Boolean )
+											.join( ' · ' ) }
 							</td>
 						</tr>
 					) ) }
