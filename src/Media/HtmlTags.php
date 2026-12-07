@@ -31,6 +31,9 @@ final class HtmlTags extends WP_HTML_Tag_Processor
 
     private const BOOKMARK = 'flux-importer-remove';
 
+    /** The token types `removeNonContent()` removes: nothing a reader sees. */
+    public const NON_CONTENT = ['#comment', '#funky-comment', '#presumptuous-tag', '#doctype', '#cdata-section'];
+
     /** The queued edits applied before a removal: under core's 1,000, with room for the tag's own attribute edits. */
     public const FLUSH_AT = 900;
 
@@ -53,6 +56,48 @@ final class HtmlTags extends WP_HTML_Tag_Processor
             return false;
         }
         $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $length, $with);
+
+        return true;
+    }
+
+    /**
+     * Removes the token the processor stands on when it is no content: a comment (a bogus one too, `<!x>`, `<?x?>`),
+     * a funky comment (`</3>`), `</>` or a doctype, as EmDash's parser drops them; kses would show a comment as
+     * escaped text. False, with nothing removed, when its span doesn't hold exactly that one whole token.
+     */
+    public function removeNonContent(): bool
+    {
+        $type = $this->get_token_type();
+        if (! in_array($type, self::NON_CONTENT, true)) {
+            return false;
+        }
+        $this->room();
+        $span = $this->span();
+        if (null === $span || $span->start < 0 || $span->length <= 0) {
+            return false;
+        }
+        $start = $span->start;
+        $length = $span->length;
+        if ($start + $length > strlen($this->html)) {
+            return false;
+        }
+        if ('>' !== $this->html[$start + $length - 1] && '>' === ($this->html[$start + $length] ?? '')) {
+            // WordPress 6.5 may end a token's span before its `>`.
+            $length++;
+        }
+        $check = new WP_HTML_Tag_Processor(substr($this->html, $start, $length));
+        $tokens = 0;
+        $same = false;
+        while ($check->next_token()) {
+            if (++$tokens > 1) {
+                return false;
+            }
+            $same = $check->get_token_type() === $type;
+        }
+        if (! $same || $check->paused_at_incomplete_token()) {
+            return false;
+        }
+        $this->lexical_updates[] = new WP_HTML_Text_Replacement($start, $length, '');
 
         return true;
     }
