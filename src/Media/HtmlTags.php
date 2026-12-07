@@ -171,7 +171,8 @@ final class HtmlTags extends WP_HTML_Tag_Processor
             }
             ++$tokens;
         }
-        if (1 !== $tokens) {
+        // A lone `<` reads as an unfinished tag on its own, though it was text where it stood (fix round 2, N1).
+        if (1 !== $tokens && ! (0 === $tokens && '<' === $text)) {
             return false;
         }
         $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $span->length, $html);

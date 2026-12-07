@@ -459,6 +459,13 @@ final class PortableTextHtmlTest extends TestCase
         // As parse5 reads them: ignored before the first opener (`</br>` too), and a closer with nothing open after it.
         self::assertSame('abc<em>d</em>ef', $out['html']);
         self::assertSame('ab<em>c</em>', $kept['html'], 'also when every tag is listed');
+        // Fix round 2, N2: a `</p>` before the first opener too, though the browser would read an empty paragraph.
+        self::assertSame('xy', self::convert('x</p>y', ['allowedTags' => ['p']])['html']);
+        self::assertStringEndsWith(
+            'xy<p>z</p>',
+            (string) self::convert('<!-- <p> -->x</p>y<p>z</p>', ['allowedTags' => ['p']])['html'],
+            'an opener in a comment is no opener',
+        );
     }
 
     public function test_nesting_past_256_fails_the_field_fast(): void
@@ -501,6 +508,15 @@ final class PortableTextHtmlTest extends TestCase
 
         self::assertSame('<p>a &lt;b c</p>', $lost['html']);
         self::assertSame('x&lt;a href="https://x.test/"&gt;y', $link['html']);
+        // Fix round 2, N1: a text token that is only the `<`.
+        self::assertSame(
+            ['html' => '<p>&lt;x</p>', 'errors' => [], 'warnings' => [[
+                'code' => 'removed_markup',
+                'message' => 'Kept the text of 1 element outside allowedTags',
+            ]]],
+            self::convert('<p><<b>x</b></p>', ['allowedTags' => ['p']]),
+        );
+        self::assertSame('&lt;x', self::convert('<<b>x</b>', ['allowedTags' => ['p']])['html']);
     }
 
     public function test_an_unwrapped_br_first_in_a_kept_pre_keeps_its_newline(): void
@@ -512,5 +528,52 @@ final class PortableTextHtmlTest extends TestCase
             self::convert('<pre><span><br></span>two</pre>', ['allowedTags' => ['pre']])['html'],
         );
         self::assertSame("<pre>a\nb</pre>", self::convert('<pre>a<br>b</pre>', ['allowedTags' => ['pre']])['html']);
+        // Fix round 2, N3: an unwrapped element that left nothing doesn't end the start of the `pre`; a kept one does.
+        self::assertSame(
+            "<pre>\n\ntwo</pre>",
+            self::convert('<pre><span></span><br>two</pre>', ['allowedTags' => ['pre']])['html'],
+        );
+        self::assertSame(
+            "<pre><em></em>\ntwo</pre>",
+            self::convert('<pre><em></em><br>two</pre>', ['allowedTags' => ['pre', 'em']])['html'],
+        );
+    }
+
+    public function test_nesting_past_256_fails_every_html_field(): void
+    {
+        // Ruling 46 (template-format.md §5 "Nesting"): with or without allowedTags, as EmDash's parser does.
+        $tooDeep = [
+            'code' => 'portable_text_too_complex',
+            'message' => 'The markup nests more than 256 elements deep',
+        ];
+        $started = microtime(true);
+        $html = self::convert(str_repeat('<div>', 5000) . 'x');
+        $markdown = self::convert(str_repeat('<div>', 5000) . 'x', ['format' => 'markdown']);
+        $elapsed = microtime(true) - $started;
+
+        self::assertSame(['html' => null, 'errors' => [$tooDeep], 'warnings' => []], $html);
+        self::assertSame(['html' => null, 'errors' => [$tooDeep], 'warnings' => []], $markdown);
+        self::assertLessThan(1.0, $elapsed);
+        self::assertSame([], self::convert(str_repeat('<div>', 256) . 'x')['errors']);
+        self::assertSame(
+            [$tooDeep],
+            self::convert('<object>' . str_repeat('<div>', 256) . 'x</object>')['errors'],
+            'counted before active content goes',
+        );
+        self::assertSame(
+            [],
+            self::convert('<noscript>' . str_repeat('<div>', 300) . 'x</noscript><p>y</p>')['errors'],
+            'noscript holds text, as a browser with scripting on reads it',
+        );
+        self::assertSame(
+            [],
+            self::convert(str_repeat('<p>a<br><img src="https://t.test/i.png">', 400))['errors'],
+            'void elements and elements the parser ends don\'t count',
+        );
+        self::assertSame(
+            [],
+            self::convert(str_repeat('<div>', 5000) . 'x', ['format' => 'text'])['errors'],
+            '"text" has no limit',
+        );
     }
 }

@@ -86,13 +86,24 @@ final class PortableTextHtml
         'dialog', 'search', 'br', 'hr', 'li', 'ul', 'ol', 'blockquote', 'pre', 'td', 'th',
     ];
 
-    /** EmDash's `MAX_PORTABLE_TEXT_NESTING`: open elements past it fail the field (fix round 1, I2). */
+    /**
+     * EmDash's `MAX_PORTABLE_TEXT_NESTING`: more open elements fail the field, with or without `allowedTags`
+     * (template-format.md §5 "Nesting"; fix round 1, I2; Ruling 46).
+     */
     private const MAX_NESTING = 256;
 
     /** Elements with no content or closer. */
     private const VOID = [
         'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source',
         'track', 'wbr',
+    ];
+
+    /**
+     * Elements whose content the parser reads as text (`noscript` with scripting on), which the processor reads
+     * whole but `noscript`.
+     */
+    private const RAW_TEXT = [
+        'script', 'style', 'iframe', 'noembed', 'noframes', 'xmp', 'textarea', 'title', 'noscript',
     ];
 
     /** Openers that end an open `p`, as the HTML parser does. */
@@ -189,6 +200,10 @@ final class PortableTextHtml
                     'message' => 'The Markdown renders to more than 2 MiB of HTML',
                 ]], 'warnings' => []];
             }
+        }
+        // EmDash's parser counts open elements as it reads, before anything is removed (Ruling 46).
+        if (self::nestsTooDeep($html)) {
+            return ['html' => null, 'errors' => [self::tooComplex()], 'warnings' => []];
         }
         // Active content goes first, with what is inside it: a lazy image's `<noscript>` fallback, an image in a
         // `<script>` (fix round 2, N2).
@@ -498,13 +513,15 @@ final class PortableTextHtml
      */
     private static function unwrap(string $html, array $allowed): ?array
     {
-        preg_match_all('/<\/?([a-zA-Z][^\s\/>]*)/', $html, $names);
+        $uncommented = (string) preg_replace('/<!--.*?(?:-->|$)/s', '', $html);
+        preg_match_all('/<(\/?)([a-zA-Z][^\s\/>]*)/', $uncommented, $names);
         if (
-            count($names[1]) <= self::MAX_NESTING && 1 !== preg_match('/<\/br/i', $html)
-            && [] === array_diff(array_map('strtolower', $names[1]), $allowed)
+            count($names[2]) <= self::MAX_NESTING && 1 !== preg_match('/<\/br/i', $html)
+            && '/' !== ($names[1][0] ?? '') && [] === array_diff(array_map('strtolower', $names[2]), $allowed)
         ) {
-            // Nothing to unwrap, too few tags to nest past the limit and no `</br>`, which a browser reads as a `br`
-            // where parse5 may ignore it: the browser ends each kept element itself.
+            // Nothing to unwrap, too few tags to nest past the limit, no closer before the first opener and no
+            // `</br>`, which a browser reads as a `p` or `br` where parse5 may ignore them (fix round 2, N2): the
+            // browser ends each kept element itself.
             return ['html' => $html, 'unwrapped' => 0];
         }
         $keep = array_flip($allowed);
@@ -567,7 +584,8 @@ final class PortableTextHtml
                 if (! $done) {
                     return null;
                 }
-                $preStart = false;
+                // An unwrapped element that left nothing doesn't end the start of a kept `pre` (fix round 2, N3).
+                $preStart = $preStart && ! $kept && '' === $ended;
                 continue;
             }
             $ended = self::implied($tag, $open, $keep, $count);
@@ -585,10 +603,7 @@ final class PortableTextHtml
                 $opensPre = $kept && 'pre' === $tag;
             }
             if (count($open) > self::MAX_NESTING) {
-                return ['error' => [
-                    'code' => 'portable_text_too_complex',
-                    'message' => sprintf('The markup nests more than %d elements deep', self::MAX_NESTING),
-                ]];
+                return ['error' => self::tooComplex()];
             }
             $done = $kept
                 ? '' === $ended || $tags->insertBefore($ended)
@@ -610,6 +625,79 @@ final class PortableTextHtml
         }
 
         return ['html' => $html . self::end($open, 0), 'unwrapped' => $count];
+    }
+
+    /**
+     * Whether more than `MAX_NESTING` elements are open at once as EmDash's parser reads the HTML (template-format.md
+     * §5 "Nesting", Ruling 46), with the open elements `unwrap()` keeps: every element the parser opens, implied
+     * `tbody` and `tr` included, until it ends it. A void element, one written self-closing in `svg` or `math`, and
+     * text don't count, nor does the content of a raw-text element (`script`, `style`, `textarea`, and `noscript` as
+     * read with scripting on), though the element itself does while it is open.
+     *
+     * An opener opens one element and a row or cell up to two more, so a value with few openers is never read.
+     */
+    private static function nestsTooDeep(string $html): bool
+    {
+        preg_match_all('/<([a-zA-Z][^\s\/>]*)/', $html, $openers);
+        $rows = count(array_intersect(array_map('strtolower', $openers[1]), ['tr', 'td', 'th']));
+        if (count($openers[1]) + 2 * $rows <= self::MAX_NESTING) {
+            return false;
+        }
+        $tags = new HtmlTags($html);
+        $open = [];
+        $count = 0;
+        $body = false;
+        while ($tags->next_tag(['tag_closers' => 'visit'])) {
+            $tag = strtolower((string) $tags->get_tag());
+            if (in_array($tag, ['html', 'head', 'body'], true)) {
+                continue;
+            }
+            $closer = $tags->is_tag_closer() || str_starts_with((string) $tags->token(), '</');
+            if ($closer && 'br' === $tag && $body) {
+                $closer = false;
+            }
+            $body = $body || ! $closer;
+            if ($closer) {
+                $at = self::lastOpen($open, [$tag]);
+                if (null !== $at) {
+                    self::end($open, $at);
+                }
+                continue;
+            }
+            self::implied($tag, $open, [], $count);
+            $foreign = $tags->has_self_closing_flag()
+                && (in_array($tag, ['svg', 'math'], true) || null !== self::lastOpen($open, ['svg', 'math']));
+            $raw = in_array($tag, self::RAW_TEXT, true);
+            $empty = ! $raw && ($foreign || in_array($tag, self::VOID, true));
+            if (count($open) + ($empty ? 0 : 1) > self::MAX_NESTING) {
+                return true;
+            }
+            if ('noscript' === $tag) {
+                // The processor reads its content as markup; the parser, with scripting on, as text.
+                while ($tags->next_tag(['tag_closers' => 'visit'])) {
+                    if ('NOSCRIPT' === $tags->get_tag() && $tags->is_tag_closer()) {
+                        break;
+                    }
+                }
+            } elseif (! $raw && ! $empty) {
+                self::push($open, $tag, false);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * EmDash's error for markup nested past `MAX_NESTING`.
+     *
+     * @return Issue
+     */
+    private static function tooComplex(): array
+    {
+        return [
+            'code' => 'portable_text_too_complex',
+            'message' => sprintf('The markup nests more than %d elements deep', self::MAX_NESTING),
+        ];
     }
 
     /**
