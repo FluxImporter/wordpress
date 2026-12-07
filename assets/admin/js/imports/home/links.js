@@ -1,8 +1,18 @@
+/** The Imports home. */
+export const HOME_URL = 'admin.php?page=flux-importer';
+
+/** The New import wizard (Task 15). */
+export const WIZARD_URL = 'admin.php?page=flux-importer&view=new';
+
 /**
- * The wizard, or null while there is none: the old Create Import screen went with slice 1, and
- * Task 15 brings the wizard. Links to it are hidden while this is null.
+ * The wizard opened on a saved template: Source preselects it, and a template that needs
+ * re-mapping opens in Map once the data is chosen (Ruling 23).
+ *
+ * @param {string} id The template.
+ * @return {string} The URL.
  */
-export const WIZARD_URL = null;
+export const wizardFor = ( id ) =>
+	`${ WIZARD_URL }&template=${ encodeURIComponent( id ) }`;
 
 /** Plan P19: the free plugin's one Pro mention links here, and only from the Sources tab. */
 export const PRICING_URL = 'https://www.fluximporter.com/pricing/';
