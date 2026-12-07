@@ -58,31 +58,70 @@ final class AllowedTagsCasesTest extends TestCase
             self::assertNull($out['html'], 'the field fails, so nothing is written');
             return;
         }
-        [$text, $tags] = self::read($out['html'] ?? '');
+        [$text, $tags, $top] = self::read($out['html'] ?? '');
         self::assertSame($expected['text'], $text, (string) $out['html']);
         self::assertSame($expected['tags'], $tags, (string) $out['html']);
+        self::assertSame($expected['top'], $top, (string) $out['html']);
     }
 
     /**
-     * The decoded text, in document order, and the names of the elements, of HTML the importer wrote. The text is
-     * decoded from its source, as `get_modifiable_text()` decodes it differently across WordPress versions.
+     * The decoded text, in document order, the names of the elements, and the top-level nodes (`[name, text]` for an
+     * element, `[null, text]` for a run of text) of HTML the importer wrote: a closer ends the innermost open element
+     * it names, and a newline straight after `<pre>` is dropped. The text is decoded from its source, as
+     * `get_modifiable_text()` decodes it differently across WordPress versions.
      *
-     * @return array{string, list<string>}
+     * @return array{string, list<string>, list<array{?string, string}>}
      */
     private static function read(string $html): array
     {
+        $void = ['br', 'hr', 'img'];
         $text = '';
         $tags = [];
+        $top = [];
+        $open = [];
+        $afterPre = false;
         $processor = new HtmlTags($html);
         while ($processor->next_token()) {
             $type = $processor->get_token_type();
             if ('#text' === $type) {
-                $text .= html_entity_decode((string) $processor->token(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            } elseif ('#tag' === $type && ! $processor->is_tag_closer()) {
-                $tags[] = strtolower((string) $processor->get_tag());
+                $chunk = html_entity_decode((string) $processor->token(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                if ($afterPre && str_starts_with($chunk, "\n")) {
+                    $chunk = substr($chunk, 1);
+                }
+                $afterPre = false;
+                $text .= $chunk;
+                $last = count($top) - 1;
+                if ([] !== $open) {
+                    $top[$last][1] .= $chunk;
+                } elseif ($last >= 0 && null === $top[$last][0]) {
+                    $top[$last][1] .= $chunk;
+                } else {
+                    $top[] = [null, $chunk];
+                }
+                continue;
+            }
+            if ('#tag' !== $type) {
+                continue;
+            }
+            $afterPre = false;
+            $name = strtolower((string) $processor->get_tag());
+            if ($processor->is_tag_closer()) {
+                $at = array_keys($open, $name, true);
+                if ([] !== $at) {
+                    $open = array_slice($open, 0, max($at));
+                }
+                continue;
+            }
+            $tags[] = $name;
+            if ([] === $open) {
+                $top[] = [$name, ''];
+            }
+            if (! in_array($name, $void, true)) {
+                $open[] = $name;
+                $afterPre = 'pre' === $name;
             }
         }
 
-        return [$text, $tags];
+        return [$text, $tags, $top];
     }
 }

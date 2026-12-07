@@ -421,4 +421,96 @@ final class PortableTextHtmlTest extends TestCase
         self::assertSame('<p>r t</p>', $out['html']);
         self::assertSame(['removed_markup'], array_column($out['warnings'], 'code'), 'no image_dropped, no link_dropped');
     }
+    /**
+     * @return array<string, array{string, list<string>, string}>
+     */
+    public static function keptElementsEndedByUnwrappedTags(): array
+    {
+        return [
+            'p ended by an unwrapped list' => ['<p>See:<ul><li>one</li></ul>', ['p', 'strong', 'em'], '<p>See:</p>one  '],
+            'p ended by an unwrapped div' => ['<p>Intro<div>Body</div>', ['p'], '<p>Intro</p>Body '],
+            'heading ended by a heading' => ['<h2>Title<h3>Sub', ['h2'], '<h2>Title</h2>Sub '],
+            'p ended by an unwrapped closer' => ['<div><p>a</div>b', ['p'], '<p>a</p> b'],
+            'li ended by an li, a p left open' => ['<ul><li>a<li>b</ul><p>c', ['li', 'p'], '<li>a</li><li>b</li> <p>c</p>'],
+        ];
+    }
+
+    /**
+     * Fix round 1, I1: a kept element ends where the parser ends it, so the unwrapped text after it stays outside it.
+     *
+     * @param list<string> $allowed
+     */
+    #[DataProvider('keptElementsEndedByUnwrappedTags')]
+    public function test_a_kept_element_ended_at_an_unwrapped_tag_is_closed_there(
+        string $html,
+        array $allowed,
+        string $expected,
+    ): void {
+        self::assertSame($expected, self::convert($html, ['allowedTags' => $allowed])['html']);
+    }
+
+    public function test_a_stray_closer_of_a_listed_tag_goes(): void
+    {
+        $out = self::convert('a</strong>b</br>c<em>d</em></strong>e<span>f</span>', [
+            'allowedTags' => ['strong', 'br', 'em'],
+        ]);
+        $kept = self::convert('a</br>b<em>c</em>', ['allowedTags' => ['br', 'em']]);
+
+        // As parse5 reads them: ignored before the first opener (`</br>` too), and a closer with nothing open after it.
+        self::assertSame('abc<em>d</em>ef', $out['html']);
+        self::assertSame('ab<em>c</em>', $kept['html'], 'also when every tag is listed');
+    }
+
+    public function test_nesting_past_256_fails_the_field_fast(): void
+    {
+        // Fix round 1, I2: EmDash's MAX_PORTABLE_TEXT_NESTING, so a deep value can't take the step budget.
+        $started = microtime(true);
+        $deep = self::convert(str_repeat('<div>', 5000) . 'x', ['allowedTags' => ['p']]);
+        $elapsed = microtime(true) - $started;
+
+        self::assertSame(['html' => null, 'errors' => [[
+            'code' => 'portable_text_too_complex',
+            'message' => 'The markup nests more than 256 elements deep',
+        ]], 'warnings' => []], $deep);
+        self::assertLessThan(1.0, $elapsed);
+        self::assertSame([], self::convert(str_repeat('<div>', 256) . 'x', ['allowedTags' => ['p']])['errors']);
+        self::assertSame(
+            'portable_text_too_complex',
+            self::convert(str_repeat('<blockquote><b>', 129) . 'x', ['allowedTags' => ['blockquote', 'b']])['errors'][0]['code'] ?? null,
+            'kept elements count too',
+        );
+    }
+
+    public function test_deep_markup_within_the_limit_stays_fast(): void
+    {
+        // 512 KiB of 256-deep nesting, over and over: each opener looks at most 256 elements back.
+        $block = str_repeat('<div>', 256) . 'x' . str_repeat('</div>', 256);
+        $html = str_repeat($block, (int) floor(512 * 1024 / strlen($block)));
+        $started = microtime(true);
+        $out = self::convert($html, ['allowedTags' => ['p']]);
+
+        self::assertSame([], $out['errors']);
+        self::assertLessThan(5.0, microtime(true) - $started);
+    }
+
+    public function test_a_raw_less_than_beside_an_unwrapped_tag_stays_text(): void
+    {
+        // Fix round 1, M1: removing the tag must not let the `<` before it start a new one.
+        $lost = self::convert('<p>a <<b>b</b> c</p>', ['allowedTags' => ['p']]);
+        $link = self::convert('x<<span></span>a href="https://x.test/">y', ['allowedTags' => ['p', 'a']]);
+
+        self::assertSame('<p>a &lt;b c</p>', $lost['html']);
+        self::assertSame('x&lt;a href="https://x.test/"&gt;y', $link['html']);
+    }
+
+    public function test_an_unwrapped_br_first_in_a_kept_pre_keeps_its_newline(): void
+    {
+        // Fix round 1, M2: the parser drops a newline straight after `<pre>`, so the br's needs another before it.
+        self::assertSame("<pre>\n\ntwo</pre>", self::convert('<pre><br>two</pre>', ['allowedTags' => ['pre']])['html']);
+        self::assertSame(
+            "<pre>\n\ntwo</pre>",
+            self::convert('<pre><span><br></span>two</pre>', ['allowedTags' => ['pre']])['html'],
+        );
+        self::assertSame("<pre>a\nb</pre>", self::convert('<pre>a<br>b</pre>', ['allowedTags' => ['pre']])['html']);
+    }
 }
