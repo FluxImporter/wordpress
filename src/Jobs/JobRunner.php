@@ -58,7 +58,8 @@ use Throwable;
  *     launch?: string|null,
  *     dryRunOf?: int,
  *     missing?: mixed,
- *     missingUnset?: bool
+ *     missingUnset?: bool,
+ *     template?: mixed
  * }
  */
 final class JobRunner
@@ -130,15 +131,19 @@ final class JobRunner
     }
 
     /**
-     * Creates a job of the template over the source and returns its id (spec J4).
+     * Creates a job of the template over the source and returns its id (spec J4). With `$templateId` `''`, the job runs
+     * `$options['template']`, a template the caller holds (a one-off run, Task 15; EmDash's `CreateJobInput.template`):
+     * it is checked as a saved one is, and no one-unfinished-job-per-template rule applies to it.
      *
      * @param CreateOptions $options
      * @throws JobException When the template, the options or the source can't be used.
      */
     public function create(string $templateId, JobSource $source, array $options = []): int
     {
-        $row = $this->templates->find($templateId);
-        if (null === $row) {
+        $row = '' === $templateId && array_key_exists('template', $options)
+            ? self::oneOff($options['template'])
+            : $this->templates->find($templateId);
+        if (null === $row || ('' === $templateId && ! array_key_exists('template', $options))) {
             throw new JobException('template_not_found', 'Template not found', 404);
         }
         $template = $this->runnable($row);
@@ -166,7 +171,8 @@ final class JobRunner
                 strtoupper($template->format()),
             ), 422);
         }
-        if (! $dryRun) {
+        $oneOff = '' === $templateId;
+        if (! $dryRun && ! $oneOff) {
             $this->refuseActive($templateId);
         }
 
@@ -230,10 +236,12 @@ final class JobRunner
         try {
             // One unfinished real job per template (spec J4): checked again and inserted while no other create or
             // start of the template is between its check and its insert.
-            $id = $dryRun ? $insert() : $this->exclusive($templateId, function () use ($templateId, $insert): int {
-                $this->refuseActive($templateId);
-                return $insert();
-            });
+            $id = $dryRun || $oneOff
+                ? $insert()
+                : $this->exclusive($templateId, function () use ($templateId, $insert): int {
+                    $this->refuseActive($templateId);
+                    return $insert();
+                });
             if (0 === $id) {
                 throw new JobException('job_not_saved', 'The job could not be saved', 500);
             }
@@ -280,6 +288,12 @@ final class JobRunner
                 409,
             );
         }
+        if ('' === (string) $dry['templateId']) {
+            // A one-off run: no saved template to compare, but the site may have changed since the dry run.
+            $this->runnable(self::oneOff(JsonValue::decodeTemplate((string) $dry['template'])));
+
+            return $this->startLocked($dryRunId);
+        }
         $template = $this->templates->find((string) $dry['templateId']);
         if (null === $template) {
             throw new JobException('template_not_found', 'The dry run\'s template was deleted', 404);
@@ -313,7 +327,9 @@ final class JobRunner
         if (null !== $dry['startedAs'] && null !== $this->jobs->find((int) $dry['startedAs'])) {
             return (int) $dry['startedAs'];
         }
-        $this->refuseActive((string) $dry['templateId']);
+        if ('' !== (string) $dry['templateId']) {
+            $this->refuseActive((string) $dry['templateId']);
+        }
         $id = $this->jobs->insert([
             'kind' => 'import',
             'template_id' => $dry['templateId'],
@@ -1653,6 +1669,24 @@ final class JobRunner
         foreach ($fill->warnings as $warning) {
             $mapped->addWarning('post_content', $warning['code'], $warning['message']);
         }
+    }
+
+    /**
+     * A template the caller holds, as a template row reads (a one-off run): no id, name or revision, never waiting to
+     * be re-mapped, with no migration notes.
+     *
+     * @return array<string, mixed>
+     */
+    private static function oneOff(mixed $template): array
+    {
+        return [
+            'id' => '',
+            'name' => '',
+            'revision' => 0,
+            'template' => $template,
+            'needs_remap' => false,
+            'migration_notes' => null,
+        ];
     }
 
     /**

@@ -15,6 +15,9 @@ final class AssetEnqueuer
 {
     private const LOCALIZE_VAR = 'fluxImporterMain';
 
+    /** What the imports bundle (the Imports home and the wizard) reads: `window.fluxImporterImports`. */
+    private const IMPORTS_VAR = 'fluxImporterImports';
+
     /**
      * Map of WordPress admin screen hook suffix to webpack entry name.
      *
@@ -68,6 +71,19 @@ final class AssetEnqueuer
         // The bundle's __() strings use the plugin's text domain; WordPress loads their JSON
         // translations from the language packs.
         wp_set_script_translations($entryHandle, 'flux-importer');
+
+        if ('imports' === $entryName) {
+            // Core's wp-api-fetch already carries the REST root and nonce; the Imports home and the wizard read
+            // only what the server alone knows (Task 15).
+            wp_localize_script($entryHandle, self::IMPORTS_VAR, [
+                'aiConfigured'   => $this->settings->aiConfigured(),
+                'maxUploadBytes' => (int) wp_max_upload_size(),
+                // With EMPTY_TRASH_DAYS 0, trashing a post deletes it for good.
+                'trashOn'        => ! defined('EMPTY_TRASH_DAYS') || 0 !== (int) EMPTY_TRASH_DAYS,
+                'acf'            => function_exists('update_field'),
+            ]);
+            return;
+        }
 
         wp_localize_script($entryHandle, self::LOCALIZE_VAR, [
             'restUrl'   => rest_url(BaseEndpoint::NAMESPACE . '/'),

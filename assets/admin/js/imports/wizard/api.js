@@ -1,0 +1,167 @@
+import apiFetch from '@wordpress/api-fetch';
+import { listOrNone, NAMESPACE, pageData } from '../api.js';
+
+/**
+ * The routes the wizard calls. Core's `wp.apiFetch` carries the REST root and nonce. Older routes
+ * answer `{ success, data }`; `unwrap` reads both shapes.
+ */
+
+const call = ( path, options = {} ) =>
+	apiFetch( { path: `${ NAMESPACE }/${ path }`, ...options } );
+
+const unwrap = ( answer ) =>
+	answer && true === answer.success && 'data' in answer
+		? answer.data
+		: answer;
+
+export { pageData };
+
+/**
+ * Uploads a file: `POST files` (multipart).
+ *
+ * @param {File} file The file.
+ * @return {Promise<Object>} The stored file's row (`id`, `name`, `size`).
+ */
+export async function uploadFile( file ) {
+	const body = new window.FormData();
+	body.append( 'file', file );
+	return unwrap( await call( 'files', { method: 'POST', body } ) );
+}
+
+/**
+ * A sample of the data: `POST sample`.
+ *
+ * @param {Object}  query
+ * @param {Object}  query.source      The wizard's source (`kind`, `id`).
+ * @param {Object}  query.sourceBlock The template's `source` block.
+ * @param {string=} query.delimiter   The CSV delimiter.
+ * @return {Promise<{columns: Object[], records: Object[], more: boolean}>} The sample.
+ */
+export function readSample( { source, sourceBlock, delimiter } ) {
+	return call( 'sample', {
+		method: 'POST',
+		data: {
+			...( 'saved' === source.kind
+				? { sourceId: source.id }
+				: { fileId: source.id } ),
+			source: sourceBlock,
+			...( delimiter ? { delimiter } : {} ),
+		},
+	} );
+}
+
+export const listTemplates = () => listOrNone( 'templates' );
+export const getTemplate = ( id ) =>
+	call( `templates/${ encodeURIComponent( id ) }` );
+export const listSources = () => listOrNone( 'sources' );
+export const listCredentials = () => listOrNone( 'credentials' );
+
+export const postTypes = async () =>
+	unwrap( await call( 'destinations/post-types' ) ) ?? [];
+export const taxonomies = async () =>
+	unwrap( await call( 'destinations/taxonomies' ) ) ?? [];
+
+/**
+ * A page of block layouts: `GET layouts` (parity slice 10).
+ *
+ * @param {?string} cursor The page after this one, or null for the first.
+ * @return {Promise<{items: Object[], hasMore: boolean, cursor?: string}>} The page.
+ */
+export const listLayouts = ( cursor = null ) =>
+	call(
+		`layouts?limit=100${
+			cursor ? `&cursor=${ encodeURIComponent( cursor ) }` : ''
+		}`
+	);
+
+/**
+ * Saves a new template: `POST templates`.
+ *
+ * @param {string} name     The name.
+ * @param {Object} template The template.
+ * @return {Promise<Object>} `{ template, check }`.
+ */
+export const createTemplate = ( name, template ) =>
+	call( 'templates', { method: 'POST', data: { name, template } } );
+
+/**
+ * Saves a template's new revision: `PATCH templates/{id}`.
+ *
+ * @param {string} id       The template.
+ * @param {number} revision The revision read.
+ * @param {Object} template The template.
+ * @return {Promise<Object>} `{ template, check }`.
+ */
+export const updateTemplate = ( id, revision, template ) =>
+	call( `templates/${ encodeURIComponent( id ) }`, {
+		method: 'PATCH',
+		data: { revision, template },
+	} );
+
+/**
+ * A dry run: `POST jobs`.
+ *
+ * @param {Object} body The job's body.
+ * @return {Promise<Object>} The dry run.
+ */
+export const createDryRun = ( body ) =>
+	call( 'jobs', { method: 'POST', data: body } );
+
+/**
+ * A saved URL source: `POST sources`.
+ *
+ * @param {Object} body `{ name, url, credential? }`.
+ * @return {Promise<Object>} The source.
+ */
+export const createSource = ( body ) =>
+	call( 'sources', { method: 'POST', data: body } );
+
+/**
+ * Fetches a saved source to its end, one step at a time: `POST sources/{id}/fetch`.
+ *
+ * @param {string}   id      The source.
+ * @param {Function} onStep  Called with each step's answer.
+ * @param {Function} goingOn Whether to go on.
+ * @return {Promise<Object>} The last step's answer.
+ */
+export async function fetchSource(
+	id,
+	onStep = () => {},
+	goingOn = () => true
+) {
+	let step;
+	do {
+		step = await call( `sources/${ encodeURIComponent( id ) }/fetch`, {
+			method: 'POST',
+		} );
+		onStep( step );
+	} while ( ! step.done && goingOn() );
+	return step;
+}
+
+/**
+ * Asks the AI provider for a mapping (`ai/suggest-mappings`).
+ *
+ * @param {Object} body The request.
+ * @return {Promise<Object>} The suggestion.
+ */
+export const suggestMappings = async ( body ) =>
+	unwrap(
+		await call( 'ai/suggest-mappings', { method: 'POST', data: body } )
+	);
+
+/**
+ * Asks the AI provider what the records are (`ai/detect-setup`), from the sampled records.
+ *
+ * @param {Object[]} records The sampled records.
+ * @return {Promise<Object>} The proposal.
+ */
+export const detectSetup = async ( records ) =>
+	unwrap(
+		await call( 'ai/detect-setup', {
+			method: 'POST',
+			data: { sample_records: records },
+		} )
+	);
+
+export const aiProviders = async () => unwrap( await call( 'ai/providers' ) );

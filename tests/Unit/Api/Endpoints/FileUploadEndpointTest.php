@@ -61,6 +61,18 @@ final class FileUploadEndpointTest extends TestCase
         self::assertGreaterThan(0, $data['id']);
     }
 
+    public function test_upload_accepts_xlsx_and_json_lines(): void
+    {
+        foreach (['books.xlsx' => "PK\x03\x04", 'feed.jsonl' => "{\"a\":1}\n", 'feed.ndjson' => "{\"a\":1}\n"] as $name => $bytes) {
+            $GLOBALS['wp_test_files'] = ['file' => $this->fixtureFile($name, $bytes, 'application/octet-stream')];
+
+            $resp = $this->endpoint->handle(new WP_REST_Request('POST', ''));
+
+            self::assertNotInstanceOf(\WP_Error::class, $resp, $name);
+            self::assertSame($name, $resp->get_data()['data']['name']);
+        }
+    }
+
     public function test_upload_rejects_disallowed_mime(): void
     {
         $req = new WP_REST_Request('POST', '');

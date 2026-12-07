@@ -1,0 +1,688 @@
+import { __, sprintf } from '@wordpress/i18n';
+import { CORE, REQUIRED, defaultType, rowLabel } from './fields.js';
+
+/**
+ * The wizard's state (spec §1): a template plus a source reference. `template` is the draft in the
+ * shared template format with WordPress targets; Source edits its `source` block, Map the rest.
+ * `source` names the upload or the saved source the dry run reads, and `dryRunJobId` the dry run
+ * Preview made. Every change to the draft adds one to `generation` and discards the dry run (EmDash:
+ * "Any change after Preview discards the dry run").
+ */
+
+export const STEPS = [ 'source', 'map', 'preview', 'run' ];
+
+/** `rules.owner`'s rule (`TemplateValidator::OWNER_PATTERN`): at most 100 characters. */
+const OWNER_MAX = 100;
+
+export const initialState = {
+	step: 'source',
+	template: {
+		version: 1,
+		source: { format: 'csv' },
+		target: { entity: 'post', postType: 'post' },
+		fields: {},
+	},
+	/** `{ kind: 'upload' | 'saved', id, label }`, or null. */
+	source: null,
+	/** The CSV delimiter: a source setting, never a template key (plan P13). */
+	delimiter: '',
+	/** `{ columns, records, more }` from `POST sample`, or null. */
+	sample: null,
+	/** The saved template the draft started from: `{ id, name, revision, template, needsRemap }`. */
+	base: null,
+	/** A needs-remap template's open questions: `{ fields: [{key, type, mapping}], answers }`. */
+	remap: null,
+	/** The job option `publish` (posts): false writes drafts. */
+	publish: true,
+	/** Save as template: `none`, `new` (with `name`), or `update` (the base). */
+	save: { kind: 'none', name: '' },
+	/** Where each row's mapping came from, by row id: `{ origin: 'name' | 'ai' | 'template' }`. */
+	meta: {},
+	suggestion: { status: 'idle', by: '' },
+	dryRunJobId: null,
+	/** The dry run as its last step answered, while `dryRunJobId` names it. */
+	dryRun: null,
+	runJobId: null,
+	/** The real run as its last step answered. */
+	run: null,
+	generation: 0,
+	dirty: false,
+};
+
+/**
+ * The row ids a template maps: `key`, `slug`, `field:<name>`, `taxonomy:<name>`.
+ *
+ * @param {Object} template The draft.
+ * @return {string[]} The row ids.
+ */
+export function mappedRows( template ) {
+	const rows = [];
+	if ( template.key ) {
+		rows.push( 'key' );
+	}
+	if ( template.slug ) {
+		rows.push( 'slug' );
+	}
+	for ( const name of Object.keys( template.fields ?? {} ) ) {
+		rows.push( `field:${ name }` );
+	}
+	for ( const name of Object.keys( template.taxonomies ?? {} ) ) {
+		rows.push( `taxonomy:${ name }` );
+	}
+	return rows;
+}
+
+/**
+ * A row's mapping, or null.
+ *
+ * @param {Object} template The draft.
+ * @param {string} row      The row id.
+ * @return {?Object} The mapping.
+ */
+export function rowOf( template, row ) {
+	if ( 'key' === row || 'slug' === row ) {
+		return template[ row ] ?? null;
+	}
+	if ( row.startsWith( 'taxonomy:' ) ) {
+		return template.taxonomies?.[ row.slice( 9 ) ] ?? null;
+	}
+	return template.fields?.[ row.slice( 6 ) ] ?? null;
+}
+
+/**
+ * The draft with a row's mapping set, or removed when `mapping` is null.
+ *
+ * @param {Object}  template The draft.
+ * @param {string}  row      The row id.
+ * @param {?Object} mapping  The mapping.
+ * @return {Object} The new draft.
+ */
+export function withRow( template, row, mapping ) {
+	const next = { ...template };
+	if ( 'key' === row || 'slug' === row ) {
+		if ( null === mapping ) {
+			delete next[ row ];
+		} else {
+			next[ row ] = mapping;
+		}
+		return next;
+	}
+	const [ group, name ] = row.startsWith( 'taxonomy:' )
+		? [ 'taxonomies', row.slice( 9 ) ]
+		: [ 'fields', row.slice( 6 ) ];
+	const map = { ...( template[ group ] ?? {} ) };
+	if ( null === mapping ) {
+		delete map[ name ];
+	} else {
+		map[ name ] = mapping;
+	}
+	if ( 'taxonomies' === group && 0 === Object.keys( map ).length ) {
+		delete next.taxonomies;
+	} else {
+		next[ group ] = map;
+	}
+	return next;
+}
+
+/**
+ * A row's mapping for a source key: the key alone for Key, Slug and taxonomies, otherwise the
+ * field's default type, or the type it already has.
+ *
+ * @param {Object}  template The draft.
+ * @param {string}  row      The row id.
+ * @param {string}  key      The source key.
+ * @param {?Object} current  The row's mapping now.
+ * @return {Object} The mapping.
+ */
+export function mappingFor( template, row, key, current = null ) {
+	if ( 'key' === row || 'slug' === row ) {
+		return { from: key };
+	}
+	if ( row.startsWith( 'taxonomy:' ) ) {
+		const { expr, ...rest } = current ?? {};
+		return { ...rest, from: key };
+	}
+	const entity = template.target?.entity ?? 'post';
+	const type =
+		current?.type && 'blocks' !== current.type
+			? current.type
+			: defaultType( entity, row.slice( 6 ) );
+	const { from, expr, layout, ...settings } = current ?? {};
+	return {
+		...( current?.type === type ? settings : {} ),
+		type,
+		from: key,
+	};
+}
+
+/**
+ * The draft with a new target: the fields the new entity can't write, and the taxonomies of
+ * another post type, are dropped.
+ *
+ * @param {Object} template    The draft.
+ * @param {Object} target      `{ entity, postType? , taxonomy? }`.
+ * @param {Object} postTypesOf Post types by taxonomy name.
+ * @return {Object} The new draft.
+ */
+export function withTarget( template, target, postTypesOf = {} ) {
+	const next = { ...template, target };
+	const fields = {};
+	for ( const [ name, mapping ] of Object.entries( template.fields ?? {} ) ) {
+		const core = Object.values( CORE ).some( ( list ) =>
+			list.includes( name )
+		);
+		if ( ! core || CORE[ target.entity ].includes( name ) ) {
+			fields[ name ] = mapping;
+		}
+	}
+	next.fields = fields;
+	if ( 'post' !== target.entity ) {
+		delete next.taxonomies;
+	} else if ( next.taxonomies ) {
+		const kept = Object.fromEntries(
+			Object.entries( next.taxonomies ).filter( ( [ name ] ) =>
+				( postTypesOf[ name ] ?? [] ).includes( target.postType )
+			)
+		);
+		if ( 0 === Object.keys( kept ).length ) {
+			delete next.taxonomies;
+		} else {
+			next.taxonomies = kept;
+		}
+	}
+	return next;
+}
+
+/**
+ * EmDash's `deriveOwner`: from the template's name, else from the target.
+ *
+ * @param {?string} name   The template's name.
+ * @param {?Object} target The target.
+ * @return {string} The owner.
+ */
+export function deriveOwner( name, target ) {
+	const fromName = ( name ?? '' )
+		.toLowerCase()
+		.replace( /[^a-z0-9]+/g, '-' )
+		.slice( 0, OWNER_MAX )
+		.replace( /^-+|-+$/g, '' );
+	if ( '' !== fromName ) {
+		return fromName;
+	}
+	let what = 'users';
+	if ( 'post' === target?.entity ) {
+		what = target.postType;
+	} else if ( 'term' === target?.entity ) {
+		what = target.taxonomy;
+	}
+	return `wizard-${ what ?? '' }`
+		.replace( /[^A-Za-z0-9._:-]+/g, '-' )
+		.slice( 0, OWNER_MAX )
+		.replace( /^-+|-+$/g, '' );
+}
+
+/**
+ * The template the dry run runs: the draft, with `rules.owner` named (EmDash's `rulesOf` always
+ * names it) from the template name being saved, the base's name, or the target.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {Object} The template.
+ */
+export function draftOf( state ) {
+	const { template, save, base } = state;
+	const rules = { ...( template.rules ?? {} ) };
+	if ( ! rules.owner ) {
+		rules.owner = deriveOwner(
+			'new' === save.kind ? save.name : base?.name,
+			template.target
+		);
+	}
+	return { ...template, rules };
+}
+
+/**
+ * Whether the draft differs from the saved template it started from.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it does.
+ */
+export function isEdited( state ) {
+	if ( null === state.base ) {
+		return true;
+	}
+	return (
+		JSON.stringify( state.template ) !==
+		JSON.stringify( state.base.template )
+	);
+}
+
+/**
+ * Why Next can't leave Map, or null (spec §4.6).
+ *
+ * @param {Object} state The wizard's state.
+ * @param {Object} names Labels by taxonomy name.
+ * @return {?string} The reason.
+ */
+export function mapBlocker( state, names = {} ) {
+	const { template, remap } = state;
+	const entity = template.target?.entity;
+	if ( ! entity ) {
+		return __( 'Choose what each record becomes', 'flux-importer' );
+	}
+	if ( remap ) {
+		const open = remap.fields.find( ( f ) => ! ( f.key in remap.answers ) );
+		if ( open ) {
+			return sprintf(
+				/* translators: %s: a field name from another platform's template. */
+				__( 'Choose a WordPress field for %s', 'flux-importer' ),
+				open.key
+			);
+		}
+		// Only a post target has taxonomies: for users and terms they are left out.
+		const openTaxonomy = (
+			'post' === entity ? remap.taxonomies ?? [] : []
+		).find( ( t ) => ! ( t.name in remap.taxonomyAnswers ) );
+		if ( openTaxonomy ) {
+			return sprintf(
+				/* translators: %s: a taxonomy name from another platform's template. */
+				__( 'Choose a WordPress taxonomy for %s', 'flux-importer' ),
+				openTaxonomy.name
+			);
+		}
+	}
+	if (
+		! template.key ||
+		( '' === ( template.key.from ?? '' ) &&
+			'' === ( template.key.expr ?? '' ) )
+	) {
+		return __(
+			'Choose the source key that identifies each record',
+			'flux-importer'
+		);
+	}
+	for ( const name of REQUIRED[ entity ] ?? [] ) {
+		if ( ! template.fields?.[ name ] ) {
+			return sprintf(
+				/* translators: %s: a field's label. */
+				__( '%s is required: map a source key to it', 'flux-importer' ),
+				rowLabel( entity, `field:${ name }`, names )
+			);
+		}
+	}
+	for ( const [ name, mapping ] of Object.entries( template.fields ?? {} ) ) {
+		const label = rowLabel( entity, `field:${ name }`, names );
+		if ( 'portableText' === mapping.type && ! mapping.format ) {
+			return sprintf(
+				/* translators: %s: a field's label. */
+				__(
+					'%s is rich text: choose the format of its source',
+					'flux-importer'
+				),
+				label
+			);
+		}
+		if ( 'blocks' === mapping.type && ! mapping.layout?.pattern ) {
+			return sprintf(
+				/* translators: %s: a field's label. */
+				__( '%s: choose a block layout', 'flux-importer' ),
+				label
+			);
+		}
+		if (
+			'blocks' !== mapping.type &&
+			'' === ( mapping.from ?? '' ) &&
+			'' === ( mapping.expr ?? '' )
+		) {
+			return sprintf(
+				/* translators: %s: a field's label. */
+				__( '%s: enter an expression', 'flux-importer' ),
+				label
+			);
+		}
+	}
+	if ( 0 === Object.keys( template.fields ?? {} ).length ) {
+		return __( 'Map at least one field', 'flux-importer' );
+	}
+	if ( 'new' === state.save.kind && '' === state.save.name.trim() ) {
+		return __( 'Name the template to save it', 'flux-importer' );
+	}
+	if ( 'loading' === state.suggestion.status ) {
+		return __( 'Wait for the suggestions to finish', 'flux-importer' );
+	}
+	return null;
+}
+
+/**
+ * The steps the step bar can go back to.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {Object} Whether each step is reached, by step.
+ */
+export function reachable( state ) {
+	const ready = ( state.sample?.records?.length ?? 0 ) > 0;
+	return {
+		source: true,
+		map: ready,
+		preview: ready && null !== state.dryRunJobId,
+		run: null !== state.runJobId,
+	};
+}
+
+/** Actions that leave the draft as it is; every other one discards the dry run. */
+const KEEPS_DRAFT = new Set( [
+	'stepChanged',
+	'advanced',
+	'sampleRead',
+	'suggestionStarted',
+	'suggestionFinished',
+	'templateSaved',
+	'dryRunStarted',
+	'dryRunStepped',
+	'runStarted',
+	'runStepped',
+	'templatesRead',
+] );
+
+function changed( state, next ) {
+	return {
+		...next,
+		dryRunJobId: null,
+		dryRun: null,
+		generation: state.generation + 1,
+		dirty: true,
+	};
+}
+
+/**
+ * The remap questions of a template that waits for them (Ruling 23): its fields whose key is no
+ * WordPress target are taken out of the draft until each gets one.
+ *
+ * @param {Object} template The saved template.
+ * @param {Object} needs    The server's `remap`.
+ * @return {{template: Object, remap: ?Object}} The draft and the questions.
+ */
+function openRemap( template, needs ) {
+	if ( ! needs ) {
+		return { template, remap: null };
+	}
+	const fields = { ...( template.fields ?? {} ) };
+	const asked = [];
+	for ( const field of needs.fields ?? [] ) {
+		asked.push( { ...field, mapping: fields[ field.key ] } );
+		delete fields[ field.key ];
+	}
+	const taxonomies = { ...( template.taxonomies ?? {} ) };
+	const askedTaxonomies = [];
+	for ( const name of needs.taxonomies ?? [] ) {
+		askedTaxonomies.push( { name, mapping: taxonomies[ name ] } );
+		delete taxonomies[ name ];
+	}
+	const draft = { ...template, fields };
+	if ( 0 === Object.keys( taxonomies ).length ) {
+		delete draft.taxonomies;
+	} else {
+		draft.taxonomies = taxonomies;
+	}
+	if ( needs.target || ! draft.target ) {
+		draft.target = { entity: 'post', postType: 'post' };
+	}
+	return {
+		template: draft,
+		remap: {
+			fields: asked,
+			taxonomies: askedTaxonomies,
+			answers: {},
+			taxonomyAnswers: {},
+		},
+	};
+}
+
+/**
+ * The draft with a remap question answered: the field's mapping moves to `target`, or leaves the
+ * template when `target` is ''; `rules.updateFields` follows it.
+ *
+ * @param {Object} state  The wizard's state.
+ * @param {string} key    The other platform's field.
+ * @param {string} target The WordPress field, or '' to leave it out.
+ * @return {Object} The new draft and questions.
+ */
+function answerRemap( state, key, target ) {
+	const { remap } = state;
+	const field = remap.fields.find( ( f ) => f.key === key );
+	const before = remap.answers[ key ];
+	let template = state.template;
+	if ( before ) {
+		template = withRow( template, `field:${ before }`, null );
+	}
+	if ( target ) {
+		template = withRow( template, `field:${ target }`, field.mapping );
+	}
+	const updates = template.rules?.updateFields;
+	if ( Array.isArray( updates ) ) {
+		const renamed = updates
+			.map( ( name ) => ( name === key ? target : name ) )
+			.filter( Boolean );
+		template = {
+			...template,
+			rules: { ...template.rules, updateFields: renamed },
+		};
+	}
+	return {
+		template,
+		remap: { ...remap, answers: { ...remap.answers, [ key ]: target } },
+	};
+}
+
+/**
+ * The wizard's reducer.
+ *
+ * @param {Object} state  The state.
+ * @param {Object} action The action.
+ * @return {Object} The next state.
+ */
+export function reducer( state, action ) {
+	const next = apply( state, action );
+	if ( next === state || KEEPS_DRAFT.has( action.type ) ) {
+		return next;
+	}
+	return changed( state, next );
+}
+
+function apply( state, action ) {
+	switch ( action.type ) {
+		case 'stepChanged':
+			// The step bar and Back: only to a step already reached.
+			return reachable( state )[ action.step ]
+				? { ...state, step: action.step }
+				: state;
+		case 'advanced':
+			// Next, once the step it leaves has nothing blocking it.
+			return { ...state, step: action.step };
+		case 'sourceReady':
+			return {
+				...state,
+				source: action.source,
+				delimiter: action.delimiter ?? '',
+				template: { ...state.template, source: action.sourceBlock },
+				sample: null,
+				suggestion: { status: 'idle', by: '' },
+			};
+		case 'sourceBlockChanged':
+			return {
+				...state,
+				template: { ...state.template, source: action.sourceBlock },
+				delimiter: action.delimiter ?? state.delimiter,
+				sample: null,
+			};
+		case 'sampleRead':
+			return { ...state, sample: action.sample };
+		case 'templateLoaded': {
+			const { template, remap } = openRemap(
+				action.base.template,
+				action.base.needsRemap ? action.base.remap : null
+			);
+			const meta = Object.fromEntries(
+				mappedRows( template ).map( ( row ) => [
+					row,
+					{ origin: 'template' },
+				] )
+			);
+			return {
+				...state,
+				base: action.base,
+				template: {
+					...template,
+					// The data chosen on Source is read with the template's own settings.
+					source: action.base.template.source ?? { format: 'csv' },
+				},
+				remap,
+				meta,
+				save: { kind: 'none', name: '' },
+				suggestion: { status: 'done', by: 'template' },
+				sample: null,
+				step: remap ? 'map' : state.step,
+			};
+		}
+		case 'targetChanged':
+			return {
+				...state,
+				template: withTarget(
+					state.template,
+					action.target,
+					action.postTypesOf
+				),
+				suggestion: { status: 'idle', by: '' },
+			};
+		case 'rowSet':
+			return {
+				...state,
+				template: withRow( state.template, action.row, action.mapping ),
+				meta: {
+					...state.meta,
+					[ action.row ]: { origin: action.origin ?? 'user' },
+				},
+			};
+		case 'rowCleared': {
+			const meta = { ...state.meta };
+			delete meta[ action.row ];
+			return {
+				...state,
+				template: withRow( state.template, action.row, null ),
+				meta,
+			};
+		}
+		case 'rowsSuggested': {
+			let template = state.template;
+			const meta = { ...state.meta };
+			for ( const [ row, mapping, origin ] of action.rows ) {
+				if (
+					action.replace ||
+					null === rowOf( template, row ) ||
+					'user' !== meta[ row ]?.origin
+				) {
+					template = withRow( template, row, mapping );
+					meta[ row ] = { origin };
+				}
+			}
+			return {
+				...state,
+				template,
+				meta,
+				suggestion: { status: 'done', by: action.by },
+			};
+		}
+		case 'suggestionStarted':
+			return { ...state, suggestion: { status: 'loading', by: '' } };
+		case 'suggestionFinished':
+			return { ...state, suggestion: { status: 'done', by: action.by } };
+		case 'remapAnswered':
+			return {
+				...state,
+				...answerRemap( state, action.key, action.target ),
+			};
+		case 'remapTaxonomyAnswered': {
+			const { remap } = state;
+			const asked = remap.taxonomies.find(
+				( t ) => t.name === action.name
+			);
+			const before = remap.taxonomyAnswers[ action.name ];
+			let template = state.template;
+			if ( before ) {
+				template = withRow( template, `taxonomy:${ before }`, null );
+			}
+			if ( action.target ) {
+				template = withRow(
+					template,
+					`taxonomy:${ action.target }`,
+					asked.mapping
+				);
+			}
+			return {
+				...state,
+				template,
+				remap: {
+					...remap,
+					taxonomyAnswers: {
+						...remap.taxonomyAnswers,
+						[ action.name ]: action.target,
+					},
+				},
+			};
+		}
+		case 'rulesChanged': {
+			const rules = {
+				...( state.template.rules ?? {} ),
+				...action.patch,
+			};
+			for ( const [ k, v ] of Object.entries( rules ) ) {
+				if ( undefined === v || null === v || false === v ) {
+					delete rules[ k ];
+				}
+			}
+			return { ...state, template: { ...state.template, rules } };
+		}
+		case 'publishChanged':
+			return state.publish === action.publish
+				? state
+				: { ...state, publish: action.publish };
+		case 'saveChanged':
+			return { ...state, save: action.save };
+		case 'templateSaved':
+			return {
+				...state,
+				base: action.base,
+				template: action.base.template,
+				remap: null,
+				save: { kind: 'none', name: '' },
+			};
+		case 'dryRunStarted':
+			return action.generation === state.generation
+				? { ...state, dryRunJobId: action.job.id, dryRun: action.job }
+				: state;
+		case 'dryRunStepped':
+			return action.job.id === state.dryRunJobId
+				? { ...state, dryRun: action.job }
+				: state;
+		case 'runStarted':
+			return {
+				...state,
+				runJobId: action.job.id,
+				run: action.job,
+				step: 'run',
+			};
+		case 'runStepped':
+			return action.job.id === state.runJobId
+				? { ...state, run: action.job }
+				: state;
+		default:
+			return state;
+	}
+}
+
+/**
+ * Whether the action changes the draft, for a caller that wants to know before dispatching.
+ *
+ * @param {Object} action The action.
+ * @return {boolean} Whether it does.
+ */
+export const changesDraft = ( action ) => ! KEEPS_DRAFT.has( action.type );

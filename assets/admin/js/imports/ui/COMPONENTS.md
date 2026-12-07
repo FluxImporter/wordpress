@@ -50,7 +50,7 @@ this row.
 | New import | LinkButton `variant="primary"` | `a.page-title-action`, WordPress's own "Add New" beside the title | Built |
 | Tabs with counts | Tabs (segmented) | `TabPanel`; count `span.flux-imports-tabs__count`, `aria-hidden` | Built |
 | Tab summary line | Text | `p.flux-imports-summary`, lead in `<strong>` (`TabSummary`) | Built |
-| Narrow layout | container query or ResizeObserver | the tab strip scrolls sideways; tables follow wp-list-table's own narrow layout (`column-primary` with a toggle row) | Built (tabs) / Slice (tables) |
+| Narrow layout | container query or ResizeObserver | the tab strip scrolls sideways; tables follow wp-list-table's own narrow layout (`column-primary`; rows `is-expanded` so every cell shows; no `data-colname` on the primary cell, which WordPress 7.1 would print over it) | Built (tabs) / Slice (tables) |
 
 ## Jobs
 
@@ -109,7 +109,7 @@ this row.
 |---|---|---|---|
 | Template cell | Table cell | name in `<strong>`, description in `.description` | Slice 5 |
 | Revision | Text | number cell | Slice 5 |
-| Use + menu | secondary Button + DropdownMenu | `Button variant="secondary"` + `DropdownMenu` | Slice 5 |
+| Use + menu | secondary Button + DropdownMenu | `a.button` "Use" (the wizard on the template; none while it needs re-mapping) + `DropdownMenu` | Built (Task 15) |
 | Import a template | secondary Button + upload icon | `Button variant="secondary"` | Slice 5 |
 
 ## States on every tab
@@ -124,6 +124,26 @@ this row.
 
 ## Wizard (Task 15)
 
-The wizard screens (`wsource`, `wmap`, `wpreview`, `wrun` in `Spec.dc.html`) map with the same
-common rows: Stepper is an `ol` of links, step headers are `h2` plus Buttons, Meter is
-`<progress>`, the log is `pre[role=log][aria-live=polite]`. Task 15 writes its own rows here.
+The wizard screens (`wsource`, `wmap`, `wpreview`, `wrun` in `Spec.dc.html`), at
+`admin.php?page=flux-importer&view=new` (`wizard/`).
+
+| Element | Kumo | wp-admin | Status |
+|---|---|---|---|
+| Title + Cancel | `h1` + ghost LinkButton | `h1.wp-heading-inline` + `a.page-title-action` (Cancel, "See all imports" on Run) | Built |
+| Stepper | Stepper | `nav[aria-label=Steps] > ol.flux-wizard-steps`; `aria-current="step"`; a reached step is a link `Button`; narrow, only the current label shows | Built |
+| Step header | h2 + Text + Buttons | `StepHeader`: `h2` focused on step change, summary `p`, Back (secondary), Next (primary, "Next: Map", "Run import"); the reason it is disabled beside it, `aria-describedby` | Built |
+| Source tabs | Tabs | `TabPanel`: Upload a file, From a URL, Saved source | Built |
+| File picker | Dropzone | a visually hidden `input[type=file]` read through its `label`, styled as a secondary button | Built |
+| How to read it | Fieldset of Selects and Inputs | `fieldset` + `SelectControl` / `TextControl`, committed on blur or Enter | Built |
+| Sample | Table | `wp-list-table`: Key (`code`), Looks like, First values | Built |
+| Template picker | Select + Button | `SelectControl` "Saved template" + Load template | Built |
+| Import as | Select | `SelectControl` (post types, Users, "Terms: …"), Detect with AI beside it | Built |
+| Fields table | three panes, drag and drop | `wp-list-table`: Field (a link `Button` opening Details), Value from (`SelectControl`, label hidden: "Value for {field}"), Type; keys chosen with selects, not dragged | Built |
+| Origin badge | Badge | `span.flux-wizard-badge`: Name, AI, Template | Built |
+| Details | side panel | `section[aria-labelledby]` "Details: {field}", beside the table (under it when narrow); a password's values read "[set]" | Built |
+| Block layout | Select + Banner (warning) | `SelectControl` "Block layout", Load more layouts, placeholders and warnings as lists | Built |
+| Fields to re-map | Banner + Selects | `fieldset` "Fields to re-map", a `SelectControl` per field ("title (text)") | Built |
+| Options | Selects, Switch, Radio | `fieldset` with `SelectControl`, `CheckboxControl`, `RadioControl`, `TextControl` | Built |
+| Plan | Stat tiles + Table | `ui/Plan.jsx`, shared with the Jobs tab's plan dialog | Built |
+| Run progress | Meter + Text | `label` + `<progress>`, `RecordCounts` under it | Built |
+| Cancel the import | Dialog | `Modal` with Keep the import / Cancel the import (`isDestructive`) | Built |

@@ -82,7 +82,7 @@ final class AssetEnqueuerTest extends TestCase
         rmdir($buildDir);
     }
 
-    public function test_enqueue_localizes_flux_importer_main_with_expected_keys(): void
+    public function test_imports_screen_localizes_what_the_wizard_needs_and_no_rest_config(): void
     {
         $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
         mkdir($buildDir);
@@ -94,12 +94,14 @@ final class AssetEnqueuerTest extends TestCase
         $localize = $GLOBALS['wp_test_calls']['wp_localize_script'];
         self::assertCount(1, $localize);
         self::assertSame('flux-importer-imports', $localize[0]['handle']);
-        self::assertSame('fluxImporterMain', $localize[0]['object_name']);
+        self::assertSame('fluxImporterImports', $localize[0]['object_name']);
 
+        // Core's wp-api-fetch carries the REST root and nonce; the bundle never read fluxImporterMain (Task 14).
         $data = $localize[0]['data'];
-        self::assertSame('https://example.test/wp-json/flux-importer/v1/', $data['restUrl']);
-        self::assertSame('test-nonce-wp_rest', $data['restNonce']);
-        self::assertIsBool($data['isDev']);
+        self::assertSame(['aiConfigured', 'maxUploadBytes', 'trashOn', 'acf'], array_keys($data));
+        self::assertSame(wp_max_upload_size(), $data['maxUploadBytes']);
+        self::assertTrue($data['trashOn']);
+        self::assertFalse($data['acf']);
 
         unlink($buildDir . 'imports.asset.php');
         rmdir($buildDir);

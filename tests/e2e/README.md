@@ -2,21 +2,34 @@
 
 `run.mjs` drives the plugin through a real WordPress admin in Chromium: the
 Settings screen (chunk size, the range error, the AI tab against a stubbed
-provider, reset), then a template saved and a dry run created from an uploaded
-CSV through `flux-importer/v1` (the wizard comes with Task 15). A real run
-without a dry run is refused. On the Jobs tab it opens the dry run's plan, which
-runs the dry run and shows the three records it would create, then Run import
-runs the import from the page; the row says Completed with 3 created, and the
-posts are checked. Roll back on the import's row then opens the rollback dialog:
-its dry rollback counts 3 to delete (screenshots at 1280 and 390 px, named
-after `FLUX_E2E_SCHEME`, with no sideways scroll), and Roll back 3 entries
-starts the rollback. The walk holds the dialog's own steps back, sees "You can
-close this. The rollback keeps running and shows in Jobs.", closes the dialog
-(focus returns to the row) and calls `wp-cron.php` until the scheduler's tick
-has finished the rollback in the background. The rows then say Rolled back and
-Rollback of (3 deleted), the posts are in the Trash, and a second rollback is
-refused. The walk deletes the posts for good at its end, so it can run twice in
-a row. WordPress's cron must be on (no `DISABLE_WP_CRON`).
+provider, reset), then the New import wizard
+(`admin.php?page=flux-importer&view=new`). The Imports screen has no
+`fluxImporterMain`, so the walk reads the REST root and nonce from the Settings
+page and adds `window.__fluxRest()` to every page for its own REST calls.
+
+In the wizard it uploads a semicolon CSV on Source (Delimiter `;`, the sample
+reads 3 records and 3 keys), adds the custom field `price` as a number on Map,
+ticks Save as template, and goes on to Preview: the dry run plans 3 to create.
+Run import shows Import complete with 3 created and View the entries. It then
+opens the wizard again on the saved template (`?template=<id>`), uploads the same
+file and loads the template: Preview and Run both say "No changes" (3 unchanged,
+"3 records were already up to date."). Each step is taken at 1280 and 390 px
+(named after `FLUX_E2E_SCHEME`) with no sideways scroll, and every form control
+shown at 1280 px must still show at 390 px. Over REST it then checks the rules
+the wizard relies on: a template of format version 2 and a taken name are
+refused, a real run without a finished dry run is refused, and `templateId` with
+`template` together is refused.
+
+On the Jobs tab, Roll back on the import's row opens the rollback dialog: its
+dry rollback counts 3 to delete (screenshots at 1280 and 390 px, with no
+sideways scroll), and Roll back 3 entries starts the rollback. The walk holds the
+dialog's own steps back, sees "You can close this. The rollback keeps running
+and shows in Jobs.", closes the dialog (focus returns to the row) and calls
+`wp-cron.php` until the scheduler's tick has finished the rollback in the
+background. The rows then say Rolled back and Rollback of (3 deleted), the posts
+are in the Trash, and a second rollback is refused. The walk deletes the posts
+for good at its end, so it can run twice in a row. WordPress's cron must be on
+(no `DISABLE_WP_CRON`).
 
 It then imports a post with media: the feed mu-plugin serves two PNGs, one
 mapped to `post_thumbnail` (with its alt) and one in `portableText` HTML by a
@@ -32,8 +45,10 @@ synced pattern with the editor's own block API (`wp.blocks.createBlock` and
 placeholders in a heading, an image (with a link and a caption), a paragraph
 with a link, a button, a media-text, a cover, a quote, a pullquote, a details
 and a table, and checks `GET layouts` counts its 3 image placeholders. The
-template, upload and dry run go through the REST API; the import runs from the
-dry run's plan on the Jobs tab (Run import). One record has every value; the
+import goes through the wizard: Value for Content set to A block layout, the
+pattern picked in Block layout (its placeholders listed), saved as a template.
+Preview shows the content as readable text, not block markup, and Run creates
+2. One record has every value; the
 other has none of the optional ones (no images, caption, citation or summary,
 a relative link). The walk checks the filled, escaped text and the three
 imported images of the first, that the second has no caption, citation, image
@@ -43,8 +58,8 @@ block valid, and takes each at 1280 and 390 px (named after
 template at its end.
 
 It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
-px wide: each tab, its count against the route's `total`, no New import while
-there is no wizard, and no sideways scroll. Jobs and Templates show what the run
+px wide: each tab, its count against the route's `total`, New import pointing
+into the wizard, and no sideways scroll. Jobs and Templates show what the run
 made; Sources and Schedules show their empty states. It then adds a URL source
 through the Sources tab's dialog, checks the route lists it and the summary
 counts it, checks a second source by the same name is refused, and deletes it
@@ -53,8 +68,11 @@ through the Schedules tab's New schedule dialog (daily at 06:00 UTC, as drafts),
 checks the route and the table show it, pauses it with its Active switch and
 deletes it through its menu. On the Templates tab it exports the walk's template
 through its menu and reads the download back, imports the shared EmDash posts
-template through Import a template, checks the row says Needs re-mapping, and
-deletes it through its menu. The retired Create, Run and
+template through Import a template and checks the row says Needs re-mapping.
+"Re-map it in the wizard" opens the wizard on it: after an upload and Load
+template, Map is blocked until each field and taxonomy is re-mapped to a
+WordPress target; Preview then runs a dry run of 1 record, and the route says
+the template no longer needs re-mapping. The walk deletes it through its menu. The retired Create, Run and
 Edit screens must no longer mount. However the walk ends, a `finally` deletes the
 posts its import created (its real job's `created` rows, through the core REST
 API), so it runs again on the same site.
@@ -114,7 +132,7 @@ page errors or failing `wp-json` requests.
 | `WP_BASE` | `https://test.test` | A different local site |
 | `WP_USER` / `WP_PASS` | `e2ebot` / `E2eBot!Pass123` | A different login |
 | `CHROME_PATH` | Playwright's own | The installed browser build does not match the installed `playwright` version |
-| `FLUX_E2E_SCHEME` | `default` | Names the rollback dialog's screenshots after the admin colour scheme (`midnight`) |
+| `FLUX_E2E_SCHEME` | `default` | Names the screenshots after the admin colour scheme (`midnight`) |
 
 The hostname in `WP_BASE` is mapped to `127.0.0.1` with Chromium's
 `--host-resolver-rules`, so a `.test` domain works without touching

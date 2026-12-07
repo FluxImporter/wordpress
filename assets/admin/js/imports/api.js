@@ -1,5 +1,26 @@
 import apiFetch from '@wordpress/api-fetch';
 
+/**
+ * What the server gave the page (`fluxImporterImports`, AssetEnqueuer): whether an AI provider is
+ * set up, the upload limit, whether the site keeps a Trash (`EMPTY_TRASH_DAYS` not 0), and whether
+ * ACF is active.
+ *
+ * @return {{aiConfigured: boolean, maxUploadBytes: number, trashOn: boolean, acf: boolean}} The data.
+ */
+export function pageData() {
+	const data =
+		( 'undefined' !== typeof window && window.fluxImporterImports ) || {};
+	return {
+		aiConfigured: true === data.aiConfigured || '1' === data.aiConfigured,
+		maxUploadBytes: Number( data.maxUploadBytes ) || 0,
+		trashOn:
+			false !== data.trashOn &&
+			'' !== data.trashOn &&
+			'0' !== data.trashOn,
+		acf: true === data.acf || '1' === data.acf,
+	};
+}
+
 /** The plugin's REST namespace. Core's `wp.apiFetch` already carries the root URL and nonce. */
 export const NAMESPACE = '/flux-importer/v1';
 

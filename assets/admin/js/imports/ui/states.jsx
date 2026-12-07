@@ -76,7 +76,8 @@ export function LoadingRows( { label, rows = 4, columns = 3 } ) {
 
 /**
  * Why a list could not be read, without the server's own text: an HTTP error says its
- * status, anything else (no answer, a broken answer) says the server did not answer.
+ * status; an answer that is not a list (not JSON, such as a PHP error page, or JSON of
+ * another shape) says so; only no answer at all says the server did not answer.
  *
  * @param {Object} error The rejection, normalised by `useList`.
  * @return {string} One sentence.
@@ -86,11 +87,14 @@ function reason( error ) {
 	if ( status > 0 ) {
 		return sprintf(
 			/* translators: %d: an HTTP status code such as 500. */
-			__(
-				'The server answered with an error (HTTP %d).',
-				'flux-importer'
-			),
+			__( 'The server answered HTTP %d.', 'flux-importer' ),
 			status
+		);
+	}
+	if ( 'invalid_answer' === error?.code || 'invalid_json' === error?.code ) {
+		return __(
+			'The server answered, but not with a list.',
+			'flux-importer'
 		);
 	}
 	return __( 'The server did not answer.', 'flux-importer' );

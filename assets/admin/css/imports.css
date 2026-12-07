@@ -581,3 +581,430 @@
 .flux-imports-rollback .flux-imports-dialog__actions {
 	flex-wrap: wrap;
 }
+
+/*
+ * The New import wizard (Task 15, Wizard.dc.html): the title, the step bar,
+ * each step's header, then the step. Native controls; these rules lay out.
+ */
+
+.flux-wizard__title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.flux-wizard__title .page-title-action {
+	margin-left: auto;
+}
+
+.flux-wizard-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 20px;
+	margin: 16px 0 0;
+	padding: 0 0 12px;
+	border-bottom: 1px solid #dcdcde;
+	list-style: none;
+}
+
+.flux-wizard-steps__step {
+	margin: 0;
+}
+
+.flux-wizard-steps__link,
+.flux-wizard-steps .components-button.flux-wizard-steps__link {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	color: #50575e;
+	font-size: 13px;
+	text-decoration: none;
+}
+
+.flux-wizard-steps__mark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	border: 1px solid #8c8f94;
+	border-radius: 50%;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.flux-wizard-steps__step.is-current .flux-wizard-steps__link {
+	color: #1d2327;
+	font-weight: 600;
+}
+
+.flux-wizard-steps__step.is-current .flux-wizard-steps__mark {
+	border-color: var(--wp-admin-theme-color, #2271b1);
+	background: var(--wp-admin-theme-color, #2271b1);
+	color: #fff;
+}
+
+.flux-wizard-steps__step.is-done .flux-wizard-steps__mark {
+	border-color: #007017;
+	color: #007017;
+}
+
+.flux-wizard-step {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	padding-top: 16px;
+}
+
+.flux-wizard-header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.flux-wizard-header__title {
+	margin: 0;
+	font-size: 1.3em;
+}
+
+.flux-wizard-header__title:focus {
+	outline: none;
+}
+
+.flux-wizard-header__title:focus-visible {
+	outline: 2px solid var(--wp-admin-theme-color, #2271b1);
+	outline-offset: 2px;
+}
+
+.flux-wizard-header__summary {
+	margin: 4px 0 0;
+	color: #50575e;
+}
+
+.flux-wizard-header__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.flux-wizard-header__blocked.description {
+	margin: 0;
+	max-width: 28em;
+}
+
+.flux-wizard-section,
+.flux-wizard-section__title {
+	margin: 0 0 8px;
+	padding: 0;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+/* Source. */
+
+.flux-wizard-panel {
+	padding-top: 12px;
+}
+
+.flux-wizard-tab {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.flux-wizard-form,
+.flux-wizard-read__grid,
+.flux-wizard-options__grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	gap: 12px 16px;
+	align-items: start;
+}
+
+.flux-wizard-chosen,
+.flux-wizard-file,
+.flux-wizard-busy {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+}
+
+/* The file input is read through its label, which looks like a button. */
+.flux-wizard-file__input {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+.flux-wizard-file__input:focus-visible + .flux-wizard-file__button {
+	box-shadow: 0 0 0 var(--wp-admin-border-width-focus, 2px) var(--wp-admin-theme-color, #2271b1);
+}
+
+.flux-wizard-read,
+.flux-wizard-remap,
+.flux-wizard-options {
+	min-width: 0;
+	margin: 0;
+	padding: 12px 16px 16px;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	background: #fff;
+}
+
+.flux-wizard-read legend,
+.flux-wizard-remap legend,
+.flux-wizard-options legend {
+	padding: 0 4px;
+}
+
+.flux-wizard-field__error {
+	margin: 4px 0 0;
+	color: #b32d2e;
+}
+
+.flux-wizard-sample__table td,
+.flux-wizard-saved td {
+	overflow-wrap: anywhere;
+}
+
+.flux-wizard-sample__values {
+	color: #50575e;
+}
+
+.flux-wizard-template__row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px;
+}
+
+/* Map. */
+
+.flux-wizard-target {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px 12px;
+}
+
+.flux-wizard-target .components-base-control {
+	min-width: 240px;
+}
+
+.flux-wizard-remap {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	border-color: #dba617;
+}
+
+.flux-wizard-remap .flux-wizard-remap__lead {
+	margin: 0;
+}
+
+.flux-wizard-status-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.flux-wizard-status {
+	margin: 0;
+}
+
+.flux-wizard-ask {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.flux-wizard-map {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr);
+	gap: 16px;
+	align-items: start;
+}
+
+.flux-wizard-fields td {
+	vertical-align: middle;
+}
+
+.flux-wizard-fields .components-button.flux-wizard-fields__name {
+	font-weight: 600;
+	text-align: left;
+}
+
+.flux-wizard-fields tr.is-selected td {
+	background: #f0f6fc;
+}
+
+.flux-wizard-fields tr.flux-wizard-fields__more td {
+	padding-top: 0;
+}
+
+.flux-wizard-required {
+	margin-left: 6px;
+	color: #50575e;
+	font-size: 12px;
+}
+
+.flux-wizard-badge {
+	display: inline-block;
+	margin-left: 6px;
+	padding: 0 6px;
+	border-radius: 2px;
+	background: #f0f0f1;
+	color: #50575e;
+	font-size: 11px;
+	line-height: 18px;
+}
+
+.flux-wizard-addfield {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.flux-wizard-details {
+	position: sticky;
+	top: 46px;
+	margin: 0;
+	padding: 12px 16px;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	background: #fff;
+}
+
+.flux-wizard-details > * + * {
+	margin-top: 12px;
+}
+
+.flux-wizard-details.is-empty {
+	border-style: dashed;
+}
+
+.flux-wizard-details__values {
+	margin: 4px 0 0;
+	overflow-wrap: anywhere;
+}
+
+.flux-wizard-layout {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.flux-wizard-layout__pick {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px;
+}
+
+.flux-wizard-layout .flux-wizard-layout__about p {
+	margin: 0;
+}
+
+.flux-wizard-layout__warnings {
+	margin: 4px 0 0 1.2em;
+	list-style: disc;
+}
+
+.flux-wizard-layout__warnings ul {
+	margin: 2px 0 0 1.2em;
+	list-style: circle;
+}
+
+/* Preview and Run. */
+
+.flux-wizard-golive {
+	margin: 0;
+}
+
+.flux-wizard-run {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 16px;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	background: #fff;
+}
+
+.flux-wizard-run__lead {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.flux-wizard-run__progress {
+	width: 100%;
+	max-width: 480px;
+	height: 12px;
+	accent-color: var(--wp-admin-theme-color, #2271b1);
+}
+
+.flux-wizard-run__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+/*
+ * Narrow: one column, Details under the table, the step bar's labels
+ * for the current step only.
+ */
+@media screen and (max-width: 782px) {
+
+	/*
+	 * WordPress 7.1 makes a narrow list-table row a wrapping flex row
+	 * and gives cells from the third on their own line, expecting a
+	 * checkbox column first. These tables have none, so every cell
+	 * after the first gets its own line.
+	 */
+	.wp-list-table[class*="flux-"] tr td:nth-child(n+2),
+	.wp-list-table[class*="flux-"] tr td[colspan] {
+		flex: 0 1 100%;
+	}
+
+	.flux-wizard-map {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.flux-wizard-details {
+		position: static;
+	}
+
+	.flux-wizard-steps__step:not(.is-current) .flux-wizard-steps__label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+
+	.flux-wizard-header__actions {
+		justify-content: flex-start;
+	}
+
+	.flux-wizard-target .components-base-control {
+		min-width: 0;
+		width: 100%;
+	}
+}

@@ -48,13 +48,20 @@ export function originLabel( origin ) {
 }
 
 /**
- * The job's name: its template's, or "Deleted template".
+ * The job's name: its template's; "One-off import" for a run of a template the wizard didn't
+ * save (`templateId` ''); or "Deleted template".
  *
  * @param {Object} job The job.
  * @return {string} The name.
  */
-export const jobName = ( job ) =>
-	job.templateName || __( 'Deleted template', 'flux-importer' );
+export function jobName( job ) {
+	if ( job.templateName ) {
+		return job.templateName;
+	}
+	return '' === job.templateId
+		? __( 'One-off import', 'flux-importer' )
+		: __( 'Deleted template', 'flux-importer' );
+}
 
 /**
  * A record row's action in words (EmDash's Preview: Create, Update, Unchanged, Failed,

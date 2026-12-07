@@ -387,10 +387,7 @@ function SchedulesTable( {
 						) ?? null;
 					return (
 						<tr key={ s.id } className="is-expanded">
-							<td
-								className="column-primary"
-								data-colname={ col.schedule }
-							>
+							<td className="column-primary">
 								<strong>{ s.name }</strong>
 								<br />
 								<span className="description">

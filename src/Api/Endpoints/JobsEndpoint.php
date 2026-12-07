@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\RecordRepository;
 use FluxImporter\Jobs\RecordRow;
 use FluxImporter\Jobs\Rollback;
+use FluxImporter\Template\TemplateSize;
+use JsonException;
+use stdClass;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -69,8 +73,15 @@ final class JobsEndpoint extends BaseEndpoint
     public function create(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $templateId = $request->get_param('templateId');
-        if (! is_string($templateId) || '' === $templateId) {
-            return $this->error('invalid_options', 'templateId names the template to run', 400);
+        $inline = $this->inlineTemplate($request);
+        if ($inline instanceof WP_Error) {
+            return $inline;
+        }
+        if (null !== $inline && null !== $templateId) {
+            return $this->error('invalid_options', 'Give templateId or template, not both', 400);
+        }
+        if (null === $inline && (! is_string($templateId) || '' === $templateId)) {
+            return $this->error('invalid_options', 'templateId names the template to run, or template holds it', 400);
         }
         $sourceId = $request->get_param('sourceId');
         $fileId = $request->get_param('fileId');
@@ -94,6 +105,11 @@ final class JobsEndpoint extends BaseEndpoint
             ? new JobSource(JobSource::SOURCE, $sourceId)
             : new JobSource(JobSource::UPLOAD, (string) (int) $fileId);
         $options = ['dryRun' => true, 'origin' => 'wizard' === $request->get_param('origin') ? 'wizard' : 'api'];
+        if (null !== $inline) {
+            // A one-off run (Task 15): the template the wizard holds, run without saving it.
+            $options['template'] = $inline['template'];
+            $templateId = '';
+        }
         $delimiter = $request->get_param('delimiter');
         if (is_string($delimiter) && '' !== $delimiter) {
             $options['delimiter'] = $delimiter;
@@ -110,7 +126,7 @@ final class JobsEndpoint extends BaseEndpoint
             $options['publish'] = rest_sanitize_boolean((string) $publish);
         }
         try {
-            $id = $this->jobs->create($templateId, $source, $options);
+            $id = $this->jobs->create((string) $templateId, $source, $options);
         } catch (JobException $e) {
             return $this->fromException($e);
         }
@@ -213,6 +229,40 @@ final class JobsEndpoint extends BaseEndpoint
         }
 
         return new WP_REST_Response($answer);
+    }
+
+    /**
+     * The body's `template`, decoded so that an empty object stays an object (as `templates` reads one), or null when
+     * the body has none. A body over the templates routes' cap is refused before it is decoded.
+     *
+     * @param  WP_REST_Request<array<string, mixed>> $request
+     * @return array{template: mixed}|WP_Error|null
+     */
+    private function inlineTemplate(WP_REST_Request $request): array|WP_Error|null
+    {
+        if (null === $request->get_param('template')) {
+            return null;
+        }
+        $size = strlen((string) $request->get_body());
+        if ($size > TemplatesEndpoint::BODY_MAX_BYTES) {
+            return $this->error(TemplateSize::CODE, sprintf(
+                'The request is %d bytes; at most %d are allowed',
+                $size,
+                TemplatesEndpoint::BODY_MAX_BYTES,
+            ), TemplateSize::STATUS);
+        }
+        try {
+            $body = JsonValue::decodeTemplate((string) $request->get_body());
+        } catch (JsonException) {
+            $body = $request->get_json_params();
+        }
+        if ($body instanceof stdClass) {
+            $body = get_object_vars($body);
+        }
+
+        return ['template' => is_array($body) && array_key_exists('template', $body)
+            ? $body['template']
+            : $request->get_param('template')];
     }
 
     private static function bounded(mixed $value, int $default, int $max): int

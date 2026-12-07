@@ -1,0 +1,693 @@
+jest.mock( '@wordpress/api-fetch', () => ( {
+	__esModule: true,
+	default: jest.fn(),
+} ) );
+
+import apiFetch from '@wordpress/api-fetch';
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from '@testing-library/react';
+import { axe, toHaveNoViolations } from 'jest-axe';
+import { Wizard } from '../Wizard.jsx';
+
+expect.extend( toHaveNoViolations );
+
+// jsdom's selector engine takes tens of milliseconds per element on the `:has()` rules
+// @wordpress/components inserts (InputBase's focus ring), and role queries and axe read the computed
+// style of every element: a Map step of 15 selects then takes half a minute per axe run. Those rules
+// only style focus, which these tests never read, so they are left out of the test document.
+const insertRule = window.CSSStyleSheet.prototype.insertRule;
+window.CSSStyleSheet.prototype.insertRule = function ( rule, index ) {
+	return rule.includes( ':has(' ) ? 0 : insertRule.call( this, rule, index );
+};
+
+const NO_ROUTE = { code: 'rest_no_route', data: { status: 404 } };
+
+const POST_TYPES = {
+	success: true,
+	data: [
+		{ slug: 'post', label: 'Posts', hierarchical: false },
+		{ slug: 'page', label: 'Pages', hierarchical: true },
+	],
+};
+const TAXONOMIES = {
+	success: true,
+	data: [
+		{
+			slug: 'category',
+			label: 'Categories',
+			hierarchical: true,
+			post_types: [ 'post' ],
+		},
+	],
+};
+
+function sample( keys, rows ) {
+	return {
+		columns: keys.map( ( key, i ) => ( {
+			key,
+			values: rows.map( ( r ) => r[ i ] ),
+		} ) ),
+		records: rows.map( ( r ) =>
+			Object.fromEntries( keys.map( ( k, i ) => [ k, r[ i ] ] ) )
+		),
+		more: false,
+	};
+}
+
+const CSV_SAMPLE = sample(
+	[ 'sku', 'name', 'password' ],
+	[
+		[ 'A1', 'Lamp', 'hunter2' ],
+		[ 'A2', 'Clock', 'swordfish' ],
+	]
+);
+
+/**
+ * Answers apiFetch by "METHOD route" (`POST jobs/11/run`); a function gets the request. A route
+ * not listed is the 404 of a route that does not exist. Returns the requests made.
+ *
+ * @param {Object} routes Answers by "METHOD route".
+ * @return {Object[]} The requests, `{ key, data }`.
+ */
+function answer( routes ) {
+	const calls = [];
+	apiFetch.mockImplementation( ( request ) => {
+		const route = request.path.replace( /^\/flux-importer\/v1\//, '' );
+		const key = `${ request.method ?? 'GET' } ${ route }`;
+		calls.push( { key, data: request.data, body: request.body } );
+		const found = key in routes ? key : key.replace( /\?.*$/, '' ) + '?*';
+		if ( ! ( found in routes ) ) {
+			return Promise.reject( NO_ROUTE );
+		}
+		const value = routes[ found ];
+		return 'function' === typeof value
+			? value( request )
+			: Promise.resolve( value );
+	} );
+	return calls;
+}
+
+const BASE_ROUTES = {
+	'GET templates': { items: [], hasMore: false, total: 0 },
+	'GET sources': { items: [], hasMore: false, total: 0 },
+	'GET credentials': { items: [], hasMore: false, total: 0 },
+	'GET destinations/post-types': POST_TYPES,
+	'GET destinations/taxonomies': TAXONOMIES,
+	'POST files': {
+		success: true,
+		data: { id: 7, name: 'products.csv', size: 40 },
+	},
+	'POST sample': CSV_SAMPLE,
+};
+
+function dryRun( fields = {} ) {
+	return {
+		id: 11,
+		kind: 'import',
+		status: 'created',
+		dryRun: true,
+		templateId: '',
+		templateName: null,
+		counters: {},
+		read: 0,
+		recordTotal: null,
+		...fields,
+	};
+}
+
+const PLAN = {
+	items: [
+		{
+			seq: 0,
+			sourceKey: 'A1',
+			action: 'create',
+			status: 'created',
+			changes: [ { field: 'post_title', before: null, after: 'Lamp' } ],
+		},
+	],
+	hasMore: false,
+	total: 1,
+};
+
+function runRoutes( extra = {} ) {
+	return {
+		...BASE_ROUTES,
+		'POST jobs': dryRun(),
+		'POST jobs/11/run': {
+			...dryRun( {
+				status: 'completed',
+				read: 2,
+				counters: { created: 2 },
+			} ),
+			more: false,
+		},
+		'GET jobs/11/records?*': PLAN,
+		'POST jobs/11/start': {
+			...dryRun( { id: 12, dryRun: false, recordTotal: 2 } ),
+		},
+		'POST jobs/12/run': {
+			...dryRun( {
+				id: 12,
+				dryRun: false,
+				status: 'completed',
+				read: 2,
+				recordTotal: 2,
+				counters: { created: 2 },
+			} ),
+			more: false,
+		},
+		...extra,
+	};
+}
+
+function open( search = '?page=flux-importer&view=new' ) {
+	window.history.replaceState( null, '', `/wp-admin/admin.php${ search }` );
+	return render( <Wizard /> );
+}
+
+async function upload( name = 'products.csv', text = 'sku,name\nA1,Lamp\n' ) {
+	const input = await screen.findByLabelText( 'Choose a file' );
+	const file = new window.File( [ text ], name, { type: 'text/csv' } );
+	await act( async () => {
+		fireEvent.change( input, { target: { files: [ file ] } } );
+	} );
+}
+
+function next( name ) {
+	const button = screen.getByRole( 'button', { name } );
+	expect( button ).toBeEnabled();
+	fireEvent.click( button );
+}
+
+async function toMap() {
+	await upload();
+	await screen.findByRole( 'cell', { name: 'sku' } );
+	next( 'Next: Map' );
+	await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+	await screen.findByText( /Suggestions by name matching/ );
+}
+
+function rowSelect( field ) {
+	return screen.getByRole( 'combobox', { name: `Value for ${ field }` } );
+}
+
+beforeEach( () => {
+	apiFetch.mockReset();
+	window.fluxImporterImports = {
+		aiConfigured: false,
+		maxUploadBytes: 1048576,
+		trashOn: true,
+		acf: false,
+	};
+} );
+
+describe( 'New import wizard', () => {
+	it( 'walks Source Map Preview Run', async () => {
+		const calls = answer( runRoutes() );
+		open();
+
+		expect(
+			screen.getByRole( 'heading', { level: 1, name: 'New import' } )
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole( 'heading', { level: 2, name: 'Source' } )
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Map' } )
+		).toBeDisabled();
+		expect(
+			screen.getByText( 'Choose the data to import' )
+		).toBeInTheDocument();
+
+		await toMap();
+		// Name matching fills the Key and the Title.
+		expect( rowSelect( 'Key' ) ).toHaveValue( 'sku' );
+		expect( rowSelect( 'Title' ) ).toHaveValue( 'name' );
+		expect( screen.getByText( /2 of \d+ fields mapped\./ ) ).toBeVisible();
+
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const create = calls.find( ( c ) => 'POST jobs' === c.key );
+		expect( create.data ).toMatchObject( {
+			fileId: 7,
+			dryRun: true,
+			origin: 'wizard',
+			publish: true,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: { post_title: { type: 'text', from: 'name' } },
+			},
+		} );
+		expect( create.data.templateId ).toBeUndefined();
+		expect(
+			await screen.findByText( 'Lamp', { exact: false } )
+		).toBeVisible();
+		expect(
+			screen.getByText( 'Entries will be published.' )
+		).toBeInTheDocument();
+
+		next( 'Run import' );
+		await screen.findByText( 'Import complete.' );
+		expect( screen.getByRole( 'heading', { level: 2, name: 'Run' } ) );
+		expect(
+			screen.getByText(
+				( _, el ) =>
+					'P' === el?.tagName && '2 created' === el.textContent
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole( 'link', { name: 'View the entries' } )
+		).toHaveAttribute( 'href', 'edit.php?post_type=post' );
+		expect(
+			screen.getByRole( 'link', { name: 'See all imports' } )
+		).toHaveAttribute( 'href', 'admin.php?page=flux-importer' );
+		expect( calls.map( ( c ) => c.key ) ).toContain( 'POST jobs/11/start' );
+	} );
+
+	it( 'discards the dry run when the mapping changes', async () => {
+		let made = 0;
+		const calls = answer(
+			runRoutes( {
+				'POST jobs': () => {
+					made += 1;
+					return Promise.resolve( dryRun( { id: 10 + made } ) );
+				},
+				'POST jobs/12/run': {
+					...dryRun( {
+						id: 12,
+						status: 'completed',
+						read: 2,
+						counters: { created: 2 },
+					} ),
+					more: false,
+				},
+				'GET jobs/12/records?*': PLAN,
+				'POST jobs/12/start': dryRun( { id: 13, dryRun: false } ),
+				'POST jobs/13/run': {
+					...dryRun( {
+						id: 13,
+						dryRun: false,
+						status: 'completed',
+						read: 2,
+						counters: { created: 2 },
+					} ),
+					more: false,
+				},
+			} )
+		);
+		open();
+		await toMap();
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Back to Map' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		fireEvent.change( rowSelect( 'Excerpt' ), {
+			target: { value: 'sku' },
+		} );
+		// The dry run is gone: Preview is no longer reached from the step bar.
+		expect(
+			within(
+				screen.getByRole( 'navigation', { name: 'Steps' } )
+			).queryByRole( 'button', { name: /Preview/ } )
+		).toBeNull();
+
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const creates = calls.filter( ( c ) => 'POST jobs' === c.key );
+		expect( creates ).toHaveLength( 2 );
+		expect( creates[ 1 ].data.template.fields.post_excerpt ).toEqual( {
+			type: 'text',
+			from: 'sku',
+		} );
+
+		next( 'Run import' );
+		await screen.findByText( 'Import complete.' );
+		const starts = calls.filter( ( c ) => c.key.endsWith( '/start' ) );
+		expect( starts.map( ( c ) => c.key ) ).toEqual( [
+			'POST jobs/12/start',
+		] );
+	} );
+
+	it( 'Run import is disabled until a dry run finished with a record', async () => {
+		let finish;
+		answer(
+			runRoutes( {
+				'POST jobs/11/run': () =>
+					new Promise( ( resolve ) => {
+						finish = resolve;
+					} ),
+			} )
+		);
+		open();
+		await toMap();
+		next( 'Next: Preview' );
+
+		await screen.findByText( /Checking every record/ );
+		expect(
+			screen.getByRole( 'button', { name: 'Run import' } )
+		).toBeDisabled();
+		expect(
+			screen.getByText( 'Wait for the dry run to finish.' )
+		).toBeInTheDocument();
+
+		await act( async () => {
+			finish( {
+				...dryRun( { status: 'completed', read: 0 } ),
+				more: false,
+			} );
+		} );
+		await screen.findByText(
+			'Nothing to import: the source has no records the import can read.'
+		);
+		expect(
+			screen.getByRole( 'button', { name: 'Run import' } )
+		).toBeDisabled();
+	} );
+
+	it( 'opens an EmDash template in Map with fields to re-map', async () => {
+		const emdash = {
+			id: 't9',
+			name: 'Posts from EmDash',
+			description: '',
+			revision: 1,
+			needsRemap: true,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				key: { from: 'sku' },
+				fields: { title: { type: 'text', from: 'name' } },
+				rules: { owner: 'emdash-posts' },
+			},
+			remap: {
+				target: true,
+				fields: [ { key: 'title', type: 'text', reason: 'remap' } ],
+				taxonomies: [],
+				updateFields: null,
+			},
+		};
+		const calls = answer(
+			runRoutes( {
+				'GET templates': {
+					items: [
+						{
+							id: 't9',
+							name: 'Posts from EmDash',
+							needsRemap: true,
+							target: null,
+						},
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t9': emdash,
+				'PATCH templates/t9': ( request ) =>
+					Promise.resolve( {
+						template: {
+							...emdash,
+							revision: 2,
+							needsRemap: false,
+							remap: null,
+							template: request.data.template,
+						},
+						check: { problems: [], warnings: [] },
+					} ),
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t9' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't9' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		const remap = screen.getByRole( 'group', {
+			name: 'Fields to re-map',
+		} );
+		const title = within( remap ).getByRole( 'combobox', {
+			name: 'title (text)',
+		} );
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Preview' } )
+		).toBeDisabled();
+		expect(
+			screen.getByText( 'Choose a WordPress field for title' )
+		).toBeInTheDocument();
+
+		fireEvent.change( title, { target: { value: 'post_title' } } );
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+
+		const patch = calls.find( ( c ) => 'PATCH templates/t9' === c.key );
+		expect( patch.data.revision ).toBe( 1 );
+		expect( patch.data.template.target ).toEqual( {
+			entity: 'post',
+			postType: 'post',
+		} );
+		expect( patch.data.template.fields ).toEqual( {
+			post_title: { type: 'text', from: 'name' },
+		} );
+		const create = calls.find( ( c ) => 'POST jobs' === c.key );
+		expect( create.data.templateId ).toBe( 't9' );
+		expect( create.data.template ).toBeUndefined();
+	} );
+
+	it( 'runs a saved template on the data already read', async () => {
+		const saved = {
+			id: 't3',
+			name: 'Products',
+			revision: 4,
+			needsRemap: false,
+			remap: null,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: { post_title: { type: 'text', from: 'name' } },
+				rules: { owner: 'products' },
+			},
+		};
+		const calls = answer(
+			runRoutes( {
+				'GET templates': {
+					items: [
+						{ id: 't3', name: 'Products', needsRemap: false },
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t3': saved,
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t3' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't3' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+
+		// The same data, read again with the template's settings, then straight to Preview.
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		expect( calls.filter( ( c ) => 'POST sample' === c.key ) ).toHaveLength(
+			2
+		);
+		const create = calls.find( ( c ) => 'POST jobs' === c.key );
+		expect( create.data.templateId ).toBe( 't3' );
+		expect( create.data.template ).toBeUndefined();
+	} );
+
+	it( 'has no axe violations', async () => {
+		answer( runRoutes() );
+		const { container } = open();
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		let results;
+		await act( async () => {
+			results = await axe( container );
+		} );
+		expect( results ).toHaveNoViolations();
+
+		next( 'Next: Map' );
+		await screen.findByText( /Suggestions by name matching/ );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Title' } ) );
+		await act( async () => {
+			results = await axe( container );
+		} );
+		expect( results ).toHaveNoViolations();
+
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		await act( async () => {
+			results = await axe( container );
+		} );
+		expect( results ).toHaveNoViolations();
+	} );
+} );
+
+describe( 'New import wizard: Source', () => {
+	it( 'accepts an XLSX workbook and refuses other files before uploading', async () => {
+		const calls = answer( {
+			...BASE_ROUTES,
+			'POST files': {
+				success: true,
+				data: { id: 8, name: 'books.xlsx', size: 4 },
+			},
+		} );
+		open();
+		await upload( 'notes.pdf', '%PDF' );
+		expect(
+			await screen.findByText(
+				'Choose a CSV, JSON, JSON Lines, XML or XLSX file.'
+			)
+		).toBeInTheDocument();
+		expect( calls.some( ( c ) => 'POST files' === c.key ) ).toBe( false );
+
+		await upload( 'books.xlsx', 'PK' );
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const read = calls.find( ( c ) => 'POST sample' === c.key );
+		expect( read.data ).toMatchObject( {
+			fileId: 8,
+			source: { format: 'xlsx' },
+		} );
+		expect( screen.getByLabelText( 'Sheet' ) ).toBeInTheDocument();
+	} );
+
+	it( 'takes an XPath records path for XML and reads the sample with it', async () => {
+		const calls = answer( {
+			...BASE_ROUTES,
+			'POST files': {
+				success: true,
+				data: { id: 9, name: 'feed.xml', size: 4 },
+			},
+		} );
+		open();
+		await upload( 'feed.xml', '<feed><item/></feed>' );
+		const path = await screen.findByLabelText( 'Records path (XPath)' );
+		fireEvent.change( path, { target: { value: '/feed/item' } } );
+		fireEvent.blur( path );
+		await waitFor( () =>
+			expect(
+				calls.filter( ( c ) => 'POST sample' === c.key ).pop().data
+					.source
+			).toEqual( { format: 'xml', records: 'feed/item' } )
+		);
+
+		fireEvent.change( path, { target: { value: '//item[1]' } } );
+		fireEvent.blur( path );
+		expect(
+			await screen.findByText(
+				'Use element names from the root, such as /feed/item.'
+			)
+		).toBeInTheDocument();
+	} );
+} );
+
+describe( 'New import wizard: Map', () => {
+	it( 'picks a block layout for the Content and shows its warnings', async () => {
+		const calls = answer(
+			runRoutes( {
+				'GET layouts?*': {
+					items: [
+						{
+							pattern: 'theme/product',
+							title: 'Product page',
+							kind: 'registered',
+							placeholders: [ 'name', 'sku' ],
+							images: 0,
+							unsupported: { 'core/html': [ 'name' ] },
+							partialLinks: { 'core/button': [ 'sku' ] },
+							partialImages: {},
+							nested: { 'theme/footer': [ 'year' ] },
+						},
+					],
+					hasMore: false,
+					total: 1,
+				},
+			} )
+		);
+		open();
+		await toMap();
+		fireEvent.change( rowSelect( 'Content' ), {
+			target: { value: '__layout' },
+		} );
+		const layout = await screen.findByRole( 'combobox', {
+			name: 'Block layout',
+		} );
+		expect(
+			calls.some( ( c ) => c.key.startsWith( 'GET layouts?limit=100' ) )
+		).toBe( true );
+		fireEvent.change( layout, { target: { value: 'theme/product' } } );
+
+		expect(
+			screen.getByText( /Placeholders: name, sku/ )
+		).toBeInTheDocument();
+		expect( screen.getByText( /core\/html/ ) ).toBeInTheDocument();
+		expect( screen.getByText( /core\/button/ ) ).toBeInTheDocument();
+		expect( screen.getByText( /theme\/footer/ ) ).toBeInTheDocument();
+
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const create = calls.find( ( c ) => 'POST jobs' === c.key );
+		expect( create.data.template.fields.post_content ).toEqual( {
+			type: 'blocks',
+			layout: { pattern: 'theme/product' },
+		} );
+	} );
+
+	it( 'never shows a mapped password', async () => {
+		answer( runRoutes() );
+		open();
+		await toMap();
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Import as' } ),
+			{ target: { value: 'user' } }
+		);
+		fireEvent.change( rowSelect( 'Password' ), {
+			target: { value: 'password' },
+		} );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Password' } ) );
+
+		const details = screen.getByRole( 'region', {
+			name: 'Details: Password',
+		} );
+		expect( within( details ).getAllByText( '[set]' ).length ).toBe( 2 );
+		expect( screen.queryByText( 'hunter2' ) ).toBeNull();
+		expect( screen.queryByText( /swordfish/ ) ).toBeNull();
+	} );
+} );
