@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Notifications;
 
-use FluxImporter\Api\Endpoints\SchedulesEndpoint;
 use FluxImporter\Jobs\MinRecords;
+use FluxImporter\Schedules\PauseWords;
 use FluxImporter\Schedules\RunVerdict;
 
 /**
@@ -23,7 +23,8 @@ use FluxImporter\Schedules\RunVerdict;
  *     failedRows?: list<array{key: ?string, seq: int, message: string}>,
  *     source?: string|null,
  *     nextRunAt?: string|null,
- *     pause?: string|null
+ *     pause?: string|null,
+ *     paused?: bool
  * }
  * @phpstan-type LaunchDetails array{
  *     code: string,
@@ -32,7 +33,9 @@ use FluxImporter\Schedules\RunVerdict;
  *     failures: int,
  *     failuresToPause: int,
  *     source?: string|null,
- *     nextRunAt?: string|null
+ *     nextRunAt?: string|null,
+ *     paused?: bool,
+ *     stopped?: bool
  * }
  */
 final class SummaryMessage
@@ -104,17 +107,23 @@ final class SummaryMessage
             AlertPolicy::SCHEDULE_PAUSED => __('the import could not be started', 'flux-importer'),
         ];
         $code = 1 === preg_match(self::SAFE_CODE, $details['code']) ? $details['code'] : 'INTERNAL_ERROR';
+        $stopped = true === ($details['stopped'] ?? false);
         $lines = [
             sprintf(
-                /* translators: 1: the schedule's name, 2: a date and time in UTC. */
-                __('%1$s could not start an import at %2$s.', 'flux-importer'),
+                $stopped
+                    /* translators: 1: the schedule's name, 2: a date and time in UTC. */
+                    ? __('%1$s stopped an import at %2$s.', 'flux-importer')
+                    /* translators: 1: the schedule's name, 2: a date and time in UTC. */
+                    : __('%1$s could not start an import at %2$s.', 'flux-importer'),
                 self::oneLine((string) ($schedule['name'] ?? '')),
                 self::time($details['at']),
             ),
             sprintf(
                 /* translators: 1: what went wrong, 2: its error code. */
                 __('Problem: %1$s (%2$s).', 'flux-importer'),
-                $problems[$kind] ?? $problems[AlertPolicy::FETCH_FAILED],
+                $stopped
+                    ? __('the import stopped with an unexpected error', 'flux-importer')
+                    : $problems[$kind] ?? $problems[AlertPolicy::FETCH_FAILED],
                 $code,
             ),
         ];
@@ -124,8 +133,10 @@ final class SummaryMessage
         } else {
             $lines[] = sprintf(
                 /* translators: 1: the failures in a row that pause a schedule, 2: the failures so far. */
-                __(
+                _n(
+                    'It tries again at its next run. After %1$d failure in a row it pauses (%2$d so far).',
                     'It tries again at its next run. After %1$d failures in a row it pauses (%2$d so far).',
+                    $details['failuresToPause'],
                     'flux-importer',
                 ),
                 $details['failuresToPause'],
@@ -227,7 +238,7 @@ final class SummaryMessage
         return sprintf(
             /* translators: %s: why the schedule paused, such as "its source was deleted". */
             __('The schedule paused itself: %s.', 'flux-importer'),
-            SchedulesEndpoint::PAUSE_MESSAGES[$pause] ?? 'for a reason this version does not know',
+            PauseWords::of($pause),
         ) . ' ' . __(
             'It runs again once an administrator switches it on under Flux Importer → Imports → Schedules.',
             'flux-importer',
@@ -300,7 +311,7 @@ final class SummaryMessage
             $more = (int) ($counters['failed'] ?? 0) - count($rows);
             if ($more > 0) {
                 /* translators: %d: how many more records failed. */
-                $lines[] = '  ' . sprintf(__('and %d more', 'flux-importer'), $more);
+                $lines[] = '  ' . sprintf(_n('and %d more', 'and %d more', $more, 'flux-importer'), $more);
             }
         }
         $lines[] = '';
@@ -317,7 +328,7 @@ final class SummaryMessage
     /**
      * The source and the next run.
      *
-     * @param  array{source?: string|null, nextRunAt?: string|null, pause?: string|null} $details
+     * @param  array{source?: string|null, nextRunAt?: string|null, pause?: string|null, paused?: bool} $details
      * @return list<string>
      */
     private static function footer(array $details): array
@@ -331,7 +342,7 @@ final class SummaryMessage
         $next = $details['nextRunAt'] ?? null;
         if (is_string($next) && '' !== $next) {
             $when = self::time($next);
-        } elseif (is_string($details['pause'] ?? null)) {
+        } elseif (is_string($details['pause'] ?? null) || true === ($details['paused'] ?? false)) {
             $when = __('none while the schedule is paused', 'flux-importer');
         } else {
             $when = __('not scheduled', 'flux-importer');

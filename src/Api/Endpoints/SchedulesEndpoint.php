@@ -13,6 +13,7 @@ use FluxImporter\Jobs\Rules;
 use FluxImporter\Notifications\NotificationRepository;
 use FluxImporter\Notifications\NotifySetting;
 use FluxImporter\Schedules\CronSyntax;
+use FluxImporter\Schedules\PauseWords;
 use FluxImporter\Schedules\RunVerdict;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
@@ -33,27 +34,6 @@ use WP_REST_Response;
  */
 final class SchedulesEndpoint extends BaseEndpoint
 {
-    /** Why a schedule paused, read after "Paused: " (EmDash `PAUSE_MESSAGES`, in WordPress's words). */
-    public const PAUSE_MESSAGES = [
-        'template_gone'      => 'its template was deleted',
-        'template_changed'   => 'its template changed after it was scheduled',
-        'source_gone'        => 'its source was deleted',
-        'source_changed'     => 'its source\'s address or credential changed',
-        'creator_gone'       => 'the person who turned it on can no longer manage the site (manage_options)',
-        'invalid_template'   => 'its template no longer fits the site',
-        'credential_missing' => 'its source\'s credential no longer exists',
-        'url_blocked'        => 'its source\'s address cannot be fetched from the site',
-        'too_large'          => 'the feed was larger than the site accepts',
-        'fetch_failed'       => 'the feed could not be fetched several times in a row',
-        'job_failed'         => 'an import it ran failed',
-        'cancelled'          => 'an import it ran was cancelled',
-        'rolled_back'        => 'an import it ran was rolled back',
-        'missing_refused'    => 'too many entries were missing from the feed',
-        'empty_feed'         => 'the feed was empty',
-        // WordPress Task 27 (EmDash Task 31): a run that failed `TOO_FEW_RECORDS` after reading records.
-        'too_few_records'    => 'the source had too few records',
-    ];
-
     /** The answer to a `missing` that is no setting (EmDash's `scheduleMissing` schema). */
     private const MISSING_RULE = 'missing is false, "template" or { maxPercent } from 0 to 100';
 
@@ -472,7 +452,7 @@ final class SchedulesEndpoint extends BaseEndpoint
         }
         if (is_array($row['pause'])) {
             $reason = (string) ($row['pause']['reason'] ?? '');
-            $row['pause']['message'] = self::PAUSE_MESSAGES[$reason] ?? 'for a reason this version does not know';
+            $row['pause']['message'] = PauseWords::of($reason);
         }
 
         return $row;

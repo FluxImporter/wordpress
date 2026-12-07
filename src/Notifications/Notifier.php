@@ -26,12 +26,24 @@ use WP_Error;
  *
  * The scheduler calls it: `jobFinished()` when its launch's job ends (EmDash's pump finalization), before the run is
  * recorded on the schedule, and `launchFailed()` when a launch made no job. A schedule pausing itself is the
- * `schedule_paused` kind of either, as on EmDash, where a pause always comes from a launch or a run.
+ * `schedule_paused` kind of either, as on EmDash, where a pause always comes from a launch or a run. A scheduled job
+ * that ends outside the schedule's launch (an administrator resumed it) is told through the runner's
+ * `flux_importer/job_finished` (`runEnded()`), as EmDash finalizes every finished schedule job.
+ *
+ * Each send is recorded before it is made and settled after (Fix round 1): a request that dies mid-send never mails
+ * that recipient again, and a run's ending is told only to recipients with no record of it yet, so the scheduler can
+ * spread the sends over ticks.
  */
 final class Notifier
 {
     /** The most addresses a schedule emails (EmDash `NOTIFY_MAX_RECIPIENTS`, shared with WordPress). */
     public const MAX_RECIPIENTS = 10;
+
+    /**
+     * The time a send is given when the scheduler's unit has a budget: with less left, the rest waits for the next
+     * unit. Below `StepBudget::MIN_SECONDS`, the least a unit gets, so each unit makes one send at least.
+     */
+    public const SEND_SECONDS = 3.0;
 
     /** @var Closure(): float */
     private readonly Closure $now;
@@ -64,48 +76,96 @@ final class Notifier
     }
 
     /**
-     * Tells the schedule's recipients about its launch's job that just ended: an alert, a summary or nothing
+     * Tells the schedule's recipients about its job that just ended: an alert, a summary or nothing
      * (`AlertPolicy::runNoticeKind`). `$pause` is the reason when the run pauses the enabled schedule. Dry runs and
-     * jobs no schedule launched never notify; a finalization repeated after a lost write finds the records of this
-     * ending and sends nothing again. Never throws.
+     * jobs no schedule launched never notify. Only recipients with no record of this ending are mailed, so a
+     * finalization repeated after a lost write, or a request that died mid-send, tells no one twice.
+     *
+     * With `$seconds` (the scheduler's unit budget), a send starts only with `SEND_SECONDS` left: false says some
+     * recipients wait for the next unit. True when every recipient is handled, or there is nothing to tell.
+     * `$paused` says the run pauses the schedule without an alert (an administrator's cancel), so the email gives
+     * no next run. Never throws.
      */
-    public function jobFinished(int $jobId, ?string $pause = null): void
+    public function jobFinished(int $jobId, ?string $pause = null, ?float $seconds = null, bool $paused = false): bool
     {
+        $start = ($this->now)();
         try {
             $job = $this->jobs->find($jobId);
             if (null === $job || true === $job['dryRun']) {
-                return;
+                return true;
             }
             if ('schedule' !== $job['origin'] || 'import' !== $job['kind']) {
-                return;
+                return true;
             }
             $verdict = RunVerdict::of($job);
             $scheduleId = $job['scheduleId'];
             if (null === $verdict || ! is_string($scheduleId)) {
-                return;
-            }
-            $finished = (string) ($job['finishedAt'] ?? $job['updatedAt']);
-            if ([] !== $this->notifications->forJob($jobId, $finished)) {
-                return;
+                return true;
             }
             $row = $this->schedules->find($scheduleId);
-            if (null === $row) {
-                return;
+            if (null === $row || null === $row['notify']) {
+                return true;
+            }
+            $finished = (string) ($job['finishedAt'] ?? $job['updatedAt']);
+            $told = $this->notifications->forJob($jobId, $finished);
+            $done = array_map(static fn (array $r): string => strtolower($r['to']), $told);
+            $pending = array_values(array_filter(
+                $row['notify']['recipients'],
+                static fn (string $to): bool => ! in_array(strtolower($to), $done, true),
+            ));
+            if ([] === $pending) {
+                return true;
             }
             $pausing = null !== $pause;
-            $kind = AlertPolicy::runNoticeKind($job, $row['notify'], $row['lastLaunch'], $verdict['outcome'], $pausing);
-            if (null === $kind || null === $row['notify']) {
-                return;
+            $off = $pausing || $paused || ! $row['enabled'];
+            // The kind this ending was first told as, so the rest get the same email.
+            $kind = [] === $told
+                ? AlertPolicy::runNoticeKind($job, $row['notify'], $row['lastLaunch'], $verdict['outcome'], $pausing)
+                : $told[0]['kind'];
+            if (null === $kind) {
+                return true;
             }
             $failed = (int) ($job['counters']['failed'] ?? 0) > 0 ? $this->failedRows($jobId) : [];
             $message = SummaryMessage::run($kind, $job, $row, self::site(), [
                 'failedRows' => $failed,
                 'source' => $this->sourceLabel((string) $row['sourceId']),
-                'nextRunAt' => $pausing || ! $row['enabled'] ? null : $row['nextRunAt'],
+                'nextRunAt' => $off ? null : $row['nextRunAt'],
                 'pause' => $pause,
+                'paused' => $off,
             ]);
-            $records = $this->sendAll($row['notify']['recipients'], $kind, $message);
-            $this->notifications->add($scheduleId, $jobId, $records);
+            $deadline = null === $seconds ? null : $start + $seconds;
+
+            return $this->sendAll($scheduleId, $jobId, $pending, $kind, $message, $deadline);
+        } catch (Throwable $e) {
+            ($this->log)(sprintf('Flux Importer: scheduled job %d: notifying failed: %s', $jobId, $e->getMessage()));
+            return true;
+        }
+    }
+
+    /**
+     * The runner's `flux_importer/job_finished` (once per run): a scheduled import's run that ended outside its
+     * schedule's launch, which an administrator resumed, is told as any run is (Fix round 1, I1; EmDash `pump.ts`
+     * finalizes every finished `origin: "schedule"` job). The schedule's own launch tells its job itself, with the
+     * pause it makes. Never throws.
+     *
+     * @param int                  $jobId   The job whose run ended.
+     * @param array<string, mixed> $summary The hook's summary: `origin`, `kind`, `schedule_id`.
+     */
+    public function runEnded(int $jobId, array $summary): void
+    {
+        try {
+            $scheduleId = $summary['schedule_id'] ?? null;
+            if ('schedule' !== ($summary['origin'] ?? null) || 'import' !== ($summary['kind'] ?? null)) {
+                return;
+            }
+            if (! is_string($scheduleId)) {
+                return;
+            }
+            $row = $this->schedules->find($scheduleId);
+            if (null === $row || $jobId === (int) ($row['current']['jobId'] ?? 0)) {
+                return;
+            }
+            $this->jobFinished($jobId);
         } catch (Throwable $e) {
             ($this->log)(sprintf('Flux Importer: scheduled job %d: notifying failed: %s', $jobId, $e->getMessage()));
         }
@@ -114,13 +174,13 @@ final class Notifier
     /**
      * Alerts the schedule's recipients about a launch that made no job, on the first failure of its kind and when it
      * paused the schedule, and records the emails on the schedule. `$code` is the launch's error code (never its
-     * message, which can name hosts and URLs); `$previous` the failed launch the current run of failures began with
+     * message, which can name hosts and URLs); `$previous` the most recent failed launch in the current run of failures
      * (null for none); `$pause` the reason when this launch paused the schedule; `$sourceCode` the reader's code when
      * the source could not be read. Never throws.
      *
      * @param string                    $scheduleId The schedule whose launch failed.
      * @param string                    $code       The launch's error code.
-     * @param array<string, mixed>|null $previous   The failed launch the current run of failures began with.
+     * @param array<string, mixed>|null $previous   The most recent failed launch in the current run of failures.
      * @param string|null               $pause      Why this launch paused the schedule; null when it did not.
      * @param string|null               $sourceCode The reader's code when the source could not be read.
      */
@@ -150,8 +210,38 @@ final class Notifier
                 'failuresToPause' => Scheduler::LAUNCH_FAILURES_TO_PAUSE,
                 'source' => $this->sourceLabel((string) $row['sourceId']),
                 'nextRunAt' => $row['enabled'] ? $row['nextRunAt'] : null,
+                'paused' => ! $row['enabled'],
             ]);
-            $this->notifications->add($scheduleId, null, $this->sendAll($notify['recipients'], $kind, $message));
+            $this->sendAll($scheduleId, null, $notify['recipients'], $kind, $message, null);
+        } catch (Throwable $e) {
+            ($this->log)(sprintf('Flux Importer: schedule %s: alerting failed: %s', $scheduleId, $e->getMessage()));
+        }
+    }
+
+    /**
+     * Fix round 1 (M4): a job step that threw paused the schedule `$pause` with the job unfinished, so there is no
+     * run to tell; the recipients get the pause alert, recorded on the job. Never throws.
+     */
+    public function stepCrashed(string $scheduleId, int $jobId, string $pause): void
+    {
+        try {
+            $row = $this->schedules->find($scheduleId);
+            $notify = $row['notify'] ?? null;
+            if (null === $row || ! is_array($notify) || [] === $notify['recipients']) {
+                return;
+            }
+            $message = SummaryMessage::launch(AlertPolicy::SCHEDULE_PAUSED, $row, self::site(), [
+                'code' => 'JOB_FAILED',
+                'at' => Scheduler::iso(($this->now)()),
+                'pause' => $pause,
+                'failures' => 0,
+                'failuresToPause' => Scheduler::LAUNCH_FAILURES_TO_PAUSE,
+                'source' => $this->sourceLabel((string) $row['sourceId']),
+                'nextRunAt' => null,
+                'paused' => true,
+                'stopped' => true,
+            ]);
+            $this->sendAll($scheduleId, $jobId, $notify['recipients'], AlertPolicy::SCHEDULE_PAUSED, $message, null);
         } catch (Throwable $e) {
             ($this->log)(sprintf('Flux Importer: schedule %s: alerting failed: %s', $scheduleId, $e->getMessage()));
         }
@@ -177,18 +267,38 @@ final class Notifier
     }
 
     /**
-     * Sends `$message` to each recipient, one `wp_mail()` each, and returns each one's record. Never throws.
+     * Sends `$message` to each recipient, one `wp_mail()` each, recording each send before it is made and settling it
+     * after. With `$deadline`, a send starts only with `SEND_SECONDS` left; false when some are left for later.
+     * Never throws from the mailer: a throw is the send's error.
      *
-     * @param  list<string>                         $recipients
-     * @param  string                               $kind       The `AlertPolicy` kind of the email.
-     * @param  array{subject: string, text: string} $message
-     * @return list<array{kind: string, to: string, at: string, ok: bool, error?: string}>
+     * @param string                               $scheduleId The schedule the email is about.
+     * @param int|null                             $jobId      The job, or null for a launch that made none.
+     * @param list<string>                         $recipients Who is mailed, in order.
+     * @param string                               $kind       The `AlertPolicy` kind of the email.
+     * @param array{subject: string, text: string} $message    The email.
+     * @param float|null                           $deadline   When sends stop starting, on the notifier's clock.
      */
-    private function sendAll(array $recipients, string $kind, array $message): array
-    {
+    private function sendAll(
+        string $scheduleId,
+        ?int $jobId,
+        array $recipients,
+        string $kind,
+        array $message,
+        ?float $deadline
+    ): bool {
         $at = Scheduler::iso(($this->now)());
-        $records = [];
         foreach ($recipients as $to) {
+            if (null !== $deadline && $deadline - ($this->now)() < self::SEND_SECONDS) {
+                return false;
+            }
+            $id = $this->notifications->begin(
+                $scheduleId,
+                $jobId,
+                $kind,
+                $to,
+                $at,
+                __('The email may not have been sent: sending was cut short', 'flux-importer'),
+            );
             $error = null;
             $listen = static function (WP_Error $e) use (&$error): void {
                 $error = $e->get_error_message();
@@ -204,15 +314,15 @@ final class Notifier
             } finally {
                 remove_action('wp_mail_failed', $listen);
             }
-            $record = ['kind' => $kind, 'to' => $to, 'at' => $at, 'ok' => $ok];
-            if (! $ok) {
-                $said = SummaryMessage::cut(SummaryMessage::oneLine((string) $error), 200);
-                $record['error'] = '' === $said ? 'The email could not be sent' : $said;
-            }
-            $records[] = $record;
+            $said = SummaryMessage::cut(SummaryMessage::oneLine((string) $error), 200);
+            $this->notifications->settle(
+                $id,
+                $ok,
+                $ok ? null : ('' === $said ? __('The email could not be sent', 'flux-importer') : $said),
+            );
         }
 
-        return $records;
+        return true;
     }
 
     /**

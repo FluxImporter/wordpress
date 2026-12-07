@@ -168,6 +168,44 @@ final class SummaryMessageTest extends TestCase
         self::assertStringContainsString('Next run: none while the schedule is paused', $paused['text']);
     }
 
+    public function test_plurals_and_pause_words(): void
+    {
+        // Fix round 1 (M2, M3): plural forms, and words for a pause after a streak of unreadable sources.
+        $one = SummaryMessage::launch('source_syntax', self::SCHEDULE, self::SITE, [
+            'code' => 'SOURCE_ERROR',
+            'at' => '2026-05-01T06:00:00.000Z',
+            'failures' => 1,
+            'failuresToPause' => 1,
+            'nextRunAt' => null,
+        ]);
+        self::assertStringContainsString('After 1 failure in a row it pauses (1 so far).', $one['text']);
+
+        $paused = SummaryMessage::launch('source_syntax', self::SCHEDULE, self::SITE, [
+            'code' => 'SOURCE_ERROR',
+            'at' => '2026-05-01T06:00:00.000Z',
+            'pause' => 'source_unreadable',
+            'failures' => 3,
+            'failuresToPause' => 3,
+            'nextRunAt' => null,
+        ]);
+        self::assertStringContainsString(
+            'The schedule paused itself: the source could not be read several times in a row.',
+            $paused['text'],
+        );
+        $unknown = SummaryMessage::launch('schedule_paused', self::SCHEDULE, self::SITE, [
+            'code' => 'X',
+            'at' => '2026-05-01T06:00:00.000Z',
+            'pause' => 'from_the_future',
+            'failures' => 0,
+            'failuresToPause' => 3,
+            'nextRunAt' => null,
+        ]);
+        self::assertStringContainsString(
+            'The schedule paused itself: for a reason this version does not know.',
+            $unknown['text'],
+        );
+    }
+
     /**
      * A finished scheduled job as `JobRepository` reads it.
      *

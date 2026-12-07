@@ -36,7 +36,7 @@ final class AlertPolicy
 
     /**
      * First failure of a kind after a success, or a pause; never a repeat (EmDash `shouldAlert`). `$lastLaunch` is the
-     * failed launch the schedule's current run of failures began with, or null when there is none.
+     * most recent failed launch in the schedule's current run of failures, or null when there is none.
      *
      * @param array<string, mixed>|null $lastLaunch
      */

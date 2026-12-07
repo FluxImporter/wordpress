@@ -7,11 +7,18 @@ namespace FluxImporter\Tests\WordPress\Notifications;
 use FluxImporter\Jobs\JobRepository;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\JobSource;
+use FluxImporter\Jobs\RecordRepository;
+use FluxImporter\Jobs\Retention;
 use FluxImporter\Notifications\NotificationRepository;
 use FluxImporter\Notifications\Notifier;
 use FluxImporter\Plugin;
+use FluxImporter\Schedules\OptionLock;
+use FluxImporter\Schedules\RunnerJobs;
+use FluxImporter\Schedules\ScheduleJobs;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
+use FluxImporter\Sources\Provider\FetchRunner;
+use FluxImporter\Sources\StagedFiles;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Tests\Support\LocalHttpServer;
@@ -44,6 +51,14 @@ final class NotifierTest extends TestCase
 
     private ?\Closure $capture = null;
 
+    /**
+     * How far the clock of the schedulers `withClock()` makes runs ahead of the real one, in seconds; each send moves
+     * it on by `$hang`.
+     */
+    private float $clock = 0.0;
+
+    private float $hang = 0.0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -53,6 +68,7 @@ final class NotifierTest extends TestCase
             if (in_array($to, $this->throwing, true)) {
                 throw new RuntimeException('The mailer crashed');
             }
+            $this->clock += $this->hang;
             $this->mails[] = [
                 'to' => $to,
                 'subject' => (string) $atts['subject'],
@@ -195,7 +211,12 @@ final class NotifierTest extends TestCase
             }
         }
         self::assertSame([1, 1, 2], $kinds);
-        self::assertSame('fetch_failed', self::schedules()->find($syntax)['pause']['reason'] ?? null);
+        // Fix round 1 (M3): a streak of a source the reader can't parse pauses in words that fit it.
+        self::assertSame('source_unreadable', self::schedules()->find($syntax)['pause']['reason'] ?? null);
+        self::assertStringContainsString(
+            'The schedule paused itself: the source could not be read several times in a row.',
+            $this->mails[1]['message'],
+        );
         foreach ($this->mails as $mail) {
             self::assertStringEndsWith(' · the source could not be read', $mail['subject']);
         }
@@ -328,6 +349,202 @@ final class NotifierTest extends TestCase
         self::assertNull(self::schedules()->find((string) $view['id'])['notify'] ?? null);
     }
 
+    public function test_a_resumed_scheduled_job_notifies_when_it_ends(): void
+    {
+        // Fix round 1 (I1; EmDash `pump.ts` finalizes every finished schedule job): a run that failed, then an
+        // administrator's Resume that finishes it, tells the recipients again.
+        $feed = $this->feed("sku,name\n{$this->run}-1,Lamp\n{$this->run}-2,Clock\n");
+        $id = $this->dueSchedule($feed, ['notify' => ['recipients' => ['a@example.com'], 'summary' => 'always']]);
+        $jobs = $this->holdingJobs();
+        $scheduler = $this->withClock(60.0, $jobs);
+        $jobs->hold = true;
+        $scheduler->tick();
+        $jobId = (int) (self::schedules()->find($id)['current']['jobId'] ?? 0);
+        self::assertGreaterThan(0, $jobId, 'the launch made its job');
+        // The run fails mid-way, as a transient error would end it.
+        self::assertTrue(self::jobs()->update($jobId, [
+            'status' => 'failed',
+            'error' => ['code' => 'INTERNAL_ERROR', 'message' => 'The database went away'],
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ]));
+        // On the real clock, so the alert's record is stamped now.
+        self::scheduler()->tick();
+        $row = self::schedules()->find($id);
+        self::assertSame('job_failed', $row['pause']['reason'] ?? null);
+        self::assertNull($row['current']);
+        self::assertCount(1, $this->mails);
+        self::assertStringStartsWith('Import problem: ', $this->mails[0]['subject']);
+
+        // A later second: the resumed run's end is a new ending.
+        sleep(1);
+        wp_set_current_user($this->owner());
+        self::assertSame(200, $this->call('POST', '/jobs/' . $jobId . '/resume')->get_status());
+        Plugin::getInstance()->container()->get(JobRunner::class)->runToEnd($jobId);
+        self::assertSame('completed', self::jobs()->find($jobId)['status'] ?? null);
+
+        self::assertCount(2, $this->mails, 'one summary when the resumed run ends');
+        self::assertStringStartsWith('Import report: ', $this->mails[1]['subject']);
+        self::assertStringContainsString("  Created: 2\n", $this->mails[1]['message']);
+        self::assertStringContainsString('Next run: none while the schedule is paused', $this->mails[1]['message']);
+        $log = $this->call('GET', '/schedules/' . $id . '/runs')->get_data();
+        self::assertSame('completed', $log['runs'][0]['outcome']);
+        self::assertSame([['to' => 'a@example.com', 'ok' => true]], $log['runs'][0]['notified']);
+
+        // The scheduler's own run never tells twice through the hook: a run it drives tells once.
+        $this->mails = [];
+        $other = $this->dueSchedule($feed, ['notify' => ['recipients' => ['b@example.com'], 'summary' => 'always']]);
+        self::scheduler()->tick();
+        self::assertSame('started', self::schedules()->find($other)['lastLaunch']['outcome'] ?? null);
+        self::assertSame(['b@example.com'], array_column($this->mails, 'to'));
+    }
+
+    public function test_sends_stop_short_of_the_budget_and_never_repeat(): void
+    {
+        // Fix round 1 (I2): each send is recorded as it goes; a unit stops before the tick's time runs out and the
+        // next finishes the rest; a request that died mid-send (its record begun, never settled) never re-sends.
+        $to = ['r1@example.com', 'r2@example.com', 'r3@example.com', 'r4@example.com'];
+        $feed = $this->feed("sku,name\n{$this->run}-1,Lamp\n");
+        $id = $this->dueSchedule($feed, ['notify' => ['recipients' => $to, 'summary' => 'always']]);
+        $scheduler = $this->withClock(30.0);
+        $this->hang = 14.0;
+
+        $scheduler->tick();
+
+        $row = self::schedules()->find($id);
+        $jobId = (int) ($row['current']['jobId'] ?? 0);
+        self::assertGreaterThan(0, $jobId, 'the run is not recorded until every recipient is handled');
+        self::assertSame('completed', self::jobs()->find($jobId)['status'] ?? null);
+        self::assertSame(['r1@example.com', 'r2@example.com'], array_column($this->mails, 'to'));
+        self::assertSame(['r1@example.com', 'r2@example.com'], array_column(self::notifications()->forJob($jobId), 'to'));
+
+        // The request after it died while mailing r3: its record was begun, the send never settled.
+        self::notifications()->begin($id, $jobId, 'summary', 'r3@example.com', Scheduler::iso((float) time()));
+        $this->hang = 0.0;
+        $scheduler->tick();
+
+        self::assertSame(
+            ['r1@example.com', 'r2@example.com', 'r4@example.com'],
+            array_column($this->mails, 'to'),
+            'nobody twice; the cut-short send is not retried',
+        );
+        $sent = self::notifications()->forJob($jobId);
+        self::assertSame($to, array_column($sent, 'to'));
+        self::assertSame([true, true, false, true], array_column($sent, 'ok'));
+        self::assertSame('The email may not have been sent: sending was cut short', $sent[2]['error'] ?? null);
+        $row = self::schedules()->find($id);
+        self::assertNull($row['current'], 'the run is recorded once everyone is handled');
+        self::assertSame($jobId, $row['lastImport']['jobId'] ?? null);
+
+        // Ticks after it send nothing more.
+        $this->makeDue($id);
+        $scheduler->tick();
+        self::assertCount(3, $this->mails);
+    }
+
+    public function test_the_run_ends_when_the_mailer_always_hangs(): void
+    {
+        // Fix round 1 (I2): every send outlasts the tick, yet each tick gets one further, and the run ends.
+        $to = ['r1@example.com', 'r2@example.com', 'r3@example.com'];
+        $feed = $this->feed("sku,name\n{$this->run}-1,Lamp\n");
+        $id = $this->dueSchedule($feed, ['notify' => ['recipients' => $to, 'summary' => 'always']]);
+        $scheduler = $this->withClock(20.0);
+        $this->hang = 90.0;
+        $current = [];
+        foreach ([1, 2, 3] as $tick) {
+            $scheduler->tick();
+            $current[] = null !== self::schedules()->find($id)['current'];
+        }
+
+        self::assertSame([true, true, false], $current, 'one recipient a tick, then the run ends');
+        self::assertSame($to, array_column($this->mails, 'to'));
+        self::assertTrue(self::schedules()->find($id)['enabled']);
+    }
+
+    public function test_an_admins_cancel_sends_the_summary_only(): void
+    {
+        // Fix round 1 (M1; EmDash's cancel route pauses first, so `finalize` sends no pause alert): the schedule
+        // pauses `cancelled`, and the recipients get the summary they asked for, not an alert.
+        $feed = $this->feed("sku,name\n{$this->run}-1,Lamp\n");
+        $id = $this->dueSchedule($feed, ['notify' => ['recipients' => ['a@example.com'], 'summary' => 'always']]);
+        $jobs = $this->holdingJobs();
+        $scheduler = $this->withClock(60.0, $jobs);
+        $jobs->hold = true;
+        $scheduler->tick();
+        $jobId = (int) (self::schedules()->find($id)['current']['jobId'] ?? 0);
+        wp_set_current_user($this->owner());
+        self::assertSame(200, $this->call('POST', '/jobs/' . $jobId . '/cancel')->get_status());
+        wp_set_current_user(0);
+        $jobs->hold = false;
+
+        $scheduler->tick();
+
+        $row = self::schedules()->find($id);
+        self::assertSame('cancelled', $row['pause']['reason'] ?? null);
+        self::assertCount(1, $this->mails);
+        self::assertStringStartsWith('Import report: ', $this->mails[0]['subject']);
+        self::assertStringNotContainsString('paused itself', $this->mails[0]['message']);
+        self::assertStringContainsString('Next run: none while the schedule is paused', $this->mails[0]['message']);
+    }
+
+    public function test_a_crashed_step_alerts_the_pause(): void
+    {
+        // Fix round 1 (M4): a job step that throws pauses the schedule `job_failed`, and that pause is told.
+        $feed = $this->feed("sku,name\n{$this->run}-1,Lamp\n");
+        $id = $this->dueSchedule($feed, ['notify' => ['recipients' => ['a@example.com'], 'summary' => 'off']]);
+        $jobs = $this->holdingJobs();
+        $scheduler = $this->withClock(60.0, $jobs);
+        $jobs->hold = true;
+        $scheduler->tick();
+        $jobs->hold = false;
+        $jobs->crash = true;
+
+        $scheduler->tick();
+
+        $row = self::schedules()->find($id);
+        self::assertSame('job_failed', $row['pause']['reason'] ?? null);
+        self::assertCount(1, $this->mails);
+        self::assertStringEndsWith(' · the schedule paused', $this->mails[0]['subject']);
+        self::assertStringContainsString('The schedule paused itself: an import it ran failed.', $this->mails[0]['message']);
+        $scheduler->tick();
+        self::assertCount(1, $this->mails, 'told once');
+    }
+
+    public function test_email_words_are_translated(): void
+    {
+        // Fix round 1 (M2): the pause reason, the plurals, the setting's refusals and the send error are the site's
+        // language.
+        $translate = static function (string $translation, string $text, string $domain): string {
+            return 'flux-importer' === $domain ? '[' . $text . ']' : $translation;
+        };
+        $plural = static function (string $translation, string $single, string $plural, int $n, string $domain): string {
+            return 'flux-importer' === $domain ? '[' . (1 === $n ? $single : $plural) . ']' : $translation;
+        };
+        add_filter('gettext', $translate, 10, 3);
+        add_filter('ngettext', $plural, 10, 5);
+        try {
+            $this->throwing = [];
+            $this->failing = ['down@example.com'];
+            $feed = $this->feed("sku,name\n{$this->run}-1,Lamp\n{$this->run}-2,Clock\n");
+            $id = $this->dueSchedule($feed, [
+                'minRecords' => 50,
+                'notify' => ['recipients' => ['a@example.com', 'down@example.com'], 'summary' => 'off'],
+            ]);
+            self::scheduler()->tick();
+            $text = $this->mails[0]['message'];
+            self::assertStringContainsString('[the source had too few records]', $text);
+            $jobId = (int) (self::schedules()->find($id)['lastLaunch']['jobId'] ?? 0);
+            $failed = self::notifications()->forJob($jobId)[1];
+            self::assertFalse($failed['ok']);
+
+            wp_set_current_user($this->owner());
+            $refused = $this->createSchedule($feed, ['notify' => ['recipients' => ['a@example.com'], 'summary' => 'weekly']]);
+            self::assertSame('[notify.summary is "always", "problems" or "off"]', $refused->get_data()['message'] ?? null);
+        } finally {
+            remove_filter('gettext', $translate, 10);
+            remove_filter('ngettext', $plural, 10);
+        }
+    }
+
     /**
      * A template, a URL source on `$feed` and a schedule saved by an administrator with `$extra`, due now.
      *
@@ -424,6 +641,123 @@ final class NotifierTest extends TestCase
         }
 
         return rest_ensure_response(rest_do_request($request));
+    }
+
+    /**
+     * A scheduler on this test's clock (the real one plus `$this->clock`, moved on by `$hang` at each send) with a
+     * tick of `$budget` seconds, over `$jobs` or held-free jobs on the real runner.
+     */
+    private function withClock(float $budget, ?ScheduleJobs $jobs = null): Scheduler
+    {
+        $c = Plugin::getInstance()->container();
+        $this->clock = 0.0;
+        $now = fn (): float => microtime(true) + $this->clock;
+        $notifier = new Notifier(
+            $c->get(ScheduleRepository::class),
+            $c->get(JobRepository::class),
+            $c->get(RecordRepository::class),
+            $c->get(SourceRepository::class),
+            $c->get(NotificationRepository::class),
+            $now,
+        );
+
+        return new Scheduler(
+            $c->get(ScheduleRepository::class),
+            $c->get(TemplateRepository::class),
+            $c->get(SourceRepository::class),
+            $c->get(FetchRunner::class),
+            $c->get(StagedFiles::class),
+            $jobs ?? $this->holdingJobs(),
+            $c->get(OptionLock::class),
+            $now,
+            static fn (): float => $budget,
+            static function (string $line): void {
+            },
+            $notifier,
+        );
+    }
+
+    private static function runnerJobs(): RunnerJobs
+    {
+        $c = Plugin::getInstance()->container();
+
+        return new RunnerJobs($c->get(JobRunner::class), $c->get(JobRepository::class), $c->get(Retention::class));
+    }
+
+    /**
+     * The real runner's jobs, whose step can be held (`hold`: the job waits, as a tick out of time leaves it) or made
+     * to throw (`crash`).
+     */
+    private function holdingJobs(): ScheduleJobs
+    {
+        $inner = self::runnerJobs();
+        // A held step spends the tick, as a step that ran out of time would.
+        $wait = function (): void {
+            $this->clock += 1000.0;
+        };
+
+        return new class ($inner, $wait) implements ScheduleJobs {
+            public bool $hold = false;
+
+            public bool $crash = false;
+
+            public function __construct(private readonly RunnerJobs $inner, private readonly \Closure $wait)
+            {
+            }
+
+            public function create(string $templateId, JobSource $source, array $options): int
+            {
+                return $this->inner->create($templateId, $source, $options);
+            }
+
+            public function step(int $jobId, float $seconds): ?string
+            {
+                if ($this->crash) {
+                    throw new RuntimeException('The step crashed');
+                }
+
+                if ($this->hold) {
+                    ($this->wait)();
+                    return 'created';
+                }
+
+                return $this->inner->step($jobId, $seconds);
+            }
+
+            public function active(string $templateId): ?array
+            {
+                return $this->inner->active($templateId);
+            }
+
+            public function fetched(int $jobId): ?array
+            {
+                return $this->inner->fetched($jobId);
+            }
+
+            public function verdict(int $jobId): ?string
+            {
+                return $this->inner->verdict($jobId);
+            }
+
+            public function clearDryRuns(): void
+            {
+                $this->inner->clearDryRuns();
+            }
+
+            public function prune(float $seconds): void
+            {
+            }
+
+            public function stepRollbacks(float $seconds): bool
+            {
+                return false;
+            }
+
+            public function waiting(): array
+            {
+                return ['rollbacks' => false, 'retention' => false];
+            }
+        };
     }
 
     private static function scheduler(): Scheduler

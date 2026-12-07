@@ -59,6 +59,48 @@ final class NotificationRepository
     }
 
     /**
+     * Records one send before it is made (Fix round 1, I2): it reads as not sent, with `$cutShort` as its error, until
+     * `settle()` says how it went. A request that dies mid-send leaves it so, and the recipient is never mailed
+     * twice for the same ending. Returns the record's id.
+     */
+    public function begin(
+        string $scheduleId,
+        ?int $jobId,
+        string $kind,
+        string $to,
+        string $at,
+        string $cutShort = 'The email may not have been sent: sending was cut short'
+    ): int {
+        $this->wpdb->insert($this->table(), [
+            'job_id' => $jobId,
+            'schedule_id' => $scheduleId,
+            'kind' => $kind,
+            'recipient' => $to,
+            'sent_at' => gmdate('Y-m-d H:i:s', (int) strtotime($at)),
+            'ok' => 0,
+            'error' => $cutShort,
+        ]);
+        $id = (int) $this->wpdb->insert_id;
+        null === $jobId ? $this->pruneSchedule($scheduleId) : $this->pruneJob($jobId);
+
+        return $id;
+    }
+
+    /**
+     * How the send `begin()` recorded went.
+     */
+    public function settle(int $id, bool $ok, ?string $error): void
+    {
+        $this->wpdb->update(
+            $this->table(),
+            ['ok' => $ok ? 1 : 0, 'error' => $ok ? null : $error],
+            ['id' => $id],
+            ['%d', '%s'],
+            ['%d'],
+        );
+    }
+
+    /**
      * The job's records, oldest first; with `$since`, only those sent at or after it.
      *
      * @return list<Record>
