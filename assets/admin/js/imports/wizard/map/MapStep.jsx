@@ -1,11 +1,13 @@
-import { Button, SelectControl } from '@wordpress/components';
+import { Button, SelectControl, Spinner } from '@wordpress/components';
 import { useEffect, useMemo, useRef, useState } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
+import { __, _n, sprintf } from '@wordpress/i18n';
+import { formatNumber } from '../../ui/format.js';
 import { StepHeader } from '../StepHeader.jsx';
 import { detectSetup, pageData, suggestMappings } from '../api.js';
 import { useWizard } from '../context.js';
 import { CORE, coreLabel } from '../fields.js';
 import { mapBlocker, rowOf } from '../state.js';
+import { xmlRecordsPath } from '../source/formats.js';
 import { failure, Problem } from '../source/tabs.jsx';
 import { Fields } from './Fields.jsx';
 import { Options } from './Options.jsx';
@@ -48,12 +50,16 @@ function targetOf( value ) {
 }
 
 /**
- * Fields to re-map (spec §4.4, Ruling 23): each field of a template from another platform, with a
- * select of this target's WordPress fields, a custom field of the same name, or Leave it out.
+ * Fields to re-map (spec §4.4, Ruling 23): Import as first when the other platform's target means
+ * nothing here, then each field of the template, with a select of this target's WordPress fields,
+ * a custom field of the same name, or Leave it out.
  *
+ * @param {Object}   props
+ * @param {Object[]} props.targets  The Import as options.
+ * @param {Function} props.onTarget Called with the chosen Import as value.
  * @return {JSX.Element} The group.
  */
-function Remap() {
+function Remap( { targets, onTarget } ) {
 	const { state, dispatch, destinations } = useWizard();
 	const { remap, template } = state;
 	const entity = template.target?.entity ?? 'post';
@@ -70,74 +76,99 @@ function Remap() {
 			</legend>
 			<p className="description flux-wizard-remap__lead">
 				{ __(
-					'This template was made on another platform. Choose the WordPress field each of its fields writes. Next saves the template with your answers.',
+					'This template was made on another platform. Choose what each record becomes, then the WordPress field each of its fields writes. Next saves the template with your answers.',
 					'flux-importer'
 				) }
 			</p>
-			{ remap.fields.map( ( field ) => {
-				const current = remap.answers[ field.key ];
-				let value = '';
-				if ( undefined !== current ) {
-					value = '' === current ? '__leave' : current;
-				}
-				const targets = [
-					...( CORE[ entity ] ?? [] ),
-					`meta:${ field.key }`,
-				].filter(
-					( name ) =>
-						name === current ||
-						( ! answered.has( name ) &&
-							! template.fields?.[ name ] )
-				);
-				return (
-					<SelectControl
-						key={ field.key }
-						__nextHasNoMarginBottom
-						__next40pxDefaultSize
-						label={ sprintf(
-							/* translators: 1: a field name from another platform's template, 2: its mapping type. */
-							__( '%1$s (%2$s)', 'flux-importer' ),
-							field.key,
-							field.type
-						) }
-						value={ value }
-						options={ [
-							{
-								value: '',
-								label: __( '— Choose —', 'flux-importer' ),
-							},
-							...targets.map( ( name ) => ( {
-								value: name,
-								label: name.startsWith( 'meta:' )
-									? sprintf(
-											/* translators: %s: a custom field's key. */
-											__(
-												'Custom field %s',
-												'flux-importer'
-											),
-											name.slice( 5 )
-									  )
-									: coreLabel( entity, name ),
-							} ) ),
-							{
-								value: '__leave',
-								label: __( 'Leave it out', 'flux-importer' ),
-							},
-						] }
-						onChange={ ( choice ) => {
-							if ( '' === choice ) {
-								return;
-							}
-							dispatch( {
-								type: 'remapAnswered',
-								key: field.key,
-								target: '__leave' === choice ? '' : choice,
-							} );
-						} }
-					/>
-				);
-			} ) }
-			{ 'post' === entity
+			{ false === remap.targetAnswered ? (
+				<SelectControl
+					__nextHasNoMarginBottom
+					__next40pxDefaultSize
+					label={ __( 'Import as', 'flux-importer' ) }
+					value=""
+					options={ [
+						{
+							value: '',
+							label: __( '— Choose —', 'flux-importer' ),
+						},
+						...targets,
+					] }
+					onChange={ ( choice ) => choice && onTarget( choice ) }
+				/>
+			) : null }
+			{ false === remap.targetAnswered
+				? null
+				: remap.fields.map( ( field ) => {
+						const current = remap.answers[ field.key ];
+						let value = '';
+						if ( undefined !== current ) {
+							value = '' === current ? '__leave' : current;
+						}
+						const fieldTargets = [
+							...( CORE[ entity ] ?? [] ),
+							`meta:${ field.key }`,
+						].filter(
+							( name ) =>
+								name === current ||
+								( ! answered.has( name ) &&
+									! template.fields?.[ name ] )
+						);
+						return (
+							<SelectControl
+								key={ field.key }
+								__nextHasNoMarginBottom
+								__next40pxDefaultSize
+								label={ sprintf(
+									/* translators: 1: a field name from another platform's template, 2: its mapping type. */
+									__( '%1$s (%2$s)', 'flux-importer' ),
+									field.key,
+									field.type
+								) }
+								value={ value }
+								options={ [
+									{
+										value: '',
+										label: __(
+											'— Choose —',
+											'flux-importer'
+										),
+									},
+									...fieldTargets.map( ( name ) => ( {
+										value: name,
+										label: name.startsWith( 'meta:' )
+											? sprintf(
+													/* translators: %s: a custom field's key. */
+													__(
+														'Custom field %s',
+														'flux-importer'
+													),
+													name.slice( 5 )
+											  )
+											: coreLabel( entity, name ),
+									} ) ),
+									{
+										value: '__leave',
+										label: __(
+											'Leave it out',
+											'flux-importer'
+										),
+									},
+								] }
+								onChange={ ( choice ) => {
+									if ( '' === choice ) {
+										return;
+									}
+									dispatch( {
+										type: 'remapAnswered',
+										key: field.key,
+										target:
+											'__leave' === choice ? '' : choice,
+									} );
+								} }
+							/>
+						);
+				  } ) }
+			{ 'post' === entity && false !== remap.targetAnswered
 				? ( remap.taxonomies ?? [] ).map( ( taxonomy ) => {
 						const current = taxonomyAnswers[ taxonomy.name ];
 						let value = '';
@@ -216,6 +247,8 @@ function useSuggestions() {
 	const latest = useRef( state );
 	latest.current = state;
 	const asking = useRef( 0 );
+	// The AI request under way, so leaving Map can end it as name matching.
+	const pending = useRef( 0 );
 
 	const ask = async ( replace ) => {
 		const now = latest.current;
@@ -239,6 +272,7 @@ function useSuggestions() {
 			return;
 		}
 		dispatch( { type: 'suggestionStarted' } );
+		pending.current = mine;
 		try {
 			const target = now.template.target ?? {};
 			const answer = await suggestMappings( {
@@ -261,6 +295,10 @@ function useSuggestions() {
 			if ( mine === asking.current ) {
 				dispatch( { type: 'suggestionFinished', by: 'name-no-ai' } );
 			}
+		} finally {
+			if ( mine === pending.current ) {
+				pending.current = 0;
+			}
 		}
 	};
 
@@ -277,11 +315,16 @@ function useSuggestions() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ state.suggestion.status, ready, destinations.ready ] );
 
+	// Leaving Map drops the AI's answer; the suggestions by name stand, and Ask again asks anew.
 	useEffect(
 		() => () => {
+			if ( pending.current && pending.current === asking.current ) {
+				dispatch( { type: 'suggestionFinished', by: 'name' } );
+			}
+			pending.current = 0;
 			asking.current += 1;
 		},
-		[]
+		[ dispatch ]
 	);
 
 	return ask;
@@ -319,14 +362,20 @@ function Status( { rows } ) {
 	} else if ( 'detect' === suggestion.by ) {
 		by = __( 'Target and key detected by AI.', 'flux-importer' );
 	}
+	// Only who suggested is announced: the count changes with every select.
 	return (
-		<p className="flux-wizard-status" role="status">
-			{ by }{ ' ' }
+		<p className="flux-wizard-status">
+			<span role="status">{ by }</span>{ ' ' }
 			{ sprintf(
 				/* translators: 1: fields mapped, 2: fields listed. */
-				__( '%1$s of %2$s fields mapped.', 'flux-importer' ),
-				mapped,
-				rows.length
+				_n(
+					'%1$s of %2$s field mapped.',
+					'%1$s of %2$s fields mapped.',
+					rows.length,
+					'flux-importer'
+				),
+				formatNumber( mapped ),
+				formatNumber( rows.length )
 			) }
 		</p>
 	);
@@ -340,7 +389,7 @@ function Status( { rows } ) {
  * @return {JSX.Element} The step.
  */
 export function MapStep() {
-	const { state, dispatch, destinations } = useWizard();
+	const { state, dispatch, destinations, sampling } = useWizard();
 	const { template, sample } = state;
 	const [ extra, setExtra ] = useState( [] );
 	const [ saving, setSaving ] = useState( false );
@@ -409,7 +458,10 @@ export function MapStep() {
 		setDetecting( true );
 		setProblem( null );
 		try {
-			const found = await detectSetup( sample.records );
+			const found = await detectSetup(
+				sample.records,
+				Boolean( template.source?.records )
+			);
 			let target = `post:${ found.post_type || 'post' }`;
 			if ( 'user' === found.entity_type ) {
 				target = 'user';
@@ -426,16 +478,18 @@ export function MapStep() {
 					origin: 'ai',
 				} );
 			}
+			// XML keeps the path as the records path field does: without its leading slash.
+			const records =
+				'xml' === template.source?.format
+					? xmlRecordsPath( found.record_path ?? '' )
+					: found.record_path;
 			if (
-				found.record_path &&
+				records &&
 				[ 'json', 'xml' ].includes( template.source?.format )
 			) {
 				dispatch( {
 					type: 'sourceBlockChanged',
-					sourceBlock: {
-						...template.source,
-						records: found.record_path,
-					},
+					sourceBlock: { ...template.source, records },
 				} );
 			}
 			dispatch( { type: 'suggestionFinished', by: 'detect' } );
@@ -476,10 +530,25 @@ export function MapStep() {
 		} catch ( e ) {
 			setProblem( saveRefusal( e ) );
 			setSaving( false );
+			if ( 'name_taken' === e?.code ) {
+				dispatch( {
+					type: 'saveChanged',
+					save: { ...state.save, taken: true },
+				} );
+			}
 		}
 	};
 
-	const blocked = mapBlocker( state, names );
+	// The data is read again after a template loads or Detect with AI: Map waits for it.
+	let sampleBlock = null;
+	if ( sampling.error ) {
+		sampleBlock = __( 'The sample could not be read', 'flux-importer' );
+	} else if ( sampling.waiting ) {
+		sampleBlock = __( 'Enter the records path on Source', 'flux-importer' );
+	} else if ( sampling.reading ) {
+		sampleBlock = __( 'Wait for the sample', 'flux-importer' );
+	}
+	const blocked = mapBlocker( state, names ) ?? sampleBlock;
 
 	return (
 		<div className="flux-wizard-step">
@@ -496,27 +565,45 @@ export function MapStep() {
 				onNext={ next }
 			/>
 			{ problem ? <Problem text={ problem } /> : null }
-			<div className="flux-wizard-target">
-				<SelectControl
-					__nextHasNoMarginBottom
-					__next40pxDefaultSize
-					label={ __( 'Import as', 'flux-importer' ) }
-					value={ current }
-					options={ targets }
-					onChange={ changeTarget }
-				/>
-				{ ai ? (
-					<Button
-						variant="secondary"
-						isBusy={ detecting }
-						disabled={ detecting || ! sample?.records?.length }
-						onClick={ detect }
-					>
-						{ __( 'Detect with AI', 'flux-importer' ) }
+			{ false === state.remap?.targetAnswered ? null : (
+				<div className="flux-wizard-target">
+					<SelectControl
+						__nextHasNoMarginBottom
+						__next40pxDefaultSize
+						label={ __( 'Import as', 'flux-importer' ) }
+						value={ current }
+						options={ targets }
+						onChange={ changeTarget }
+					/>
+					{ ai ? (
+						<Button
+							variant="secondary"
+							isBusy={ detecting }
+							disabled={ detecting || ! sample?.records?.length }
+							onClick={ detect }
+						>
+							{ __( 'Detect with AI', 'flux-importer' ) }
+						</Button>
+					) : null }
+				</div>
+			) }
+			{ state.remap ? (
+				<Remap targets={ targets } onTarget={ changeTarget } />
+			) : null }
+			{ sampling.reading ? (
+				<p role="status" className="flux-wizard-busy">
+					<Spinner />
+					{ __( 'Reading the sample', 'flux-importer' ) }
+				</p>
+			) : null }
+			{ sampling.error ? (
+				<div className="flux-wizard-sample-problem">
+					<Problem text={ failure( sampling.error ) } />
+					<Button variant="secondary" onClick={ sampling.retry }>
+						{ __( 'Read it again', 'flux-importer' ) }
 					</Button>
-				) : null }
-			</div>
-			{ state.remap ? <Remap /> : null }
+				</div>
+			) : null }
 			<div className="flux-wizard-status-line">
 				<Status rows={ rows } />
 				{ 'loading' !== state.suggestion.status &&

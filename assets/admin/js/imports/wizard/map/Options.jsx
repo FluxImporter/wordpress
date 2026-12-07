@@ -47,6 +47,15 @@ function SaveChoice() {
 				__next40pxDefaultSize
 				label={ __( 'Template name', 'flux-importer' ) }
 				value={ save.name }
+				aria-invalid={ save.taken ? true : undefined }
+				help={
+					save.taken
+						? __(
+								'A template with this name exists.',
+								'flux-importer'
+						  )
+						: undefined
+				}
 				onChange={ ( name ) => set( { kind: 'new', name } ) }
 			/>
 		) : null;

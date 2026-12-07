@@ -345,6 +345,24 @@ final class AiEndpointTest extends TestCase
         self::assertStringContainsString('WIZ-2', $sent);
     }
 
+    public function test_detect_setup_asks_no_records_path_when_the_wizard_has_one(): void
+    {
+        $this->configure();
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => $this->detectAnswer('', ['sku']), 'status' => 200],
+            ['body' => $this->detectAnswer('', ['sku']), 'status' => 200],
+        ];
+        $records = [['sku' => 'WIZ-1', 'name' => 'Lamp']];
+
+        $this->endpoint()->detectSetup($this->post(['sample_records' => $records]));
+        $this->endpoint()->detectSetup($this->post(['sample_records' => $records, 'record_path_set' => true]));
+
+        $asked = (string) $GLOBALS['wp_test_http_calls'][0]['args']['body'];
+        $told  = (string) $GLOBALS['wp_test_http_calls'][1]['args']['body'];
+        self::assertStringContainsString('is the dot path to where the records live', $asked);
+        self::assertStringNotContainsString('is the dot path to where the records live', $told);
+    }
+
     public function test_detect_setup_requires_a_type(): void
     {
         $response = $this->endpoint()->detectSetup($this->post([]));

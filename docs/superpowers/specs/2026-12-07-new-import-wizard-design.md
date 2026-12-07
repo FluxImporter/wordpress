@@ -63,7 +63,8 @@ it**, the **Sample**, and **Start from a template · optional**.
 - **Saved source.** The URL sources, each with its address, marked "Last fetch failed" or "Never fetched". Use fetches
   it again now, then reads it.
 - **How to read it.** Format (detected from the extension or the address, else CSV with a note); Delimiter for CSV
-  (a source setting, plan P13); Records path for JSON; **Records path (XPath)** for XML, which takes element names from
+  (a source setting, plan P13: a saved source keeps it, `PATCH sources/{id}` on each change and on `POST sources`
+  when it is already chosen, so its scheduled runs read the file the same way); Records path for JSON; **Records path (XPath)** for XML, which takes element names from
   the root and accepts the XPath form `/feed/item` (stored as `feed/item`, the reader's form; any other XPath is refused
   with "Use element names from the root, such as /feed/item."), a WordPress-only option the spec exempts; Sheet and
   Header row for XLSX; Row filter (JSONata, `source.filter`). Each change reads the sample again.
@@ -79,7 +80,10 @@ sample still loading, or a sample that failed.
 Dropped from the old wizard (slice 1 removed its screens): the API source with headers (a URL source with a credential
 replaces it), the filter-rules editor (the Row filter is JSONata; migrated importers carry their notes), the content
 template editor (`portableText`, `blocks` and expressions replace it) and per-field transforms (mapping types and
-expressions replace them). Paste is not offered (the brief names upload, URL and saved source).
+expressions replace them). Paste is not offered (the brief names upload, URL and saved source). Records-path
+auto-detection without AI (`detect-record-path`) is not offered either: JSON and XML take the path typed, or the one
+Detect with AI proposes on Map (EmDash has none). Run has no Download log: there is no log route; the record list
+stays in Jobs.
 
 ## 4. Map
 
@@ -130,7 +134,11 @@ mapped by hand.
 
 A saved template with `needsRemap` (one imported from EmDash, slice 5) opens in Map with **Fields to re-map**: one
 row per `remap.fields` entry ("title · text"), each with a select of this entity's field targets or "Leave it out",
-and the target select when `remap.target` is true. Next stays blocked until the target and every row are answered.
+and the target select when `remap.target` is true. Then **Import as** is asked first, inside Fields to re-map, with
+nothing chosen (the other platform's target means nothing here; the top Import as select waits until it is answered),
+and the field rows follow it. Next stays blocked ("Choose what each record becomes") until the target and every row
+are answered. An answer moved to another field leaves the row it filled when the table changed that row since, and a
+new target asks again the answers it can't write.
 Next then saves the template (`PATCH templates/{id}` with the full template and the revision read), which clears
 `needs_remap` on the server once every field has a WordPress target. Until then jobs and schedules keep refusing it
 with `template_needs_remap` (409). The Templates tab's badge links here: "Re-map it in the wizard".
@@ -170,6 +178,11 @@ published." / "Entries will be saved as drafts.", with "Change in Map"), and the
 `post_content` shows as readable text in the plan (carry from slice 10): block comments and tags are removed and
 entities decoded before the value is cut to 120 characters, so a block layout reads "Lamp 12 Buy" and not
 `<!-- wp:heading -->…`.
+
+A dry run that stopped says so ("The dry run failed after 3 records. Nothing is written.", paused, cancelled), never
+"No changes", and offers **Try again** (EmDash): a failed or paused one is resumed (`jobs/{id}/resume`) and stepped
+again, a cancelled one is replaced by a new dry run of the same draft. A dry run the draft drops while it still checks
+is cancelled, so it does not wait in Jobs.
 
 **Run import** is disabled until the dry run finished with at least one record ("Wait for the dry run to finish",
 "Nothing to import: the source has no records the import can read."). **Back to Map** keeps the mapping. A refusal of

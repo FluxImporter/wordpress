@@ -117,6 +117,19 @@ export const createSource = ( body ) =>
 	call( 'sources', { method: 'POST', data: body } );
 
 /**
+ * Changes a saved source: `PATCH sources/{id}`, here its CSV delimiter (null for a comma).
+ *
+ * @param {string} id    The source.
+ * @param {Object} patch The fields to change.
+ * @return {Promise<Object>} The source.
+ */
+export const updateSource = ( id, patch ) =>
+	call( `sources/${ encodeURIComponent( id ) }`, {
+		method: 'PATCH',
+		data: patch,
+	} );
+
+/**
  * Fetches a saved source to its end, one step at a time: `POST sources/{id}/fetch`.
  *
  * @param {string}   id      The source.
@@ -153,14 +166,15 @@ export const suggestMappings = async ( body ) =>
 /**
  * Asks the AI provider what the records are (`ai/detect-setup`), from the sampled records.
  *
- * @param {Object[]} records The sampled records.
+ * @param {Object[]} records   The sampled records.
+ * @param {boolean}  pathIsSet Whether a records path already picked them out.
  * @return {Promise<Object>} The proposal.
  */
-export const detectSetup = async ( records ) =>
+export const detectSetup = async ( records, pathIsSet = false ) =>
 	unwrap(
 		await call( 'ai/detect-setup', {
 			method: 'POST',
-			data: { sample_records: records },
+			data: { sample_records: records, record_path_set: pathIsSet },
 		} )
 	);
 

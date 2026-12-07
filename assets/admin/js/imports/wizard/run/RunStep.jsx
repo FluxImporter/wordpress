@@ -82,7 +82,9 @@ function ConfirmCancel( { busy, onKeep, onConfirm } ) {
  * @return {JSX.Element} The step.
  */
 export function RunStep() {
-	const { state, dispatch, restart } = useWizard();
+	const { state, dispatch, restart, heading } = useWizard();
+	// After Cancel the import, its trigger is gone: focus goes to the step's heading.
+	const [ refocus, setRefocus ] = useState( false );
 	const job = state.run;
 	const [ problem, setProblem ] = useState( null );
 	const [ working, setWorking ] = useState( false );
@@ -147,6 +149,9 @@ export function RunStep() {
 		try {
 			const next = await changeJob( job.id, action );
 			dispatch( { type: 'runStepped', job: next } );
+			if ( 'cancel' === action ) {
+				setRefocus( true );
+			}
 		} catch ( e ) {
 			setProblem( refusal( NAME(), e ) );
 		} finally {
@@ -154,6 +159,14 @@ export function RunStep() {
 			setConfirming( false );
 		}
 	};
+
+	// Runs after the dialog closed and gave focus back to a button no longer there.
+	useEffect( () => {
+		if ( refocus && ! confirming ) {
+			heading.current?.focus();
+			setRefocus( false );
+		}
+	}, [ refocus, confirming, heading ] );
 
 	if ( ! job ) {
 		return null;
@@ -191,7 +204,12 @@ export function RunStep() {
 	const progress = Number.isInteger( total )
 		? sprintf(
 				/* translators: 1: records read, 2: records in all. */
-				__( '%1$s of %2$s records read', 'flux-importer' ),
+				_n(
+					'%1$s of %2$s record read',
+					'%1$s of %2$s records read',
+					total,
+					'flux-importer'
+				),
 				formatNumber( read ),
 				formatNumber( total )
 		  )

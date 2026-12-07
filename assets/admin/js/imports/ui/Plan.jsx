@@ -140,6 +140,59 @@ export const isChecking = ( job ) =>
 	'created' === job.status || 'running' === job.status;
 
 /**
+ * Whether a dry run stopped before its end: failed, paused or cancelled.
+ *
+ * @param {Object} job The dry run.
+ * @return {boolean} Whether it did.
+ */
+export const isStopped = ( job ) =>
+	[ 'failed', 'paused', 'cancelled' ].includes( job.status );
+
+/**
+ * The lead of a dry run that stopped, by its status.
+ *
+ * @param {Object} job The dry run.
+ * @return {string} The line.
+ */
+function stoppedLead( job ) {
+	const n = job.read ?? 0;
+	if ( 'paused' === job.status ) {
+		return sprintf(
+			/* translators: %s: a number of records. */
+			_n(
+				'The dry run is paused after %s record. Nothing is written.',
+				'The dry run is paused after %s records. Nothing is written.',
+				n,
+				'flux-importer'
+			),
+			formatNumber( n )
+		);
+	}
+	if ( 'cancelled' === job.status ) {
+		return sprintf(
+			/* translators: %s: a number of records. */
+			_n(
+				'The dry run was cancelled after %s record. Nothing is written.',
+				'The dry run was cancelled after %s records. Nothing is written.',
+				n,
+				'flux-importer'
+			),
+			formatNumber( n )
+		);
+	}
+	return sprintf(
+		/* translators: %s: a number of records. */
+		_n(
+			'The dry run failed after %s record. Nothing is written.',
+			'The dry run failed after %s records. Nothing is written.',
+			n,
+			'flux-importer'
+		),
+		formatNumber( n )
+	);
+}
+
+/**
  * Why Run import is not offered yet, or null when it is.
  *
  * @param {Object} job The dry run.
@@ -163,7 +216,7 @@ export function planBlocked( job ) {
 
 /**
  * The plan's first line: "Checking every record" while the dry run runs, then how many records
- * it read.
+ * it read, or where it stopped.
  *
  * @param {Object}  props
  * @param {Object}  props.job     The dry run.
@@ -186,6 +239,11 @@ export function PlanLead( { job, spinner = null } ) {
 					formatNumber( job.read ?? 0 )
 				) }
 			</p>
+		);
+	}
+	if ( isStopped( job ) ) {
+		return (
+			<p className="flux-imports-plan__lead">{ stoppedLead( job ) }</p>
 		);
 	}
 	return (
@@ -322,7 +380,7 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 						} ) }
 					</ul>
 				) : null }
-				{ ! changes && ! checking ? (
+				{ ! changes && 'completed' === job.status ? (
 					<p className="flux-imports-plan__none">
 						{ __( 'No changes', 'flux-importer' ) }
 					</p>

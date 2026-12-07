@@ -447,6 +447,22 @@ describe( 'New import wizard', () => {
 		const remap = screen.getByRole( 'group', {
 			name: 'Fields to re-map',
 		} );
+		// The template's target is asked first: nothing stands in for it.
+		const importAs = within( remap ).getByRole( 'combobox', {
+			name: 'Import as',
+		} );
+		expect( importAs ).toHaveValue( '' );
+		expect(
+			screen.getAllByRole( 'combobox', { name: 'Import as' } )
+		).toHaveLength( 1 );
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Preview' } )
+		).toBeDisabled();
+		expect(
+			screen.getByText( 'Choose what each record becomes' )
+		).toBeInTheDocument();
+		fireEvent.change( importAs, { target: { value: 'post:page' } } );
+
 		const title = within( remap ).getByRole( 'combobox', {
 			name: 'title (text)',
 		} );
@@ -467,7 +483,7 @@ describe( 'New import wizard', () => {
 		expect( patch.data.revision ).toBe( 1 );
 		expect( patch.data.template.target ).toEqual( {
 			entity: 'post',
-			postType: 'post',
+			postType: 'page',
 		} );
 		expect( patch.data.template.fields ).toEqual( {
 			post_title: { type: 'text', from: 'name' },
@@ -528,6 +544,283 @@ describe( 'New import wizard', () => {
 		expect( create.data.template ).toBeUndefined();
 	} );
 
+	it( 'gives a template saved as new its own owner', async () => {
+		const saved = {
+			id: 't3',
+			name: 'Products',
+			revision: 4,
+			needsRemap: false,
+			remap: null,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: { post_title: { type: 'text', from: 'name' } },
+				rules: { owner: 'products' },
+			},
+		};
+		const calls = answer(
+			runRoutes( {
+				'GET templates': {
+					items: [
+						{ id: 't3', name: 'Products', needsRemap: false },
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t3': saved,
+				'POST templates': ( request ) =>
+					Promise.resolve( {
+						template: {
+							...saved,
+							id: 't4',
+							name: request.data.name,
+							revision: 1,
+							template: request.data.template,
+						},
+						check: { problems: [], warnings: [] },
+					} ),
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t3' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't3' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Back to Map' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		fireEvent.change( rowSelect( 'Excerpt' ), {
+			target: { value: 'sku' },
+		} );
+		fireEvent.click(
+			screen.getByRole( 'radio', { name: 'Save as a new template' } )
+		);
+		fireEvent.change(
+			screen.getByRole( 'textbox', { name: 'Template name' } ),
+			{ target: { value: 'Products copy' } }
+		);
+		next( 'Next: Preview' );
+		await waitFor( () =>
+			expect(
+				calls.filter( ( c ) => 'POST templates' === c.key )
+			).toHaveLength( 1 )
+		);
+		expect(
+			calls.find( ( c ) => 'POST templates' === c.key ).data.template
+				.rules.owner
+		).toBe( 'products-copy' );
+	} );
+
+	it( 'ends the suggestions by name when Map is left while the AI answers', async () => {
+		window.fluxImporterImports.aiConfigured = true;
+		const calls = answer(
+			runRoutes( {
+				'POST ai/suggest-mappings': () => new Promise( () => {} ),
+			} )
+		);
+		open();
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		next( 'Next: Map' );
+		await screen.findByText( /Asking the AI provider for suggestions/ );
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Back' } ) );
+		await screen.findByRole( 'heading', { level: 2, name: 'Source' } );
+		next( 'Next: Map' );
+		await screen.findByText( /Suggestions by name matching\./ );
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Preview' } )
+		).toBeEnabled();
+		expect(
+			screen.getByRole( 'button', { name: 'Ask again' } )
+		).toBeInTheDocument();
+		expect(
+			calls.filter( ( c ) => 'POST ai/suggest-mappings' === c.key )
+		).toHaveLength( 1 );
+	} );
+
+	it( 'tries a failed dry run again', async () => {
+		let steps = 0;
+		const calls = answer(
+			runRoutes( {
+				'POST jobs/11/run': () => {
+					steps += 1;
+					return Promise.resolve(
+						1 === steps
+							? {
+									...dryRun( {
+										status: 'failed',
+										read: 1,
+										error: {
+											code: 'source_error',
+											message: 'The feed did not answer.',
+										},
+									} ),
+									more: false,
+							  }
+							: {
+									...dryRun( {
+										status: 'completed',
+										read: 2,
+										counters: { created: 2 },
+									} ),
+									more: false,
+							  }
+					);
+				},
+				'POST jobs/11/resume': dryRun( { status: 'running', read: 1 } ),
+			} )
+		);
+		open();
+		await toMap();
+		next( 'Next: Preview' );
+
+		await screen.findByText( 'The feed did not answer.' );
+		expect(
+			screen.getByText(
+				'The dry run failed after 1 record. Nothing is written.'
+			)
+		).toBeInTheDocument();
+		expect( screen.queryByText( 'No changes' ) ).toBeNull();
+		expect(
+			screen.getByRole( 'button', { name: 'Run import' } )
+		).toBeDisabled();
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Try again' } ) );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		expect(
+			calls.filter( ( c ) => 'POST jobs/11/resume' === c.key )
+		).toHaveLength( 1 );
+		expect( calls.filter( ( c ) => 'POST jobs' === c.key ) ).toHaveLength(
+			1
+		);
+		expect(
+			screen.getByRole( 'button', { name: 'Run import' } )
+		).toBeEnabled();
+	} );
+
+	it( 'makes a new dry run for a cancelled one', async () => {
+		let made = 0;
+		const calls = answer(
+			runRoutes( {
+				'POST jobs': () => {
+					made += 1;
+					return Promise.resolve( dryRun( { id: 10 + made } ) );
+				},
+				'POST jobs/11/run': {
+					...dryRun( { status: 'cancelled', read: 0 } ),
+					more: false,
+				},
+				'POST jobs/12/run': {
+					...dryRun( {
+						id: 12,
+						status: 'completed',
+						read: 2,
+						counters: { created: 2 },
+					} ),
+					more: false,
+				},
+				'GET jobs/12/records?*': PLAN,
+			} )
+		);
+		open();
+		await toMap();
+		next( 'Next: Preview' );
+
+		await screen.findByText(
+			'The dry run was cancelled after 0 records. Nothing is written.'
+		);
+		fireEvent.click( screen.getByRole( 'button', { name: 'Try again' } ) );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		expect( calls.filter( ( c ) => 'POST jobs' === c.key ) ).toHaveLength(
+			2
+		);
+		expect( calls.some( ( c ) => c.key.endsWith( '/resume' ) ) ).toBe(
+			false
+		);
+	} );
+
+	it( 'keeps the delimiter on the saved source', async () => {
+		const calls = answer(
+			runRoutes( {
+				'GET sources': {
+					items: [
+						{
+							id: 's1',
+							name: 'Feed',
+							url: 'https://example.com/feed.csv',
+							delimiter: null,
+							lastFetch: '2026-12-01T00:00:00Z',
+							lastError: null,
+						},
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'POST sources/s1/fetch': { done: true, bytes: 40 },
+				'PATCH sources/s1': ( request ) =>
+					Promise.resolve( {
+						id: 's1',
+						name: 'Feed',
+						delimiter: request.data.delimiter,
+					} ),
+			} )
+		);
+		open();
+		fireEvent.click(
+			await screen.findByRole( 'tab', { name: 'Saved source' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Use Feed' } )
+		);
+		await screen.findByRole( 'cell', { name: 'sku' } );
+
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Delimiter' } ),
+			{
+				target: { value: ';' },
+			}
+		);
+		await waitFor( () =>
+			expect(
+				calls.filter( ( c ) => 'PATCH sources/s1' === c.key )
+			).toHaveLength( 1 )
+		);
+		expect(
+			calls.find( ( c ) => 'PATCH sources/s1' === c.key ).data
+		).toEqual( { delimiter: ';' } );
+
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Delimiter' } ),
+			{
+				target: { value: '' },
+			}
+		);
+		await waitFor( () =>
+			expect(
+				calls.filter( ( c ) => 'PATCH sources/s1' === c.key )
+			).toHaveLength( 2 )
+		);
+		expect(
+			calls.filter( ( c ) => 'PATCH sources/s1' === c.key )[ 1 ].data
+		).toEqual( { delimiter: null } );
+	} );
+
 	it( 'has no axe violations', async () => {
 		answer( runRoutes() );
 		const { container } = open();
@@ -555,6 +848,127 @@ describe( 'New import wizard', () => {
 			results = await axe( container );
 		} );
 		expect( results ).toHaveNoViolations();
+
+		next( 'Run import' );
+		await screen.findByText( 'Import complete.' );
+		await act( async () => {
+			results = await axe( container );
+		} );
+		expect( results ).toHaveNoViolations();
+	} );
+
+	it( 'has no axe violations while a template is re-mapped', async () => {
+		answer(
+			runRoutes( {
+				'GET templates': {
+					items: [
+						{ id: 't9', name: 'From EmDash', needsRemap: true },
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t9': {
+					id: 't9',
+					name: 'From EmDash',
+					revision: 1,
+					needsRemap: true,
+					template: {
+						version: 1,
+						source: { format: 'csv' },
+						key: { from: 'sku' },
+						fields: { title: { type: 'text', from: 'name' } },
+					},
+					remap: {
+						target: true,
+						fields: [
+							{ key: 'title', type: 'text', reason: 'remap' },
+						],
+						taxonomies: [],
+						updateFields: null,
+					},
+				},
+			} )
+		);
+		const { container } = open(
+			'?page=flux-importer&view=new&template=t9'
+		);
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't9' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+		await screen.findByRole( 'group', { name: 'Fields to re-map' } );
+		let results;
+		await act( async () => {
+			results = await axe( container );
+		} );
+		expect( results ).toHaveNoViolations();
+	} );
+
+	it( 'marks a taken template name', async () => {
+		answer(
+			runRoutes( {
+				'POST templates': () =>
+					Promise.reject( {
+						code: 'name_taken',
+						message: 'A template with this name exists',
+						data: { status: 409 },
+					} ),
+			} )
+		);
+		open();
+		await toMap();
+		fireEvent.click(
+			screen.getByRole( 'checkbox', { name: 'Save as template' } )
+		);
+		const name = screen.getByRole( 'textbox', { name: 'Template name' } );
+		fireEvent.change( name, { target: { value: 'Products' } } );
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'A template with this name exists. Choose another name.'
+		);
+		expect( name ).toHaveAttribute( 'aria-invalid', 'true' );
+		fireEvent.change( name, { target: { value: 'Products 2' } } );
+		expect( name ).not.toHaveAttribute( 'aria-invalid' );
+	} );
+
+	it( 'moves focus to the step after the import is cancelled', async () => {
+		answer(
+			runRoutes( {
+				'POST jobs/12/run': () => new Promise( () => {} ),
+				'POST jobs/12/cancel': dryRun( {
+					id: 12,
+					dryRun: false,
+					status: 'cancelled',
+				} ),
+			} )
+		);
+		open();
+		await toMap();
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		next( 'Run import' );
+		// A click focuses the button it lands on; the dialog gives focus back to it on close.
+		const cancel = await screen.findByRole( 'button', { name: 'Cancel' } );
+		cancel.focus();
+		fireEvent.click( cancel );
+		const confirm = await screen.findByRole( 'button', {
+			name: 'Cancel the import',
+		} );
+		confirm.focus();
+		fireEvent.click( confirm );
+		await screen.findByText( /cancelled/i );
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'heading', { level: 2, name: 'Run' } )
+			).toHaveFocus()
+		);
 	} );
 } );
 
@@ -617,6 +1031,51 @@ describe( 'New import wizard: Source', () => {
 } );
 
 describe( 'New import wizard: Map', () => {
+	it( 'tells Detect with AI the records path is set and keeps its XML path as typed', async () => {
+		window.fluxImporterImports.aiConfigured = true;
+		const calls = answer( {
+			...BASE_ROUTES,
+			'POST files': {
+				success: true,
+				data: { id: 9, name: 'feed.xml', size: 4 },
+			},
+			'POST ai/suggest-mappings': {
+				success: true,
+				data: { mappings: [] },
+			},
+			'POST ai/detect-setup': {
+				success: true,
+				data: {
+					entity_type: 'post',
+					post_type: 'post',
+					record_path: '/catalog/item',
+					unique_fields: [ 'sku' ],
+				},
+			},
+		} );
+		open();
+		await upload( 'feed.xml', '<feed><item/></feed>' );
+		const path = await screen.findByLabelText( 'Records path (XPath)' );
+		fireEvent.change( path, { target: { value: 'feed/item' } } );
+		fireEvent.blur( path );
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		next( 'Next: Map' );
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Detect with AI' } )
+		);
+		await waitFor( () =>
+			expect(
+				calls.filter( ( c ) => 'POST sample' === c.key ).pop().data
+					.source
+			).toEqual( { format: 'xml', records: 'catalog/item' } )
+		);
+		expect(
+			calls.find( ( c ) => 'POST ai/detect-setup' === c.key ).data
+				.record_path_set
+		).toBe( true );
+	} );
+
 	it( 'picks a block layout for the Content and shows its warnings', async () => {
 		const calls = answer(
 			runRoutes( {
@@ -689,5 +1148,187 @@ describe( 'New import wizard: Map', () => {
 		expect( within( details ).getAllByText( '[set]' ).length ).toBe( 2 );
 		expect( screen.queryByText( 'hunter2' ) ).toBeNull();
 		expect( screen.queryByText( /swordfish/ ) ).toBeNull();
+
+		// Back on Source, the sample hides it too.
+		fireEvent.click( screen.getByRole( 'button', { name: 'Back' } ) );
+		await screen.findByRole( 'heading', { level: 2, name: 'Source' } );
+		expect( screen.getByRole( 'cell', { name: 'sku' } ) ).toBeVisible();
+		expect( screen.queryByText( /hunter2/ ) ).toBeNull();
+		expect( screen.queryByText( /swordfish/ ) ).toBeNull();
+	} );
+
+	it( 'cancels a dry run the draft dropped while it checked', async () => {
+		const calls = answer(
+			runRoutes( {
+				'POST jobs/11/run': () => new Promise( () => {} ),
+				'POST jobs/11/cancel': dryRun( { status: 'cancelled' } ),
+			} )
+		);
+		open();
+		await toMap();
+		next( 'Next: Preview' );
+		await screen.findByText( /Checking every record/ );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Back to Map' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		expect( calls.some( ( c ) => c.key.endsWith( '/cancel' ) ) ).toBe(
+			false
+		);
+		fireEvent.change( rowSelect( 'Excerpt' ), {
+			target: { value: 'sku' },
+		} );
+		await waitFor( () =>
+			expect(
+				calls.filter( ( c ) => 'POST jobs/11/cancel' === c.key )
+			).toHaveLength( 1 )
+		);
+	} );
+
+	it( 'keeps a hand-made row when a re-map answer moves', async () => {
+		answer(
+			runRoutes( {
+				'GET templates': {
+					items: [
+						{ id: 't9', name: 'From EmDash', needsRemap: true },
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t9': {
+					id: 't9',
+					name: 'From EmDash',
+					revision: 1,
+					needsRemap: true,
+					template: {
+						version: 1,
+						source: { format: 'csv' },
+						key: { from: 'sku' },
+						fields: { title: { type: 'text', from: 'name' } },
+					},
+					remap: {
+						target: false,
+						fields: [
+							{ key: 'title', type: 'text', reason: 'remap' },
+						],
+						taxonomies: [],
+						updateFields: null,
+					},
+				},
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t9' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't9' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		const remap = screen.getByRole( 'group', {
+			name: 'Fields to re-map',
+		} );
+		fireEvent.change(
+			within( remap ).getByRole( 'combobox', { name: 'title (text)' } ),
+			{ target: { value: 'post_title' } }
+		);
+		expect( rowSelect( 'Title' ) ).toHaveValue( 'name' );
+
+		// The Title row changed by hand stays when the answer moves on.
+		fireEvent.change( rowSelect( 'Title' ), { target: { value: 'sku' } } );
+		fireEvent.change(
+			within( remap ).getByRole( 'combobox', { name: 'title (text)' } ),
+			{ target: { value: 'post_excerpt' } }
+		);
+		expect( rowSelect( 'Title' ) ).toHaveValue( 'sku' );
+		expect( rowSelect( 'Excerpt' ) ).toHaveValue( 'name' );
+	} );
+
+	it( 'waits on Map for the sample a loaded template reads, and reads it once', async () => {
+		let reads = 0;
+		let release;
+		const calls = answer(
+			runRoutes( {
+				'POST sample': () => {
+					reads += 1;
+					if ( 1 === reads ) {
+						return Promise.resolve( CSV_SAMPLE );
+					}
+					return new Promise( ( resolve ) => {
+						release = () => resolve( CSV_SAMPLE );
+					} );
+				},
+				'GET templates': {
+					items: [
+						{ id: 't9', name: 'From EmDash', needsRemap: true },
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t9': {
+					id: 't9',
+					name: 'From EmDash',
+					revision: 1,
+					needsRemap: true,
+					template: {
+						version: 1,
+						source: { format: 'csv' },
+						key: { from: 'sku' },
+						fields: { title: { type: 'text', from: 'name' } },
+					},
+					remap: {
+						target: true,
+						fields: [
+							{ key: 'title', type: 'text', reason: 'remap' },
+						],
+						taxonomies: [],
+						updateFields: null,
+					},
+				},
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t9' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't9' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		expect( screen.getByText( 'Reading the sample' ) ).toBeInTheDocument();
+
+		const remap = screen.getByRole( 'group', {
+			name: 'Fields to re-map',
+		} );
+		fireEvent.change(
+			within( remap ).getByRole( 'combobox', { name: 'Import as' } ),
+			{ target: { value: 'post:post' } }
+		);
+		fireEvent.change(
+			within( remap ).getByRole( 'combobox', { name: 'title (text)' } ),
+			{ target: { value: 'post_title' } }
+		);
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Preview' } )
+		).toBeDisabled();
+		expect( screen.getByText( 'Wait for the sample' ) ).toBeInTheDocument();
+		expect( calls.filter( ( c ) => 'POST sample' === c.key ) ).toHaveLength(
+			2
+		);
+
+		await act( async () => release() );
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Preview' } )
+		).toBeEnabled();
+		expect( calls.filter( ( c ) => 'POST sample' === c.key ) ).toHaveLength(
+			2
+		);
 	} );
 } );

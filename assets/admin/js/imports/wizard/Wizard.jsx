@@ -8,8 +8,10 @@ import {
 	useState,
 } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
+import { changeJob } from '../home/jobs/api.js';
 import { HOME_URL } from '../home/links.js';
 import { MarkIcon } from '../ui/icons.jsx';
+import { isChecking } from '../ui/Plan.jsx';
 import {
 	postTypes as readPostTypes,
 	taxonomies as readTaxonomies,
@@ -179,7 +181,22 @@ function OpenedWizard( { template, restart, focusHeading } ) {
 	const heading = useRef( null );
 	const shown = useRef( state.step );
 
-	useUnloadGuard( state.dirty && null === state.runJobId );
+	// A wizard job is driven by this page alone: leaving mid-run leaves it running in Jobs.
+	const running =
+		null !== state.run &&
+		[ 'created', 'running' ].includes( state.run.status );
+	useUnloadGuard( ( state.dirty && null === state.runJobId ) || running );
+
+	// A dry run the draft dropped while it still checked is cancelled, so it does not wait in Jobs.
+	const checkingId = useRef( null );
+	useEffect( () => {
+		const before = checkingId.current;
+		if ( null !== before && before !== state.dryRunJobId ) {
+			changeJob( before, 'cancel' ).catch( () => {} );
+		}
+		checkingId.current =
+			state.dryRun && isChecking( state.dryRun ) ? state.dryRun.id : null;
+	}, [ state.dryRunJobId, state.dryRun ] );
 
 	useEffect( () => {
 		if ( focusHeading ) {

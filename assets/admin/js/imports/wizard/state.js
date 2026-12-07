@@ -28,6 +28,8 @@ export const initialState = {
 	delimiter: '',
 	/** `{ columns, records, more }` from `POST sample`, or null. */
 	sample: null,
+	/** Counts the times the data or how it is read changed: each asks for the sample once. */
+	sampleAsk: 0,
 	/** The saved template the draft started from: `{ id, name, revision, template, needsRemap }`. */
 	base: null,
 	/** A needs-remap template's open questions: `{ fields: [{key, type, mapping}], answers }`. */
@@ -231,7 +233,10 @@ export function deriveOwner( name, target ) {
 export function draftOf( state ) {
 	const { template, save, base } = state;
 	const rules = { ...( template.rules ?? {} ) };
-	if ( ! rules.owner ) {
+	// A copy saved as new finds its own missing entries, not the template's it came from.
+	if ( 'new' === save.kind && base ) {
+		rules.owner = deriveOwner( save.name, template.target );
+	} else if ( ! rules.owner ) {
 		rules.owner = deriveOwner(
 			'new' === save.kind ? save.name : base?.name,
 			template.target
@@ -266,7 +271,7 @@ export function isEdited( state ) {
 export function mapBlocker( state, names = {} ) {
 	const { template, remap } = state;
 	const entity = template.target?.entity;
-	if ( ! entity ) {
+	if ( ! entity || false === remap?.targetAnswered ) {
 		return __( 'Choose what each record becomes', 'flux-importer' );
 	}
 	if ( remap ) {
@@ -429,6 +434,8 @@ function openRemap( template, needs ) {
 	return {
 		template: draft,
 		remap: {
+			// The other platform's target means nothing here: Import as is asked first.
+			targetAnswered: ! needs.target,
 			fields: asked,
 			taxonomies: askedTaxonomies,
 			answers: {},
@@ -438,29 +445,64 @@ function openRemap( template, needs ) {
 }
 
 /**
+ * Whether two mappings are the same.
+ *
+ * @param {?Object} a A mapping.
+ * @param {?Object} b Another.
+ * @return {boolean} Whether they are.
+ */
+const same = ( a, b ) => JSON.stringify( a ) === JSON.stringify( b );
+
+/**
+ * A remap answer moved: the row it filled is emptied only while it still holds the asked
+ * mapping (the table may have changed it since), and the new row is the user's.
+ *
+ * @param {Object}  state  The wizard's state.
+ * @param {string}  prefix `field` or `taxonomy`.
+ * @param {?string} before The row answered before, or empty.
+ * @param {string}  target The row answered now, or '' to leave it out.
+ * @param {Object}  asked  The asked mapping.
+ * @return {{template: Object, meta: Object}} The draft and the rows' origins.
+ */
+function moveAnswer( state, prefix, before, target, asked ) {
+	let template = state.template;
+	const meta = { ...state.meta };
+	if (
+		before &&
+		same( rowOf( template, `${ prefix }:${ before }` ), asked )
+	) {
+		template = withRow( template, `${ prefix }:${ before }`, null );
+		delete meta[ `${ prefix }:${ before }` ];
+	}
+	if ( target ) {
+		template = withRow( template, `${ prefix }:${ target }`, asked );
+		meta[ `${ prefix }:${ target }` ] = { origin: 'user' };
+	}
+	return { template, meta };
+}
+
+/**
  * The draft with a remap question answered: the field's mapping moves to `target`, or leaves the
  * template when `target` is ''; `rules.updateFields` follows it.
  *
  * @param {Object} state  The wizard's state.
  * @param {string} key    The other platform's field.
  * @param {string} target The WordPress field, or '' to leave it out.
- * @return {Object} The new draft and questions.
+ * @return {Object} The new draft, the rows' origins and the questions.
  */
 function answerRemap( state, key, target ) {
 	const { remap } = state;
 	const field = remap.fields.find( ( f ) => f.key === key );
 	const before = remap.answers[ key ];
-	let template = state.template;
-	if ( before ) {
-		template = withRow( template, `field:${ before }`, null );
-	}
-	if ( target ) {
-		template = withRow( template, `field:${ target }`, field.mapping );
-	}
+	const moved = moveAnswer( state, 'field', before, target, field.mapping );
+	const { meta } = moved;
+	let { template } = moved;
 	const updates = template.rules?.updateFields;
 	if ( Array.isArray( updates ) ) {
 		const renamed = updates
-			.map( ( name ) => ( name === key ? target : name ) )
+			.map( ( name ) =>
+				name === key || ( before && name === before ) ? target : name
+			)
 			.filter( Boolean );
 		template = {
 			...template,
@@ -469,8 +511,39 @@ function answerRemap( state, key, target ) {
 	}
 	return {
 		template,
+		meta,
 		remap: { ...remap, answers: { ...remap.answers, [ key ]: target } },
 	};
+}
+
+/**
+ * The questions after Import as changed: answered, and the answers the new target can't write
+ * (another entity's fields, another post type's taxonomies) are asked again.
+ *
+ * @param {?Object} remap    The questions.
+ * @param {Object}  template The draft with the new target.
+ * @return {?Object} The questions.
+ */
+function remapForTarget( remap, template ) {
+	if ( ! remap ) {
+		return null;
+	}
+	const entity = template.target.entity;
+	const answers = Object.fromEntries(
+		Object.entries( remap.answers ).filter(
+			( [ , name ] ) =>
+				'' === name ||
+				name.startsWith( 'meta:' ) ||
+				( CORE[ entity ] ?? [] ).includes( name )
+		)
+	);
+	const taxonomyAnswers = Object.fromEntries(
+		Object.entries( remap.taxonomyAnswers ?? {} ).filter(
+			( [ , name ] ) =>
+				'' === name || undefined !== template.taxonomies?.[ name ]
+		)
+	);
+	return { ...remap, targetAnswered: true, answers, taxonomyAnswers };
 }
 
 /**
@@ -505,6 +578,7 @@ function apply( state, action ) {
 				delimiter: action.delimiter ?? '',
 				template: { ...state.template, source: action.sourceBlock },
 				sample: null,
+				sampleAsk: state.sampleAsk + 1,
 				suggestion: { status: 'idle', by: '' },
 			};
 		case 'sourceBlockChanged':
@@ -513,6 +587,7 @@ function apply( state, action ) {
 				template: { ...state.template, source: action.sourceBlock },
 				delimiter: action.delimiter ?? state.delimiter,
 				sample: null,
+				sampleAsk: state.sampleAsk + 1,
 			};
 		case 'sampleRead':
 			return { ...state, sample: action.sample };
@@ -540,19 +615,26 @@ function apply( state, action ) {
 				save: { kind: 'none', name: '' },
 				suggestion: { status: 'done', by: 'template' },
 				sample: null,
+				sampleAsk: state.sampleAsk + 1,
 				step: remap ? 'map' : state.step,
 			};
 		}
-		case 'targetChanged':
+		case 'targetChanged': {
+			const template = withTarget(
+				state.template,
+				action.target,
+				action.postTypesOf
+			);
 			return {
 				...state,
-				template: withTarget(
-					state.template,
-					action.target,
-					action.postTypesOf
-				),
-				suggestion: { status: 'idle', by: '' },
+				template,
+				remap: remapForTarget( state.remap, template ),
+				// A template being re-mapped keeps its own mapping: nothing is suggested over it.
+				suggestion: state.remap
+					? state.suggestion
+					: { status: 'idle', by: '' },
 			};
+		}
 		case 'rowSet':
 			return {
 				...state,
@@ -605,21 +687,17 @@ function apply( state, action ) {
 			const asked = remap.taxonomies.find(
 				( t ) => t.name === action.name
 			);
-			const before = remap.taxonomyAnswers[ action.name ];
-			let template = state.template;
-			if ( before ) {
-				template = withRow( template, `taxonomy:${ before }`, null );
-			}
-			if ( action.target ) {
-				template = withRow(
-					template,
-					`taxonomy:${ action.target }`,
-					asked.mapping
-				);
-			}
+			const { template, meta } = moveAnswer(
+				state,
+				'taxonomy',
+				remap.taxonomyAnswers[ action.name ],
+				action.target,
+				asked.mapping
+			);
 			return {
 				...state,
 				template,
+				meta,
 				remap: {
 					...remap,
 					taxonomyAnswers: {

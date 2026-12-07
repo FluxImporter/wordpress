@@ -499,6 +499,95 @@ try {
 		return 'the same file again: Preview "No changes" (3 unchanged), Run "No changes"';
 	} );
 
+	// Back while the AI provider answers (the walk holds the request): Map again offers the
+	// suggestions by name, and Next: Preview is not held for good.
+	await step( page, 'wizard-back-during-ai', async () => {
+		let held = null;
+		const asks = ( url ) => url.href.includes( 'suggest-mappings' );
+		const hold = ( route ) => {
+			held = route;
+		};
+		await page.route( asks, hold );
+		try {
+			await wizard();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			await chooseFile( CSV_FIXTURE );
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( 'Asking the AI provider for suggestions…' ).waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: 'Back', exact: true } ).click();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 10000 } );
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( /^Suggestions by name matching\.$/ ).waitFor( { timeout: 10000 } );
+			if ( ! ( await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).isEnabled() ) ) {
+				throw new Error( 'Next: Preview stays disabled after Back during the AI request' );
+			}
+			if ( null === held ) {
+				throw new Error( 'the wizard never asked the AI provider: is a provider set up?' );
+			}
+			await shot( page, `wizard-back-during-ai-${ SCHEME }` );
+			return 'Back while the AI answered, then Map again: suggestions by name matching, Next: Preview enabled';
+		} finally {
+			await page.unroute( asks, hold );
+			await held?.abort().catch( () => {} );
+		}
+	} );
+
+	// A dry run that stopped (paused here, over REST, while the walk holds its first step) says so,
+	// and Try again resumes it to its end.
+	await step( page, 'wizard-dry-run-try-again', async () => {
+		let held = null;
+		const steps = ( url ) => /jobs(\/|%2F)\d+(\/|%2F)run/.test( url.href );
+		const hold = ( route ) => {
+			if ( held ) {
+				route.continue();
+				return;
+			}
+			held = route;
+		};
+		await wizard();
+		await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+		await chooseFile( CSV_FIXTURE );
+		await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+		await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+		await page.route( steps, hold );
+		let id = null;
+		try {
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			for ( let i = 0; i < 80 && null === held; i++ ) {
+				await page.waitForTimeout( 250 );
+			}
+			if ( null === held ) {
+				throw new Error( 'the dry run was never stepped' );
+			}
+			id = Number( /jobs(?:\/|%2F)(\d+)(?:\/|%2F)run/.exec( held.request().url() )[ 1 ] );
+			const paused = await rest( 'POST', `jobs/${ id }/pause` );
+			if ( 200 !== paused.status ) {
+				throw new Error( `pausing the dry run answered ${ paused.status }` );
+			}
+			await held.continue();
+		} finally {
+			await page.unroute( steps, hold );
+		}
+		await importsApp().getByText( /^The dry run is paused after \d+ records?\. Nothing is written\.$/ ).waitFor( { timeout: 20000 } );
+		if ( await importsApp().locator( '.flux-imports-plan__none' ).count() ) {
+			throw new Error( 'the stopped dry run says "No changes"' );
+		}
+		if ( await importsApp().getByRole( 'button', { name: 'Run import' } ).isEnabled() ) {
+			throw new Error( 'Run import is offered for a stopped dry run' );
+		}
+		await bothWidths( 'wizard-dry-run-stopped' );
+		await importsApp().getByRole( 'button', { name: 'Try again' } ).click();
+		await importsApp().getByText( 'Dry run of 3 records. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+		if ( ! ( await importsApp().getByRole( 'button', { name: 'Run import' } ).isEnabled() ) ) {
+			throw new Error( 'Run import is not offered after Try again' );
+		}
+		const job = ( await rest( 'GET', `jobs/${ id }` ) ).body;
+		if ( 'completed' !== job.status ) {
+			throw new Error( `after Try again the dry run is ${ job.status }` );
+		}
+		return `dry run ${ id } paused mid-way: "paused" lead, no "No changes", Run import held; Try again resumed it to its end`;
+	} );
+
 	// The REST API keeps its own rules: a template of another version is refused, a second one under
 	// a taken name too, and a real run starts only from a finished dry run.
 	await step( page, 'rest-rules', async () => {
@@ -2069,6 +2158,121 @@ try {
 		}
 	} );
 
+	// A semicolon feed fetched from a URL in the wizard: the Delimiter chosen there is kept on the
+	// saved source, so a schedule of the saved template on that source reads it the same way.
+	await step( page, 'wizard-url-semicolon-then-schedule', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-semi-${ stamp }`;
+		const sourceName = `E2E Semicolon Feed ${ stamp }`;
+		const tplName = `E2E Semicolon URL ${ stamp }`;
+		const schedName = `E2E Semicolon Nightly ${ stamp }`;
+		const made = new Set();
+		const keep = async ( jobIdOf ) => {
+			const records = await rest( 'GET', `jobs/${ jobIdOf }/records?limit=50` );
+			( records.body.items ?? [] ).forEach( ( r ) => r.entityId && made.add( r.entityId ) );
+		};
+		try {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=1,2` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+			await wizard();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'tab', { name: 'From a URL' } ).click();
+			await importsApp().getByLabel( 'Address' ).fill( `${ FEED_BASE }/?flux_e2e_feed=${ prefix }&sep=semicolon` );
+			await importsApp().getByLabel( 'Name', { exact: true } ).fill( sourceName );
+			await importsApp().getByRole( 'button', { name: 'Fetch' } ).click();
+			await importsApp().getByLabel( 'Delimiter' ).waitFor( { timeout: 30000 } );
+			await importsApp().getByLabel( 'Delimiter' ).selectOption( ';' );
+			await importsApp().getByRole( 'cell', { name: 'name', exact: true } ).waitFor( { timeout: 20000 } );
+			let saved = null;
+			for ( let i = 0; i < 40; i++ ) {
+				saved = ( await rest( 'GET', 'sources' ) ).body.items.find( ( item ) => item.name === sourceName );
+				if ( ';' === saved?.delimiter ) {
+					break;
+				}
+				await page.waitForTimeout( 250 );
+			}
+			if ( ';' !== saved?.delimiter ) {
+				throw new Error( `the saved source keeps the delimiter ${ JSON.stringify( saved?.delimiter ) }` );
+			}
+
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+			await importsApp().getByLabel( 'Save as template' ).check();
+			await importsApp().getByLabel( 'Template name' ).fill( tplName );
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			await importsApp().getByText( 'Dry run of 2 records. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+			await importsApp().getByRole( 'button', { name: 'Run import' } ).click();
+			await importsApp().getByText( 'Import complete.' ).waitFor( { timeout: 60000 } );
+			const tpl = ( await rest( 'GET', 'templates' ) ).body.items.find( ( t ) => t.name === tplName );
+			const dry = ( await rest( 'GET', 'jobs?dryRun=1' ) ).body.items.find( ( j ) => j.templateId === tpl?.id && j.startedAs );
+			if ( ! dry ) {
+				throw new Error( 'the wizard\'s import of the saved template is not listed' );
+			}
+			await keep( dry.startedAs );
+
+			const created = await rest( 'POST', 'schedules', {
+				name: schedName,
+				templateId: tpl.id,
+				templateRevision: tpl.revision,
+				sourceId: saved.id,
+				cron: '0 6 * * *',
+			} );
+			if ( 201 !== created.status ) {
+				throw new Error( `the schedule answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
+			}
+			const scheduleId = created.body.schedule.id;
+			const queued = await rest( 'POST', `schedules/${ scheduleId }/run` );
+			if ( queued.status >= 300 ) {
+				throw new Error( `Run now answered ${ queued.status }` );
+			}
+			let job = null;
+			for ( let i = 0; i < 40 && ! job; i++ ) {
+				await page.request.get( `${ BASE }/?flux_e2e_tick=1` );
+				const s = ( await rest( 'GET', `schedules/${ scheduleId }` ) ).body.schedule;
+				if ( s.lastLaunch?.jobId && null === s.current ) {
+					const j = ( await rest( 'GET', `jobs/${ s.lastLaunch.jobId }` ) ).body;
+					if ( ! [ 'created', 'running' ].includes( j.status ) ) {
+						job = j;
+					}
+				}
+				if ( ! job ) {
+					await page.waitForTimeout( 500 );
+				}
+			}
+			if ( ! job ) {
+				throw new Error( 'the scheduled run never ended' );
+			}
+			await keep( job.id );
+			if ( 'completed' !== job.status || 2 !== job.counters?.unchanged || job.counters?.failed ) {
+				throw new Error( `the scheduled run ended as ${ JSON.stringify( { status: job.status, counters: job.counters } ) }` );
+			}
+			return `"${ sourceName }" keeps ";" from the wizard; the wizard created 2; the schedule's run read the same 2 (2 unchanged, none failed)`;
+		} finally {
+			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=&delete=1` );
+			const left = await rest( 'GET', 'schedules' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === schedName ) ) {
+				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+			}
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.__fluxRest();
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const id of ids ) {
+					await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, [ ...made ] );
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === sourceName ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => t.name === tplName ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
 	// ------------------------------------------------------------ templates as files
 	// The walk's template is exported through its menu (the download is read back), then the
 	// shared EmDash file is imported through the dialog: it waits to be re-mapped (parity slice 5,
@@ -2146,8 +2350,18 @@ try {
 			await importsApp().getByRole( 'heading', { level: 2, name: 'Map' } ).waitFor( { timeout: 20000 } );
 			const remapGroup = importsApp().getByRole( 'group', { name: 'Fields to re-map' } );
 			const blocked = importsApp().locator( '.flux-wizard-header__blocked' );
-			if ( ! /Choose a WordPress field for title/.test( await blocked.innerText() ) ) {
+			// EmDash's template names no WordPress target: Import as is asked first, with nothing chosen.
+			if ( ! /Choose what each record becomes/.test( await blocked.innerText() ) ) {
 				throw new Error( `Next is held by "${ await blocked.innerText() }"` );
+			}
+			const importAs = remapGroup.getByLabel( 'Import as' );
+			if ( '' !== ( await importAs.inputValue() ) || 1 !== ( await importsApp().getByLabel( 'Import as' ).count() ) ) {
+				throw new Error( 'Import as is not asked, unanswered, in Fields to re-map' );
+			}
+			await bothWidths( 'wizard-remap-target' );
+			await importAs.selectOption( 'post:post' );
+			if ( ! /Choose a WordPress field for title/.test( await blocked.innerText() ) ) {
+				throw new Error( `after Import as, Next is held by "${ await blocked.innerText() }"` );
 			}
 			for ( const [ label, target ] of [
 				[ 'title (text)', 'post_title' ],
@@ -2158,8 +2372,10 @@ try {
 			] ) {
 				await remapGroup.getByLabel( label ).selectOption( target );
 			}
-			// EmDash's "tag" is no taxonomy on this site: it is left out.
-			await importsApp().getByLabel( 'Value for tag', { exact: true } ).selectOption( '' );
+			// EmDash's "tag" is no taxonomy of this site's posts: choosing Import as left it out.
+			if ( await importsApp().getByLabel( 'Value for tag', { exact: true } ).count() ) {
+				throw new Error( 'the "tag" taxonomy row is still mapped after Import as' );
+			}
 			await bothWidths( 'wizard-remap-map' );
 			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
 			await importsApp().getByText( 'Dry run of 1 record. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
