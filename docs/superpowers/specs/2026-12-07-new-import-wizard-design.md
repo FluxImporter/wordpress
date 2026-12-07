@@ -184,6 +184,10 @@ A dry run that stopped says so ("The dry run failed after 3 records. Nothing is 
 again, a cancelled one is replaced by a new dry run of the same draft. A dry run the draft drops while it still checks
 is cancelled, so it does not wait in Jobs.
 
+Two one-off dry runs of the same feed may run at once (two tabs, or a double click; Ruling 45): nothing stops the
+second. Dry runs write nothing, so the only cost is a duplicate fetch of the source, and a lock on the template body
+would also block legitimate parallel tries.
+
 **Run import** is disabled until the dry run finished with at least one record ("Wait for the dry run to finish",
 "Nothing to import: the source has no records the import can read."). **Back to Map** keeps the mapping. A refusal of
 the dry run (an invalid template, `template_needs_remap`, `source_error`) shows its message and stays on Preview.
