@@ -214,7 +214,8 @@ final class PortableTextHtml
             ? array_values(array_unique(array_map('strval', $options['allowedTags'])))
             : null;
         // EmDash's parser counts open elements as it reads, before anything is removed (Ruling 46). With `allowedTags`
-        // and nothing removed, `unwrap()` counts the same elements on the same HTML, so it isn't read twice.
+        // and nothing removed, `unwrap()` counts the same elements on the same HTML, so it isn't read twice: it walks
+        // the whole field, or skips it only when `mayNestTooDeep()` says it can't nest past the limit.
         if ((null === $allowed || $stripped['html'] !== $html) && self::nestsTooDeep($html)) {
             return ['html' => null, 'errors' => [self::tooComplex()], 'warnings' => []];
         }
@@ -517,12 +518,12 @@ final class PortableTextHtml
         $uncommented = (string) preg_replace('/<!--.*?(?:-->|$)/s', '', $html);
         preg_match_all('/<(\/?)([a-zA-Z][^\s\/>]*)/', $uncommented, $names);
         if (
-            count($names[2]) <= self::MAX_NESTING && 1 !== preg_match('/<\/br/i', $html)
+            ! self::mayNestTooDeep($html) && 1 !== preg_match('/<\/br/i', $html)
             && '/' !== ($names[1][0] ?? '') && [] === array_diff(array_map('strtolower', $names[2]), $allowed)
         ) {
-            // Nothing to unwrap, too few tags to nest past the limit, no closer before the first opener and no
-            // `</br>`, which a browser reads as a `p` or `br` where parse5 may ignore them (fix round 2, N2): the
-            // browser ends each kept element itself.
+            // Nothing to unwrap, too few openers to nest past the limit (fix round 3, I1: `convert()` relies on this
+            // count), no closer before the first opener and no `</br>`, which a browser reads as a `p` or `br` where
+            // parse5 may ignore them (fix round 2, N2): the browser ends each kept element itself.
             return ['html' => $html, 'unwrapped' => 0];
         }
         $keep = array_flip($allowed);
@@ -635,13 +636,11 @@ final class PortableTextHtml
      * text don't count, nor does the content of a raw-text element (`script`, `style`, `textarea`, and `noscript` as
      * read with scripting on), though the element itself does while it is open.
      *
-     * An opener opens one element and a row or cell up to two more, so a value with few openers is never read.
+     * A value with few openers is never read (`mayNestTooDeep()`).
      */
     private static function nestsTooDeep(string $html): bool
     {
-        preg_match_all('/<([a-zA-Z][^\s\/>]*)/', $html, $openers);
-        $rows = count(array_intersect(array_map('strtolower', $openers[1]), ['tr', 'td', 'th']));
-        if (count($openers[1]) + 2 * $rows <= self::MAX_NESTING) {
+        if (! self::mayNestTooDeep($html)) {
             return false;
         }
         $tags = new HtmlTags($html);
@@ -686,6 +685,18 @@ final class PortableTextHtml
         }
 
         return false;
+    }
+
+    /**
+     * Whether the HTML has openers enough to nest past `MAX_NESTING`: each opens one element, and a row or cell up to
+     * two more (the `tbody` and `tr` the parser adds in a `table`). False means it can't, without reading it.
+     */
+    private static function mayNestTooDeep(string $html): bool
+    {
+        preg_match_all('/<([a-zA-Z][^\s\/>]*)/', $html, $openers);
+        $rows = count(array_intersect(array_map('strtolower', $openers[1]), ['tr', 'td', 'th']));
+
+        return count($openers[1]) + 2 * $rows > self::MAX_NESTING;
     }
 
     /**

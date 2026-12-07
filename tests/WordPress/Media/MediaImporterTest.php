@@ -399,6 +399,8 @@ final class MediaImporterTest extends TestCase
      */
     private static function photo(string $title, string $caption): string
     {
+        // wp_tempnam() lives in wp-admin/includes/file.php, which only some tests load before this one.
+        require_once ABSPATH . 'wp-admin/includes/file.php';
         $image = imagecreatetruecolor(20, 20);
         $file = (string) wp_tempnam('flux-photo');
         imagejpeg($image, $file);

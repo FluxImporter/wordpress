@@ -565,6 +565,17 @@ final class PortableTextHtmlTest extends TestCase
             self::convert('<object>' . str_repeat('<div>', 256) . 'x</object>', ['allowedTags' => ['p']])['errors'],
             'also with allowedTags',
         );
+        // Fix round 3, I1: few tags, but parse5 adds a `tbody` and `tr` for each cell (400 open).
+        foreach (['html', 'markdown'] as $format) {
+            self::assertSame(
+                ['html' => null, 'errors' => [$tooDeep], 'warnings' => []],
+                self::convert(str_repeat('<table><td>', 100) . 'x', [
+                    'format' => $format,
+                    'allowedTags' => ['table', 'td'],
+                ]),
+                "implied table parts with every tag listed ($format)",
+            );
+        }
         self::assertSame(
             [],
             self::convert('<noscript>' . str_repeat('<div>', 300) . 'x</noscript><p>y</p>')['errors'],
