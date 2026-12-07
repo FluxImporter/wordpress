@@ -119,6 +119,11 @@ final class JobsEndpoint extends BaseEndpoint
         if (null !== $missing) {
             $options['missing'] = $missing;
         }
+        // EmDash Task 30: a whole number from 1 to 1,000,000; the runner checks it (`invalid_options`).
+        $minRecords = $request->get_param('minRecords');
+        if (null !== $minRecords) {
+            $options['minRecords'] = $minRecords;
+        }
         $publish = $request->get_param('publish');
         if (is_bool($publish)) {
             $options['publish'] = $publish;

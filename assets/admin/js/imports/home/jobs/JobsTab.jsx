@@ -5,6 +5,7 @@ import { formatNumber } from '../../ui/format.js';
 import { ListIcon } from '../../ui/icons.jsx';
 import { RecordCounts } from '../../ui/RecordCounts.jsx';
 import { EmptyState } from '../../ui/states.jsx';
+import { isFinal } from '../../ui/Plan.jsx';
 import { When } from '../../ui/When.jsx';
 import { TabContent, TabSummary } from '../TabContent.jsx';
 import { changeJob, listDryRuns, moreJobs } from './api.js';
@@ -296,7 +297,9 @@ function JobsTable( {
 					const stored = false !== job.sourceStored;
 					const stopped =
 						'paused' === job.status || 'failed' === job.status;
-					const resumable = stopped && stored && ! rollback;
+					// Too few records fails the same way again (EmDash's `FINAL_JOB_ERRORS`).
+					const resumable =
+						stopped && stored && ! rollback && ! isFinal( job );
 					const rolledBack =
 						! rollback && Boolean( job.rolledBackBy );
 					// Its rollback, when listed, says whether it is done yet.

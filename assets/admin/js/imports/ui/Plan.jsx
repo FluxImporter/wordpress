@@ -149,6 +149,15 @@ export const isStopped = ( job ) =>
 	[ 'failed', 'paused', 'cancelled' ].includes( job.status );
 
 /**
+ * Whether the job stopped for a reason a resume can't cure: the source has too few records
+ * (`minRecords`), so the same file fails the same way (EmDash's `FINAL_JOB_ERRORS`).
+ *
+ * @param {Object} job The job.
+ * @return {boolean} Whether it did.
+ */
+export const isFinal = ( job ) => 'TOO_FEW_RECORDS' === job?.error?.code;
+
+/**
  * The lead of a dry run that stopped, by its status.
  *
  * @param {Object} job The dry run.
@@ -156,6 +165,12 @@ export const isStopped = ( job ) =>
  */
 function stoppedLead( job ) {
 	const n = job.read ?? 0;
+	if ( isFinal( job ) ) {
+		return __(
+			'The source has fewer records than this import needs, so nothing was imported or removed.',
+			'flux-importer'
+		);
+	}
 	if ( 'paused' === job.status ) {
 		return sprintf(
 			/* translators: %s: a number of records. */

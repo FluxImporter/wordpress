@@ -16,14 +16,16 @@ use FluxImporter\Jobs\JobSource;
  *     launch?: string,
  *     scheduleId?: string,
  *     missing?: false|array{maxPercent: int},
- *     missingUnset?: bool
+ *     missingUnset?: bool,
+ *     minRecords?: int
  * }
  */
 interface ScheduleJobs
 {
     /**
      * Creates a real job of the template over the source's last fetch and returns its id. `launch` is the launch's
-     * marker, which the job keeps and `active()` returns; `missing` is the job option of the schedule's setting.
+     * marker, which the job keeps and `active()` returns; `missing` is the job option of the schedule's setting, and
+     * `minRecords` its minimum (the job fails `TOO_FEW_RECORDS` below it).
      *
      * @param  string        $templateId The template.
      * @param  JobSource     $source     The source.

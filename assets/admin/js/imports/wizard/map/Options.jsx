@@ -6,7 +6,8 @@ import {
 } from '@wordpress/components';
 import { __, sprintf } from '@wordpress/i18n';
 import { useWizard } from '../context.js';
-import { isEdited } from '../state.js';
+import { formatNumber } from '../../ui/format.js';
+import { isEdited, MIN_RECORDS_MAX, minRecordsProblem } from '../state.js';
 
 /** `rules.missing.maxPercent` when the template doesn't set it (`Rules::MAX_PERCENT_DEFAULT`). */
 const MAX_PERCENT = 25;
@@ -143,7 +144,8 @@ function SaveChoice() {
 
 /**
  * Options, below the fields table (spec §4.5): how records are written, whether posts go live,
- * what happens to entries missing from the feed, and saving the template.
+ * what happens to entries missing from the feed, the fewest records a run needs (the job option
+ * `minRecords`, EmDash Task 30), and saving the template.
  *
  * @return {JSX.Element} The options.
  */
@@ -156,6 +158,7 @@ export function Options() {
 	const saved = runsSaved( state );
 	const missing = rules.missing?.action ?? '';
 	const change = ( patch ) => dispatch( { type: 'rulesChanged', patch } );
+	const problem = minRecordsProblem( state.minRecords ?? '' );
 
 	return (
 		<fieldset className="flux-wizard-options">
@@ -328,6 +331,40 @@ export function Options() {
 						) : null }
 					</div>
 				) : null }
+				<div>
+					<TextControl
+						__nextHasNoMarginBottom
+						__next40pxDefaultSize
+						type="number"
+						inputMode="numeric"
+						min={ 1 }
+						max={ MIN_RECORDS_MAX }
+						label={ __(
+							'Fail the run when the source has fewer than this many records',
+							'flux-importer'
+						) }
+						value={ state.minRecords }
+						aria-invalid={ problem ? true : undefined }
+						className={ problem ? 'has-error' : undefined }
+						help={
+							problem ??
+							sprintf(
+								/* translators: %s: the largest number allowed. */
+								__(
+									'Optional, from 1 to %s. Below it the run imports and removes nothing.',
+									'flux-importer'
+								),
+								formatNumber( MIN_RECORDS_MAX )
+							)
+						}
+						onChange={ ( minRecords ) =>
+							dispatch( {
+								type: 'minRecordsChanged',
+								minRecords,
+							} )
+						}
+					/>
+				</div>
 				<div>
 					<SaveChoice />
 				</div>

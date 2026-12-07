@@ -9,11 +9,15 @@ import {
 } from '@wordpress/components';
 import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
+import { formatNumber } from '../../ui/format.js';
 import { createSchedule, getSchedule, updateSchedule } from './api.js';
 import { clock, dayNames, fromCron, runsLabel, toCron } from './cron.js';
 
 /** `schedules/create`'s longest name. */
 const NAME_MAX = 100;
+
+/** The largest `minRecords` (the runner's `MinRecords::MAX`, EmDash's `MIN_RECORDS_MAX`). */
+const MIN_RECORDS_MAX = 1000000;
 
 /** `rules.missing.maxPercent` when a template leaves it out (the runner's `Rules::MAX_PERCENT_DEFAULT`). */
 const MISSING_MAX_PERCENT_DEFAULT = 25;
@@ -31,6 +35,7 @@ const CLEARS = {
 	kind: [ 'minute', 'time', 'cron' ],
 	missing: [ 'percent', 'missing' ],
 	maxPercent: [ 'percent' ],
+	minRecords: [ 'minRecords' ],
 };
 
 /**
@@ -67,6 +72,7 @@ function initialForm( s ) {
 		publish: true,
 		missing: 'template',
 		maxPercent: '',
+		minRecords: '',
 	};
 	if ( null === s ) {
 		return base;
@@ -92,6 +98,10 @@ function initialForm( s ) {
 		missing: missingChoice( missing ),
 		maxPercent:
 			'object' === typeof missing ? String( missing.maxPercent ) : '',
+		minRecords:
+			undefined === s.minRecords || null === s.minRecords
+				? ''
+				: String( s.minRecords ),
 	};
 }
 
@@ -377,6 +387,24 @@ function ScheduleForm( {
 				}
 			}
 		}
+		let minRecords;
+		const minText = form.minRecords.trim();
+		if ( '' !== minText ) {
+			const n = /^\d+$/.test( minText ) ? Number( minText ) : 0;
+			if ( n < 1 || n > MIN_RECORDS_MAX ) {
+				found.minRecords = sprintf(
+					/* translators: 1: the smallest number allowed, 2: the largest. */
+					__(
+						'Enter a whole number from %1$s to %2$s.',
+						'flux-importer'
+					),
+					formatNumber( 1 ),
+					formatNumber( MIN_RECORDS_MAX )
+				);
+			} else {
+				minRecords = n;
+			}
+		}
 		setErrors( found );
 		setFailure( null );
 		setChanged( false );
@@ -396,6 +424,7 @@ function ScheduleForm( {
 					cron,
 					publish: form.publish,
 					...( undefined === missing ? {} : { missing } ),
+					...( undefined === minRecords ? {} : { minRecords } ),
 				} );
 		} else {
 			const patch = {};
@@ -431,6 +460,10 @@ function ScheduleForm( {
 				)
 			) {
 				patch.missing = missing ?? null;
+			}
+			// Not a move: a new minimum never arms the schedule again; null removes it.
+			if ( minRecords !== ( base.minRecords ?? undefined ) ) {
+				patch.minRecords = minRecords ?? null;
 			}
 			if ( 0 === Object.keys( patch ).length ) {
 				onClose();
@@ -653,6 +686,32 @@ function ScheduleForm( {
 						label: __( 'Save them as drafts', 'flux-importer' ),
 					},
 				] }
+			/>
+			<TextControl
+				__nextHasNoMarginBottom
+				type="number"
+				inputMode="numeric"
+				min={ 1 }
+				max={ MIN_RECORDS_MAX }
+				label={ __(
+					'Fail the run when the source has fewer than this many records',
+					'flux-importer'
+				) }
+				value={ form.minRecords }
+				readOnly={ busy }
+				aria-disabled={ busy || undefined }
+				{ ...invalid(
+					errors.minRecords,
+					sprintf(
+						/* translators: %s: the largest number allowed. */
+						__(
+							'Optional, from 1 to %s. Below it the run imports and removes nothing.',
+							'flux-importer'
+						),
+						formatNumber( MIN_RECORDS_MAX )
+					)
+				) }
+				onChange={ ( minRecords ) => set( { minRecords } ) }
 			/>
 			{ null === rule ? null : (
 				<>
