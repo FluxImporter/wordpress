@@ -48,6 +48,9 @@ final class Migrator
      */
     public const RECORDS_ENTITY_VERSION = 14;
 
+    /** Version 15 (WordPress Task 26): a schedule's `minRecords` setting, `min_records` (null when none is set). */
+    public const SCHEDULE_MIN_RECORDS_VERSION = 15;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -145,6 +148,7 @@ final class Migrator
             last_launch longtext,
             last_import longtext,
             missing longtext,
+            min_records int unsigned,
             launch_failures int NOT NULL DEFAULT 0,
             armed_by bigint(20) unsigned NOT NULL DEFAULT 0,
             next_run_at datetime,

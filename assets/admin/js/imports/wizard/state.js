@@ -1,4 +1,5 @@
 import { __, sprintf } from '@wordpress/i18n';
+import { formatNumber } from '../ui/format.js';
 import { CORE, REQUIRED, defaultType, rowLabel } from './fields.js';
 
 /**
@@ -36,6 +37,8 @@ export const initialState = {
 	remap: null,
 	/** The job option `publish` (posts): false writes drafts. */
 	publish: true,
+	/** The job option `minRecords` as typed (EmDash Task 30): empty for none. */
+	minRecords: '',
 	/** Save as template: `none`, `new` (with `name`), or `update` (the base). */
 	save: { kind: 'none', name: '' },
 	/** Where each row's mapping came from, by row id: `{ origin: 'name' | 'ai' | 'template' }`. */
@@ -354,7 +357,41 @@ export function mapBlocker( state, names = {} ) {
 	if ( 'loading' === state.suggestion.status ) {
 		return __( 'Wait for the suggestions to finish', 'flux-importer' );
 	}
-	return null;
+	return minRecordsProblem( state.minRecords ?? '' );
+}
+
+/** The largest `minRecords` (the runner's `MinRecords::MAX`, EmDash's `MIN_RECORDS_MAX`). */
+export const MIN_RECORDS_MAX = 1000000;
+
+/**
+ * The job option `minRecords` from what was typed: a whole number from 1 to `MIN_RECORDS_MAX`,
+ * or null when the field is empty or holds anything else.
+ *
+ * @param {string} text What was typed.
+ * @return {?number} The minimum.
+ */
+export function minRecordsOf( text ) {
+	const trimmed = text.trim();
+	const n = /^\d+$/.test( trimmed ) ? Number( trimmed ) : 0;
+	return n >= 1 && n <= MIN_RECORDS_MAX ? n : null;
+}
+
+/**
+ * What is wrong with a typed `minRecords`, or null when it is empty or a minimum.
+ *
+ * @param {string} text What was typed.
+ * @return {?string} The problem.
+ */
+export function minRecordsProblem( text ) {
+	if ( '' === text.trim() || null !== minRecordsOf( text ) ) {
+		return null;
+	}
+	return sprintf(
+		/* translators: 1: the smallest number allowed, 2: the largest. */
+		__( 'Enter a whole number from %1$s to %2$s.', 'flux-importer' ),
+		formatNumber( 1 ),
+		formatNumber( MIN_RECORDS_MAX )
+	);
 }
 
 /**
@@ -723,6 +760,10 @@ function apply( state, action ) {
 			return state.publish === action.publish
 				? state
 				: { ...state, publish: action.publish };
+		case 'minRecordsChanged':
+			return state.minRecords === action.minRecords
+				? state
+				: { ...state, minRecords: action.minRecords };
 		case 'saveChanged':
 			return { ...state, save: action.save };
 		case 'templateSaved':

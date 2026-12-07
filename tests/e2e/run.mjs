@@ -1831,7 +1831,7 @@ try {
 			await dialog.getByText( 'Enter a name.' ).waitFor( { timeout: 5000 } );
 			await dialog.getByLabel( 'Name' ).fill( name );
 			await dialog.getByLabel( 'Template' ).selectOption( { label: NAME } );
-			await dialog.getByLabel( 'Source' ).selectOption( { label: feed } );
+			await dialog.getByLabel( 'Source', { exact: true } ).selectOption( { label: feed } );
 			await dialog.getByLabel( 'Daily' ).check();
 			await dialog.getByLabel( 'Time (UTC)' ).fill( '06:00' );
 			await dialog.getByLabel( 'Save them as drafts' ).check();
@@ -1927,7 +1927,7 @@ try {
 				throw new Error( 'a template without rules.missing asks about missing entries' );
 			}
 			await dialog.getByLabel( 'Template' ).selectOption( { label: ruled } );
-			await dialog.getByLabel( 'Source' ).selectOption( { label: feed } );
+			await dialog.getByLabel( 'Source', { exact: true } ).selectOption( { label: feed } );
 			const select = dialog.getByLabel( 'Entries missing from the feed' );
 			if ( 'template' !== ( await select.inputValue() ) ) {
 				throw new Error( `the setting starts at ${ await select.inputValue() }` );
@@ -2153,6 +2153,169 @@ try {
 			}
 			const templates = await rest( 'GET', 'templates' );
 			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => t.name === ruled || t.name === plain ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
+	// ---------------------------------------------------------- too few records (Task 26)
+	// A schedule's "Fail the run when the source has fewer than this many records", set in its
+	// dialog at 1280 and 390 px: a run of a 3-record feed below 50 fails with the count and writes
+	// nothing, and the Jobs tab says why without offering Resume. In the wizard, the same option
+	// makes the dry run report it, with Run import held.
+	await step( page, 'min-records', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-min-${ stamp }`;
+		const name = `E2E Min Records ${ stamp }`;
+		const feed = `E2E Min Feed ${ stamp }`;
+		const tpl = `${ NAME } min records`;
+		const label = 'Fail the run when the source has fewer than this many records';
+		const tooFew = 'The source has 3 records; this import needs at least 50';
+		const schedule = async () =>
+			( await rest( 'GET', 'schedules' ) ).body.items.find( ( item ) => item.name === name );
+		try {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=1,2,3` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+			const saved = await rest( 'POST', 'templates', {
+				name: tpl,
+				template: {
+					version: 1,
+					source: { format: 'csv' },
+					target: { entity: 'post', postType: 'post' },
+					key: { from: 'sku' },
+					fields: { post_title: { type: 'text', from: 'name' } },
+				},
+			} );
+			const source = await rest( 'POST', 'sources', { name: feed, url: `${ FEED_BASE }/?flux_e2e_feed=${ prefix }` } );
+			if ( 201 !== saved.status || 201 !== source.status ) {
+				throw new Error( `the template answered ${ saved.status }, the source ${ source.status }` );
+			}
+
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: 'New schedule' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: 'New schedule' } );
+			await dialog.waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'Name' ).fill( name );
+			await dialog.getByLabel( 'Template' ).selectOption( { label: tpl } );
+			await dialog.getByLabel( 'Source', { exact: true } ).selectOption( { label: feed } );
+			const field = dialog.getByLabel( label );
+			if ( '' !== ( await field.inputValue() ) ) {
+				throw new Error( `the setting starts at "${ await field.inputValue() }"` );
+			}
+			await dialog.getByText( 'Optional, from 1 to 1,000,000. Below it the run imports and removes nothing.' ).waitFor( { timeout: 5000 } );
+			await field.fill( '0' );
+			await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+			await dialog.getByText( 'Enter a whole number from 1 to 1,000,000.' ).waitFor( { timeout: 5000 } );
+			await field.fill( '50' );
+			await noSideways( 'the schedule dialog at 1280px' );
+			await shot( page, `schedules-min-records-${ SCHEME }-1280` );
+			await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Created ${ name }.` } ).waitFor( { timeout: 10000 } );
+			const created = await schedule();
+			if ( 50 !== created?.minRecords ) {
+				throw new Error( `the schedule keeps minRecords ${ created?.minRecords }` );
+			}
+
+			// Run now, then the tick until the launch's job ends.
+			const row = importsApp().locator( 'tbody tr' ).filter( { hasText: name } );
+			await row.getByRole( 'button', { name: `Run now ${ name }` } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Queued a run of ${ name }.` } ).waitFor( { timeout: 10000 } );
+			let job = null;
+			for ( let i = 0; i < 40 && null === job; i++ ) {
+				const ticked = await page.request.get( `${ BASE }/?flux_e2e_tick=1` );
+				if ( 'ticked' !== ( await ticked.text() ) ) {
+					throw new Error( 'the tick did not run' );
+				}
+				const s = await schedule();
+				if ( s.lastLaunch?.jobId && null === s.current ) {
+					const read = ( await rest( 'GET', `jobs/${ s.lastLaunch.jobId }` ) ).body;
+					job = [ 'created', 'running' ].includes( read.status ) ? null : read;
+				}
+				if ( null === job ) {
+					await page.waitForTimeout( 500 );
+				}
+			}
+			if ( 'failed' !== job?.status || 'TOO_FEW_RECORDS' !== job.error?.code || tooFew !== job.error.message ) {
+				throw new Error( `the run ended as ${ JSON.stringify( job ).slice( 0, 300 ) }` );
+			}
+			const rows = await rest( 'GET', `jobs/${ job.id }/records?limit=50` );
+			if ( 0 !== rows.body.total || 0 !== job.read ) {
+				throw new Error( `the failed run wrote ${ rows.body.total } rows and read ${ job.read }` );
+			}
+
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			const jobRow = importsApp().locator( 'tbody tr' ).filter( { has: page.locator( `[data-job="${ job.id }"]` ) } );
+			await jobRow.getByText( tooFew ).waitFor( { timeout: 10000 } );
+			if ( ( await jobRow.getByRole( 'button', { name: /^Resume/ } ).count() ) > 0 ) {
+				throw new Error( 'a run with too few records offers Resume' );
+			}
+			await shot( page, `jobs-too-few-records-${ SCHEME }` );
+
+			// The dialog at a phone's width: the setting shows, and clearing it removes it.
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: `Actions for ${ name }` } ).click();
+			await page.getByRole( 'menuitem', { name: 'Edit' } ).click();
+			const edit = page.getByRole( 'dialog', { name: `Edit ${ name }` } );
+			await edit.waitFor( { timeout: 10000 } );
+			await page.setViewportSize( { width: 390, height: 900 } );
+			const phoneField = edit.getByLabel( label );
+			await phoneField.scrollIntoViewIfNeeded();
+			if ( '50' !== ( await phoneField.inputValue() ) || ! ( await phoneField.isVisible() ) ) {
+				throw new Error( `at 390 px the setting reads "${ await phoneField.inputValue() }"` );
+			}
+			await noSideways( 'the schedule dialog at 390px' );
+			await page.waitForTimeout( 400 );
+			await shot( page, `schedules-min-records-${ SCHEME }-390` );
+			await phoneField.fill( '' );
+			await edit.getByRole( 'button', { name: 'Save changes' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Saved ${ name }.` } ).waitFor( { timeout: 10000 } );
+			const cleared = await schedule();
+			if ( 'minRecords' in cleared ) {
+				throw new Error( `clearing the setting kept ${ cleared.minRecords }` );
+			}
+			await page.setViewportSize( { width: 1280, height: 900 } );
+
+			// The wizard's option: the dry run reports too few records, and Run import is held.
+			await wizard();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			await chooseFile( CSV_FIXTURE );
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+			await importsApp().getByLabel( label ).fill( '50' );
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			await importsApp().getByText( tooFew ).waitFor( { timeout: 60000 } );
+			await importsApp()
+				.getByText( 'The source has fewer records than this import needs, so nothing was imported or removed.' )
+				.waitFor( { timeout: 5000 } );
+			if ( await importsApp().getByRole( 'button', { name: 'Run import' } ).isEnabled() ) {
+				throw new Error( 'Run import is offered after a dry run with too few records' );
+			}
+			if ( ( await importsApp().getByRole( 'button', { name: 'Try again' } ).count() ) > 0 ) {
+				throw new Error( 'Try again is offered for too few records' );
+			}
+			await bothWidths( 'wizard-too-few-records' );
+			return `the dialog took 50 (0 refused) at 1280 px; Run now failed "${ tooFew }" with nothing written, `
+				+ 'and Jobs shows it without Resume; at 390 px Edit shows 50 and clearing it removed the setting; '
+				+ 'the wizard\'s dry run with 50 reported the same, Run import held';
+		} finally {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=&delete=1` );
+			const left = await rest( 'GET', 'schedules' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === name ) ) {
+				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+			}
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => t.name === tpl ) ) {
 				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
 			}
 		}

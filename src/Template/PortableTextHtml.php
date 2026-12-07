@@ -394,17 +394,20 @@ final class PortableTextHtml
     }
 
     /**
-     * Removes the active elements (`REMOVED`) with what is inside them, read with WordPress's HTML API, and cuts the
-     * HTML at an unfinished token. Returns the HTML, the tags removed (`<script>`) and how many elements went, or null
-     * when the API couldn't remove one or read where the unfinished token starts.
+     * Removes the active elements (`REMOVED`) with what is inside them, read with WordPress's HTML API, drops comments
+     * and the other tokens that are no content (`HtmlTags::removeNonContent()`, as EmDash's parser does; kses would
+     * show a comment as escaped text), and cuts the HTML at an unfinished token. Returns the HTML, the tags removed
+     * (`<script>`) and how many elements went, or null when the API couldn't remove an element or read where the
+     * unfinished token starts. A comment is neither: it counts as nothing removed.
      *
      * @return array{html: string, removed: list<string>, count: int}|null
      */
     private static function strip(string $html): ?array
     {
         $removed = [];
-        $found = false;
-        foreach (array_keys(self::REMOVED) as $name) {
+        // `<!` and `<?` start a comment or a doctype; `</` before anything but a letter, a funky comment or `</>`.
+        $found = 1 === preg_match('~<[!?]|</[^a-zA-Z]~', $html);
+        foreach ($found ? [] : array_keys(self::REMOVED) as $name) {
             if (false !== stripos($html, '<' . $name)) {
                 $found = true;
                 break;
@@ -414,7 +417,15 @@ final class PortableTextHtml
             return ['html' => $html, 'removed' => [], 'count' => 0];
         }
         $tags = new HtmlTags($html);
-        while ($tags->next_tag()) {
+        while ($tags->next_token()) {
+            if ('#tag' !== $tags->get_token_type()) {
+                // A comment that can't be removed is left to the sanitiser, as before.
+                $tags->removeNonContent();
+                continue;
+            }
+            if ($tags->is_tag_closer()) {
+                continue;
+            }
             $name = (string) $tags->get_tag();
             if (! isset(self::REMOVED[$name])) {
                 continue;

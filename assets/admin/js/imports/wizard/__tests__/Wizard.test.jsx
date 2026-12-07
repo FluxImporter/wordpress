@@ -712,6 +712,66 @@ describe( 'New import wizard', () => {
 		).toBeEnabled();
 	} );
 
+	it( 'sends Fail when fewer than N records with the dry run, which reports too few', async () => {
+		const calls = answer(
+			runRoutes( {
+				'POST jobs/11/run': {
+					...dryRun( {
+						status: 'failed',
+						read: 0,
+						minRecords: 50,
+						error: {
+							code: 'TOO_FEW_RECORDS',
+							message:
+								'The source has 2 records; this import needs at least 50',
+						},
+					} ),
+					more: false,
+				},
+			} )
+		);
+		open();
+		await toMap();
+		const field = screen.getByRole( 'spinbutton', {
+			name: 'Fail the run when the source has fewer than this many records',
+		} );
+		expect( field ).toHaveValue( null );
+		expect(
+			screen.getByText(
+				'Optional, from 1 to 1,000,000. Below it the run imports and removes nothing.'
+			)
+		).toBeInTheDocument();
+		fireEvent.change( field, { target: { value: '0' } } );
+		expect(
+			screen.getAllByText( 'Enter a whole number from 1 to 1,000,000.' )
+				.length
+		).toBeGreaterThan( 0 );
+		expect( field ).toHaveAttribute( 'aria-invalid', 'true' );
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Preview' } )
+		).toBeDisabled();
+
+		fireEvent.change( field, { target: { value: '50' } } );
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'The source has 2 records; this import needs at least 50'
+		);
+		expect(
+			calls.find( ( c ) => 'POST jobs' === c.key ).data
+		).toMatchObject( { dryRun: true, minRecords: 50 } );
+		expect(
+			screen.getByText(
+				'The source has fewer records than this import needs, so nothing was imported or removed.'
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: 'Try again' } )
+		).toBeNull();
+		expect(
+			screen.getByRole( 'button', { name: 'Run import' } )
+		).toBeDisabled();
+	} );
+
 	it( 'makes a new dry run for a cancelled one', async () => {
 		let made = 0;
 		const calls = answer(

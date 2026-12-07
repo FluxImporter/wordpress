@@ -592,4 +592,37 @@ final class PortableTextHtmlTest extends TestCase
             '"text" has no limit',
         );
     }
+    public function test_html_comments_are_dropped_before_kses(): void
+    {
+        // EmDash's parser drops a comment with what is written inside it; kses would show it as escaped text.
+        self::assertSame(['html' => '<p>ac</p>', 'errors' => [], 'warnings' => []], self::convert('<p>a<!-- <p>b</p> -->c</p>'));
+        self::assertSame(
+            ['html' => '<h2>t</h2><p>x</p>', 'errors' => [], 'warnings' => []],
+            self::convert('<h2>t</h2><!-- note --><p>x</p>'),
+        );
+        self::assertSame(
+            ['html' => '<p>a</p>', 'errors' => [], 'warnings' => []],
+            self::convert('<p>a</p><!-- <p>b</p>'),
+            'a comment left open runs to the end',
+        );
+        self::assertSame(
+            ['html' => '<p>abc</p>', 'errors' => [], 'warnings' => []],
+            self::convert('<p>a<!x>b<?pi?>c</p>'),
+            'bogus comments go too',
+        );
+        $markdown = self::convert("a\n\n<!-- <p>hidden</p> -->\n\nb", ['format' => 'markdown']);
+        self::assertSame([[], []], [$markdown['errors'], $markdown['warnings']]);
+        self::assertStringNotContainsString('hidden', (string) $markdown['html']);
+        self::assertStringNotContainsString('&lt;', (string) $markdown['html']);
+        self::assertNull(self::convert('<!-- only a note -->')['html'], 'a comment alone leaves nothing');
+        $fail = self::convert('<p>a<!-- x --></p>', ['unknownMarkup' => 'fail']);
+        self::assertSame(['<p>a</p>', []], [$fail['html'], $fail['errors']], 'a comment is no unknown markup');
+        self::assertSame(
+            '<pre>a  b</pre>',
+            self::convert('<pre>a <!-- x --> b</pre>')['html'],
+            'the text around it is kept as written',
+        );
+        // A comment-like run inside an attribute or raw text is no comment.
+        self::assertStringContainsString('!-- x --', (string) self::convert('<p title="<!-- x -->">y</p>')['html']);
+    }
 }

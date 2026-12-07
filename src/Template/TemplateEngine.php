@@ -68,6 +68,21 @@ final class TemplateEngine
         return $out;
     }
 
+    /**
+     * Whether the template's filter keeps the record (EmDash's `filterRecord`, as the `minRecords` count reads it):
+     * true without a filter; false when the filter drops it, fails or gives something other than true or false.
+     */
+    public function keeps(Template $t, mixed $record): bool
+    {
+        $filter = $t->filter();
+        if (null === $filter) {
+            return true;
+        }
+        $result = $this->evaluate($t, 'source.filter', $filter, $record);
+
+        return $result->ok && ! $result->undefined && true === $result->value;
+    }
+
     private function mapRecord(Template $t, mixed $record, MapContext $ctx): MappedRecord
     {
         $out = new MappedRecord();

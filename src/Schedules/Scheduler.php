@@ -602,6 +602,10 @@ final class Scheduler
             // entries skips its phase, with a warning, until someone chooses.
             $options['missingUnset'] = true;
         }
+        // WordPress Task 26 (EmDash Task 30, `launch.ts`): the job fails `TOO_FEW_RECORDS` below the setting.
+        if (is_int($row['minRecords'] ?? null)) {
+            $options['minRecords'] = $row['minRecords'];
+        }
         $marker = self::launchMarker($row);
         if (null !== $marker) {
             $options['launch'] = $marker;

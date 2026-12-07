@@ -59,6 +59,7 @@ use Throwable;
  *     dryRunOf?: int,
  *     missing?: mixed,
  *     missingUnset?: bool,
+ *     minRecords?: mixed,
  *     template?: mixed
  * }
  */
@@ -157,6 +158,10 @@ final class JobRunner
             );
         }
         $missingLimit = self::missingLimit($template, $options);
+        $minRecords = $options['minRecords'] ?? null;
+        if (null !== $minRecords && null !== MinRecords::problem($minRecords)) {
+            throw new JobException('invalid_options', MinRecords::RULE, 400);
+        }
         $delimiter = $options['delimiter'] ?? null;
         $problem = null === $delimiter ? null : CsvReader::delimiterProblem($delimiter);
         if (null !== $problem) {
@@ -230,6 +235,8 @@ final class JobRunner
                 // Ruling 38: a schedule saved before it could choose never runs the phase until someone chooses.
                 'missingSkip' => is_array($missingLimit) && true === ($options['missingUnset'] ?? false)
                     && ! array_key_exists('missing', $options) ? Missing::UNCHOSEN_WARNING : null,
+                // EmDash Task 30: below this many records the job fails before any write (`count()`).
+                'minRecords' => MinRecords::of($minRecords),
             ], static fn (mixed $v): bool => null !== $v),
             'created_by' => get_current_user_id(),
         ]);
@@ -358,7 +365,8 @@ final class JobRunner
             )),
             'stats' => ['journal' => true] + array_diff_key(
                 $dry['stats'],
-                ['launch' => true, 'announced' => true, 'run' => true, 'missing' => true],
+                // The real run counts its records again (`count()`), as EmDash's real job does.
+                ['launch' => true, 'announced' => true, 'run' => true, 'missing' => true, 'counted' => true],
             ),
             'created_by' => get_current_user_id(),
         ]);
@@ -705,10 +713,19 @@ final class JobRunner
         if ($job['converted']) {
             $options['converted'] = true;
         }
-        $reader = $this->readers->for((string) $job['format']);
-        $ctx = self::context($template, (bool) $job['publish']);
         $budget = new ImportBudget($this->clock, null, null, $seconds);
         $budget->start($seconds);
+        $min = MinRecords::of($job['stats']['minRecords'] ?? null);
+        if (null !== $min) {
+            // EmDash Task 30: the count comes first, so a source below the minimum writes nothing.
+            $counted = $this->count($job, $template, $holder, $budget, $path, $options, $min);
+            if ($counted instanceof JobProgress) {
+                return $counted;
+            }
+            $job = $counted;
+        }
+        $reader = $this->readers->for((string) $job['format']);
+        $ctx = self::context($template, (bool) $job['publish']);
         $counters = $job['counters'];
         $read = (int) $job['cursor']['seq'];
         // Parity slice 9 (spec I10): downloads may run 20 s past the step's budget, within its lease, which counts from
@@ -793,6 +810,72 @@ final class JobRunner
         }
 
         return $this->complete($job, $holder, $counters, null);
+    }
+
+    /**
+     * The `minRecords` count (EmDash Task 30, `engine/batch.ts` `countPass`), before the first write: reads the source
+     * from where it stopped with the job's reader and counts the records the template's filter keeps (a record the
+     * reader or the filter fails is not counted). It stops at `$min`, so it never reads past it, and keeps its place in
+     * the job's `stats.counted` when the step's budget ends it: the per-record budget check bounds it, as it bounds
+     * the import's own records (`StepBudget`). The end of the source below `$min` fails the job with `TOO_FEW_RECORDS`.
+     *
+     * Returns the job, with its count saved, once the count reaches `$min`, so the step goes on to import within the
+     * budget left; otherwise the step's progress.
+     *
+     * @param  array<string, mixed> $job
+     * @param  array<string, mixed> $options The reader's options at the job's cursor.
+     * @return array<string, mixed>|JobProgress
+     */
+    private function count(
+        array $job,
+        Template $template,
+        string $holder,
+        ImportBudget $budget,
+        string $path,
+        array $options,
+        int $min
+    ): array|JobProgress {
+        $id = (int) $job['id'];
+        $saved = $job['stats']['counted'] ?? null;
+        $at = is_array($saved)
+            ? ['offset' => (int) $saved['offset'], 'seq' => (int) $saved['seq'], 'records' => (int) $saved['records']]
+            : ['offset' => (int) $options['startOffset'], 'seq' => (int) $options['startSeq'], 'records' => 0];
+        if ($at['records'] >= $min) {
+            return $job;
+        }
+        $save = function (array $at) use (&$job, $id, $holder): bool {
+            $job['stats'] = ['counted' => $at] + $job['stats'];
+            return $this->jobs->update($id, ['stats' => $job['stats']], $holder, ['running']);
+        };
+        $reader = $this->readers->for((string) $job['format']);
+        $from = ['startOffset' => $at['offset'], 'startSeq' => $at['seq']] + $options;
+        foreach ($reader->records($path, $template->source(), $from) as $value) {
+            if ($value instanceof ReaderError && $value->fatal) {
+                $save($at);
+                return $this->fail($job, $holder, $value->code, $value->message);
+            }
+            $kept = ! $value instanceof ReaderError && $this->engine->keeps($template, $value);
+            $next = $reader->position();
+            $at = [
+                'offset' => (int) $next['offset'],
+                'seq' => (int) $next['seq'],
+                'records' => $at['records'] + ($kept ? 1 : 0),
+            ];
+            if ($at['records'] >= $min) {
+                return $save($at) ? $job : self::progress((array) $this->jobs->find($id), false);
+            }
+            if ($budget->exhausted()) {
+                if (! $save($at)) {
+                    return self::progress((array) $this->jobs->find($id), false);
+                }
+                $job = (array) $this->jobs->find($id);
+                return self::progress($job, 'running' === $job['status']);
+            }
+        }
+        $save($at);
+        $error = MinRecords::check($at['records'], $min) ?? ['code' => MinRecords::CODE, 'message' => ''];
+
+        return $this->fail($job, $holder, $error['code'], $error['message']);
     }
 
     /**
@@ -1805,6 +1888,8 @@ final class JobRunner
             'plan' => 'rollback' === $job['kind'] ? RollbackPlan::ofJob($job)->toArray() : null,
             // Parity slice 8 (spec M15): the missing phase, when the import has one.
             'missing' => self::missingView($job),
+            // EmDash Task 30: below this many records the job fails `TOO_FEW_RECORDS`; null without one.
+            'minRecords' => MinRecords::of($job['stats']['minRecords'] ?? null),
             'createdAt' => $job['createdAt'],
             'updatedAt' => $job['updatedAt'],
             'startedAt' => $job['startedAt'],

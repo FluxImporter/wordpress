@@ -88,6 +88,21 @@ final class MigrationTest extends TestCase
         self::assertSame(Migrator::SOURCES_VERSION, (int) get_option(Migrator::OPTION_NAME));
     }
 
+    public function test_version_15_adds_min_records_to_schedules(): void
+    {
+        global $wpdb;
+        $table = $wpdb->prefix . 'fluximporter_schedules';
+        $wpdb->query("ALTER TABLE {$table} DROP COLUMN min_records"); // phpcs:ignore WordPress.DB
+        update_option(Migrator::OPTION_NAME, Migrator::RECORDS_ENTITY_VERSION);
+
+        (new Migrator(Migrator::SCHEDULE_MIN_RECORDS_VERSION))->run();
+
+        self::assertContains('min_records', $wpdb->get_col("SHOW COLUMNS FROM {$table}")); // phpcs:ignore WordPress.DB
+        self::assertSame(15, Migrator::SCHEDULE_MIN_RECORDS_VERSION);
+        self::assertSame(Migrator::SCHEDULE_MIN_RECORDS_VERSION, FLUX_IMPORTER_DB_VERSION);
+        self::assertSame(Migrator::SCHEDULE_MIN_RECORDS_VERSION, (int) get_option(Migrator::OPTION_NAME));
+    }
+
     public function test_v5_importer_rows_become_templates(): void
     {
         global $wpdb;

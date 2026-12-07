@@ -767,6 +767,44 @@ describe( 'JobsTab after review', () => {
 		await act( async () => {} );
 	} );
 
+	it( 'says why an import with too few records failed, and offers no Resume', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( {
+						id: 5,
+						status: 'failed',
+						origin: 'schedule',
+						read: 0,
+						counters: {},
+						minRecords: 50,
+						error: {
+							code: 'TOO_FEW_RECORDS',
+							message:
+								'The source has 3 records; this import needs at least 50',
+						},
+					} ),
+				] ) }
+			/>
+		);
+
+		expect(
+			screen.getByText(
+				'The source has 3 records; this import needs at least 50'
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: /^Resume/ } )
+		).not.toBeInTheDocument();
+		expect(
+			screen.getByRole( 'button', { name: 'Cancel Products' } )
+		).toBeInTheDocument();
+		await act( async () => {} );
+	} );
+
 	it( 'reads the list again for a running import only, and not for one waiting to start', async () => {
 		jest.useFakeTimers();
 		answer( {

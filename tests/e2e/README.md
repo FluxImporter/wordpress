@@ -70,7 +70,11 @@ counts it, checks a second source by the same name is refused, and deletes it
 through the route. It then schedules the walk's template on a new source
 through the Schedules tab's New schedule dialog (daily at 06:00 UTC, as drafts),
 checks the route and the table show it, pauses it with its Active switch and
-deletes it through its menu. It then fetches the feed with semicolons
+deletes it through its menu. It then schedules a 3-record feed with "Fail the run when the source has fewer
+than this many records" set to 50 (0 is refused), runs it and checks the job failed with `TOO_FEW_RECORDS`
+having written nothing; the Jobs tab shows why and offers no Resume. It edits the schedule at 390 px, clears
+the setting and checks the route drops it, then sets 50 on the wizard's Map step: the dry run reports the same
+problem and Run import stays disabled. It then fetches the feed with semicolons
 (`&sep=semicolon`) From a URL in the wizard, chooses Delimiter `;`, checks the
 saved source keeps it, saves and runs the template, then schedules it on that
 source and runs the schedule: its run reads the same 2 records (2 unchanged,

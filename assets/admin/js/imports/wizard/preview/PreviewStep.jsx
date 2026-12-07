@@ -6,6 +6,7 @@ import { stepToEnd } from '../../home/jobs/steps.js';
 import { refusal } from '../../home/jobs/words.js';
 import {
 	isChecking,
+	isFinal,
 	isStopped,
 	Plan,
 	PlanLead,
@@ -14,11 +15,12 @@ import {
 import { StepHeader } from '../StepHeader.jsx';
 import { createDryRun } from '../api.js';
 import { useWizard } from '../context.js';
-import { draftOf, isEdited } from '../state.js';
+import { draftOf, isEdited, minRecordsOf } from '../state.js';
 import { Problem } from '../source/tabs.jsx';
 
 /**
- * The dry run's body (spec §5): the data, `publish`, and the saved template by id when the draft is
+ * The dry run's body (spec §5): the data, `publish`, `minRecords` when one is set (EmDash Task 30;
+ * the real run keeps the dry run's), and the saved template by id when the draft is
  * that template unchanged, otherwise the draft itself. A one-off run finds nothing missing, so the
  * draft goes without `rules.missing`.
  *
@@ -27,6 +29,7 @@ import { Problem } from '../source/tabs.jsx';
  */
 export function jobBody( state ) {
 	const { source, base, delimiter } = state;
+	const minRecords = minRecordsOf( state.minRecords ?? '' );
 	const body = {
 		...( 'saved' === source.kind
 			? { sourceId: source.id }
@@ -35,6 +38,7 @@ export function jobBody( state ) {
 		origin: 'wizard',
 		publish: state.publish,
 		...( delimiter ? { delimiter } : {} ),
+		...( null === minRecords ? {} : { minRecords } ),
 	};
 	if ( base && ! isEdited( state ) ) {
 		return { ...body, templateId: base.id };
@@ -220,7 +224,7 @@ export function PreviewStep() {
 			{ job ? (
 				<>
 					<PlanLead job={ job } spinner={ <Spinner /> } />
-					{ isStopped( job ) ? (
+					{ isStopped( job ) && ! isFinal( job ) ? (
 						<p className="flux-wizard-again">
 							<Button
 								variant="secondary"

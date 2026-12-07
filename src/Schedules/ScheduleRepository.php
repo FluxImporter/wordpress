@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Schedules;
 
 use FluxImporter\Core\Uuid;
+use FluxImporter\Jobs\MinRecords;
 use wpdb;
 
 /**
@@ -12,9 +13,9 @@ use wpdb;
  * the fields later slices add, plus `lastImport` (C8).
  *
  * A row reads as `{id, name, templateId, templateRevision, sourceId, sourcePin, cron, publish, enabled, pause, due,
- * current, lastLaunch, lastImport, missing, launchFailures, armedBy, nextRunAt, revision, version, createdAt,
- * updatedAt, createdBy, updatedBy}`; times are ISO 8601 in UTC. `revision` is the route revision; `version` is what
- * every write compares, so a tick's write never makes a route's revision stale.
+ * current, lastLaunch, lastImport, missing, minRecords, launchFailures, armedBy, nextRunAt, revision, version,
+ * createdAt, updatedAt, createdBy, updatedBy}`; times are ISO 8601 in UTC. `revision` is the route revision;
+ * `version` is what every write compares, so a tick's write never makes a route's revision stale.
  */
 final class ScheduleRepository
 {
@@ -230,6 +231,10 @@ final class ScheduleRepository
                 $set[$column] = (int) $fields[$key];
             }
         }
+        if (array_key_exists('minRecords', $fields)) {
+            // WordPress Task 26: null when none is set.
+            $set['min_records'] = MinRecords::of($fields['minRecords']);
+        }
         foreach (self::BOOLS as $key => $column) {
             if (array_key_exists($key, $fields)) {
                 $set[$column] = true === $fields[$key] ? 1 : 0;
@@ -281,6 +286,7 @@ final class ScheduleRepository
             'lastLaunch'       => $json($row['last_launch'] ?? null),
             'lastImport'       => $json($row['last_import'] ?? null),
             'missing'          => self::missing($row['missing'] ?? null),
+            'minRecords'       => self::minRecords($row['min_records'] ?? null),
             'launchFailures'   => (int) ($row['launch_failures'] ?? 0),
             'armedBy'          => (int) ($row['armed_by'] ?? 0),
             'nextRunAt'        => $time($row['next_run_at'] ?? null),
@@ -306,6 +312,14 @@ final class ScheduleRepository
         }
 
         return is_array($value) && is_int($value['maxPercent'] ?? null) ? ['maxPercent' => $value['maxPercent']] : null;
+    }
+
+    /**
+     * The stored `minRecords` setting; null when none is set.
+     */
+    private static function minRecords(mixed $column): ?int
+    {
+        return is_numeric($column) ? MinRecords::of((int) $column) : null;
     }
 
     private function table(): string

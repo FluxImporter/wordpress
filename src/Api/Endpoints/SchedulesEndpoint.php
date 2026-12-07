@@ -7,6 +7,7 @@ namespace FluxImporter\Api\Endpoints;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\MinRecords;
 use FluxImporter\Jobs\Rules;
 use FluxImporter\Schedules\CronSyntax;
 use FluxImporter\Schedules\Scheduler;
@@ -108,6 +109,10 @@ final class SchedulesEndpoint extends BaseEndpoint
         if (array_key_exists('missing', $body) && ! self::validMissing($missing)) {
             return $this->error('invalid_options', self::MISSING_RULE, 400);
         }
+        // WordPress Task 26 (EmDash Task 30): each run fails `TOO_FEW_RECORDS` below it.
+        if (array_key_exists('minRecords', $body) && null !== MinRecords::problem($body['minRecords'])) {
+            return $this->error('invalid_options', MinRecords::RULE, 400);
+        }
         if (null !== $this->schedules->findByName($name)) {
             return $this->taken($name);
         }
@@ -144,6 +149,7 @@ final class SchedulesEndpoint extends BaseEndpoint
             'cron'             => $cron,
             'publish'          => $flags['publish'] ?? true,
             'missing'          => $missing,
+            'minRecords'       => MinRecords::of($body['minRecords'] ?? null),
             'enabled'          => $enabled,
             'nextRunAt'        => $enabled ? $this->scheduler->nextRunAt($cron) : null,
             'armedBy'          => $user,
@@ -198,6 +204,10 @@ final class SchedulesEndpoint extends BaseEndpoint
         if ($missingGiven && null !== $body['missing'] && ! self::validMissing($body['missing'])) {
             return $this->error('invalid_options', self::MISSING_RULE, 400);
         }
+        $minGiven = array_key_exists('minRecords', $body);
+        if ($minGiven && null !== $body['minRecords'] && null !== MinRecords::problem($body['minRecords'])) {
+            return $this->error('invalid_options', MinRecords::RULE, 400);
+        }
         // `null` removes it; what the schedule runs changes with it (an open job keeps the limit it was made with).
         $missing = $missingGiven ? $body['missing'] : $first['missing'];
         $missingChanged = $missing !== $first['missing'];
@@ -237,6 +247,10 @@ final class SchedulesEndpoint extends BaseEndpoint
         }
         if ($missingChanged) {
             $patch['missing'] = $missing;
+        }
+        if ($minGiven) {
+            // Not a move (EmDash `updateSchedule`): an open job keeps the minimum it was created with; null removes it.
+            $patch['minRecords'] = MinRecords::of($body['minRecords']);
         }
         if ($sourceMoving || $enabling) {
             $source = $this->checkedSource($sourceId);
@@ -370,9 +384,11 @@ final class SchedulesEndpoint extends BaseEndpoint
     public static function view(array $row): array
     {
         unset($row['version'], $row['lastImport']);
-        if (null === ($row['missing'] ?? null)) {
-            // Shown only when set (EmDash `viewOf`).
-            unset($row['missing']);
+        foreach (['missing', 'minRecords'] as $key) {
+            if (null === ($row[$key] ?? null)) {
+                // Shown only when set (EmDash `viewOf`).
+                unset($row[$key]);
+            }
         }
         if (is_array($row['pause'])) {
             $reason = (string) ($row['pause']['reason'] ?? '');
