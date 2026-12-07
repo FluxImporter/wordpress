@@ -1,6 +1,6 @@
 import { Button, Modal } from '@wordpress/components';
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
-import { __, _n, sprintf } from '@wordpress/i18n';
+import { __, _n, _nx, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { ListIcon } from '../../ui/icons.jsx';
 import { RecordCounts } from '../../ui/RecordCounts.jsx';
@@ -42,19 +42,25 @@ const count = ( items, status ) =>
 const ENDED = [ 'completed', 'failed', 'cancelled' ];
 
 /**
- * A row's name: the import's template, or "Rollback of" it for a rollback.
+ * A row's name: the import's template, or "Rollback of" it for a rollback. A one-off import (the
+ * wizard ran its draft without saving it) has no template to name.
  *
  * @param {Object} job The job.
  * @return {string} The name.
  */
-const rowName = ( job ) =>
-	'rollback' === job.kind
-		? sprintf(
-				/* translators: %s: the name of the import a rollback undoes. */
-				__( 'Rollback of %s', 'flux-importer' ),
-				jobName( job )
-		  )
-		: jobName( job );
+function rowName( job ) {
+	if ( 'rollback' !== job.kind ) {
+		return jobName( job );
+	}
+	if ( '' === job.templateId ) {
+		return __( 'Rollback of a one-off import', 'flux-importer' );
+	}
+	return sprintf(
+		/* translators: %s: the name of the import a rollback undoes. */
+		__( 'Rollback of %s', 'flux-importer' ),
+		jobName( job )
+	);
+}
 
 /**
  * A rollback's counts as the Records cell shows them: deleted, restored, brought back, kept.
@@ -875,10 +881,11 @@ export function JobsTab( { list } ) {
 							running > 0
 								? sprintf(
 										/* translators: %s: a number of imports. */
-										_n(
+										_nx(
 											'%s running',
 											'%s running',
 											running,
+											'imports',
 											'flux-importer'
 										),
 										formatNumber( running )
@@ -887,10 +894,11 @@ export function JobsTab( { list } ) {
 							failed > 0
 								? sprintf(
 										/* translators: %s: a number of imports. */
-										_n(
+										_nx(
 											'%s failed',
 											'%s failed',
 											failed,
+											'imports',
 											'flux-importer'
 										),
 										formatNumber( failed )

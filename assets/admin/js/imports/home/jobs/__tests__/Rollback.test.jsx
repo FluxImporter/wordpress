@@ -12,6 +12,7 @@ import {
 	waitFor,
 	within,
 } from '@testing-library/react';
+import { setLocaleData } from '@wordpress/i18n';
 import { axe, toHaveNoViolations } from 'jest-axe';
 import { JobsTab } from '../JobsTab.jsx';
 
@@ -621,6 +622,86 @@ describe( 'Rolling back an import', () => {
 				name: 'Rolling back Products',
 			} )
 		).toBeInTheDocument();
+	} );
+
+	it( 'says posts are deleted for good when the site has no Trash', async () => {
+		window.fluxImporterImports = { trashOn: false };
+		answer( rollbackRoutes() );
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Roll back Products' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		await within( dialog ).findByText(
+			'A dry rollback found 7 entries. 3 will change.'
+		);
+		const tiles = within( dialog ).getByRole( 'list' );
+		expect( tiles ).toHaveTextContent(
+			'Created by this import. The Trash is turned off on this site, so posts are deleted for good, with images and files it stored.'
+		);
+		expect( tiles ).not.toHaveTextContent( 'Posts go to the Trash' );
+		delete window.fluxImporterImports;
+	} );
+
+	it( 'names a one-off import and its rollback', async () => {
+		answer( {} );
+		render(
+			<JobsTab
+				list={ ready( [
+					rollback( {
+						id: 9,
+						templateId: '',
+						templateName: null,
+						status: 'completed',
+					} ),
+					job( {
+						templateId: '',
+						templateName: null,
+						rolledBackBy: 9,
+					} ),
+				] ) }
+			/>
+		);
+
+		const table = screen.getByRole( 'table' );
+		expect(
+			await within( table ).findByText( 'Rollback of a one-off import' )
+		).toBeInTheDocument();
+		expect(
+			within( table ).getByText( 'One-off import' )
+		).toBeInTheDocument();
+		expect( table ).not.toHaveTextContent( 'Deleted template' );
+	} );
+
+	it( 'translates the summary counts in the imports context', async () => {
+		setLocaleData(
+			{
+				'imports\u0004%s failed': [
+					'%s Import fehlgeschlagen',
+					'%s Importe fehlgeschlagen',
+				],
+				'imports\u0004%s running': [
+					'%s Import läuft',
+					'%s Importe laufen',
+				],
+			},
+			'flux-importer'
+		);
+		answer( {} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( { id: 1, status: 'failed' } ),
+					job( { id: 2, status: 'running' } ),
+				] ) }
+			/>
+		);
+		const summary = document.querySelector( '.flux-imports-summary' );
+		await waitFor( () =>
+			expect( summary ).toHaveTextContent( '1 Import fehlgeschlagen' )
+		);
+		expect( summary ).toHaveTextContent( '1 Import läuft' );
+		setLocaleData( {}, 'flux-importer' );
 	} );
 
 	it( 'has no axe violations with the summary open', async () => {

@@ -1,4 +1,5 @@
 import { render } from '@testing-library/react';
+import { setLocaleData } from '@wordpress/i18n';
 import { RecordCounts } from '../RecordCounts.jsx';
 
 describe( 'RecordCounts', () => {
@@ -65,5 +66,26 @@ describe( 'RecordCounts', () => {
 		expect( container ).toHaveTextContent(
 			'2 updated · 1 deleted · 3 removed'
 		);
+	} );
+
+	it( 'translates "failed" in the records context, apart from the imports one', () => {
+		setLocaleData(
+			{
+				'records\u0004%s failed': [
+					'%s Datensatz fehlgeschlagen',
+					'%s Datensätze fehlgeschlagen',
+				],
+				'imports\u0004%s failed': [
+					'%s Import fehlgeschlagen',
+					'%s Importe fehlgeschlagen',
+				],
+			},
+			'flux-importer'
+		);
+		const { container } = render(
+			<RecordCounts counts={ { failed: 2 } } />
+		);
+		expect( container ).toHaveTextContent( '2 Datensätze fehlgeschlagen' );
+		setLocaleData( {}, 'flux-importer' );
 	} );
 } );

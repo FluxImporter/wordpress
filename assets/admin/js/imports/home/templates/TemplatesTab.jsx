@@ -5,7 +5,7 @@ import { formatNumber } from '../../ui/format.js';
 import { BookmarkIcon } from '../../ui/icons.jsx';
 import { EmptyState } from '../../ui/states.jsx';
 import { When } from '../../ui/When.jsx';
-import { WIZARD_URL } from '../links.js';
+import { WIZARD_URL, wizardFor } from '../links.js';
 import { TabContent, TabSummary } from '../TabContent.jsx';
 import { deleteTemplate, exportTemplate, saveJson } from './api.js';
 import { ImportTemplateDialog } from './ImportTemplateDialog.jsx';
@@ -230,9 +230,15 @@ function TemplatesTable( { items, onExport, onDelete } ) {
 							{ t.needsRemap ? (
 								<span className="description flux-imports-note">
 									{ __(
-										"It can't run until its target and fields are mapped to WordPress. For now, you can export or delete it.",
+										"It can't run until its target and fields are mapped to WordPress.",
 										'flux-importer'
-									) }
+									) }{ ' ' }
+									<a href={ wizardFor( t.id ) }>
+										{ __(
+											'Re-map it in the wizard',
+											'flux-importer'
+										) }
+									</a>
 								</span>
 							) : null }
 						</td>
@@ -249,6 +255,19 @@ function TemplatesTable( { items, onExport, onDelete } ) {
 							data-colname={ col.actions }
 							className="flux-imports-templates__actions"
 						>
+							{ t.needsRemap ? null : (
+								<a
+									className="button button-secondary"
+									href={ wizardFor( t.id ) }
+									aria-label={ sprintf(
+										/* translators: %s: the template's name. */
+										__( 'Use %s', 'flux-importer' ),
+										t.name
+									) }
+								>
+									{ __( 'Use', 'flux-importer' ) }
+								</a>
+							) }
 							<DropdownMenu
 								toggleProps={ {
 									'data-template-actions': t.id,
@@ -289,9 +308,9 @@ const returnTo = ( t ) =>
 
 /**
  * The Templates tab (Templates.dc.html; EmDash `home/templates/TemplatesTab.tsx`): Import a
- * template, the summary line, and each template with its target, revision and last change, and a
- * menu to export or delete it. A template imported from EmDash shows "Needs re-mapping" until
- * its targets are chosen (spec T11).
+ * template, the summary line, and each template with its target, revision and last change, Use
+ * (the wizard, opened on it) and a menu to export or delete it. A template imported from EmDash
+ * shows "Needs re-mapping" and links into the wizard, where its targets are chosen (Ruling 23).
  *
  * @param {Object} props
  * @param {Object} props.list      The templates, from `useList`.
@@ -446,15 +465,13 @@ export function TemplatesTab( { list, schedules = { items: [] } } ) {
 						icon={ <BookmarkIcon /> }
 						title={ __( 'No templates yet', 'flux-importer' ) }
 						text={ __(
-							'Save one from the wizard: Options, Save as template.',
+							'Save one from the wizard: tick Save as template under Options in Map.',
 							'flux-importer'
 						) }
 					>
-						{ WIZARD_URL ? (
-							<Button variant="secondary" href={ WIZARD_URL }>
-								{ __( 'Open the wizard', 'flux-importer' ) }
-							</Button>
-						) : null }
+						<Button variant="secondary" href={ WIZARD_URL }>
+							{ __( 'Open the wizard', 'flux-importer' ) }
+						</Button>
 					</EmptyState>
 				}
 				summary={

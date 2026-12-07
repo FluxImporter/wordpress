@@ -1,7 +1,7 @@
 import { __ } from '@wordpress/i18n';
 
 /**
- * Modal confirmation, following the DeleteConfirmDialog pattern from the importer list.
+ * Modal confirmation for the settings page: a title, one line, and a destructive action beside Cancel.
  *
  * @param {Object}   props               Props.
  * @param {string}   props.title         Dialog heading.

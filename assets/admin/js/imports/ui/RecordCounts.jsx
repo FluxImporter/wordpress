@@ -1,4 +1,4 @@
-import { __, _n, sprintf } from '@wordpress/i18n';
+import { __, _n, _nx, sprintf } from '@wordpress/i18n';
 import { formatNumber } from './format.js';
 
 /**
@@ -32,8 +32,9 @@ const COUNTS = {
 	removed: ( n ) =>
 		/* translators: %s: a number of entries an import moved to the Trash or unpublished, missing from its feed. */
 		_n( '%s removed', '%s removed', n, 'flux-importer' ),
-	/* translators: %s: a number of records. */
-	failed: ( n ) => _n( '%s failed', '%s failed', n, 'flux-importer' ),
+	failed: ( n ) =>
+		/* translators: %s: a number of records. */
+		_nx( '%s failed', '%s failed', n, 'records', 'flux-importer' ),
 };
 
 /** The order counts are read in, wherever they appear. */

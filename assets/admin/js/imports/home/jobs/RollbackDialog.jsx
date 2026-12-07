@@ -1,6 +1,7 @@
 import { Button, Modal, Spinner } from '@wordpress/components';
 import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
+import { pageData } from '../../api.js';
 import { formatNumber } from '../../ui/format.js';
 import { changeJob, rollbackJob } from './api.js';
 import { stepToEnd } from './steps.js';
@@ -14,11 +15,17 @@ const TILES = [
 	{
 		key: 'toDelete',
 		words: ( n ) => _n( 'to delete', 'to delete', n, 'flux-importer' ),
+		// With the Trash turned off (EMPTY_TRASH_DAYS 0) a deleted post is gone for good too.
 		hint: () =>
-			__(
-				'Created by this import. Posts go to the Trash; images and files it stored are deleted for good.',
-				'flux-importer'
-			),
+			pageData().trashOn
+				? __(
+						'Created by this import. Posts go to the Trash; images and files it stored are deleted for good.',
+						'flux-importer'
+				  )
+				: __(
+						'Created by this import. The Trash is turned off on this site, so posts are deleted for good, with images and files it stored.',
+						'flux-importer'
+				  ),
 	},
 	{
 		key: 'toRestore',

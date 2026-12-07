@@ -128,10 +128,10 @@ describe( 'Home', () => {
 		expect(
 			screen.getByRole( 'heading', { level: 1, name: 'Imports' } )
 		).toBeInTheDocument();
-		// No wizard until Task 15, so no New import that leads nowhere.
+		// New import opens the wizard (Task 15).
 		expect(
-			screen.queryByRole( 'link', { name: 'New import' } )
-		).not.toBeInTheDocument();
+			screen.getByRole( 'link', { name: 'New import' } )
+		).toHaveAttribute( 'href', 'admin.php?page=flux-importer&view=new' );
 		// The summary line says the count in words, zero parts dropped.
 		expect(
 			await screen.findByText(
@@ -183,8 +183,8 @@ describe( 'Home', () => {
 			)
 		).toBeInTheDocument();
 		expect(
-			screen.queryByRole( 'link', { name: 'New import' } )
-		).not.toBeInTheDocument();
+			screen.getByRole( 'link', { name: 'New import' } )
+		).toHaveAttribute( 'href', 'admin.php?page=flux-importer&view=new' );
 	} );
 
 	it( 'shows the empty state when the route does not exist yet', async () => {
@@ -239,9 +239,7 @@ describe( 'Home', () => {
 		render( <Home /> );
 
 		const alert = await findAlert();
-		expect( alert ).toHaveTextContent(
-			'The server answered with an error (HTTP 500).'
-		);
+		expect( alert ).toHaveTextContent( 'The server answered HTTP 500.' );
 		expect( alert ).not.toHaveTextContent( 'Secret detail' );
 	} );
 
@@ -374,12 +372,32 @@ describe( 'Home', () => {
 		answer( { ...EMPTY, jobs: rows( 2 ) } );
 		render( <Home /> );
 
-		expect( await findAlert() ).toHaveTextContent(
-			'Imports could not be loaded.'
+		const alert = await findAlert();
+		expect( alert ).toHaveTextContent( 'Imports could not be loaded.' );
+		// It answered, so "did not answer" would be wrong (Task 14 review).
+		expect( alert ).toHaveTextContent(
+			'The server answered, but not with a list.'
 		);
 	} );
 
-	it( 'offers no wizard from the Templates empty state yet', async () => {
+	it( 'says a page that is not JSON is not a list', async () => {
+		answer( {
+			...EMPTY,
+			jobs: {
+				reject: {
+					code: 'invalid_json',
+					message: 'The response is not a valid JSON response.',
+				},
+			},
+		} );
+		render( <Home /> );
+
+		expect( await findAlert() ).toHaveTextContent(
+			'The server answered, but not with a list.'
+		);
+	} );
+
+	it( 'offers the wizard from the Templates empty state', async () => {
 		answer( EMPTY );
 		openAt( '?page=flux-importer&tab=templates' );
 		render( <Home /> );
@@ -388,7 +406,12 @@ describe( 'Home', () => {
 			await screen.findByRole( 'heading', { name: 'No templates yet' } )
 		).toBeInTheDocument();
 		expect(
-			screen.queryByRole( 'link', { name: 'Open the wizard' } )
-		).not.toBeInTheDocument();
+			screen.getByText(
+				'Save one from the wizard: tick Save as template under Options in Map.'
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole( 'link', { name: 'Open the wizard' } )
+		).toHaveAttribute( 'href', 'admin.php?page=flux-importer&view=new' );
 	} );
 } );

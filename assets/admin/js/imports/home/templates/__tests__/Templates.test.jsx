@@ -540,7 +540,7 @@ describe( 'Templates tab', () => {
 		expect( cleared ).toHaveBeenCalledWith( '' );
 	} );
 
-	it( 'says what can be done with a template that needs re-mapping', () => {
+	it( 'points a template that needs re-mapping into the wizard', () => {
 		render(
 			<TemplatesTab
 				list={ ready( [ row( { needsRemap: true, target: null } ) ] ) }
@@ -550,9 +550,32 @@ describe( 'Templates tab', () => {
 
 		expect(
 			screen.getByText(
-				"It can't run until its target and fields are mapped to WordPress. For now, you can export or delete it."
+				"It can't run until its target and fields are mapped to WordPress.",
+				{ exact: false }
 			)
 		).toBeVisible();
+		expect(
+			screen.getByRole( 'link', { name: 'Re-map it in the wizard' } )
+		).toHaveAttribute(
+			'href',
+			'admin.php?page=flux-importer&view=new&template=t1'
+		);
+		expect(
+			screen.queryByRole( 'link', { name: 'Use Products' } )
+		).toBeNull();
+	} );
+
+	it( 'opens a runnable template in the wizard with Use', () => {
+		render(
+			<TemplatesTab list={ ready( [ row() ] ) } schedules={ SCHEDULES } />
+		);
+
+		expect(
+			screen.getByRole( 'link', { name: 'Use Products' } )
+		).toHaveAttribute(
+			'href',
+			'admin.php?page=flux-importer&view=new&template=t1'
+		);
 	} );
 
 	it( 'offers Import a template with no templates yet', () => {
