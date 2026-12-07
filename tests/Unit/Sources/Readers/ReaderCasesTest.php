@@ -40,7 +40,7 @@ final class ReaderCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(26, self::cases());
+        self::assertCount(27, self::cases());
     }
 
     #[DataProvider('cases')]

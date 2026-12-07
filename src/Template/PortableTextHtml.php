@@ -17,7 +17,11 @@ use Throwable;
  * paragraphs. Markup the sanitiser removes is reported with EmDash's codes (`removed_markup`, or `unknown_markup`
  * with `unknownMarkup: "fail"`), and EmDash's source limits apply.
  *
+ * `allowedTags` (Task 25, template-format.md §5) narrows what stays: a tag outside the list is unwrapped before
+ * anything else reads the HTML, its text kept, and the sanitiser gets the narrowed list (`narrowedTags()`).
+ *
  * @phpstan-type Issue array{code: string, message: string}
+ * @phpstan-type Open array{tag: string, kept: bool, pre: bool}
  */
 final class PortableTextHtml
 {
@@ -65,15 +69,68 @@ final class PortableTextHtml
         'LINK', 'META', 'BASE',
     ];
 
-    /** @var Closure(string): string */
+    /** The tags `allowedTags` may list (template-format.md §5), in the contract's order. */
+    public const ALLOWED_TAG_SET = [
+        'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'a', 'ul', 'ol', 'li', 'blockquote', 'h2', 'h3', 'h4', 'h5',
+        'h6', 'code', 'pre', 'hr', 'img',
+    ];
+
+    /**
+     * Elements that leave one space where they ended when `allowedTags` unwraps them, so words never join: every
+     * block-level or line-breaking element EmDash's converter knows (EmDash's `SPACED_WHEN_UNWRAPPED`, Ruling 40).
+     */
+    private const SPACED = [
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'div', 'section', 'article', 'main', 'header', 'footer', 'aside',
+        'nav', 'address', 'figure', 'figcaption', 'center', 'html', 'body', 'tr', 'dt', 'dd', 'caption', 'summary',
+        'legend', 'table', 'thead', 'tbody', 'tfoot', 'colgroup', 'dl', 'details', 'fieldset', 'hgroup', 'menu',
+        'dialog', 'search', 'br', 'hr', 'li', 'ul', 'ol', 'blockquote', 'pre', 'td', 'th',
+    ];
+
+    /** Elements with no content or closer. */
+    private const VOID = [
+        'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source',
+        'track', 'wbr',
+    ];
+
+    /** Openers that end an open `p`, as the HTML parser does. */
+    private const CLOSES_P = [
+        'address', 'article', 'aside', 'blockquote', 'center', 'details', 'dialog', 'dir', 'div', 'dl', 'fieldset',
+        'figcaption', 'figure', 'footer', 'header', 'hgroup', 'main', 'menu', 'nav', 'ol', 'p', 'search', 'section',
+        'summary', 'ul', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'listing', 'table', 'hr', 'xmp', 'li', 'dd', 'dt',
+    ];
+
+    /** Elements past which an open `p`, `li`, `dd` or `dt` isn't ended by a new opener. */
+    private const SCOPE = [
+        'table', 'td', 'th', 'caption', 'button', 'template', 'object', 'marquee', 'applet', 'ul', 'ol', 'dl',
+        'blockquote', 'section', 'article', 'aside', 'nav', 'header', 'footer', 'main', 'figure', 'details',
+        'fieldset', 'pre',
+    ];
+
+    /** @var Closure(string, ?list<string>): string */
     private readonly Closure $sanitize;
 
     /**
-     * @param (Closure(string): string)|null $sanitize The HTML sanitiser; `wp_kses_post` by default.
+     * @param (Closure(string, ?list<string>): string)|null $sanitize The HTML sanitiser, given the `allowedTags` list
+     *     (null without one): `wp_kses_post` by default, or `wp_kses` with the narrowed list (`narrowedTags()`).
      */
     public function __construct(?Closure $sanitize = null)
     {
-        $this->sanitize = $sanitize ?? static fn (string $html): string => wp_kses_post($html);
+        $this->sanitize = $sanitize ?? static fn (string $html, ?array $tags = null): string => null === $tags
+            ? wp_kses_post($html)
+            : wp_kses($html, self::narrowedTags(wp_kses_allowed_html('post'), array_values($tags)));
+    }
+
+    /**
+     * The sanitiser's tags narrowed to `allowedTags`: the tags both lists hold, each with the sanitiser's attributes,
+     * so the option never widens what `wp_kses_post` allows.
+     *
+     * @param  array<string, mixed> $post The sanitiser's tags, by name, with their attributes.
+     * @param  list<string>         $tags
+     * @return array<string, mixed>
+     */
+    public static function narrowedTags(array $post, array $tags): array
+    {
+        return array_intersect_key($post, array_flip($tags));
     }
 
     /**
@@ -98,7 +155,8 @@ final class PortableTextHtml
      * Converts one source value. HTML that leaves nothing once sanitised is empty (`html` null), as markup that
      * leaves no block is in EmDash.
      *
-     * @param  array<string, mixed> $options The mapping: `format`, `unknownMarkup`.
+     * @param  array<string, mixed> $options The mapping: `format`, `unknownMarkup`, `allowedTags`, `baseUrl`, `images`,
+     *     `imageErrors`.
      * @return array{html: ?string, errors: list<Issue>, warnings: list<Issue>}
      */
     public function convert(string $text, array $options): array
@@ -138,6 +196,22 @@ final class PortableTextHtml
                 'message' => 'The HTML could not be converted: WordPress\'s HTML API could not remove active content',
             ]], 'warnings' => []];
         }
+        $allowed = is_array($options['allowedTags'] ?? null)
+            ? array_values(array_unique(array_map('strval', $options['allowedTags'])))
+            : null;
+        $unwrapped = 0;
+        if (null !== $allowed) {
+            // Then every tag outside the list, before an image or link outside it is read (EmDash's `unwrapTags`).
+            $narrowed = self::unwrap($stripped['html'], $allowed);
+            if (null === $narrowed) {
+                return ['html' => null, 'errors' => [[
+                    'code' => 'portable_text_failed',
+                    'message' => 'The HTML could not be converted: WordPress\'s HTML API could not unwrap a tag',
+                ]], 'warnings' => []];
+            }
+            $stripped['html'] = $narrowed['html'];
+            $unwrapped = $narrowed['unwrapped'];
+        }
         // Each image's source and each link's address are settled on the HTML as written, before the sanitiser drops
         // what it doesn't allow (a `data:` placeholder, `srcset`), so a lazy image keeps its real source (fix round 1,
         // I1).
@@ -146,9 +220,18 @@ final class PortableTextHtml
             return ['html' => null, 'errors' => $addressed['errors'], 'warnings' => $addressed['warnings']];
         }
         $html = $addressed['html'];
-        $sanitized = ($this->sanitize)($html);
-        $removed = array_values(array_unique([...$stripped['removed'], ...self::removed($html, $sanitized)]));
+        $sanitized = ($this->sanitize)($html, $allowed);
         $clean = self::unread($sanitized, $addressed['images'], $addressed['warnings']);
+        if (null !== $allowed) {
+            $issue = self::narrowedIssue($unwrapped, $stripped['count'], self::removed($html, $sanitized), $options);
+            if (null !== $issue && 'unknown_markup' === $issue['code']) {
+                return ['html' => null, 'errors' => [$issue], 'warnings' => []];
+            }
+            $warnings = array_merge(null === $issue ? [] : [$issue], $addressed['warnings']);
+
+            return ['html' => '' === trim($clean) ? null : $clean, 'errors' => [], 'warnings' => $warnings];
+        }
+        $removed = array_values(array_unique([...$stripped['removed'], ...self::removed($html, $sanitized)]));
         $warnings = [];
         if ([] !== $removed) {
             $shown = array_slice($removed, 0, self::LISTED);
@@ -289,10 +372,10 @@ final class PortableTextHtml
 
     /**
      * Removes the active elements (`REMOVED`) with what is inside them, read with WordPress's HTML API, and cuts the
-     * HTML at an unfinished token. Returns the HTML and the tags removed (`<script>`), or null when the API couldn't
-     * remove one or read where the unfinished token starts.
+     * HTML at an unfinished token. Returns the HTML, the tags removed (`<script>`) and how many elements went, or null
+     * when the API couldn't remove one or read where the unfinished token starts.
      *
-     * @return array{html: string, removed: list<string>}|null
+     * @return array{html: string, removed: list<string>, count: int}|null
      */
     private static function strip(string $html): ?array
     {
@@ -305,7 +388,7 @@ final class PortableTextHtml
             }
         }
         if (! $found) {
-            return ['html' => $html, 'removed' => []];
+            return ['html' => $html, 'removed' => [], 'count' => 0];
         }
         $tags = new HtmlTags($html);
         while ($tags->next_tag()) {
@@ -331,10 +414,272 @@ final class PortableTextHtml
             if (isset(self::REMOVED[$cut['tag']])) {
                 $removed[] = '<' . strtolower($cut['tag']) . '>';
             }
-            return ['html' => $cut['html'], 'removed' => array_values(array_unique($removed))];
+            return [
+                'html' => $cut['html'],
+                'removed' => array_values(array_unique($removed)),
+                'count' => count($removed),
+            ];
         }
 
-        return ['html' => $tags->get_updated_html(), 'removed' => array_values(array_unique($removed))];
+        return [
+            'html' => $tags->get_updated_html(),
+            'removed' => array_values(array_unique($removed)),
+            'count' => count($removed),
+        ];
+    }
+
+    /**
+     * The field's one warning under `allowedTags` (EmDash's wording, which counts the elements unwrapped and the active
+     * content removed), followed by the markup the sanitiser removed besides; `unknown_markup` with
+     * `unknownMarkup: "fail"`. Null when nothing went.
+     *
+     * @param  list<string>         $sanitised What the sanitiser removed (`removed()`).
+     * @param  array<string, mixed> $options
+     * @return Issue|null
+     */
+    private static function narrowedIssue(int $unwrapped, int $removed, array $sanitised, array $options): ?array
+    {
+        $parts = [];
+        if ($unwrapped > 0) {
+            $parts[] = sprintf('Kept the text of %s outside allowedTags', self::plural($unwrapped, 'element'));
+        }
+        if ($removed > 0) {
+            $parts[] = sprintf('removed %s of active content with its text', self::plural($removed, 'element'));
+        }
+        if ([] !== $sanitised) {
+            $shown = array_slice($sanitised, 0, self::LISTED);
+            $more = count($sanitised) - count($shown);
+            $parts[] = 'removed markup WordPress does not allow: ' . implode(', ', $shown)
+                . ($more > 0 ? sprintf(' and %d more', $more) : '');
+        }
+        if ([] === $parts) {
+            return null;
+        }
+        $message = implode('; ', $parts);
+
+        return [
+            'code' => 'fail' === ($options['unknownMarkup'] ?? 'warn') ? 'unknown_markup' : 'removed_markup',
+            'message' => ucfirst($message),
+        ];
+    }
+
+    /**
+     * Applies `allowedTags` (template-format.md §5; EmDash's `unwrapTags`, Ruling 40), read with WordPress's HTML API:
+     * each element whose tag isn't listed loses its opener and closer and keeps its content. One that is block-level
+     * or line-breaking (`SPACED`) leaves a space where it ended, so words don't join; inside a kept `pre` nothing is
+     * added except for a `br`, which leaves the newline the `pre` would have given it. Elements end where the HTML
+     * parser ends them, as EmDash's `parse5` does for the common cases: at their closer, at the opener that closes an
+     * open `p`, `li`, `dd`, `dt` or heading, at a closer of an element around them, or at the end; a `tr` or cell
+     * written straight in a `table` gets the `tbody` (and `tr`) the parser adds. Active content is already gone
+     * (`strip()`). Returns the HTML and how many elements were unwrapped, or null when the API couldn't remove a tag
+     * or read where an unfinished token starts.
+     *
+     * @param  list<string> $allowed
+     * @return array{html: string, unwrapped: int}|null
+     */
+    private static function unwrap(string $html, array $allowed): ?array
+    {
+        preg_match_all('/<\/?([a-zA-Z][^\s\/>]*)/', $html, $names);
+        if ([] === array_diff(array_map('strtolower', $names[1]), $allowed)) {
+            return ['html' => $html, 'unwrapped' => 0];
+        }
+        $keep = array_flip($allowed);
+        $tags = new HtmlTags($html);
+        // The open elements, innermost last; `pre` when one is inside a kept `pre`.
+        $open = [];
+        $count = 0;
+        // Whether an opener came yet: parse5 reads a fragment in a `template`, where a closer before any opener is
+        // ignored, and after one as in a body, where `</p>` is an empty paragraph and `</br>` a `br`.
+        $body = false;
+        while ($tags->next_tag(['tag_closers' => 'visit'])) {
+            $tag = strtolower((string) $tags->get_tag());
+            $kept = isset($keep[$tag]);
+            if (in_array($tag, ['html', 'head', 'body'], true)) {
+                // The parser ignores them inside a fragment.
+                if (! $kept && ! $tags->removeTag()) {
+                    return null;
+                }
+                continue;
+            }
+            // Later WordPress versions read `</br>` as a `br` opener themselves; the source says what was written.
+            $closer = $tags->is_tag_closer() || str_starts_with((string) $tags->token(), '</');
+            if ($closer && 'br' === $tag && $body) {
+                $closer = false;
+            }
+            $body = $body || ! $closer;
+            if ($closer) {
+                $at = self::lastOpen($open, [$tag]);
+                if (null === $at && 'p' === $tag && $body) {
+                    // A `</p>` with no `p` open is an empty paragraph.
+                    $count += self::push($open, 'p', $kept);
+                    $at = count($open) - 1;
+                }
+                if (null === $at) {
+                    if (! $kept && ! $tags->removeTag()) {
+                        return null;
+                    }
+                    continue;
+                }
+                // The elements inside it end here too, then it does.
+                $ended = self::end($open, $at + 1);
+                $ended .= self::end($open, $at);
+                $done = $kept
+                    ? '' === $ended || $tags->insertBefore($ended)
+                    : $tags->removeTag($ended);
+                if (! $done) {
+                    return null;
+                }
+                continue;
+            }
+            $ended = self::implied($tag, $open, $keep, $count);
+            if (in_array($tag, self::VOID, true)) {
+                if (! $kept) {
+                    ++$count;
+                    $ended .= self::inKeptPre($open)
+                        ? ('br' === $tag ? "\n" : '')
+                        : (in_array($tag, self::SPACED, true) ? ' ' : '');
+                }
+            } else {
+                $count += self::push($open, $tag, $kept);
+            }
+            $done = $kept
+                ? '' === $ended || $tags->insertBefore($ended)
+                : $tags->removeTag($ended);
+            if (! $done) {
+                return null;
+            }
+        }
+        if ($tags->paused_at_incomplete_token()) {
+            // An unfinished tag or comment at the end gives no element: the parser drops it.
+            $cut = $tags->cutIncomplete();
+            if (null === $cut) {
+                return null;
+            }
+            $html = $cut['html'];
+        } else {
+            $html = $tags->get_updated_html();
+        }
+
+        return ['html' => $html . self::end($open, 0), 'unwrapped' => $count];
+    }
+
+    /**
+     * Opens an element; 1 when it is unwrapped (counted), else 0.
+     *
+     * @param list<Open> $open
+     */
+    private static function push(array &$open, string $tag, bool $kept): int
+    {
+        $open[] = ['tag' => $tag, 'kept' => $kept, 'pre' => self::inKeptPre($open)];
+
+        return $kept ? 0 : 1;
+    }
+
+    /**
+     * Whether what comes next is inside a kept `pre`.
+     *
+     * @param list<Open> $open
+     */
+    private static function inKeptPre(array $open): bool
+    {
+        $top = [] === $open ? null : $open[count($open) - 1];
+
+        return null !== $top && ($top['pre'] || ($top['kept'] && 'pre' === $top['tag']));
+    }
+
+    /**
+     * Ends the open elements from `$from` up, innermost first, and returns what they leave: a space for each unwrapped
+     * `SPACED` element outside a kept `pre`.
+     *
+     * @param list<Open> $open
+     */
+    private static function end(array &$open, int $from): string
+    {
+        $left = '';
+        for ($n = count($open); $n > $from; --$n) {
+            $element = array_pop($open);
+            if (
+                null !== $element && ! $element['kept'] && ! $element['pre']
+                && in_array($element['tag'], self::SPACED, true)
+            ) {
+                $left .= ' ';
+            }
+        }
+
+        return $left;
+    }
+
+    /**
+     * Ends the open elements an opener of `$tag` ends, as the HTML parser does, and returns what they leave: the open
+     * `li` (for an `li`), `dd` or `dt` (for either), an open `p` (for a block opener), a heading (for a heading), and
+     * the table parts a new row, cell or section ends. A row or cell written straight in a `table` or section gets
+     * the `tbody` and `tr` the parser adds, counted in `$count` as they are unwrapped.
+     *
+     * @param list<Open>         $open
+     * @param array<string, int> $keep
+     */
+    private static function implied(string $tag, array &$open, array $keep, int &$count): string
+    {
+        $left = '';
+        if (in_array($tag, ['li', 'dd', 'dt'], true)) {
+            $at = self::lastOpen($open, 'li' === $tag ? ['li'] : ['dd', 'dt'], true);
+            $left .= null === $at ? '' : self::end($open, $at);
+        }
+        if (in_array($tag, self::CLOSES_P, true)) {
+            $at = self::lastOpen($open, ['p'], true);
+            $left .= null === $at ? '' : self::end($open, $at);
+        }
+        $headings = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+        $n = count($open);
+        if (in_array($tag, $headings, true) && $n > 0 && in_array($open[$n - 1]['tag'], $headings, true)) {
+            $left .= self::end($open, $n - 1);
+        }
+        // What each table part goes in: a cell in a row, a row in a section, a section in the table.
+        $parents = [
+            'td' => ['tr', 'tbody', 'thead', 'tfoot', 'table'],
+            'th' => ['tr', 'tbody', 'thead', 'tfoot', 'table'],
+            'tr' => ['tbody', 'thead', 'tfoot', 'table'],
+            'tbody' => ['table'],
+            'thead' => ['table'],
+            'tfoot' => ['table'],
+        ];
+        $table = isset($parents[$tag]) ? self::lastOpen($open, ['table']) : null;
+        if (null === $table) {
+            return $left;
+        }
+        $at = max($table, self::lastOpen($open, $parents[$tag]) ?? $table);
+        $left .= self::end($open, $at + 1);
+        $in = $open[$at]['tag'] ?? 'table';
+        if (in_array($tag, ['td', 'th', 'tr'], true) && 'table' === $in) {
+            $count += self::push($open, 'tbody', isset($keep['tbody']));
+            $in = 'tbody';
+        }
+        if (in_array($tag, ['td', 'th'], true) && 'tr' !== $in) {
+            $count += self::push($open, 'tr', isset($keep['tr']));
+        }
+
+        return $left;
+    }
+
+    /**
+     * The index of the innermost open element named one of `$names`, or null; with `$scoped`, none past a `SCOPE`
+     * element (other than one of `$names`).
+     *
+     * @param list<Open>   $open
+     * @param list<string> $names
+     */
+    private static function lastOpen(array $open, array $names, bool $scoped = false): ?int
+    {
+        for ($i = count($open) - 1; $i >= 0; --$i) {
+            if (in_array($open[$i]['tag'], $names, true)) {
+                return $i;
+            }
+            if ($scoped && in_array($open[$i]['tag'], self::SCOPE, true)) {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     /**

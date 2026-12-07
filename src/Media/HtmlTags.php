@@ -37,9 +37,10 @@ final class HtmlTags extends WP_HTML_Tag_Processor
     /**
      * Removes the tag the processor stands on, from the HTML `get_updated_html()` returns: a void element (`<img>`),
      * or one the processor reads whole with its content and closer (`<script>`, `<style>`, `<iframe>`), or an opener or
-     * closer alone, to unwrap its element. False, with nothing removed, when its span doesn't hold the tag.
+     * closer alone, to unwrap its element. `$with` takes its place: the separator an unwrapped block leaves (Task 25).
+     * False, with nothing removed, when its span doesn't hold the tag.
      */
-    public function removeTag(): bool
+    public function removeTag(string $with = ''): bool
     {
         $this->room();
         $span = $this->span();
@@ -51,7 +52,7 @@ final class HtmlTags extends WP_HTML_Tag_Processor
         if (null === $length) {
             return false;
         }
-        $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $length, '');
+        $this->lexical_updates[] = new WP_HTML_Text_Replacement($span->start, $length, $with);
 
         return true;
     }

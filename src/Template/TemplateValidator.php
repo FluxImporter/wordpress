@@ -777,6 +777,7 @@ final class TemplateValidator
                 'images' => $enum(['import', 'skip']),
                 'imageErrors' => $enum(['drop', 'fail']),
                 'unknownMarkup' => $enum(['warn', 'fail']),
+                'allowedTags' => fn (mixed $v, string $p) => $this->allowedTags($v, $p, $m['format'] ?? null),
             ],
             'blocks' => ['layout' => fn (mixed $v, string $p) => $this->layout($v, $p)],
             default => [],
@@ -803,6 +804,34 @@ final class TemplateValidator
                     break;
                 }
             }
+        }
+
+        return $ok;
+    }
+
+    /**
+     * A `portableText` mapping's `allowedTags` (template-format.md §5; EmDash's schema): a list of names from
+     * `PortableTextHtml::ALLOWED_TAG_SET`, each problem at its index, and only with `format` `html` or `markdown`.
+     */
+    private function allowedTags(mixed $value, string $path, mixed $format): bool
+    {
+        if (! is_array($value) || ! array_is_list($value)) {
+            $this->problem($path, 'Invalid input: expected array, received ' . self::kind($value));
+            return false;
+        }
+        $ok = true;
+        foreach ($value as $i => $tag) {
+            $at = self::join($path, (string) $i);
+            if (! $this->string($tag, $at)) {
+                $ok = false;
+            } elseif (! in_array($tag, PortableTextHtml::ALLOWED_TAG_SET, true)) {
+                $this->problem($at, 'Not a tag allowedTags accepts (see template-format.md section 5)');
+                $ok = false;
+            }
+        }
+        if ('text' === $format) {
+            $this->problem($path, 'allowedTags needs format "html" or "markdown"');
+            $ok = false;
         }
 
         return $ok;

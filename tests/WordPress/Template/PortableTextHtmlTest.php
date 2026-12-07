@@ -292,4 +292,133 @@ final class PortableTextHtmlTest extends TestCase
         self::assertNotSame([], $out['warnings']);
         self::assertSame(['removed_markup'], array_values(array_unique(array_column($out['warnings'], 'code'))));
     }
+
+    // allowedTags (Task 25, template-format.md §5; EmDash Task 36 and Ruling 40). The shared cases are in
+    // AllowedTagsCasesTest.
+
+    public function test_tag_outside_list_unwrapped_text_kept_removed_markup(): void
+    {
+        $out = self::convert('<h2>Hi</h2><p>x <span>y</span></p><H3 class="t">z</H3>', ['allowedTags' => ['p']]);
+
+        self::assertSame('Hi <p>x y</p>z ', $out['html']);
+        self::assertSame([], $out['errors']);
+        self::assertSame([[
+            'code' => 'removed_markup',
+            'message' => 'Kept the text of 3 elements outside allowedTags',
+        ]], $out['warnings'], 'one warning, however many tags were unwrapped');
+    }
+
+    public function test_unknown_markup_fail_fails_record(): void
+    {
+        $failed = self::convert('<h2>Hi</h2><p>x</p>', ['allowedTags' => ['p'], 'unknownMarkup' => 'fail']);
+        $clean = self::convert('<p>x</p>', ['allowedTags' => ['p'], 'unknownMarkup' => 'fail']);
+
+        self::assertNull($failed['html']);
+        self::assertSame([[
+            'code' => 'unknown_markup',
+            'message' => 'Kept the text of 1 element outside allowedTags',
+        ]], $failed['errors']);
+        self::assertSame([], $failed['warnings']);
+        self::assertSame(['html' => '<p>x</p>', 'errors' => [], 'warnings' => []], $clean);
+    }
+
+    public function test_allowed_tags_narrow_kses(): void
+    {
+        // The listed tags keep wp_kses_post's attributes for them, and lose the rest as without allowedTags.
+        $out = self::convert(
+            '<p class="lead" onclick="x()">a <a href="https://x.test/" title="T" target="_blank">b</a> '
+            . '<strong class="s">c</strong></p>',
+            ['allowedTags' => ['p', 'a']],
+        );
+
+        self::assertSame(
+            '<p class="lead">a <a href="https://x.test/" title="T" target="_blank">b</a> c</p>',
+            $out['html'],
+        );
+        self::assertSame([[
+            'code' => 'removed_markup',
+            'message' => 'Kept the text of 1 element outside allowedTags; removed markup WordPress does not allow: '
+                . 'onclick on <p>',
+        ]], $out['warnings']);
+    }
+
+    public function test_never_widens_wp_kses_post(): void
+    {
+        $narrow = static function (array $tags, string $context): array {
+            if ('post' === $context) {
+                unset($tags['u']);
+            }
+            return $tags;
+        };
+        add_filter('wp_kses_allowed_html', $narrow, 10, 2);
+        try {
+            $out = self::convert('<p><u>a</u> <s>b</s></p>', ['allowedTags' => ['p', 'u']]);
+        } finally {
+            remove_filter('wp_kses_allowed_html', $narrow, 10);
+        }
+
+        self::assertSame('<p>a b</p>', $out['html'], 'a tag wp_kses_post removes stays removed when listed');
+        self::assertSame([[
+            'code' => 'removed_markup',
+            'message' => 'Kept the text of 1 element outside allowedTags; removed markup WordPress does not allow: <u>',
+        ]], $out['warnings']);
+    }
+
+    public function test_unwrapped_blocks_leave_one_space_and_inline_tags_none(): void
+    {
+        // Ruling 40: words never join where a block or line-breaking element was unwrapped.
+        $out = self::convert(
+            '<ul><li>one</li><li>t<b>w</b>o</li></ul><div>a<br>b</div><table><tr><td>c</td><td>d</td></tr></table>e',
+            ['allowedTags' => []],
+        );
+
+        self::assertSame('one t' . 'wo  a b c d    e', $out['html']);
+    }
+
+    public function test_elements_left_open_end_where_the_parser_ends_them(): void
+    {
+        $out = self::convert('<p>one<p>two<ul><li>a<li>b</ul><dl><dt>c<dd>d</dl>', ['allowedTags' => []]);
+
+        self::assertSame('one two a b  c d  ', $out['html']);
+        self::assertSame(
+            'Kept the text of 8 elements outside allowedTags',
+            $out['warnings'][0]['message'] ?? null,
+        );
+    }
+
+    public function test_unwrapped_br_inside_kept_pre_is_a_newline(): void
+    {
+        $out = self::convert('<pre>one<br>two<BR/>three<span><br></span>four<div>5</div></pre>a<br>b', [
+            'allowedTags' => ['pre'],
+        ]);
+
+        self::assertSame("<pre>one\ntwo\nthree\nfour5</pre>a b", $out['html']);
+        self::assertSame('Kept the text of 6 elements outside allowedTags', $out['warnings'][0]['message'] ?? null);
+    }
+
+    public function test_active_content_goes_with_its_text_and_is_counted(): void
+    {
+        $out = self::convert(
+            '<h2>a</h2><script>x()</script><iframe>inner</iframe><form><input>fx</form><noscript><img src="https://t.test/i.png"></noscript>',
+            ['allowedTags' => ['p', 'img']],
+        );
+
+        self::assertSame('a ', $out['html']);
+        self::assertSame([[
+            'code' => 'removed_markup',
+            'message' => 'Kept the text of 1 element outside allowedTags; removed 4 elements of active content with '
+                . 'its text',
+        ]], $out['warnings']);
+    }
+
+    public function test_an_image_outside_the_list_is_left_out_before_its_address_is_read(): void
+    {
+        $out = self::convert('<p><img src="pics/a.png"><a href="rel">r</a> t</p>', [
+            'allowedTags' => ['p'],
+            'baseUrl' => null,
+        ]);
+
+        self::assertSame('<p>r t</p>', $out['html']);
+        self::assertSame(['removed_markup'], array_column($out['warnings'], 'code'), 'no image_dropped, no link_dropped');
+    }
 }

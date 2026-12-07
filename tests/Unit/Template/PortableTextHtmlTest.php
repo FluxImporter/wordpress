@@ -88,4 +88,63 @@ final class PortableTextHtmlTest extends TestCase
 
         self::assertNull(PortableTextHtml::sourceProblem(str_repeat('a', 512 * 1024), 'text'));
     }
+
+    // allowedTags (Task 25, template-format.md §5). Unwrapping a tag needs WordPress's HTML API, so the real-WordPress
+    // suite's PortableTextHtmlTest and AllowedTagsCasesTest have those cases; these need no tag unwrapped.
+
+    public function test_allowed_tags_narrow_kses(): void
+    {
+        $post = [
+            'p' => ['class' => true, 'id' => true],
+            'a' => ['href' => true, 'title' => true],
+            'strong' => [],
+            'div' => ['class' => true],
+        ];
+
+        self::assertSame(
+            ['p' => ['class' => true, 'id' => true], 'a' => ['href' => true, 'title' => true]],
+            PortableTextHtml::narrowedTags($post, ['a', 'p', 'p', 'u']),
+            'only the tags both lists hold, with the sanitiser\'s attributes, in its order',
+        );
+        self::assertSame([], PortableTextHtml::narrowedTags($post, []));
+
+        $seen = [];
+        $spy = new PortableTextHtml(static function (string $html, ?array $tags = null) use (&$seen): string {
+            $seen[] = $tags;
+
+            return $html;
+        });
+        $spy->convert('<p>a <strong>b</strong></p>', ['format' => 'html', 'allowedTags' => ['strong', 'p', 'p']]);
+        $spy->convert('<p>a</p>', ['format' => 'html']);
+        $spy->convert("*a*\n", ['format' => 'markdown', 'allowedTags' => ['em', 'p']]);
+
+        self::assertSame([['strong', 'p'], null, ['em', 'p']], $seen, 'the sanitiser gets the list; none without one');
+    }
+
+    public function test_never_widens_wp_kses_post(): void
+    {
+        // A sanitiser whose own list has no <u>: listing u doesn't bring it back.
+        $html = new PortableTextHtml(static function (string $html, ?array $tags = null): string {
+            $own = ['p', 'strong', 'em', 'br', 'a'];
+            $keep = null === $tags ? $own : array_intersect($own, $tags);
+
+            return strip_tags($html, array_map(static fn (string $t): string => '<' . $t . '>', $keep));
+        });
+
+        $out = $html->convert('<p><u>a</u> b</p>', ['format' => 'html', 'allowedTags' => ['p', 'u']]);
+
+        self::assertSame('<p>a b</p>', $out['html']);
+        self::assertSame([[
+            'code' => 'removed_markup',
+            'message' => 'Removed markup WordPress does not allow: <u>',
+        ]], $out['warnings']);
+
+        $failed = $html->convert('<p><u>a</u> b</p>', [
+            'format' => 'html',
+            'allowedTags' => ['p', 'u'],
+            'unknownMarkup' => 'fail',
+        ]);
+        self::assertNull($failed['html']);
+        self::assertSame('unknown_markup', $failed['errors'][0]['code'] ?? null);
+    }
 }
