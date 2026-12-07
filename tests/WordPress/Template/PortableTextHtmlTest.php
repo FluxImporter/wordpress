@@ -592,6 +592,7 @@ final class PortableTextHtmlTest extends TestCase
             '"text" has no limit',
         );
     }
+
     public function test_html_comments_are_dropped_before_kses(): void
     {
         // EmDash's parser drops a comment with what is written inside it; kses would show it as escaped text.
@@ -624,5 +625,42 @@ final class PortableTextHtmlTest extends TestCase
         );
         // A comment-like run inside an attribute or raw text is no comment.
         self::assertStringContainsString('!-- x --', (string) self::convert('<p title="<!-- x -->">y</p>')['html']);
+    }
+
+    /**
+     * The tokens the HTML parser reads as a comment or ignores, in a mapping without `allowedTags`. WordPress 7.1 reads
+     * `<?php ?>` as a processing instruction, earlier versions as a bogus comment; parse5 (EmDash) as a bogus comment.
+     * A bogus comment ends at the first `>`, so what follows a `>` inside CDATA is text, as in EmDash.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function nonContent(): array
+    {
+        return [
+            'processing instruction' => ['<p>a<?php echo 1; ?>b</p>', '<p>ab</p>'],
+            'processing instruction, no ?' => ['<p>a<?php echo 1;>b</p>', '<p>ab</p>'],
+            'xml declaration and other targets' => ['<?xml version="1.0"?><p>a<?x-y z?>b<?_ ?>c</p>', '<p>abc</p>'],
+            'processing instruction left open' => ['<p>a</p><?php echo 1;', '<p>a</p>'],
+            'short comments' => ['<p>a<!-->b<!--->c<!---->d</p>', '<p>abcd</p>'],
+            'comment ended by --!>' => ['<p>a<!-- <b>x</b> --!>b</p>', '<p>ab</p>'],
+            'conditional comment' => ['<!--[if IE]><p>old</p><![endif]--><p>a</p>', '<p>a</p>'],
+            'downlevel-revealed conditional' => ['<![if !IE]><p>b</p><![endif]>', '<p>b</p>'],
+            'cdata' => ['<p>a<![CDATA[x]]>b</p>', '<p>ab</p>'],
+            'cdata ends at its first >' => ['<p>a<![CDATA[ <b>x</b> ]]>b</p>', '<p>ax</b> ]]&gt;b</p>'],
+            'doctype' => ['<!DOCTYPE html><p>a</p>', '<p>a</p>'],
+            'closer comments' => ['<p>a</3>b</>c</ x>d</p>', '<p>abcd</p>'],
+            // WordPress 6.5 reads `</3>` up to the next `>`, or stops at it as unfinished when there is none.
+            'one-character closer comments' => ['<p>a</3><b>b</b></ >c</p><p>d</p></3>e', '<p>a<b>b</b>c</p><p>d</p>e'],
+            'markdown processing instruction' => ["a <?php echo 1; ?> b\n", "<p>a  b</p>\n"],
+        ];
+    }
+
+    #[DataProvider('nonContent')]
+    public function test_non_content_tokens_are_dropped_before_kses(string $html, string $expected): void
+    {
+        $format = str_starts_with($html, 'a <?php') ? 'markdown' : 'html';
+        $out = self::convert($html, ['format' => $format]);
+
+        self::assertSame([$expected, [], []], [$out['html'], $out['errors'], $out['warnings']]);
     }
 }

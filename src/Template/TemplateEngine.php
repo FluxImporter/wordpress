@@ -70,7 +70,8 @@ final class TemplateEngine
 
     /**
      * Whether the template's filter keeps the record (EmDash's `filterRecord`, as the `minRecords` count reads it):
-     * true without a filter; false when the filter drops it, fails or gives something other than true or false.
+     * true without a filter; false when the filter drops it, fails or gives something other than true or false. The
+     * same rule as the filter step of `mapRecord()`, which also says why: change the two together.
      */
     public function keeps(Template $t, mixed $record): bool
     {
@@ -88,6 +89,7 @@ final class TemplateEngine
         $out = new MappedRecord();
         $filter = $t->filter();
         if (null !== $filter) {
+            // The rule `keeps()` applies too, for the minRecords count: change the two together.
             $result = $this->evaluate($t, 'source.filter', $filter, $record);
             if (! $result->ok) {
                 $out->addError('filter', $result->limit ? 'expr_limit' : 'filter_error', $result->message);
