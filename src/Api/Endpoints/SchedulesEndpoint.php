@@ -6,10 +6,14 @@ namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Jobs\JobRepository;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\MinRecords;
 use FluxImporter\Jobs\Rules;
+use FluxImporter\Notifications\NotificationRepository;
+use FluxImporter\Notifications\NotifySetting;
 use FluxImporter\Schedules\CronSyntax;
+use FluxImporter\Schedules\RunVerdict;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Storage\Repositories\SourceRepository;
@@ -46,6 +50,8 @@ final class SchedulesEndpoint extends BaseEndpoint
         'rolled_back'        => 'an import it ran was rolled back',
         'missing_refused'    => 'too many entries were missing from the feed',
         'empty_feed'         => 'the feed was empty',
+        // WordPress Task 27 (EmDash Task 31): a run that failed `TOO_FEW_RECORDS` after reading records.
+        'too_few_records'    => 'the source had too few records',
     ];
 
     /** The answer to a `missing` that is no setting (EmDash's `scheduleMissing` schema). */
@@ -53,12 +59,17 @@ final class SchedulesEndpoint extends BaseEndpoint
 
     private const WRITE_ATTEMPTS = 5;
 
+    /** The runs the run log shows (WordPress plan, Task 17: "a schedule's last 10 runs"). */
+    public const RUNS_SHOWN = 10;
+
     public function __construct(
         private readonly ScheduleRepository $schedules,
         private readonly TemplateRepository $templates,
         private readonly SourceRepository $sources,
         private readonly TemplateValidator $validator,
-        private readonly Scheduler $scheduler
+        private readonly Scheduler $scheduler,
+        private readonly ?JobRepository $jobs = null,
+        private readonly ?NotificationRepository $notifications = null
     ) {
     }
 
@@ -72,6 +83,7 @@ final class SchedulesEndpoint extends BaseEndpoint
         $this->registerRoute($id, ['methods' => 'PATCH, PUT, POST', 'callback' => [$this, 'update']]);
         $this->registerRoute($id, ['methods' => 'DELETE', 'callback' => [$this, 'delete']]);
         $this->registerRoute($id . '/run', ['methods' => 'POST', 'callback' => [$this, 'run']]);
+        $this->registerRoute($id . '/runs', ['methods' => 'GET', 'callback' => [$this, 'runs']]);
     }
 
     public function list(): WP_REST_Response
@@ -113,6 +125,11 @@ final class SchedulesEndpoint extends BaseEndpoint
         if (array_key_exists('minRecords', $body) && null !== MinRecords::problem($body['minRecords'])) {
             return $this->error('invalid_options', MinRecords::RULE, 400);
         }
+        // WordPress Task 27 (EmDash Task 31): who is emailed, and when a run's summary goes.
+        $notifyProblem = array_key_exists('notify', $body) ? NotifySetting::problem($body['notify']) : null;
+        if (null !== $notifyProblem) {
+            return $this->error('invalid_options', $notifyProblem, 400);
+        }
         if (null !== $this->schedules->findByName($name)) {
             return $this->taken($name);
         }
@@ -150,6 +167,7 @@ final class SchedulesEndpoint extends BaseEndpoint
             'publish'          => $flags['publish'] ?? true,
             'missing'          => $missing,
             'minRecords'       => MinRecords::of($body['minRecords'] ?? null),
+            'notify'           => NotifySetting::of($body['notify'] ?? null),
             'enabled'          => $enabled,
             'nextRunAt'        => $enabled ? $this->scheduler->nextRunAt($cron) : null,
             'armedBy'          => $user,
@@ -208,6 +226,11 @@ final class SchedulesEndpoint extends BaseEndpoint
         if ($minGiven && null !== $body['minRecords'] && null !== MinRecords::problem($body['minRecords'])) {
             return $this->error('invalid_options', MinRecords::RULE, 400);
         }
+        $notifyGiven = array_key_exists('notify', $body);
+        $notifyProblem = $notifyGiven && null !== $body['notify'] ? NotifySetting::problem($body['notify']) : null;
+        if (null !== $notifyProblem) {
+            return $this->error('invalid_options', $notifyProblem, 400);
+        }
         // `null` removes it; what the schedule runs changes with it (an open job keeps the limit it was made with).
         $missing = $missingGiven ? $body['missing'] : $first['missing'];
         $missingChanged = $missing !== $first['missing'];
@@ -251,6 +274,10 @@ final class SchedulesEndpoint extends BaseEndpoint
         if ($minGiven) {
             // Not a move (EmDash `updateSchedule`): an open job keeps the minimum it was created with; null removes it.
             $patch['minRecords'] = MinRecords::of($body['minRecords']);
+        }
+        if ($notifyGiven) {
+            // Not a move either (EmDash `updateSchedule`): the scheduler reads it when a run ends; null removes it.
+            $patch['notify'] = NotifySetting::of($body['notify']);
         }
         if ($sourceMoving || $enabling) {
             $source = $this->checkedSource($sourceId);
@@ -325,6 +352,8 @@ final class SchedulesEndpoint extends BaseEndpoint
                 return $this->busy($row);
             }
             if ($this->schedules->delete($id, (int) $row['version'])) {
+                // Its alerts about launches go with it; its jobs keep theirs until retention deletes the jobs.
+                $this->notifications?->deleteSchedule($id);
                 return new WP_REST_Response(['deleted' => true]);
             }
         }
@@ -376,6 +405,57 @@ final class SchedulesEndpoint extends BaseEndpoint
     }
 
     /**
+     * `GET schedules/<id>/runs` (WordPress Task 27, the run log): the schedule's last `RUNS_SHOWN` runs, newest first,
+     * each `{jobId, at, outcome, counters, notified?}` as EmDash's `RunEntry`, and `alerts`, its emails about launches
+     * that made no job, newest first. `notified` says who was emailed about the run's latest ending, and whether it
+     * went.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function runs(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = $this->routeParam($request, 'id');
+        if (null === $this->schedules->find($id)) {
+            return $this->notFound();
+        }
+        $runs = [];
+        foreach (null === $this->jobs ? [] : $this->jobs->finishedOfSchedule($id, self::RUNS_SHOWN) as $job) {
+            $at = (string) ($job['finishedAt'] ?? $job['updatedAt']);
+            $counters = $job['counters'];
+            $entry = [
+                'jobId'    => (int) $job['id'],
+                'at'       => $at,
+                'outcome'  => RunVerdict::of($job)['outcome'] ?? (string) $job['status'],
+                'counters' => [
+                    'created'   => (int) ($counters['created'] ?? 0),
+                    'updated'   => (int) ($counters['updated'] ?? 0),
+                    'unchanged' => (int) ($counters['unchanged'] ?? 0),
+                    'failed'    => (int) ($counters['failed'] ?? 0),
+                    'conflict'  => (int) ($counters['conflict'] ?? 0),
+                    'locked'    => (int) ($counters['locked'] ?? 0),
+                    'removed'   => (int) ($counters['removed'] ?? 0),
+                ],
+            ];
+            if (isset($job['stats']['rolledBackBy'])) {
+                $entry['rolledBack'] = ['by' => (int) $job['stats']['rolledBackBy']];
+            }
+            $told = $this->notifications?->forJob((int) $job['id'], $at) ?? [];
+            if ([] !== $told) {
+                $entry['notified'] = array_map(
+                    static fn (array $n): array => ['to' => $n['to'], 'ok' => $n['ok']],
+                    $told,
+                );
+            }
+            $runs[] = $entry;
+        }
+
+        return new WP_REST_Response([
+            'runs'   => $runs,
+            'alerts' => $this->notifications?->forSchedule($id) ?? [],
+        ]);
+    }
+
+    /**
      * What the routes show: the row without the storage version and `lastImport`, with the pause in words.
      *
      * @param  array<string, mixed> $row
@@ -384,7 +464,7 @@ final class SchedulesEndpoint extends BaseEndpoint
     public static function view(array $row): array
     {
         unset($row['version'], $row['lastImport']);
-        foreach (['missing', 'minRecords'] as $key) {
+        foreach (['missing', 'minRecords', 'notify'] as $key) {
             if (null === ($row[$key] ?? null)) {
                 // Shown only when set (EmDash `viewOf`).
                 unset($row[$key]);

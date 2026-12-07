@@ -12,6 +12,7 @@ use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\RecordRepository;
 use FluxImporter\Jobs\RecordRow;
 use FluxImporter\Jobs\Rollback;
+use FluxImporter\Notifications\NotificationRepository;
 use FluxImporter\Template\TemplateSize;
 use JsonException;
 use stdClass;
@@ -34,7 +35,8 @@ final class JobsEndpoint extends BaseEndpoint
     public function __construct(
         private readonly JobRunner $jobs,
         private readonly RecordRepository $records,
-        private readonly Rollback $rollback
+        private readonly Rollback $rollback,
+        private readonly ?NotificationRepository $notifications = null
     ) {
     }
 
@@ -141,9 +143,15 @@ final class JobsEndpoint extends BaseEndpoint
 
     public function get(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $job = $this->jobs->get((int) $request->get_param('id'));
+        $id = (int) $request->get_param('id');
+        $job = $this->jobs->get($id);
+        if (null === $job) {
+            return $this->error('job_not_found', 'Job not found', 404);
+        }
+        // WordPress Task 27 (EmDash `Job.notifications`): each email sent about the run, `{kind, to, at, ok, error?}`.
+        $job['notifications'] = $this->notifications?->forJob($id) ?? [];
 
-        return null === $job ? $this->error('job_not_found', 'Job not found', 404) : new WP_REST_Response($job);
+        return new WP_REST_Response($job);
     }
 
     public function run(WP_REST_Request $request): WP_REST_Response|WP_Error

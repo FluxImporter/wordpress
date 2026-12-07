@@ -28,6 +28,8 @@ $tables = [
     $wpdb->prefix . 'fluximporter_jobs',
     $wpdb->prefix . 'fluximporter_records',
     $wpdb->prefix . 'fluximporter_journal',
+    // Version 16 (WordPress Task 27): the emails sent about scheduled runs.
+    $wpdb->prefix . 'fluximporter_notifications',
     $wpdb->prefix . 'fluximporter_files',
 ];
 

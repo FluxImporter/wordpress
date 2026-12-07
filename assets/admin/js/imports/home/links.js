@@ -14,5 +14,14 @@ export const WIZARD_URL = 'admin.php?page=flux-importer&view=new';
 export const wizardFor = ( id ) =>
 	`${ WIZARD_URL }&template=${ encodeURIComponent( id ) }`;
 
+/**
+ * An import's row on the Jobs tab, as the run log and the run emails link it.
+ *
+ * @param {number} id The import (job).
+ * @return {string} The URL.
+ */
+export const jobUrl = ( id ) =>
+	`${ HOME_URL }&tab=jobs&job=${ encodeURIComponent( id ) }`;
+
 /** Plan P19: the free plugin's one Pro mention links here, and only from the Sources tab. */
 export const PRICING_URL = 'https://www.fluximporter.com/pricing/';

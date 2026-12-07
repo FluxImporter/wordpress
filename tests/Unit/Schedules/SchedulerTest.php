@@ -234,6 +234,29 @@ final class SchedulerTest extends TestCase
         self::assertNull($this->h->row($id)['pause']);
     }
 
+    public function test_too_few_records_pauses_as_its_own_reason(): void
+    {
+        // WordPress Task 27 (carried from Task 26; EmDash `runVerdict`): a failed job's verdict names the pause, and a
+        // failure with none is `job_failed`.
+        $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
+        $source = $this->h->s->source(self::URL);
+        foreach (['too_few_records', 'empty_feed', 'job_failed'] as $reason) {
+            $id = $this->h->schedule($this->h->template($reason), $source, ['name' => $reason]);
+            $jobId = count($this->h->jobs->created) + 1;
+            $this->h->jobs->endWith[$jobId] = 'failed';
+            if ('job_failed' !== $reason) {
+                $this->h->jobs->verdicts[$jobId] = $reason;
+            }
+
+            $this->h->scheduler->tick();
+
+            $row = $this->h->row($id);
+            self::assertSame($reason, $row['pause']['reason'] ?? null);
+            self::assertSame($jobId, $row['pause']['jobId'] ?? null);
+            self::assertNull($row['lastImport'], 'a failed job\'s content runs again');
+        }
+    }
+
     public function test_a_due_schedule_with_its_launch_in_flight_is_busy(): void
     {
         $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));

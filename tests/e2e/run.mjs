@@ -2158,6 +2158,249 @@ try {
 		}
 	} );
 
+	// ---------------------------------------------------------- run notifications (Task 27)
+	// A schedule over the walk's feed with two addresses and "After every run", set in its dialog
+	// (1280 px; Edit at 390 px). Every wp_mail() is kept by tests/e2e/mu-plugins/flux-e2e-mail.php,
+	// never sent. A run emails each address its summary, the run log says who was told; then the feed
+	// answers 404: the first failed launch alerts each address once, the second alerts no one.
+	await step( page, 'schedules-notifications', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-mail-${ stamp }`;
+		const name = `E2E Mail ${ stamp }`;
+		const feed = `E2E Mail Feed ${ stamp }`;
+		const ruled = `${ NAME } mail`;
+		const feedUrl = `${ FEED_BASE }/?flux_e2e_feed=${ prefix }`;
+		const to = [ 'walk-ops@example.com', 'walk-owner@example.org' ];
+		const made = new Set();
+		const mails = async ( clear = false ) => {
+			const res = await page.request.get( `${ BASE }/?flux_e2e_mail=${ clear ? 'clear' : '1' }` );
+			const text = await res.text();
+			try {
+				return JSON.parse( text );
+			} catch {
+				throw new Error( 'the mail was not kept: copy tests/e2e/mu-plugins/flux-e2e-mail.php to wp-content/mu-plugins/' );
+			}
+		};
+		const setFeed = async ( query ) => {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&${ query }` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+		};
+		const schedule = async () =>
+			( await rest( 'GET', 'schedules' ) ).body.items.find( ( item ) => item.name === name );
+		const tableRow = () => importsApp().locator( 'tbody tr' ).filter( { hasText: name } );
+		const reload = async () => {
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await tableRow().waitFor( { timeout: 10000 } );
+		};
+		// Run now, then the tick until the launch is over: its job ended, or it failed with none. Two launches
+		// can share a second, so the launch and the failures so far tell one from the next.
+		const launchOf = ( s ) => JSON.stringify( [ s.lastLaunch, s.launchFailures ] );
+		const runNow = async () => {
+			const before = launchOf( await schedule() );
+			await tableRow().getByRole( 'button', { name: `Run now ${ name }` } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Queued a run of ${ name }.` } ).waitFor( { timeout: 10000 } );
+			let last = null;
+			for ( let i = 0; i < 40; i++ ) {
+				const ticked = await page.request.get( `${ BASE }/?flux_e2e_tick=1` );
+				if ( 'ticked' !== ( await ticked.text() ) ) {
+					throw new Error( 'the tick did not run: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+				}
+				const s = await schedule();
+				last = s;
+				if ( s.lastLaunch && launchOf( s ) !== before && null === s.current && ! s.due ) {
+					if ( 'failed' === s.lastLaunch.outcome && ! s.lastLaunch.jobId ) {
+						return { s, job: null };
+					}
+					if ( s.lastLaunch.jobId ) {
+						const job = ( await rest( 'GET', `jobs/${ s.lastLaunch.jobId }` ) ).body;
+						if ( ! [ 'created', 'running' ].includes( job.status ) ) {
+							const records = await rest( 'GET', `jobs/${ job.id }/records?limit=50` );
+							( records.body.items ?? [] ).forEach( ( r ) => r.entityId && made.add( r.entityId ) );
+							return { s, job };
+						}
+					}
+				}
+				await page.waitForTimeout( 500 );
+			}
+			throw new Error( `the run of ${ name } never ended: ${ JSON.stringify( last ).slice( 0, 500 ) }` );
+		};
+		const noSideways = async ( where ) => {
+			const over = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( over > 0 ) {
+				throw new Error( `${ where } scrolls sideways by ${ over }px` );
+			}
+		};
+		try {
+			const t = await rest( 'POST', 'templates', {
+				name: ruled,
+				template: {
+					version: 1,
+					source: { format: 'csv' },
+					target: { entity: 'post', postType: 'post' },
+					key: { from: 'sku' },
+					fields: { post_title: { type: 'text', from: 'name' } },
+					rules: { owner: prefix },
+				},
+			} );
+			await setFeed( 'keys=1,2' );
+			const source = await rest( 'POST', 'sources', { name: feed, url: feedUrl } );
+			if ( 201 !== t.status || 201 !== source.status ) {
+				throw new Error( `the template answered ${ t.status }, the source ${ source.status }` );
+			}
+			await mails( true );
+
+			// The dialog: a bad address is refused in words, then two addresses and every run's summary.
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: 'New schedule' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: 'New schedule' } );
+			await dialog.waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'Name' ).fill( name );
+			await dialog.getByLabel( 'Template' ).selectOption( { label: ruled } );
+			await dialog.getByLabel( 'Source', { exact: true } ).selectOption( { label: feed } );
+			const field = dialog.getByLabel( 'Email these addresses' );
+			if ( ! ( await dialog.getByLabel( 'Only when something went wrong' ).isChecked() ) ) {
+				throw new Error( 'the summary does not start at "Only when something went wrong"' );
+			}
+			await field.fill( `${ to[ 0 ] }, not-an-address` );
+			await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+			await dialog.getByText( 'not-an-address is not an email address.' ).waitFor( { timeout: 5000 } );
+			await field.fill( to.join( ', ' ) );
+			await dialog.getByLabel( 'After every run' ).check();
+			await dialog.getByRole( 'group', { name: 'Notifications' } ).scrollIntoViewIfNeeded();
+			await shot( page, `notify-dialog-1280-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Create schedule' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Created ${ name }.` } ).waitFor( { timeout: 10000 } );
+			const row = await schedule();
+			if ( JSON.stringify( row?.notify ) !== JSON.stringify( { recipients: to, summary: 'always' } ) ) {
+				throw new Error( `the schedule keeps notify ${ JSON.stringify( row?.notify ) }` );
+			}
+
+			// Edit at 390 px reads the setting back.
+			await page.setViewportSize( { width: 390, height: 900 } );
+			await reload();
+			await importsApp().getByRole( 'button', { name: `Actions for ${ name }` } ).click();
+			await page.getByRole( 'menuitem', { name: 'Edit' } ).click();
+			const edit = page.getByRole( 'dialog', { name: `Edit ${ name }` } );
+			await edit.waitFor( { timeout: 5000 } );
+			if ( to.join( ', ' ) !== ( await edit.getByLabel( 'Email these addresses' ).inputValue() ) ) {
+				throw new Error( 'Edit does not show the addresses' );
+			}
+			if ( ! ( await edit.getByLabel( 'After every run' ).isChecked() ) ) {
+				throw new Error( 'Edit does not show "After every run"' );
+			}
+			await edit.getByRole( 'group', { name: 'Notifications' } ).scrollIntoViewIfNeeded();
+			await noSideways( 'at 390 px the Edit dialog' );
+			await page.waitForTimeout( 400 );
+			await shot( page, `notify-dialog-390-${ SCHEME }` );
+			await edit.getByRole( 'button', { name: 'Cancel' } ).click();
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await reload();
+
+			// A run: each address gets its summary, one plain-text email each.
+			const first = await runNow();
+			if ( 'completed' !== first.job?.status || 2 !== first.job.counters.created ) {
+				throw new Error( `the run ended as ${ JSON.stringify( first.job ).slice( 0, 300 ) }` );
+			}
+			const sent = await mails();
+			const summaries = sent.filter( ( m ) => m.subject.startsWith( `Import report: ${ name } · ` ) );
+			if ( 2 !== sent.length || 2 !== summaries.length || to.join() !== summaries.map( ( m ) => m.to ).join() ) {
+				throw new Error( `the mail kept ${ JSON.stringify( sent.map( ( m ) => [ m.to, m.subject ] ) ) }` );
+			}
+			const body = summaries[ 0 ].message;
+			for ( const part of [ 'Created: 2', `Source: ${ feed } (localhost)`, `tab=jobs&job=${ first.job.id }` ] ) {
+				if ( ! body.includes( part ) ) {
+					throw new Error( `the summary does not say "${ part }": ${ body }` );
+				}
+			}
+			if ( body.includes( 'flux_e2e_feed' ) ) {
+				throw new Error( `the summary shows the feed's query: ${ body }` );
+			}
+
+			// The run log says who was told.
+			await importsApp().getByRole( 'button', { name: `Actions for ${ name }` } ).click();
+			await page.getByRole( 'menuitem', { name: 'Run log' } ).click();
+			const log = page.getByRole( 'dialog', { name: `${ name }: run log` } );
+			await log.waitFor( { timeout: 5000 } );
+			await log.getByText( `Emailed ${ to.join( ', ' ) }` ).waitFor( { timeout: 10000 } );
+			await log.getByText( 'Completed' ).waitFor( { timeout: 5000 } );
+			await page.waitForTimeout( 300 );
+			await shot( page, `notify-run-log-1280-${ SCHEME }` );
+			await log.getByRole( 'button', { name: 'Close' } ).first().click();
+
+			// The feed can't be fetched: one alert to each address, then none for the same failure.
+			await setFeed( 'fail=1' );
+			const failed = await runNow();
+			if ( null !== failed.job || 1 !== failed.s.launchFailures ) {
+				throw new Error( `the failing launch ended as ${ JSON.stringify( failed.s.lastLaunch ) }` );
+			}
+			const alerted = ( await mails() ).slice( 2 );
+			if (
+				2 !== alerted.length ||
+				to.join() !== alerted.map( ( m ) => m.to ).join() ||
+				! alerted.every( ( m ) => m.subject.startsWith( `Import problem: ${ name } · ` ) && m.subject.endsWith( ' · the feed could not be fetched' ) )
+			) {
+				throw new Error( `the first failure sent ${ JSON.stringify( alerted.map( ( m ) => [ m.to, m.subject ] ) ) }` );
+			}
+			const again = await runNow();
+			if ( 2 !== again.s.launchFailures || ! again.s.enabled ) {
+				throw new Error( `the second failure left ${ JSON.stringify( again.s ).slice( 0, 300 ) }` );
+			}
+			const after = await mails();
+			if ( 4 !== after.length ) {
+				throw new Error( `the same failure emailed again: ${ JSON.stringify( after.slice( 4 ).map( ( m ) => [ m.to, m.subject ] ) ) }` );
+			}
+			await reload();
+			await importsApp().getByRole( 'button', { name: `Actions for ${ name }` } ).click();
+			await page.getByRole( 'menuitem', { name: 'Run log' } ).click();
+			const log2 = page.getByRole( 'dialog', { name: `${ name }: run log` } );
+			await log2.waitFor( { timeout: 5000 } );
+			const alerts = log2.getByRole( 'list', { name: "Alerts about runs that didn't start" } );
+			await alerts.waitFor( { timeout: 10000 } );
+			if ( 1 !== ( await alerts.getByRole( 'listitem' ).count() ) ) {
+				throw new Error( 'the run log does not list exactly one alert' );
+			}
+			await alerts.getByText( "The feed couldn't be fetched" ).waitFor( { timeout: 5000 } );
+			await page.setViewportSize( { width: 390, height: 900 } );
+			await noSideways( 'at 390 px the run log' );
+			await page.waitForTimeout( 400 );
+			await shot( page, `notify-run-log-alert-390-${ SCHEME }` );
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await log2.getByRole( 'button', { name: 'Close' } ).first().click();
+			return `notify { 2 addresses, always } saved and read back at 390 px; the run emailed each its summary `
+				+ `(host only, job link); the run log says "Emailed ${ to.join( ', ' ) }"; the feed failing: `
+				+ 'one alert to each address, none on the second failure (4 emails in all)';
+		} finally {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await setFeed( 'keys=&delete=1' );
+			const left = await rest( 'GET', 'schedules' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === name ) ) {
+				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+			}
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.__fluxRest();
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const id of ids ) {
+					await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, [ ...made ] );
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( i ) => i.name === ruled ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+			await mails( true ).catch( () => {} );
+		}
+	} );
+
 	// ---------------------------------------------------------- too few records (Task 26)
 	// A schedule's "Fail the run when the source has fewer than this many records", set in its
 	// dialog at 1280 and 390 px: a run of a 3-record feed below 50 fails with the count and writes

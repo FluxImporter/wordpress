@@ -8,6 +8,7 @@ import { When } from '../../ui/When.jsx';
 import { TabContent, TabSummary } from '../TabContent.jsx';
 import { deleteSchedule, runSchedule, updateSchedule } from './api.js';
 import { describeTiming, fromCron, launchMessage } from './cron.js';
+import { RunLog } from './RunLog.jsx';
 import { ScheduleDialog } from './ScheduleDialog.jsx';
 
 /** `schedules/create` refuses more (`Scheduler::MAX_SCHEDULES`). */
@@ -331,6 +332,7 @@ function ConfirmDelete( { s, busy, error, onCancel, onConfirm } ) {
  * @param {Function} props.onToggle  Pauses or resumes a schedule.
  * @param {Function} props.onRun     Runs a schedule now.
  * @param {Function} props.onEdit    Opens a schedule in the dialog.
+ * @param {Function} props.onLog     Opens a schedule's run log.
  * @param {Function} props.onDelete  Asks to delete a schedule.
  * @param {Function} props.onRepin   Moves a schedule to its template's current version.
  * @return {JSX.Element} The table.
@@ -343,6 +345,7 @@ function SchedulesTable( {
 	onToggle,
 	onRun,
 	onEdit,
+	onLog,
 	onDelete,
 	onRepin,
 } ) {
@@ -487,6 +490,13 @@ function SchedulesTable( {
 										},
 										{
 											title: __(
+												'Run log',
+												'flux-importer'
+											),
+											onClick: () => onLog( s ),
+										},
+										{
+											title: __(
 												'Delete',
 												'flux-importer'
 											),
@@ -515,7 +525,7 @@ const returnTo = ( s ) =>
 /**
  * The Schedules tab (Schedules.dc.html; EmDash `home/schedules/SchedulesTab.tsx`): New
  * schedule, the summary line, and each schedule with its template, source, timing and next
- * run (UTC), last launch, an Active switch (pause and resume), Run now, Edit and Delete.
+ * run (UTC), last launch, an Active switch (pause and resume), Run now, Edit, Run log and Delete.
  *
  * @param {Object}   props
  * @param {Object}   props.list      The schedules, from `useList`.
@@ -530,6 +540,7 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 	// Whether the Edit dialog opened to ask for the missing setting (`missing_required`).
 	const [ asking, setAsking ] = useState( false );
 	const [ deleting, setDeleting ] = useState( null );
+	const [ logging, setLogging ] = useState( null );
 	const [ working, setWorking ] = useState( null );
 	const [ status, setStatus ] = useState( null );
 	const [ failure, setFailure ] = useState( null );
@@ -751,6 +762,7 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 						setAsking( false );
 						setEditing( s );
 					} }
+					onLog={ ( s ) => setLogging( s ) }
 					onDelete={ ( s ) => {
 						setDeleteError( null );
 						setDeleting( s );
@@ -789,6 +801,15 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 					} }
 				/>
 			) }
+			{ logging ? (
+				<RunLog
+					schedule={ logging }
+					onClose={ () => {
+						setFocusAfter( returnTo( logging ) );
+						setLogging( null );
+					} }
+				/>
+			) : null }
 			{ deleting ? (
 				<ConfirmDelete
 					s={ deleting }

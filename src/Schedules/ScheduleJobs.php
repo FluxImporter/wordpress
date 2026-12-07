@@ -56,8 +56,10 @@ interface ScheduleJobs
     public function fetched(int $jobId): ?array;
 
     /**
-     * Why a completed job pauses its schedule (EmDash `runVerdict`; parity slice 8, Ruling 37): `empty_feed` when its
-     * first pass read no record, `missing_refused` when its missing phase refused; null otherwise, or when it is gone.
+     * Why a finished job pauses its schedule (`RunVerdict`; EmDash `runVerdict`): for a completed job, `empty_feed`
+     * when its first pass read no record and `missing_refused` when its missing phase refused (parity slice 8, Ruling
+     * 37); for a failed one, `too_few_records` or `empty_feed` for `TOO_FEW_RECORDS` (WordPress Task 27), else
+     * `job_failed`; `cancelled` for a cancelled one. Null when it doesn't pause, or when the job is gone or unfinished.
      */
     public function verdict(int $jobId): ?string;
 

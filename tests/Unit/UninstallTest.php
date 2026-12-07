@@ -70,6 +70,7 @@ final class UninstallTest extends TestCase
             'DROP TABLE IF EXISTS `wp_fluximporter_jobs`',
             'DROP TABLE IF EXISTS `wp_fluximporter_records`',
             'DROP TABLE IF EXISTS `wp_fluximporter_journal`',
+            'DROP TABLE IF EXISTS `wp_fluximporter_notifications`',
             'DROP TABLE IF EXISTS `wp_fluximporter_files`',
             "DELETE FROM wp_options WHERE option_name LIKE 'flux\\\\_importer\\\\_schedule\\\\_lock\\\\_%'",
         ], $GLOBALS['wp_test_calls']['wpdb_query']);

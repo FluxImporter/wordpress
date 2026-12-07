@@ -1108,3 +1108,27 @@ describe( 'JobsTab after review', () => {
 		);
 	} );
 } );
+
+describe( 'A link to one import', () => {
+	afterEach( () => window.history.replaceState( null, '', '/' ) );
+
+	it( 'focuses the row the run log links to', async () => {
+		answer( { 'GET jobs?dryRun=1': { items: [], total: 0 } } );
+		window.history.replaceState(
+			null,
+			'',
+			'/wp-admin/admin.php?page=flux-importer&tab=jobs&job=7'
+		);
+		render(
+			<JobsTab
+				list={ ready( [
+					job( { id: 8, origin: 'schedule' } ),
+					job( { id: 7, origin: 'schedule' } ),
+				] ) }
+			/>
+		);
+		await waitFor( () =>
+			expect( document.querySelector( '[data-job="7"]' ) ).toHaveFocus()
+		);
+	} );
+} );

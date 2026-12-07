@@ -24,6 +24,16 @@ const MISSING_MAX_PERCENT_DEFAULT = 25;
 
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/;
 
+/** The most addresses a schedule emails (`Notifier::MAX_RECIPIENTS`, EmDash `NOTIFY_MAX_RECIPIENTS`). */
+const MAX_RECIPIENTS = 10;
+
+/**
+ * What the form takes as an email address (EmDash `EMAIL_ADDRESS`, at most 254 characters). The
+ * server checks each with `is_email()` too.
+ */
+const EMAIL_ADDRESS =
+	/^[^\s@<>()[\]\\,;:"]{1,64}@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
+
 /** The errors a change to each form key clears: editing a field drops its own error. */
 const CLEARS = {
 	name: [ 'name' ],
@@ -36,6 +46,7 @@ const CLEARS = {
 	missing: [ 'percent', 'missing' ],
 	maxPercent: [ 'percent' ],
 	minRecords: [ 'minRecords' ],
+	recipients: [ 'recipients' ],
 };
 
 /**
@@ -73,6 +84,8 @@ function initialForm( s ) {
 		missing: 'template',
 		maxPercent: '',
 		minRecords: '',
+		recipients: '',
+		summary: 'problems',
 	};
 	if ( null === s ) {
 		return base;
@@ -102,7 +115,55 @@ function initialForm( s ) {
 			undefined === s.minRecords || null === s.minRecords
 				? ''
 				: String( s.minRecords ),
+		recipients: s.notify?.recipients.join( ', ' ) ?? '',
+		summary: s.notify?.summary ?? 'problems',
 	};
+}
+
+/**
+ * The typed addresses as a list, or what is wrong with them (EmDash `recipientsOf`): more than
+ * the server takes, one that is not an address, or one listed twice (in any case).
+ *
+ * @param {string} text The field's text: addresses separated by commas, semicolons or spaces.
+ * @return {{list: string[]}|{problem: string}} The list, or the problem in words.
+ */
+function recipientsOf( text ) {
+	const list = text.split( /[\s,;]+/ ).filter( ( r ) => '' !== r );
+	if ( list.length > MAX_RECIPIENTS ) {
+		return {
+			problem: sprintf(
+				/* translators: %d: the most addresses a schedule emails. */
+				__( 'Enter at most %d addresses.', 'flux-importer' ),
+				MAX_RECIPIENTS
+			),
+		};
+	}
+	const bad = list.find(
+		( r ) => r.length > 254 || ! EMAIL_ADDRESS.test( r )
+	);
+	if ( undefined !== bad ) {
+		return {
+			problem: sprintf(
+				/* translators: %s: what was typed as an email address. */
+				__( '%s is not an email address.', 'flux-importer' ),
+				bad
+			),
+		};
+	}
+	const seen = new Set();
+	for ( const r of list ) {
+		if ( seen.has( r.toLowerCase() ) ) {
+			return {
+				problem: sprintf(
+					/* translators: %s: an email address. */
+					__( '%s is listed twice.', 'flux-importer' ),
+					r
+				),
+			};
+		}
+		seen.add( r.toLowerCase() );
+	}
+	return { list };
 }
 
 /**
@@ -405,6 +466,13 @@ function ScheduleForm( {
 				minRecords = n;
 			}
 		}
+		let notify;
+		const told = recipientsOf( form.recipients );
+		if ( 'problem' in told ) {
+			found.recipients = told.problem;
+		} else if ( told.list.length > 0 ) {
+			notify = { recipients: told.list, summary: form.summary };
+		}
 		setErrors( found );
 		setFailure( null );
 		setChanged( false );
@@ -425,6 +493,7 @@ function ScheduleForm( {
 					publish: form.publish,
 					...( undefined === missing ? {} : { missing } ),
 					...( undefined === minRecords ? {} : { minRecords } ),
+					...( undefined === notify ? {} : { notify } ),
 				} );
 		} else {
 			const patch = {};
@@ -464,6 +533,13 @@ function ScheduleForm( {
 			// Not a move: a new minimum never arms the schedule again; null removes it.
 			if ( minRecords !== ( base.minRecords ?? undefined ) ) {
 				patch.minRecords = minRecords ?? null;
+			}
+			// No addresses left removes it; the summary choice alone changes nothing without any.
+			if (
+				JSON.stringify( notify ?? null ) !==
+				JSON.stringify( base.notify ?? null )
+			) {
+				patch.notify = notify ?? null;
 			}
 			if ( 0 === Object.keys( patch ).length ) {
 				onClose();
@@ -505,6 +581,14 @@ function ScheduleForm( {
 						'flux-importer'
 					),
 				} );
+				setRefused( ( n ) => n + 1 );
+			} else if (
+				'invalid_options' === code &&
+				undefined !== notify &&
+				/email address|listed twice|recipients/.test( e?.message ?? '' )
+			) {
+				// `is_email()` refused an address the form took.
+				setErrors( { recipients: e.message } );
 				setRefused( ( n ) => n + 1 );
 			} else if ( 'name_taken' === code ) {
 				setErrors( {
@@ -776,6 +860,53 @@ function ScheduleForm( {
 					) : null }
 				</>
 			) }
+			<fieldset className="flux-imports-dialog__group">
+				<legend>{ __( 'Notifications', 'flux-importer' ) }</legend>
+				<TextControl
+					__nextHasNoMarginBottom
+					type="text"
+					inputMode="email"
+					autoComplete="off"
+					spellCheck={ false }
+					label={ __( 'Email these addresses', 'flux-importer' ) }
+					value={ form.recipients }
+					readOnly={ busy }
+					aria-disabled={ busy || undefined }
+					{ ...invalid(
+						errors.recipients,
+						sprintf(
+							/* translators: %d: the most addresses a schedule emails. */
+							__(
+								"Optional, up to %d, separated by commas. Each gets an alert when the feed can't be fetched or read, has too few records, or the schedule pauses itself.",
+								'flux-importer'
+							),
+							MAX_RECIPIENTS
+						)
+					) }
+					onChange={ ( recipients ) => set( { recipients } ) }
+				/>
+				<RadioControl
+					label={ __( 'Run summary', 'flux-importer' ) }
+					className="flux-imports-dialog__choices"
+					selected={ form.summary }
+					disabled={ busy }
+					onChange={ ( summary ) => set( { summary } ) }
+					options={ [
+						{
+							value: 'always',
+							label: __( 'After every run', 'flux-importer' ),
+						},
+						{
+							value: 'problems',
+							label: __(
+								'Only when something went wrong',
+								'flux-importer'
+							),
+						},
+						{ value: 'off', label: __( 'Never', 'flux-importer' ) },
+					] }
+				/>
+			</fieldset>
 			{ changed ? (
 				<div
 					className="notice notice-error inline flux-imports-notice"

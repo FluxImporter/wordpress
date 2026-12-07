@@ -9,6 +9,7 @@ use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\StepBudget;
 use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\Retention;
+use FluxImporter\Notifications\Notifier;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\StagedFiles;
@@ -91,6 +92,7 @@ final class Scheduler
      * @param Closure(): float|null      $now    The clock, in seconds.
      * @param Closure(): float|null      $budget A tick's budget; `StepBudget::seconds()` by default.
      * @param Closure(string): void|null $log    Where a launch error's message goes; PHP's error log by default.
+     * @param Notifier|null              $notifier Run notifications (WordPress Task 27); none without it.
      */
     public function __construct(
         private readonly ScheduleRepository $schedules,
@@ -102,7 +104,8 @@ final class Scheduler
         private readonly LockInterface $lock,
         ?Closure $now = null,
         ?Closure $budget = null,
-        ?Closure $log = null
+        ?Closure $log = null,
+        private readonly ?Notifier $notifier = null
     ) {
         $this->now = $now ?? static fn (): float => microtime(true);
         $this->budget = $budget ?? static fn (): float => StepBudget::seconds();
@@ -359,6 +362,13 @@ final class Scheduler
                 $patch += self::pausing($row, 'fetch_failed', $now, $jobId);
             }
             if (null !== $this->schedules->write((string) $row['id'], (int) $row['version'], $patch)) {
+                $paused = isset($patch['pause']) && $row['enabled'] ? 'fetch_failed' : null;
+                $this->notifier?->launchFailed(
+                    (string) $row['id'],
+                    'INTERNAL_ERROR',
+                    self::streakFailure($row),
+                    $paused,
+                );
                 return;
             }
             $row = $this->schedules->find((string) $row['id']);
@@ -620,7 +630,9 @@ final class Scheduler
             $code = strtoupper($e->errorCode);
             if ('JOB_IN_PROGRESS' !== $code) {
                 $this->logFailure($row, $code, $e->getMessage());
-                $this->failed($row, $code, self::PAUSES[$code] ?? null);
+                // A source the reader couldn't parse keeps the reader's code, for its alert (WordPress Task 27).
+                $sourceCode = 'SOURCE_ERROR' === $code && is_string($e->data['code'] ?? null) ? $e->data['code'] : null;
+                $this->failed($row, $code, self::PAUSES[$code] ?? null, $sourceCode);
                 return false;
             }
             // A template runs one real job at a time. One carrying this launch's marker is its own, made by a
@@ -713,7 +725,9 @@ final class Scheduler
             }
         }
         $reason = match ($status) {
-            'failed'    => 'job_failed',
+            // WordPress Task 27 (EmDash `runVerdict`): `TOO_FEW_RECORDS` is `too_few_records`, or an empty feed when
+            // the count read nothing; any other failure is `job_failed`.
+            'failed'    => $this->jobs->verdict($jobId) ?? 'job_failed',
             'cancelled' => 'cancelled',
             // Parity slice 8 (Ruling 37): an empty feed, or a refused missing phase; what it imported stays.
             'completed' => $this->jobs->verdict($jobId),
@@ -726,6 +740,9 @@ final class Scheduler
         if (null !== $reason) {
             $patch += self::pausing($row, $reason, $this->clock(), $jobId);
         }
+        // WordPress Task 27 (EmDash `notifyRun`): the run's recipients are told before the run is recorded, so a
+        // request that dies in between tells them once (the notifier skips an ending it already told).
+        $this->notifier?->jobFinished($jobId, null !== $reason && $row['enabled'] ? $reason : null);
         $this->end($row, $patch);
 
         return false;
@@ -733,15 +750,18 @@ final class Scheduler
 
     /**
      * A failed launch (EmDash `failed`): its code on `lastLaunch`; a pause at once with `$reason`, else one more
-     * failure in a row, which pauses `fetch_failed` at `LAUNCH_FAILURES_TO_PAUSE`.
+     * failure in a row, which pauses `fetch_failed` at `LAUNCH_FAILURES_TO_PAUSE`. The recipients are alerted on the
+     * first failure of its kind and on the pause (WordPress Task 27); `$sourceCode` is the reader's code for a source
+     * it couldn't parse.
      *
      * @param array<string, mixed> $row
      */
-    private function failed(array $row, string $code, ?string $reason): void
+    private function failed(array $row, string $code, ?string $reason, ?string $sourceCode = null): void
     {
         $now = $this->clock();
         $code = 1 === preg_match(self::CODE, $code) ? $code : 'INTERNAL_ERROR';
-        $patch = ['lastLaunch' => ['at' => self::iso($now), 'outcome' => 'failed', 'errorCode' => $code]];
+        $patch = ['lastLaunch' => ['at' => self::iso($now), 'outcome' => 'failed', 'errorCode' => $code]
+            + (null === $sourceCode ? [] : ['sourceCode' => $sourceCode])];
         if (null === $reason) {
             $failures = (int) $row['launchFailures'] + 1;
             $patch['launchFailures'] = $failures;
@@ -752,16 +772,50 @@ final class Scheduler
         if (null !== $reason) {
             $patch += self::pausing($row, $reason, $now);
         }
-        $this->end($row, $patch);
+        $written = $this->end($row, $patch);
+        if (null !== $written && null !== $this->notifier) {
+            // Paused by this write: not when a pause was already on it, or the schedule was already off.
+            $pausedNow = isset($patch['pause']) && $row['enabled'] && $written['pause'] === $patch['pause'];
+            $this->notifier->launchFailed(
+                (string) $row['id'],
+                $code,
+                self::streakFailure($row),
+                $pausedNow ? (string) $patch['pause']['reason'] : null,
+                $sourceCode,
+            );
+        }
     }
 
     /**
-     * Ends the launch: no claim, no due mark; a launch that started or found nothing new resets the failures.
+     * The failed launch the row's current run of failures began with, for `AlertPolicy::shouldAlert` (EmDash
+     * `streakFailure`); null when there is none. A launch that started a job, or found the feed unchanged, or a
+     * switch back on resets `launchFailures`, so the failure after either is a first one. A busy launch between two
+     * failures keeps the count while it replaces `lastLaunch`: the run goes on, as a fetch failure.
      *
-     * @param array<string, mixed> $row
-     * @param array<string, mixed> $patch
+     * @param  array<string, mixed> $row
+     * @return array<string, mixed>|null
      */
-    private function end(array $row, array $patch): void
+    private static function streakFailure(array $row): ?array
+    {
+        if (0 === (int) $row['launchFailures']) {
+            return null;
+        }
+        $last = $row['lastLaunch'];
+
+        return is_array($last) && 'failed' === ($last['outcome'] ?? null)
+            ? $last
+            : ['at' => is_array($last) ? ($last['at'] ?? '') : '', 'outcome' => 'failed'];
+    }
+
+    /**
+     * Ends the launch: no claim, no due mark; a launch that started or found nothing new resets the failures. Returns
+     * the row written, or null when the schedule is gone or every write lost.
+     *
+     * @param  array<string, mixed> $row
+     * @param  array<string, mixed> $patch
+     * @return array<string, mixed>|null
+     */
+    private function end(array $row, array $patch): ?array
     {
         $outcome = $patch['lastLaunch']['outcome'] ?? null;
         if ('unchanged' === $outcome) {
@@ -769,19 +823,22 @@ final class Scheduler
         }
         $patch += ['current' => null, 'due' => null];
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            if (null !== $this->schedules->write((string) $row['id'], (int) $row['version'], $patch)) {
-                return;
+            $written = $this->schedules->write((string) $row['id'], (int) $row['version'], $patch);
+            if (null !== $written) {
+                return $written;
             }
             // A route changed the row meanwhile (a rename, a pause): end the launch on the newest row.
             $newest = $this->schedules->find((string) $row['id']);
             if (null === $newest) {
-                return;
+                return null;
             }
             if (isset($patch['pause']) && null !== $newest['pause']) {
                 unset($patch['pause'], $patch['enabled'], $patch['nextRunAt']);
             }
             $row = $newest;
         }
+
+        return null;
     }
 
     /**

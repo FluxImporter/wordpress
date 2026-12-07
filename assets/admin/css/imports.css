@@ -180,6 +180,10 @@
 	max-width: 560px;
 }
 
+.flux-imports-dialog.flux-imports-dialog--log {
+	max-width: 760px;
+}
+
 .flux-imports-dialog__sentence {
 	margin: 0 0 16px;
 	color: #50575e;
@@ -198,6 +202,23 @@
 	justify-content: flex-start;
 	align-items: center;
 	gap: 8px 16px;
+}
+
+/* A group of fields under a heading (Notifications). */
+.flux-imports-dialog__group {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	margin: 0;
+	padding: 12px 16px 16px;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	min-width: 0;
+}
+
+.flux-imports-dialog__group legend {
+	padding: 0 4px;
+	font-weight: 600;
 }
 
 .flux-imports-dialog .has-error .components-base-control__help {
@@ -241,6 +262,42 @@
 
 .flux-imports-schedules__actions {
 	white-space: nowrap;
+}
+
+/* The run log: who each run's email went to, and the alerts about launches. */
+.flux-imports-runlog td {
+	vertical-align: top;
+}
+
+.flux-imports-runlog .flux-imports-counts,
+.flux-imports-runlog__told {
+	margin: 4px 0 0;
+}
+
+.flux-imports-runlog__told {
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.flux-imports-runlog__told.is-error {
+	color: #b32d2e;
+}
+
+.flux-imports-runlog__alerts h3 {
+	margin: 16px 0 8px;
+	font-size: 14px;
+}
+
+.flux-imports-runlog__alerts ul {
+	margin: 0;
+}
+
+.flux-imports-runlog__alerts li {
+	margin: 0 0 8px;
+}
+
+.flux-imports-runlog__alerts p {
+	margin: 0;
 }
 
 .flux-imports-schedules__actions .components-dropdown {

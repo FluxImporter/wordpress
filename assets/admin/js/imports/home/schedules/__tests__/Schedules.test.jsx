@@ -1195,3 +1195,101 @@ describe( 'Fix round 1: missing entries', () => {
 		).not.toBeDisabled();
 	} );
 } );
+
+describe( 'Run log', () => {
+	it( 'run log shows who was told', async () => {
+		apiFetch.mockResolvedValue( {
+			runs: [
+				{
+					jobId: 7,
+					at: '2026-12-02T06:00:05.000Z',
+					outcome: 'completed',
+					counters: { created: 2, updated: 0, unchanged: 5 },
+					notified: [
+						{ to: 'ops@example.com', ok: true },
+						{ to: 'owner@example.org', ok: true },
+						{ to: 'bounce@example.net', ok: false },
+					],
+				},
+				{
+					jobId: 6,
+					at: '2026-12-01T06:00:04.000Z',
+					outcome: 'too_few_records',
+					counters: {},
+				},
+			],
+			alerts: [
+				{
+					kind: 'fetch_failed',
+					to: 'ops@example.com',
+					at: '2026-11-30T06:00:01.000Z',
+					ok: true,
+				},
+				{
+					kind: 'fetch_failed',
+					to: 'owner@example.org',
+					at: '2026-11-30T06:00:01.000Z',
+					ok: false,
+					error: 'The email could not be sent',
+				},
+			],
+		} );
+		renderTab( ready( [ row() ] ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Run log' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Nightly: run log',
+		} );
+		const log = within( dialog );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/flux-importer/v1/schedules/a1/runs',
+		} );
+		expect(
+			await log.findByText( 'Emailed ops@example.com, owner@example.org' )
+		).toBeInTheDocument();
+		expect(
+			log.getByText( "Couldn't email bounce@example.net" )
+		).toBeInTheDocument();
+		expect(
+			log.getByText( 'Stopped: the source had too few records' )
+		).toBeInTheDocument();
+		const open = log.getAllByRole( 'link', { name: /^Open the import/ } );
+		expect( open[ 0 ] ).toHaveAttribute(
+			'href',
+			'admin.php?page=flux-importer&tab=jobs&job=7'
+		);
+		const alerts = log.getByRole( 'list', {
+			name: "Alerts about runs that didn't start",
+		} );
+		expect(
+			within( alerts ).getByText( /The feed couldn't be fetched/ )
+		).toBeInTheDocument();
+		expect(
+			within( alerts ).getByText( 'Emailed ops@example.com' )
+		).toBeInTheDocument();
+		expect(
+			within( alerts ).getByText( "Couldn't email owner@example.org" )
+		).toBeInTheDocument();
+	} );
+
+	it( 'says when a schedule has not run yet', async () => {
+		apiFetch.mockResolvedValue( { runs: [], alerts: [] } );
+		renderTab( ready( [ row() ] ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Run log' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Nightly: run log',
+		} );
+		expect(
+			await within( dialog ).findByText( 'No runs yet.' )
+		).toBeInTheDocument();
+	} );
+} );

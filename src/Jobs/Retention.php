@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Jobs;
 
 use Closure;
+use FluxImporter\Notifications\NotificationRepository;
 
 /**
  * Retention (spec R13; EmDash `purgeExpired`, `RETENTION_DAYS_DEFAULT`): finished jobs created more than `DAYS` ago go
@@ -37,14 +38,17 @@ final class Retention
     private Closure $clock;
 
     /**
-     * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
+     * @param (Closure(): float)|null     $clock         Unix seconds; `microtime(true)` by default.
+     * @param NotificationRepository|null $notifications The emails sent about the jobs (WordPress Task 27), which go
+     *                                                   with them.
      */
     public function __construct(
         private readonly JobRepository $jobs,
         private readonly RecordRepository $records,
         private readonly Journal $journal,
         private readonly JobRunner $runner,
-        ?Closure $clock = null
+        ?Closure $clock = null,
+        private readonly ?NotificationRepository $notifications = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
     }
@@ -98,6 +102,7 @@ final class Retention
                 return ['jobs' => $jobs, 'rows' => $rows, 'done' => false];
             }
             $this->runner->forget($job);
+            $this->notifications?->deleteJob($id);
             $this->jobs->delete($id);
             ++$jobs;
             if ($rows >= self::ROWS_PER_RUN || $this->late($deadline)) {
