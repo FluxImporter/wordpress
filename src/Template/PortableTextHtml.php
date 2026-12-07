@@ -405,7 +405,8 @@ final class PortableTextHtml
     private static function strip(string $html): ?array
     {
         $removed = [];
-        // `<!` and `<?` start a comment or a doctype; `</` before anything but a letter, a funky comment or `</>`.
+        // `<!` starts a comment, CDATA or a doctype, `<?` a processing instruction (a bogus comment before WordPress
+        // 7.1); `</` before anything but a letter, a funky comment or `</>`.
         $found = 1 === preg_match('~<[!?]|</[^a-zA-Z]~', $html);
         foreach ($found ? [] : array_keys(self::REMOVED) as $name) {
             if (false !== stripos($html, '<' . $name)) {
@@ -416,47 +417,65 @@ final class PortableTextHtml
         if (! $found) {
             return ['html' => $html, 'removed' => [], 'count' => 0];
         }
+        $done = '';
         $tags = new HtmlTags($html);
-        while ($tags->next_token()) {
-            if ('#tag' !== $tags->get_token_type()) {
-                // A comment that can't be removed is left to the sanitiser, as before.
-                $tags->removeNonContent();
-                continue;
+        while (true) {
+            while ($tags->next_token()) {
+                if ('#tag' !== $tags->get_token_type()) {
+                    // Nothing found on WordPress 6.5 to 7.1 makes this false, but if it is: kses keeps a whole comment
+                    // as a comment and drops any other `<...>` that isn't a tag, so only an unfinished comment would
+                    // show as escaped text.
+                    $tags->removeNonContent();
+                    $unread = $tags->unread();
+                    if (null !== $unread) {
+                        // WordPress 6.5 read a funky comment past its `>`: read what follows it again, from there.
+                        $done .= $tags->readHtml();
+                        $tags = new HtmlTags($unread);
+                    }
+                    continue;
+                }
+                if ($tags->is_tag_closer()) {
+                    continue;
+                }
+                $name = (string) $tags->get_tag();
+                if (! isset(self::REMOVED[$name])) {
+                    continue;
+                }
+                $gone = in_array($name, self::WHOLE, true)
+                    ? $tags->removeTag()
+                    : $tags->removeElement(self::REMOVED[$name]);
+                if (! $gone) {
+                    return null;
+                }
+                $removed[] = '<' . strtolower($name) . '>';
             }
-            if ($tags->is_tag_closer()) {
-                continue;
+            if (! $tags->paused_at_incomplete_token()) {
+                break;
             }
-            $name = (string) $tags->get_tag();
-            if (! isset(self::REMOVED[$name])) {
-                continue;
-            }
-            $gone = in_array($name, self::WHOLE, true)
-                ? $tags->removeTag()
-                : $tags->removeElement(self::REMOVED[$name]);
-            if (! $gone) {
-                return null;
-            }
-            $removed[] = '<' . strtolower($name) . '>';
-        }
-        if ($tags->paused_at_incomplete_token()) {
             // An unclosed raw-text element (`<style>` with no `</style>`), comment or tag runs to the end of the input,
             // as parse5 reads it: nothing after it reaches the sanitiser (Task 12 re-review N11).
             $cut = $tags->cutIncomplete();
             if (null === $cut) {
                 return null;
             }
+            if (null !== $cut['unread']) {
+                // WordPress 6.5 found no `>` after a funky comment's own: only the comment goes.
+                $done .= $cut['html'];
+                $tags = new HtmlTags($cut['unread']);
+                continue;
+            }
             if (isset(self::REMOVED[$cut['tag']])) {
                 $removed[] = '<' . strtolower($cut['tag']) . '>';
             }
             return [
-                'html' => $cut['html'],
+                'html' => $done . $cut['html'],
                 'removed' => array_values(array_unique($removed)),
                 'count' => count($removed),
             ];
         }
 
         return [
-            'html' => $tags->get_updated_html(),
+            'html' => $done . $tags->get_updated_html(),
             'removed' => array_values(array_unique($removed)),
             'count' => count($removed),
         ];

@@ -66,6 +66,39 @@ final class HtmlTagsTest extends TestCase
         self::assertStringEndsWith('</a><img src="next"></p>', $html);
     }
 
+    public function test_every_non_content_token_is_removed_whole(): void
+    {
+        // Each of these is one token on WordPress 6.5 to 7.1+, whatever type that version gives it: a processing
+        // instruction is a `#processing-instruction` from 7.1, a `#comment` before.
+        $html = 'a<!-- c -->b<!-->c<!--->d<!-- x --!>e<?php echo 1; ?>f<?xml version="1.0"?>g<?x-y z?>h<!x>i'
+            . '<![CDATA[x]]>j<![if !IE]>k<![endif]>l</3>m</>n</ x>o<!DOCTYPE html>p</ >q';
+        [$out, $kept] = self::removeNonContent($html);
+
+        self::assertSame([], $kept);
+        self::assertSame('abcdefghijklmnopq', $out);
+    }
+
+    public function test_a_one_character_funky_comment_ends_at_its_own_gt(): void
+    {
+        // WordPress 6.5 reads `</3>` up to the next `>`; what it read past its own is read again.
+        self::assertSame(['<p>ab</p>c', []], self::removeNonContent('<p>a</3>b</p>c'));
+        self::assertSame(['<p>a<b>b</b>c</p>', []], self::removeNonContent('<p>a</3><b>b</b><!-- x -->c</p>'));
+        $tags = new HtmlTags('a</3>b<i>c</i>');
+        while ($tags->next_token() && '#funky-comment' !== $tags->get_token_type()) {
+            continue;
+        }
+        self::assertTrue($tags->removeNonContent());
+        $unread = $tags->unread();
+        self::assertContains($unread, [null, 'b<i>c</i>'], 'only on 6.5');
+        self::assertSame(null === $unread ? 'ab<i>c</i>' : 'a', $tags->readHtml());
+    }
+
+    public function test_cdata_holding_a_gt_ends_at_it_as_in_emdash(): void
+    {
+        // A bogus comment ends at the first `>` (the HTML standard, parse5): what follows it is text and markup.
+        self::assertSame(['<p>ax</b> ]]>b</p>', []], self::removeNonContent('<p>a<![CDATA[ <b>x</b> ]]>b</p>'));
+    }
+
     public function test_text_is_replaced_after_a_thousand_edits_too(): void
     {
         $tags = new HtmlTags('<p>' . str_repeat('<a title="x">l</a>', 1000) . '<b>{{x}}</b><i>after</i></p>');
@@ -82,5 +115,40 @@ final class HtmlTagsTest extends TestCase
 
         self::assertSame(['P', 'B', 'I'], $seen, 'the tag after the replaced text is still visited');
         self::assertStringEndsWith('</a><b></b><i>after</i></p>', $tags->get_updated_html());
+    }
+
+    /**
+     * The HTML with every non-content token removed, read again after a funky comment WordPress 6.5 read too far or
+     * stopped at, and cut at an unfinished token, as `PortableTextHtml` does, and the tokens that weren't removed.
+     *
+     * @return array{string, list<string>}
+     */
+    private static function removeNonContent(string $html): array
+    {
+        $done = '';
+        $kept = [];
+        $tags = new HtmlTags($html);
+        while ($tags->next_token()) {
+            $type = (string) $tags->get_token_type();
+            if ('#tag' === $type || '#text' === $type) {
+                self::assertFalse($tags->removeNonContent(), 'a tag or text is content');
+                continue;
+            }
+            if (! $tags->removeNonContent()) {
+                $kept[] = $type . ' ' . $tags->token();
+            }
+            $unread = $tags->unread();
+            if (null !== $unread) {
+                $done .= $tags->readHtml();
+                $tags = new HtmlTags($unread);
+            }
+        }
+        $cut = $tags->cutIncomplete();
+        if (null !== $cut && null !== $cut['unread']) {
+            [$rest, $more] = self::removeNonContent($cut['unread']);
+            return [$done . $cut['html'] . $rest, [...$kept, ...$more]];
+        }
+
+        return [$done . ($cut['html'] ?? $tags->get_updated_html()), $kept];
     }
 }

@@ -31,11 +31,24 @@ final class HtmlTags extends WP_HTML_Tag_Processor
 
     private const BOOKMARK = 'flux-importer-remove';
 
-    /** The token types `removeNonContent()` removes: nothing a reader sees. */
-    public const NON_CONTENT = ['#comment', '#funky-comment', '#presumptuous-tag', '#doctype', '#cdata-section'];
+    /**
+     * The token types `removeNonContent()` removes: nothing a reader sees. WordPress 7.1 reads `<?x ...?>` as a
+     * `#processing-instruction`, earlier versions as a `#comment`; a version without a type never returns its name.
+     */
+    public const NON_CONTENT = [
+        '#comment',
+        '#funky-comment',
+        '#presumptuous-tag',
+        '#doctype',
+        '#cdata-section',
+        '#processing-instruction',
+    ];
 
     /** The queued edits applied before a removal: under core's 1,000, with room for the tag's own attribute edits. */
     public const FLUSH_AT = 900;
+
+    /** What a funky comment read past its own `>` left unread (`removeNonContent()`, WordPress 6.5). */
+    private ?string $unread = null;
 
     /**
      * Removes the tag the processor stands on, from the HTML `get_updated_html()` returns: a void element (`<img>`),
@@ -61,9 +74,15 @@ final class HtmlTags extends WP_HTML_Tag_Processor
     }
 
     /**
-     * Removes the token the processor stands on when it is no content: a comment (a bogus one too, `<!x>`, `<?x?>`),
-     * a funky comment (`</3>`), `</>` or a doctype, as EmDash's parser drops them; kses would show a comment as
-     * escaped text. False, with nothing removed, when its span doesn't hold exactly that one whole token.
+     * Removes the token the processor stands on when it is no content: a comment (a bogus one too, `<!x>`,
+     * `<![CDATA[x]]>`), a processing instruction (`<?x?>`), a funky comment (`</3>`), `</>` or a doctype, as EmDash's
+     * parser drops them; kses would show a comment as escaped text. A bogus comment or processing instruction ends at
+     * its first `>`, as in parse5, so what follows a `>` inside one stays. False, with nothing removed, when its span
+     * doesn't hold exactly that one whole token.
+     *
+     * WordPress 6.5 reads a funky comment of one character (`</3>`) up to the next `>`, past its own. Then this removes
+     * the comment up to its own `>`, and what follows it, which `unread()` returns, must be read again: the walk ends
+     * there, with `readHtml()`.
      */
     public function removeNonContent(): bool
     {
@@ -85,6 +104,16 @@ final class HtmlTags extends WP_HTML_Tag_Processor
             // WordPress 6.5 may end a token's span before its `>`.
             $length++;
         }
+        $end = strpos($this->html, '>', $start + 2);
+        if (
+            '#funky-comment' === $type && '</' === substr($this->html, $start, 2) && false !== $end
+            && $end < $start + $length - 1
+        ) {
+            $this->unread = substr($this->html, $end + 1);
+            $this->lexical_updates[] = new WP_HTML_Text_Replacement($start, $end + 1 - $start, '');
+
+            return true;
+        }
         $check = new WP_HTML_Tag_Processor(substr($this->html, $start, $length));
         $tokens = 0;
         $same = false;
@@ -100,6 +129,23 @@ final class HtmlTags extends WP_HTML_Tag_Processor
         $this->lexical_updates[] = new WP_HTML_Text_Replacement($start, $length, '');
 
         return true;
+    }
+
+    /**
+     * The HTML after the funky comment `removeNonContent()` last removed, when WordPress read the comment past its `>`
+     * (6.5), to be read again. Null otherwise.
+     */
+    public function unread(): ?string
+    {
+        return $this->unread;
+    }
+
+    /** The updated HTML up to what `unread()` returns: all of it when nothing is unread. */
+    public function readHtml(): string
+    {
+        $html = $this->get_updated_html();
+
+        return null === $this->unread ? $html : substr($html, 0, strlen($html) - strlen($this->unread));
     }
 
     /**
@@ -231,7 +277,10 @@ final class HtmlTags extends WP_HTML_Tag_Processor
      * (Task 12 re-review N11), and the tag name of that token, upper case ('' for another token). Null when the token's
      * start can't be read: WordPress keeps it in a private property of its own class.
      *
-     * @return array{html: string, tag: string}|null
+     * WordPress 6.5 also stops at a funky comment of one character (`</3>`) with no `>` after its own: then only the
+     * comment is cut, and `unread` holds what follows it, to be read again (null otherwise).
+     *
+     * @return array{html: string, tag: string, unread: ?string}|null
      */
     public function cutIncomplete(): ?array
     {
@@ -249,13 +298,14 @@ final class HtmlTags extends WP_HTML_Tag_Processor
         }
         $tail = substr($this->html, $start);
         $tag = 1 === preg_match('/^<([a-z][^\s\/>]*)/i', $tail, $m) ? strtoupper($m[1]) : '';
+        $unread = 1 === preg_match('~^</[^a-zA-Z>]>~', $tail) ? substr($tail, 4) : null;
         foreach ($this->lexical_updates as $update) {
             if (
                 $update instanceof WP_HTML_Text_Replacement && $update->start <= $start
                 && $update->start + $update->length >= $length
             ) {
                 // A removal queued before it already runs to the end (an unclosed `<form>`; fix round 1, M4).
-                return ['html' => $this->get_updated_html(), 'tag' => $tag];
+                return ['html' => $this->get_updated_html(), 'tag' => $tag, 'unread' => null];
             }
         }
         // The other edits queued so far are all before the unfinished token, so its text ends the updated HTML.
@@ -264,7 +314,7 @@ final class HtmlTags extends WP_HTML_Tag_Processor
             return null;
         }
 
-        return ['html' => substr($html, 0, strlen($html) - strlen($tail)), 'tag' => $tag];
+        return ['html' => substr($html, 0, strlen($html) - strlen($tail)), 'tag' => $tag, 'unread' => $unread];
     }
 
     /**
