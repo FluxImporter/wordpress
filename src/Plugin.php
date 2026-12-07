@@ -535,6 +535,17 @@ final class Plugin
                 new \FluxImporter\Api\Endpoints\LayoutsEndpoint(),
         );
         $this->container->set(
+            \FluxImporter\Api\Endpoints\SampleEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\SampleEndpoint =>
+                new \FluxImporter\Api\Endpoints\SampleEndpoint(
+                    new \FluxImporter\Sources\Readers\ReaderFactory(),
+                    $c->get(\FluxImporter\Template\TemplateValidator::class),
+                    $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
+                    $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                    $c->get(\FluxImporter\Sources\StagedFiles::class),
+                ),
+        );
+        $this->container->set(
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\JobsEndpoint =>
                 new \FluxImporter\Api\Endpoints\JobsEndpoint(
@@ -574,6 +585,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\SettingsEndpoint::class,
             \FluxImporter\Api\Endpoints\AiEndpoint::class,
             \FluxImporter\Api\Endpoints\LayoutsEndpoint::class,
+            \FluxImporter\Api\Endpoints\SampleEndpoint::class,
         ];
         $this->container->set(
             RestController::class,

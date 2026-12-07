@@ -6,6 +6,7 @@ namespace FluxImporter\Api\Endpoints;
 
 use Error;
 use FluxImporter\Ai\AiClientFactory;
+use FluxImporter\Ai\AiClientInterface;
 use FluxImporter\Ai\Exceptions\AiBadResponseException;
 use FluxImporter\Ai\Exceptions\AiNotConfiguredException;
 use FluxImporter\Ai\Exceptions\AiRequestException;
@@ -147,6 +148,12 @@ final class AiEndpoint extends BaseEndpoint
     public function detectSetup(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $body = $this->jsonBody($request);
+        // The New import wizard (Task 15) sends the records it sampled with the template's own readers, as it does
+        // for suggest-mappings; nothing else of the source travels.
+        $sampled = $this->listOfArrays($body['sample_records'] ?? null);
+        if ([] !== $sampled) {
+            return $this->detectFrom(array_slice($sampled, 0, SetupDetector::MAX_RECORDS), false);
+        }
         $type = is_string($body['type'] ?? null) ? $body['type'] : '';
         if ('' === $type) {
             return $this->error('invalid_request', 'Choose a source type first.', 400);
@@ -181,6 +188,27 @@ final class AiEndpoint extends BaseEndpoint
             return $this->error('invalid_request', 'That source returned no records to read.', 400);
         }
 
+        return $this->detectFrom($records, $this->hasRecordPath($config), $client);
+    }
+
+    /**
+     * Asks the provider what the records are and how to import them.
+     *
+     * @param list<array<string, mixed>> $records
+     */
+    private function detectFrom(
+        array $records,
+        bool $recordPathIsSet,
+        ?AiClientInterface $client = null
+    ): WP_REST_Response|WP_Error {
+        if (null === $client) {
+            try {
+                $client = $this->factory->create();
+            } catch (AiNotConfiguredException $e) {
+                return $this->error('ai_not_configured', $e->getMessage(), 409);
+            }
+        }
+
         if (function_exists('set_time_limit')) {
             // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions -- a provider call can outlast the host's default
             set_time_limit(self::TIME_LIMIT);
@@ -192,7 +220,7 @@ final class AiEndpoint extends BaseEndpoint
                 $records,
                 $this->paths->collect($records),
                 $this->paths->scalarPaths($records),
-                $this->hasRecordPath($config),
+                $recordPathIsSet,
                 $this->settings->ai()['instructions'],
             );
         } catch (AiSampleException $e) {

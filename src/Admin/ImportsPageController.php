@@ -5,16 +5,20 @@ declare(strict_types=1);
 namespace FluxImporter\Admin;
 
 /**
- * Mount point for the Imports home, the plugin's top-level page.
+ * Mount point for the Imports home, the plugin's top-level page, and for the New import wizard at
+ * `admin.php?page=flux-importer&view=new` (Task 15).
  *
  * The page is built from native WordPress components and renders its own heading, so the
  * root sits directly in `.wrap`, outside the old screens' `.flux-importer-app` Tailwind scope.
+ * `data-view` says which of the two the bundle mounts.
  */
 final class ImportsPageController
 {
     public function render(): void
     {
-        echo '<div class="wrap"><div id="flux-importer-imports"></div>';
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which screen to show, nothing is changed.
+        $view = isset($_GET['view']) && 'new' === $_GET['view'] ? 'new' : 'home';
+        printf('<div class="wrap"><div id="flux-importer-imports" data-view="%s"></div>', esc_attr($view));
         echo '<noscript>' . esc_html__(
             'Flux Importer requires JavaScript. Please enable it in your browser.',
             'flux-importer',

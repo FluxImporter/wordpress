@@ -1433,6 +1433,13 @@ if (! function_exists('esc_html')) {
     }
 }
 
+if (! function_exists('esc_attr')) {
+    function esc_attr(string $text): string
+    {
+        return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+    }
+}
+
 // Users and WP-Cron for the schedules (parity slice 4). Users come from $GLOBALS['wp_test_users'], capabilities from
 // $GLOBALS['wp_test_user_caps'][id][cap]; events are recorded in $GLOBALS['wp_test_cron'].
 

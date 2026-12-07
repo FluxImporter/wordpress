@@ -330,6 +330,21 @@ final class AiEndpointTest extends TestCase
         self::assertSame(502, $response->get_error_data()['status']);
     }
 
+    public function test_detect_setup_reads_the_sample_records_the_wizard_sends(): void
+    {
+        $this->configure();
+        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer('', ['sku']), 'status' => 200]];
+
+        $response = $this->endpoint()->detectSetup($this->post([
+            'sample_records' => [['sku' => 'WIZ-1', 'name' => 'Lamp'], ['sku' => 'WIZ-2', 'name' => 'Clock']],
+        ]));
+
+        self::assertInstanceOf(WP_REST_Response::class, $response);
+        self::assertSame(['sku'], $response->get_data()['data']['unique_fields']);
+        $sent = (string) $GLOBALS['wp_test_http_calls'][0]['args']['body'];
+        self::assertStringContainsString('WIZ-2', $sent);
+    }
+
     public function test_detect_setup_requires_a_type(): void
     {
         $response = $this->endpoint()->detectSetup($this->post([]));

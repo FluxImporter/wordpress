@@ -12,21 +12,29 @@ use WP_REST_Response;
 
 final class FileUploadEndpoint extends BaseEndpoint
 {
+    private const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
     private const ALLOWED_MIMES = [
         'application/json',
+        'application/x-ndjson',
         'application/xml',
         'text/xml',
         'text/csv',
         'application/csv',
+        self::XLSX_MIME,
     ];
 
-    private const ALLOWED_EXTS = ['json', 'xml', 'csv'];
+    /** The formats the readers take (Task 15): CSV, JSON, JSON Lines, XML and XLSX workbooks. */
+    private const ALLOWED_EXTS = ['json', 'jsonl', 'ndjson', 'xml', 'csv', 'xlsx'];
 
     /** Extension => mime we register for the duration of an import upload. */
     private const IMPORT_MIMES = [
-        'json' => 'application/json',
-        'xml'  => 'text/xml',
-        'csv'  => 'text/csv',
+        'json'   => 'application/json',
+        'jsonl'  => 'application/x-ndjson',
+        'ndjson' => 'application/x-ndjson',
+        'xml'    => 'text/xml',
+        'csv'    => 'text/csv',
+        'xlsx'   => self::XLSX_MIME,
     ];
 
     /**
@@ -42,6 +50,9 @@ final class FileUploadEndpoint extends BaseEndpoint
         'text/plain',
         'text/html',
     ];
+
+    /** What finfo calls a workbook: its own type, or the zip it is. Only `.xlsx` takes these. */
+    private const TRUSTED_XLSX_MIMES = [self::XLSX_MIME, 'application/zip', 'application/octet-stream'];
 
     public function __construct(private readonly FileRepository $files)
     {
@@ -69,7 +80,7 @@ final class FileUploadEndpoint extends BaseEndpoint
     }
 
     /**
-     * WordPress allows neither .json nor .xml uploads out of the box — get_allowed_mime_types()
+     * WordPress allows neither .json, .jsonl nor .xml uploads out of the box — get_allowed_mime_types()
      * carries csv and nothing else this plugin needs — and wp_check_filetype_and_ext() makes a
      * final pass against that same list, so widening it is the only thing that works. Both
      * filters are registered for the length of one upload and removed again, leaving the rest
@@ -92,7 +103,8 @@ final class FileUploadEndpoint extends BaseEndpoint
             if (! isset(self::IMPORT_MIMES[$ext])) {
                 return $checked;
             }
-            if (is_string($realMime) && ! in_array($realMime, self::TRUSTED_REAL_MIMES, true)) {
+            $trusted = 'xlsx' === $ext ? self::TRUSTED_XLSX_MIMES : self::TRUSTED_REAL_MIMES;
+            if (is_string($realMime) && ! in_array($realMime, $trusted, true)) {
                 return $checked;
             }
 
@@ -128,7 +140,11 @@ final class FileUploadEndpoint extends BaseEndpoint
             || false === $mime
             || ! in_array((string) $mime, self::ALLOWED_MIMES, true)
         ) {
-            return $this->error('invalid_type', 'Only .json / .xml / .csv files are allowed', 400);
+            return $this->error(
+                'invalid_type',
+                'Only .csv, .json, .jsonl, .ndjson, .xml and .xlsx files are allowed',
+                400,
+            );
         }
 
         if ($fileSize > wp_max_upload_size()) {
