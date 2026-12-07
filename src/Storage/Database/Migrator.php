@@ -51,6 +51,12 @@ final class Migrator
     /** Version 15 (WordPress Task 26): a schedule's `minRecords` setting, `min_records` (null when none is set). */
     public const SCHEDULE_MIN_RECORDS_VERSION = 15;
 
+    /**
+     * Version 16 (WordPress Task 27): a schedule's `notify` setting, and `fluximporter_notifications`, one row per
+     * email sent about a scheduled run or a launch.
+     */
+    public const NOTIFICATIONS_VERSION = 16;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -149,6 +155,7 @@ final class Migrator
             last_import longtext,
             missing longtext,
             min_records int unsigned,
+            notify longtext,
             launch_failures int NOT NULL DEFAULT 0,
             armed_by bigint(20) unsigned NOT NULL DEFAULT 0,
             next_run_at datetime,
@@ -246,7 +253,22 @@ final class Migrator
             KEY entity_object (entity,object_id)
         ) {$charsetCollate};";
 
-        dbDelta([$templates, $files, $sources, $schedules, $jobs, $records, $journal]);
+        // Version 16 (WordPress Task 27): each email to each recipient, about a run (its job) or a launch (none).
+        $notifications = "CREATE TABLE {$prefix}fluximporter_notifications (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            job_id bigint(20) unsigned,
+            schedule_id varchar(36) NOT NULL,
+            kind varchar(32) NOT NULL,
+            recipient varchar(254) NOT NULL,
+            sent_at datetime NOT NULL,
+            ok tinyint(1) NOT NULL DEFAULT 0,
+            error text,
+            PRIMARY KEY  (id),
+            KEY idx_job (job_id, id),
+            KEY idx_schedule (schedule_id, job_id, sent_at)
+        ) {$charsetCollate};";
+
+        dbDelta([$templates, $files, $sources, $schedules, $jobs, $records, $journal, $notifications]);
         if ($stored >= self::SCHEDULES_VERSION && $stored < self::JOBS_VERSION) {
             $this->forgetLogIds($wpdb);
         }

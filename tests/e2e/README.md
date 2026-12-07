@@ -70,7 +70,12 @@ counts it, checks a second source by the same name is refused, and deletes it
 through the route. It then schedules the walk's template on a new source
 through the Schedules tab's New schedule dialog (daily at 06:00 UTC, as drafts),
 checks the route and the table show it, pauses it with its Active switch and
-deletes it through its menu. It then schedules a 3-record feed with "Fail the run when the source has fewer
+deletes it through its menu. It then schedules the walk's feed with two addresses under Notifications and
+"After every run" (a bad address is refused in words; screenshots at 1280 px, and Edit reading the setting back at
+390 px). `tests/e2e/mu-plugins/flux-e2e-mail.php` keeps every `wp_mail()` in an option instead of sending it: Run
+now emails each address its summary (the source by name and host only, a link to the job), and the Run log says who
+was emailed. The feed then answers 404: the first failed launch alerts each address once, the second alerts no one,
+and the Run log lists the one alert (at 390 px). It then schedules a 3-record feed with "Fail the run when the source has fewer
 than this many records" set to 50 (0 is refused), runs it and checks the job failed with `TOO_FEW_RECORDS`
 having written nothing; the Jobs tab shows why and offers no Resume. It edits the schedule at 390 px, clears
 the setting and checks the route drops it, then sets 50 on the wizard's Map step: the dry run reports the same
@@ -116,8 +121,9 @@ wp plugin activate flux-importer-dev
 wp user create e2ebot e2ebot@example.test --role=administrator \
    --user_pass='E2eBot!Pass123'
 
-# 3. The AI stub, so Test connection makes no outbound call.
-cp tests/e2e/mu-plugins/flux-e2e-ai-stub.php /path/to/wordpress/wp-content/mu-plugins/
+# 3. The AI stub, so Test connection makes no outbound call; the feed; and the mail
+#    catcher, so the run emails are kept, never sent.
+cp tests/e2e/mu-plugins/flux-e2e-*.php /path/to/wordpress/wp-content/mu-plugins/
 
 # 4. Build the assets — the walk exercises the built bundles, not the sources.
 cd -

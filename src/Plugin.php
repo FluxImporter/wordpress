@@ -510,6 +510,7 @@ final class Plugin
                 $c->get(\FluxImporter\Jobs\RecordRepository::class),
                 $c->get(\FluxImporter\Jobs\Journal::class),
                 $c->get(\FluxImporter\Jobs\JobRunner::class),
+                notifications: $c->get(\FluxImporter\Notifications\NotificationRepository::class),
             ),
         );
         $this->container->set(
@@ -552,6 +553,7 @@ final class Plugin
                     $c->get(\FluxImporter\Jobs\JobRunner::class),
                     $c->get(\FluxImporter\Jobs\RecordRepository::class),
                     $c->get(\FluxImporter\Jobs\Rollback::class),
+                    $c->get(\FluxImporter\Notifications\NotificationRepository::class),
                 ),
         );
         $this->registerSourceServices();
@@ -723,6 +725,23 @@ final class Plugin
                     $c->get(\FluxImporter\Jobs\Retention::class),
                 ),
                 $c->get(\FluxImporter\Schedules\OptionLock::class),
+                notifier: $c->get(\FluxImporter\Notifications\Notifier::class),
+            ),
+        );
+        // WordPress Task 27: run notifications.
+        $this->container->set(
+            \FluxImporter\Notifications\NotificationRepository::class,
+            static fn (): \FluxImporter\Notifications\NotificationRepository =>
+                new \FluxImporter\Notifications\NotificationRepository($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Notifications\Notifier::class,
+            static fn (Container $c): \FluxImporter\Notifications\Notifier => new \FluxImporter\Notifications\Notifier(
+                $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
+                $c->get(\FluxImporter\Jobs\JobRepository::class),
+                $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                $c->get(\FluxImporter\Notifications\NotificationRepository::class),
             ),
         );
         $this->container->set(
@@ -734,6 +753,8 @@ final class Plugin
                     $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
                     $c->get(\FluxImporter\Template\TemplateValidator::class),
                     $c->get(\FluxImporter\Schedules\Scheduler::class),
+                    $c->get(\FluxImporter\Jobs\JobRepository::class),
+                    $c->get(\FluxImporter\Notifications\NotificationRepository::class),
                 ),
         );
         $this->container->set(

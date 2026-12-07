@@ -12,7 +12,8 @@ declare(strict_types=1);
 // `/?flux_e2e_feed=<prefix>` answers `sku,name` rows `<prefix>-<n>,Feed walk <n>` for the keys last set
 // with `/?flux_e2e_feed_set=<prefix>&keys=1,2,3` (by a signed-in administrator), and the header alone
 // for none (an empty feed); the feed's address stays the same, as a schedule's source must. `&sep=semicolon`
-// answers the same rows with semicolons. It answers
+// answers the same rows with semicolons; after `/?flux_e2e_feed_set=<prefix>&fail=1` it answers 404, a feed that can't be
+// fetched. It answers
 // before WordPress routes the request, so the site's own address inside its container
 // (http://localhost on wp-env) serves it.
 // `/flux-e2e-images/<name>-<colour>.png` (red, blue or green) answers a 480 x 320 PNG in that colour, for the
@@ -64,6 +65,12 @@ add_action(
         $prefix = preg_replace( '/[^A-Za-z0-9-]/', '', (string) wp_unslash( $_GET['flux_e2e_feed'] ) );
         // phpcs:enable
         $sep  = 'semicolon' === ( $_GET['sep'] ?? '' ) ? ';' : ','; // phpcs:ignore WordPress.Security
+        if ( 'fail' === get_option( 'flux_e2e_feed_' . $prefix, '' ) ) {
+            http_response_code( 404 );
+            header( 'Content-Type: text/plain' );
+            echo 'gone';
+            exit;
+        }
         $keys = array_filter( explode( ',', (string) get_option( 'flux_e2e_feed_' . $prefix, '' ) ), 'ctype_digit' );
         $csv = "sku{$sep}name\n";
         foreach ( $keys as $n ) {
@@ -86,7 +93,9 @@ add_action(
         if ( isset( $_GET['flux_e2e_feed_set'] ) ) {
             $prefix = preg_replace( '/[^A-Za-z0-9-]/', '', (string) wp_unslash( $_GET['flux_e2e_feed_set'] ) );
             $keys   = preg_replace( '/[^0-9,]/', '', (string) wp_unslash( $_GET['keys'] ?? '' ) );
-            if ( '' === $keys && isset( $_GET['delete'] ) ) {
+            if ( isset( $_GET['fail'] ) ) {
+                update_option( 'flux_e2e_feed_' . $prefix, 'fail', false );
+            } elseif ( '' === $keys && isset( $_GET['delete'] ) ) {
                 delete_option( 'flux_e2e_feed_' . $prefix );
             } else {
                 update_option( 'flux_e2e_feed_' . $prefix, $keys, false );

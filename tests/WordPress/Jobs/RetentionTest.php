@@ -8,6 +8,7 @@ use FluxImporter\Jobs\JobRepository;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\Retention;
 use FluxImporter\Jobs\Rollback;
+use FluxImporter\Notifications\NotificationRepository;
 use FluxImporter\Plugin;
 use FluxImporter\Schedules\RunnerJobs;
 use FluxImporter\Tests\WordPress\TestCase;
@@ -70,9 +71,14 @@ final class RetentionTest extends TestCase
         $wpdb->update($wpdb->prefix . 'fluximporter_jobs', ['created_at' => $longAgo], ['id' => $first]);
         $c = Plugin::getInstance()->container();
         $jobs = new RunnerJobs($c->get(JobRunner::class), $c->get(JobRepository::class), $c->get(Retention::class));
+        // WordPress Task 27: the emails sent about a job go with it.
+        $notifications = $c->get(NotificationRepository::class);
+        $told = [['kind' => 'summary', 'to' => 'a@example.com', 'at' => gmdate('Y-m-d\TH:i:s.000\Z'), 'ok' => true]];
+        $notifications->add('0b6e1f8e-9999-4c4e-9a52-6c1b2f0d9a99', $first, $told);
 
         $jobs->prune(60.0);
         self::assertNull(self::jobRows()->find($first));
+        self::assertSame([], $notifications->forJob($first));
 
         $wpdb->update($wpdb->prefix . 'fluximporter_jobs', ['created_at' => $longAgo], ['id' => $second]);
         $jobs->prune(60.0);

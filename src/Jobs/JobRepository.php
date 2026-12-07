@@ -162,6 +162,28 @@ final class JobRepository
     }
 
     /**
+     * The schedule's finished imports, newest first: its run log (WordPress Task 27).
+     *
+     * @phpstan-impure
+     * @return list<array<string, mixed>>
+     */
+    public function finishedOfSchedule(string $scheduleId, int $limit): array
+    {
+        $t = $this->table();
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- spread statuses.
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$t} WHERE schedule_id = %s AND kind = 'import' AND dry_run = 0 AND origin = 'schedule'"
+            . ' AND status IN (%s, %s, %s) ORDER BY id DESC LIMIT %d',
+            $scheduleId,
+            ...[...self::FINISHED, max(1, $limit)],
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+
+        return array_values(array_map([self::class, 'decode'], is_array($rows) ? $rows : []));
+    }
+
+    /**
      * Real jobs (imports and rollbacks) or import dry runs, newest first, after the id `$before` (0: from the newest),
      * with the count of all of them. Dry rollbacks are the rollback dialog's own.
      *

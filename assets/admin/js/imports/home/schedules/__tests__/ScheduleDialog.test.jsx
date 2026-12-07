@@ -160,4 +160,116 @@ describe( 'ScheduleDialog', () => {
 		await waitFor( () => expect( onClose ).toHaveBeenCalled() );
 		expect( apiFetch ).not.toHaveBeenCalled();
 	} );
+
+	it( 'edits recipients and the summary switch', async () => {
+		// New: addresses separated by commas or spaces, with the summary chosen.
+		const created = open();
+		fillNew();
+		const field = screen.getByLabelText( 'Email these addresses' );
+		expect( field ).toHaveValue( '' );
+		expect(
+			screen.getByLabelText( 'Only when something went wrong' )
+		).toBeChecked();
+		fireEvent.change( field, {
+			target: { value: 'ops@example.com,  Owner@example.org' },
+		} );
+		fireEvent.click( screen.getByLabelText( 'After every run' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Create schedule' } )
+		);
+		await waitFor( () => expect( created.onSaved ).toHaveBeenCalled() );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data.notify ).toEqual( {
+			recipients: [ 'ops@example.com', 'Owner@example.org' ],
+			summary: 'always',
+		} );
+	} );
+
+	it( 'sends no notify setting on create without addresses', async () => {
+		const { onSaved } = open();
+		fillNew();
+		fireEvent.click( screen.getByLabelText( 'Never' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Create schedule' } )
+		);
+		await waitFor( () => expect( onSaved ).toHaveBeenCalled() );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).not.toHaveProperty(
+			'notify'
+		);
+	} );
+
+	it( 'refuses too many addresses, a bad one and one listed twice before anything is sent', async () => {
+		open();
+		fillNew();
+		const field = screen.getByLabelText( 'Email these addresses' );
+		const tries = [
+			[
+				Array.from(
+					{ length: 11 },
+					( _, i ) => `a${ i }@example.com`
+				).join( ', ' ),
+				'Enter at most 10 addresses.',
+			],
+			[ 'ops@example.com, nope', 'nope is not an email address.' ],
+			[
+				'ops@example.com OPS@example.com',
+				'OPS@example.com is listed twice.',
+			],
+		];
+		for ( const [ value, error ] of tries ) {
+			fireEvent.change( field, { target: { value } } );
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Create schedule' } )
+			);
+			expect( await screen.findByText( error ) ).toBeInTheDocument();
+			expect( field ).toHaveAttribute( 'aria-invalid', 'true' );
+		}
+		expect( apiFetch ).not.toHaveBeenCalled();
+		fireEvent.change( field, { target: { value: 'ops@example.com' } } );
+		expect(
+			screen.queryByText( 'OPS@example.com is listed twice.' )
+		).toBeNull();
+	} );
+
+	it( 'reads the stored setting on edit, sends a new summary, and null once the addresses go', async () => {
+		const notify = {
+			recipients: [ 'ops@example.com', 'owner@example.org' ],
+			summary: 'problems',
+		};
+		const first = open( stored( { notify } ) );
+		const field = screen.getByLabelText( 'Email these addresses' );
+		expect( field ).toHaveValue( 'ops@example.com, owner@example.org' );
+		expect(
+			screen.getByLabelText( 'Only when something went wrong' )
+		).toBeChecked();
+		fireEvent.click( screen.getByLabelText( 'Never' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Save changes' } )
+		);
+		await waitFor( () => expect( first.onSaved ).toHaveBeenCalled() );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
+			revision: 4,
+			notify: { ...notify, summary: 'off' },
+		} );
+	} );
+
+	it( 'sends null when every address is removed, and nothing when the setting is kept', async () => {
+		const notify = { recipients: [ 'ops@example.com' ], summary: 'always' };
+		const kept = open( stored( { notify } ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Save changes' } )
+		);
+		await waitFor( () => expect( kept.onClose ).toHaveBeenCalled() );
+		expect( apiFetch ).not.toHaveBeenCalled();
+		fireEvent.change( screen.getByLabelText( 'Email these addresses' ), {
+			target: { value: ' ' },
+		} );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Save changes' } )
+		);
+		await waitFor( () => expect( kept.onSaved ).toHaveBeenCalled() );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
+			revision: 4,
+			notify: null,
+		} );
+	} );
 } );

@@ -734,6 +734,25 @@ export function JobsTab( { list } ) {
 		}
 	} );
 
+	// A link to one import (`&job=`, from a schedule's run log or a run email) focuses its row once
+	// the list shows it.
+	const linked = useRef(
+		Number( new URLSearchParams( window.location.search ).get( 'job' ) ) ||
+			null
+	);
+	useEffect( () => {
+		const id = linked.current;
+		if ( null === id || ! items.some( ( j ) => j.id === id ) ) {
+			return;
+		}
+		linked.current = null;
+		const target = document.querySelector(
+			`.flux-imports-jobs [data-job="${ id }"]`
+		);
+		target?.scrollIntoView?.( { block: 'center' } );
+		target?.focus();
+	} );
+
 	const run = async ( job, before = null ) => {
 		setStatus( '' );
 		setFailure( null );

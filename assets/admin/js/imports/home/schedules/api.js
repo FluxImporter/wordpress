@@ -72,3 +72,15 @@ export const runSchedule = ( id ) =>
 		path: `${ NAMESPACE }/schedules/${ encodeURIComponent( id ) }/run`,
 		method: 'POST',
 	} );
+
+/**
+ * The run log: `GET flux-importer/v1/schedules/{id}/runs`, the schedule's last runs (newest
+ * first, each with who was emailed) and its emails about launches that made no job.
+ *
+ * @param {string} id The schedule.
+ * @return {Promise<{runs: Object[], alerts: Object[]}>} The runs and the alerts.
+ */
+export const getScheduleRuns = ( id ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/schedules/${ encodeURIComponent( id ) }/runs`,
+	} );

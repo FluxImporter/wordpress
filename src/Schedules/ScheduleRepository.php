@@ -6,6 +6,7 @@ namespace FluxImporter\Schedules;
 
 use FluxImporter\Core\Uuid;
 use FluxImporter\Jobs\MinRecords;
+use FluxImporter\Notifications\NotifySetting;
 use wpdb;
 
 /**
@@ -13,7 +14,7 @@ use wpdb;
  * the fields later slices add, plus `lastImport` (C8).
  *
  * A row reads as `{id, name, templateId, templateRevision, sourceId, sourcePin, cron, publish, enabled, pause, due,
- * current, lastLaunch, lastImport, missing, minRecords, launchFailures, armedBy, nextRunAt, revision, version,
+ * current, lastLaunch, lastImport, missing, minRecords, notify, launchFailures, armedBy, nextRunAt, revision, version,
  * createdAt, updatedAt, createdBy, updatedBy}`; times are ISO 8601 in UTC. `revision` is the route revision;
  * `version` is what every write compares, so a tick's write never makes a route's revision stale.
  */
@@ -32,6 +33,8 @@ final class ScheduleRepository
         'lastImport' => 'last_import',
         // Parity slice 8 (Ruling 37): false, "template" or {maxPercent}; null when none is set.
         'missing'    => 'missing',
+        // WordPress Task 27: {recipients, summary}; null when no one is emailed.
+        'notify'     => 'notify',
     ];
 
     private const TEXT = [
@@ -287,6 +290,7 @@ final class ScheduleRepository
             'lastImport'       => $json($row['last_import'] ?? null),
             'missing'          => self::missing($row['missing'] ?? null),
             'minRecords'       => self::minRecords($row['min_records'] ?? null),
+            'notify'           => NotifySetting::of($json($row['notify'] ?? null)),
             'launchFailures'   => (int) ($row['launch_failures'] ?? 0),
             'armedBy'          => (int) ($row['armed_by'] ?? 0),
             'nextRunAt'        => $time($row['next_run_at'] ?? null),

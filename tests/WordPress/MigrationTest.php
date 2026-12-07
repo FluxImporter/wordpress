@@ -99,8 +99,28 @@ final class MigrationTest extends TestCase
 
         self::assertContains('min_records', $wpdb->get_col("SHOW COLUMNS FROM {$table}")); // phpcs:ignore WordPress.DB
         self::assertSame(15, Migrator::SCHEDULE_MIN_RECORDS_VERSION);
-        self::assertSame(Migrator::SCHEDULE_MIN_RECORDS_VERSION, FLUX_IMPORTER_DB_VERSION);
         self::assertSame(Migrator::SCHEDULE_MIN_RECORDS_VERSION, (int) get_option(Migrator::OPTION_NAME));
+    }
+
+    public function test_version_16_adds_notifications(): void
+    {
+        global $wpdb;
+        $schedules = $wpdb->prefix . 'fluximporter_schedules';
+        $table = $wpdb->prefix . 'fluximporter_notifications';
+        $wpdb->query("ALTER TABLE {$schedules} DROP COLUMN notify"); // phpcs:ignore WordPress.DB
+        $wpdb->query("DROP TABLE IF EXISTS {$table}"); // phpcs:ignore WordPress.DB
+        update_option(Migrator::OPTION_NAME, Migrator::SCHEDULE_MIN_RECORDS_VERSION);
+
+        (new Migrator(Migrator::NOTIFICATIONS_VERSION))->run();
+
+        self::assertContains('notify', $wpdb->get_col("SHOW COLUMNS FROM {$schedules}")); // phpcs:ignore WordPress.DB
+        self::assertSame(
+            ['id', 'job_id', 'schedule_id', 'kind', 'recipient', 'sent_at', 'ok', 'error'],
+            $wpdb->get_col("SHOW COLUMNS FROM {$table}"), // phpcs:ignore WordPress.DB
+        );
+        self::assertSame(16, Migrator::NOTIFICATIONS_VERSION);
+        self::assertSame(Migrator::NOTIFICATIONS_VERSION, FLUX_IMPORTER_DB_VERSION);
+        self::assertSame(Migrator::NOTIFICATIONS_VERSION, (int) get_option(Migrator::OPTION_NAME));
     }
 
     public function test_v5_importer_rows_become_templates(): void
