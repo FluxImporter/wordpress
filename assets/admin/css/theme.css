@@ -314,14 +314,18 @@
 }
 
 .flux-admin .components-button.is-primary,
+.flux-admin .button-primary,
 .flux-admin .flux-admin__header .page-title-action {
 	--fx-btn-ring: none;
+	border-color: transparent;
 	background: var(--fx-accent);
 	box-shadow: none;
 	color: var(--fx-accent-ink);
 }
 
 .flux-admin .components-button.is-primary:hover:not(:disabled, [aria-disabled="true"]),
+.flux-admin .button-primary:hover,
+.flux-admin .button-primary:focus,
 .flux-admin .flux-admin__header .page-title-action:hover {
 	background: var(--fx-accent-high);
 	color: var(--fx-accent-ink);
@@ -379,6 +383,18 @@
 .flux-admin .components-button.is-tertiary:hover:not(:disabled, [aria-disabled="true"]) {
 	background: var(--fx-bg-1);
 	color: var(--fx-text);
+}
+
+/* Core's own buttons (`.button`), where a screen uses them: the same shape. */
+.flux-admin .button {
+	border-radius: 8px;
+	font-weight: 600;
+}
+
+.flux-admin .button:focus-visible {
+	box-shadow: var(--fx-btn-ring, none);
+	outline: 2px solid var(--fx-accent-line);
+	outline-offset: 2px;
 }
 
 /* Destructive: the site's danger. */

@@ -235,7 +235,7 @@
 	min-width: 0;
 }
 
-.flux-imports-dialog__group legend {
+.flux-imports-dialog__group > legend {
 	padding: 0 4px;
 	font-family: var(--fx-font-display);
 	font-weight: 600;
@@ -998,9 +998,9 @@
 	background: var(--fx-bg-1);
 }
 
-.flux-wizard-read legend,
-.flux-wizard-remap legend,
-.flux-wizard-options legend {
+.flux-wizard-read > legend,
+.flux-wizard-remap > legend,
+.flux-wizard-options > legend {
 	padding: 0 6px;
 	font-family: var(--fx-font-display);
 	font-size: 15px;
