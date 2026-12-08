@@ -14,9 +14,11 @@ use Throwable;
  * already is skipped with `_doing_it_wrong` (EmDash refuses them at start-up, `sources/provider.ts:207-233`; here
  * that would take the site down).
  *
- * A provider that describes its config (`DescribesForm`) has its form checked once, here; a malformed one, or a
- * `form()` that throws, is logged with `_doing_it_wrong` and the kind is listed with `form: null`, so the admin can't
- * create its sources, while its existing sources still fetch.
+ * A provider that describes its config (`DescribesForm`) has its form checked once, the first time the kinds are
+ * listed (`described()`), not while the registry is built: under WP-CLI that happens as the free plugin loads, before
+ * a provider may translate its form's strings. A malformed form, or a `form()` that throws, is logged with
+ * `_doing_it_wrong` and the kind is listed with `form: null`, so the admin can't create its sources, while its
+ * existing sources still fetch.
  */
 final class ProviderRegistry
 {
@@ -27,8 +29,8 @@ final class ProviderRegistry
     /** @var array<string, SourceProviderInterface> */
     private array $providers;
 
-    /** @var array<string, array<string, mixed>|null> Each other kind's checked form, or null. */
-    private array $forms = [];
+    /** @var array<string, array<string, mixed>|null>|null Each other kind's checked form, once listed. */
+    private ?array $forms = null;
 
     /**
      * @param list<mixed> $others Providers of other kinds; anything else is skipped.
@@ -44,7 +46,6 @@ final class ProviderRegistry
             }
             /** @var SourceProviderInterface $provider */
             $this->providers[$provider->kind()] = $provider;
-            $this->forms[$provider->kind()] = $this->formOf($provider);
         }
     }
 
@@ -80,6 +81,14 @@ final class ProviderRegistry
      */
     public function described(): array
     {
+        if (null === $this->forms) {
+            $this->forms = [];
+            foreach ($this->providers as $kind => $provider) {
+                if (UrlProvider::KIND !== $kind) {
+                    $this->forms[$kind] = $this->formOf($provider);
+                }
+            }
+        }
         $kinds = [];
         foreach ($this->forms as $kind => $form) {
             $kinds[] = [

@@ -84,8 +84,9 @@ describe( 'ProviderFields', () => {
 			screen.getByText( 'A host name, without scheme.' )
 		).toBeInTheDocument();
 		const port = screen.getByLabelText( 'Port' );
-		expect( port ).toHaveAttribute( 'type', 'number' );
-		expect( port ).toHaveValue( 2121 );
+		// Text with a numeric keyboard, so "abc" is seen and refused rather than read as empty.
+		expect( port ).toHaveAttribute( 'inputmode', 'numeric' );
+		expect( port ).toHaveValue( '2121' );
 		const passive = screen.getByLabelText( 'Passive mode' );
 		expect( passive ).toHaveAttribute( 'type', 'checkbox' );
 		expect( passive ).toBeChecked();
@@ -168,12 +169,10 @@ describe( 'ProviderFields', () => {
 			const port = screen.getByLabelText( 'Port' );
 			fireEvent.change( port, { target: { value: typed } } );
 
-			if ( '' !== port.value ) {
-				expect(
-					screen.getByText( 'Enter a whole number.' )
-				).toBeInTheDocument();
-				expect( port ).toHaveAttribute( 'aria-invalid', 'true' );
-			}
+			expect(
+				screen.getByText( 'Enter a whole number.' )
+			).toBeInTheDocument();
+			expect( port ).toHaveAttribute( 'aria-invalid', 'true' );
 			expect( numberOf( typed ) ).toBeNaN();
 			expect(
 				providerReady(

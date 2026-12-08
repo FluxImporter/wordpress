@@ -15,10 +15,11 @@ import {
 	setSecret,
 	updateSource,
 } from './api.js';
-import { isUrlKind, URL_KIND } from './display.js';
+import { credentialsOf, isUrlKind, URL_KIND } from './display.js';
 import {
 	fieldOfMessage,
 	initialValues,
+	isSecret,
 	providerReady,
 	providerSave,
 	ProviderFields,
@@ -229,6 +230,32 @@ export function SourceDialog( {
 	 *
 	 * @return {Promise<Object>} The saved row.
 	 */
+	/**
+	 * Deletes, best effort, the credentials of the secrets this edit removed, once the source no
+	 * longer names them, unless another source names them too.
+	 *
+	 * @param {Object[]} sources The saved sources, read before the save.
+	 */
+	const forgetRemoved = async ( sources ) => {
+		const names = form.fields
+			.filter(
+				( f ) => isSecret( f ) && values.cleared.includes( f.name )
+			)
+			.map( ( f ) => stored?.credentials?.[ f.name ] )
+			.filter( ( held ) => 'string' === typeof held )
+			.filter(
+				( held ) =>
+					! sources.some(
+						( s ) =>
+							s.id !== source.id &&
+							credentialsOf( s ).includes( held )
+					)
+			);
+		await Promise.allSettled(
+			names.map( ( held ) => deleteCredential( held ) )
+		);
+	};
+
 	const saveProvider = async () => {
 		const [ fresh, all ] = await Promise.all( [
 			listCredentials(),
@@ -265,7 +292,9 @@ export function SourceDialog( {
 			if ( 0 === Object.keys( body ).length ) {
 				return source;
 			}
-			return await updateSource( source.id, body );
+			const row = await updateSource( source.id, body );
+			await forgetRemoved( all.items );
+			return row;
 		} catch ( e ) {
 			await Promise.allSettled(
 				made.map( ( w ) => deleteCredential( w.name ) )

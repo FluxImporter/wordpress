@@ -448,6 +448,7 @@ export function SavedTab() {
 	const { dispatch } = useWizard();
 	const [ list, setList ] = useState( null );
 	const [ kinds, setKinds ] = useState( null );
+	const [ kindsFailed, setKindsFailed ] = useState( false );
 	const [ busy, setBusy ] = useState( '' );
 	const [ problem, setProblem ] = useState( null );
 	const live = useLive();
@@ -463,7 +464,7 @@ export function SavedTab() {
 				if ( l.items.some( ( s ) => ! isUrlKind( s.kind ) ) ) {
 					listKinds()
 						.then( ( k ) => live.current && setKinds( k ) )
-						.catch( () => {} );
+						.catch( () => live.current && setKindsFailed( true ) );
 				}
 			} )
 			.catch( ( e ) => live.current && setProblem( failure( e ) ) );
@@ -487,7 +488,7 @@ export function SavedTab() {
 				</p>
 				<p className="description">
 					{ __(
-						'A source fetched from a URL is saved here.',
+						'A source fetched from a URL, or added on the Sources tab, is listed here.',
 						'flux-importer'
 					) }
 				</p>
@@ -496,6 +497,16 @@ export function SavedTab() {
 	}
 	return (
 		<div className="flux-wizard-tab">
+			{ kindsFailed ? (
+				<div className="notice notice-warning inline flux-imports-notice">
+					<p>
+						{ __(
+							"Source kinds could not be loaded, so a connector source whose plugin is inactive can't be told apart here.",
+							'flux-importer'
+						) }
+					</p>
+				</div>
+			) : null }
 			{ list ? (
 				<table className="wp-list-table widefat striped flux-wizard-saved">
 					<thead>
