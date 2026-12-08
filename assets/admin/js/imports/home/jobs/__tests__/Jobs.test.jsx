@@ -14,6 +14,7 @@ import {
 } from '@testing-library/react';
 import { axe, toHaveNoViolations } from 'jest-axe';
 import { JobsTab } from '../JobsTab.jsx';
+import { logRows } from '../api.js';
 
 expect.extend( toHaveNoViolations );
 
@@ -100,9 +101,21 @@ describe( 'Log downloads (parity slice 12)', () => {
 		};
 	}
 
-	const csv = ( name ) => ( {
-		headers: { get: () => `attachment; filename="${ name }"` },
-		blob: () => Promise.resolve( new Blob( [ 'record\r\n' ] ) ),
+	const HEAD = 'record,status,source_key\r\n';
+	// A fetch Response as apiFetch gives it unparsed: the headers by name, and the body.
+	const csv = (
+		name,
+		rows = 1,
+		body = `${ HEAD }1,created,"two\r\nlines"\r\n`
+	) => ( {
+		headers: {
+			get: ( header ) =>
+				( {
+					'content-disposition': `attachment; filename="${ name }"`,
+					'x-flux-log-rows': String( rows ),
+				} )[ header.toLowerCase() ] ?? null,
+		},
+		text: () => Promise.resolve( body ),
 	} );
 
 	it( "downloads an import's log, and its failed records when some failed", async () => {
@@ -158,6 +171,44 @@ describe( 'Log downloads (parity slice 12)', () => {
 		} finally {
 			save.restore();
 		}
+	} );
+
+	it( 'refuses a log that came up short of the rows the server counted', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			// Two rows counted; the stream stopped after the first, mid-way through the second.
+			'GET jobs/4/log.csv': csv(
+				'fluximporter-4.csv',
+				2,
+				`${ HEAD }1,created,A1\r\n2,creat`
+			),
+		} );
+		const save = saving();
+		try {
+			render( <JobsTab list={ ready( [ job( { id: 4 } ) ] ) } /> );
+			fireEvent.click(
+				screen.getByRole( 'button', {
+					name: 'Download the log of Products',
+				} )
+			);
+			expect(
+				await screen.findByText(
+					'The log was cut off. Try again, or download one status at a time.'
+				)
+			).toBeInTheDocument();
+			expect( save.clicked ).toEqual( [] );
+		} finally {
+			save.restore();
+		}
+	} );
+
+	it( 'counts the records of a log by its lines outside quotes', () => {
+		expect( logRows( '' ) ).toBe( 0 );
+		expect( logRows( 'record\r\n' ) ).toBe( 0 );
+		expect( logRows( 'record\r\n1,"a\r\nb",x\r\n2,"""q""",y\r\n' ) ).toBe(
+			2
+		);
+		expect( logRows( 'record\r\n1,a\r\n2,unfinished' ) ).toBe( 1 );
 	} );
 
 	it( 'says why a log could not be downloaded', async () => {

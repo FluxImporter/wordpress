@@ -90,6 +90,8 @@ export function RunStep() {
 	const [ problem, setProblem ] = useState( null );
 	const [ working, setWorking ] = useState( false );
 	const [ confirming, setConfirming ] = useState( false );
+	// One download at a time, as a Jobs row allows: a double click saves one file.
+	const [ downloading, setDownloading ] = useState( false );
 	const driving = useRef( false );
 	const mounted = useRef( true );
 
@@ -162,11 +164,19 @@ export function RunStep() {
 	};
 
 	const download = async ( only ) => {
+		if ( downloading ) {
+			return;
+		}
+		setDownloading( true );
 		setProblem( null );
 		try {
 			await downloadLog( job.id, only );
 		} catch ( e ) {
 			setProblem( refusal( NAME(), e ) );
+		} finally {
+			if ( mounted.current ) {
+				setDownloading( false );
+			}
 		}
 	};
 
@@ -325,12 +335,17 @@ export function RunStep() {
 							{ __( 'View the entries', 'flux-importer' ) }
 						</a>
 					) : null }
-					<Button variant="secondary" onClick={ () => download() }>
+					<Button
+						variant="secondary"
+						aria-disabled={ downloading || undefined }
+						onClick={ () => download() }
+					>
 						{ __( 'Download log', 'flux-importer' ) }
 					</Button>
 					{ job.counters?.failed > 0 ? (
 						<Button
 							variant="secondary"
+							aria-disabled={ downloading || undefined }
 							onClick={ () => download( 'failed' ) }
 						>
 							{ __( 'Download failed records', 'flux-importer' ) }

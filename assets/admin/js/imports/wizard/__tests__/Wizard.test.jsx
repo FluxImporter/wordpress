@@ -298,9 +298,14 @@ describe( 'New import wizard', () => {
 				},
 				'GET jobs/12/log.csv?*': {
 					headers: {
-						get: () => 'attachment; filename="fluximporter-12.csv"',
+						get: ( header ) =>
+							( {
+								'content-disposition':
+									'attachment; filename="fluximporter-12.csv"',
+								'x-flux-log-rows': '1',
+							} )[ header.toLowerCase() ] ?? null,
 					},
-					blob: () => Promise.resolve( new Blob( [ 'record\r\n' ] ) ),
+					text: () => Promise.resolve( 'record\r\n2,failed\r\n' ),
 				},
 			} )
 		);
