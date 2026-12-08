@@ -122,7 +122,8 @@ final class ProviderRegistry
      * characters; `form` is a provider form (`ProviderForm`); `endpoint` is the REST route the dialog POSTs
      * `{name, values}` to (`<namespace>/v<n>/<path>`, at most 200 characters). The route answers `{source, message?}`
      * with the source it saved, or an error whose code and message the dialog shows. A malformed setup is left out with
-     * `_doing_it_wrong`, once, never fatally. Read the first time the kinds are listed, as forms are.
+     * `_doing_it_wrong`, once, never fatally, and so is every setup when a listener throws. Read the first time the
+     * kinds are listed, as forms are.
      *
      * @return list<array{id: string, label: string, form: array<string, mixed>, endpoint: string}>
      */
@@ -132,8 +133,18 @@ final class ProviderRegistry
             return $this->setups;
         }
         $this->setups = [];
-        /** @var mixed $given */
-        $given = apply_filters(self::SETUPS_FILTER, []);
+        try {
+            /** @var mixed $given */
+            $given = apply_filters(self::SETUPS_FILTER, []);
+        } catch (Throwable) {
+            // A listener that throws offers no setup, as a malformed entry doesn't: the dialog still opens.
+            _doing_it_wrong(
+                esc_html(self::SETUPS_FILTER),
+                esc_html('A listener failed, so no setup is listed'),
+                '0.1.0',
+            );
+            return $this->setups;
+        }
         $ids = [];
         foreach (is_array($given) ? array_values($given) : [] as $i => $setup) {
             try {

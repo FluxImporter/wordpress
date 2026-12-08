@@ -183,6 +183,21 @@ final class SourceKindsEndpointTest extends TestCase
         self::assertStringContainsString('Source setup 10 is left out: field "x"\'s type', $logged[9]);
     }
 
+    public function test_a_setups_listener_that_throws_lists_none_without_a_fatal_error(): void
+    {
+        $this->providers([self::described('test-files', static fn (): array => self::FORM)]);
+        $GLOBALS['wp_test_filters'][ProviderRegistry::SETUPS_FILTER] = static function (): array {
+            throw new RuntimeException('the listener broke');
+        };
+
+        $answer = $this->endpoint()->kinds()->get_data();
+
+        self::assertSame(['test-files'], array_column($answer['kinds'], 'kind'), 'the kinds are still listed');
+        self::assertSame([], $answer['setups']);
+        $logged = array_column($GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? [], 'message');
+        self::assertSame(['A listener failed, so no setup is listed'], $logged);
+    }
+
     public function test_setups_are_read_once_when_the_kinds_are_first_listed(): void
     {
         $calls = 0;
