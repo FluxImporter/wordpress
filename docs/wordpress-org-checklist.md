@@ -1,0 +1,172 @@
+# wordpress.org checklist
+
+Run before every submission to wordpress.org and before every release tag. Each item says how it was checked and
+what it found, for the zip `dist/flux-importer-0.1.0.zip` built by `bin/build-zip.sh` on 2026-12-08 from the branch
+`wordpress-org-packaging` (WordPress Task 24).
+
+## Before tagging a release
+
+- [ ] **Turn GitHub Actions back on.** It is off in this private repo while it is developed (owner Ruling 48, it bills
+  minutes): `gh workflow enable CI` and `gh workflow enable Release`.
+- [ ] **Run the full CI matrix** on `main`: Actions → CI → Run workflow (`workflow_dispatch`). It runs PHP 8.1 and 8.3,
+  the real-WordPress suite on 6.5, 6.9.12 and latest, the multisite suite, and the shared-fixtures check. Every job
+  must pass.
+- [ ] **Set the version** with `bin/set-version.sh <version>` (the Version header, `FLUX_IMPORTER_VERSION`, readme.txt's
+  Stable tag and package.json), add its Changelog entry to readme.txt, and merge that by pull request.
+- [ ] **Push the tag** `v<version>`. `.github/workflows/release.yml` refuses a tag that doesn't match the version, builds
+  the zip, runs `bin/check-zip.sh` on it and attaches it to the tag's GitHub release.
+
+## The zip
+
+- [x] **Build and check.** `bin/build-zip.sh && bin/check-zip.sh`. The build installs runtime dependencies only
+  (`composer install --no-dev --no-scripts`), runs Strauss 0.22.2 from its phar (checksum pinned in the script),
+  dumps a classmap-authoritative autoloader and packs `vendor-prefixed/`. The check unpacks the zip and runs
+  `ShippedDependenciesTest` against it (4 tests, 1,290 assertions: every runtime package autoloads under
+  `FluxImporter\`, the scoped copies declare only prefixed names) and converts Markdown through the scoped
+  league/commonmark with no unscoped copy reachable. Result: passed, 964 entries, 1.7 MiB (1,774,748 bytes).
+- [x] **Nothing that mustn't ship.** `unzip -l dist/flux-importer-*.zip | grep -cE 'tests/|node_modules/|spikes/'`
+  gives `0`. `tests/` holds the browser walk's mu-plugins, among them the AI stub that answers the provider hosts
+  locally. `docs/` and dotfiles are out too (`bin/check-zip.sh` fails on any).
+- [x] **`docs/hooks.md` ships as `HOOKS.md`.** Plugin Check warns `unexpected_markdown_file` for it; the warning is
+  accepted because the hooks reference is meant to ship with the plugin.
+
+## Plugin Check
+
+- [x] **No errors.** `wp plugin check flux-importer` (Plugin Check 2.2.0) on the zip installed in a fresh site:
+  0 errors on WordPress 6.5.15 with PHP 8.1, and 0 errors on WordPress 7.2 with PHP 8.3.
+
+  Fixed (they were errors):
+
+  - `wp_function_not_compatible_with_requires_wp`: `mb_chr()` is a WordPress function (a polyfill) only from 7.1. The
+    XLSX and XML readers use `Utf8::chr()` instead.
+  - `missing_direct_file_access_protection`: `includes/class-autoloader.php` exits without `ABSPATH`.
+  - `plugin_header_nonexistent_domain_path` (a warning): `languages/flux-importer.pot` now exists
+    (`npm run makepot`).
+
+  Annotated as false positives, each with its reason in the code:
+
+  - `WordPress.Security.EscapeOutput.ExceptionNotEscaped` (375 in 46 files): exception messages leave as JSON (REST),
+    plain text (WP-CLI, `error_log`, the plain-text run emails) or text in the React screens, never as HTML. Escaping
+    them would put `&quot;` into API messages and break parity with EmDash's messages. The two places that show a
+    message in HTML (the database-update notice and the post's Import box) pass it through `esc_html()`.
+  - `WordPress.WP.AlternativeFunctions.file_system_operations_*` (27 in 9 files) and `rename_rename` (1): source files,
+    downloads, XLSX parts and run logs can be larger than memory and are streamed in chunks; `WP_Filesystem` reads and
+    writes whole files only. Every path is inside the plugin's own folders under uploads or a temporary file.
+  - `WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters` (4): lookups of an entry by its
+    import key, and of a reference by its slug, must see exactly the rows in the database, whatever other plugins'
+    query filters add or hide.
+
+  Warnings left, with why:
+
+  - `PluginCheck.Security.DirectDB.UnescapedDBParameter` (41): the plugin's own tables. Table names are
+    `$wpdb->prefix` plus a constant, and every value goes through `$wpdb->prepare()` before the query; the check can't
+    follow a prepared statement held in a variable.
+  - `Squiz.PHP.DiscouragedFunctions.Discouraged` (6, `set_time_limit()`): raised only for a step that needs it (the
+    CSV log download, a fetch step, AI calls, uninstall under WP-CLI), always checked with `function_exists()`.
+  - `WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound` (5): hook names built from the plugin's own
+    constants (`flux_importer/...`, `flux-importer/...`).
+  - `PluginCheck.CodeAnalysis.AIProvider.DirectIntegration` (2): the OpenAI and Anthropic base URLs. The WordPress AI
+    Client is in core only from 7.0, and the plugin supports 6.5; the readme's External services section declares both
+    providers.
+  - `WordPress.WP.EnqueuedResourceParameters.MissingVersion` (1): an inline-only style registered with no file
+    (`wp_register_style( $handle, false )`), so there is nothing to version.
+  - `unexpected_markdown_file` (1): `HOOKS.md`, above.
+
+## Security and the directory's rules
+
+- [x] **Every REST route has a `permission_callback`.** `BaseEndpoint::registerRoute()` is the only caller of
+  `register_rest_route()` and defaults it to `manage_options` (through the `flux-importer/user/can-manage-options`
+  filter). The only `__return_true` callbacks are the two routes that check their own token, so a crontab line or
+  another system can call them without a WordPress login:
+  - the cron endpoint `POST flux-importer/v1/cron`, which needs the `X-Flux-Cron-Token` header (`CronEndpoint`);
+  - the schedule trigger `POST flux-importer/v1/schedules/trigger`, which needs a schedule's `X-Flux-Trigger-Token`
+    (`TriggerEndpoint`, Task 29).
+
+  The agent route `POST flux-importer/v1/agent/<tool>` keeps the default `manage_options` check, and the tool checks it
+  again; the abilities' `permission_callback` is the same check.
+- [x] **Escaping, sanitising and nonces.** `composer style:check` runs the full WordPress standard (Itineris),
+  including `WordPress.Security.EscapeOutput`, `ValidatedSanitizedInput` and `NonceVerification`: no errors. Plugin
+  Check's security checks: no errors (above). The only non-REST form action is "Re-import this post"
+  (`admin-post.php?action=flux_importer_reimport`), which checks its nonce with `check_admin_referer()` and
+  `manage_options`. Everything else goes through the REST API with its nonce.
+- [x] **Prefixes.** Classes are namespaced `FluxImporter\`; the scoped libraries are `FluxImporter\Vendor\`, with the
+  global function `fluximporter_vendor_trigger_deprecation`. There are no other global functions or classes.
+  Constants are `FLUX_IMPORTER_*` and `FLUXIMPORTER_*`. Options are `flux_importer_*`; transients
+  `flux_importer_reimport_*` and `flux_importer_retention_ran`; hooks `flux_importer/...`, `flux_importer_...` and
+  `flux-importer/...`; the cron hook `flux_importer_tick`; tables `{prefix}fluximporter_*`; post and user meta
+  `_flux_importer_*`; script and style handles `flux-importer-*`. One older name is only read: the version-6 migration
+  reads `_flux_unique_value`, the meta key of the plugin's own pre-rewrite releases, to move it to `_flux_importer_key`.
+- [x] **No remote assets, no request at activation, no telemetry.** The fonts are bundled
+  (`assets/admin/fonts/`, OFL); `build/` and the CSS load nothing from another host (the only absolute URL in them is
+  P19's pricing link). Activation creates the tables and schedules the tick, and makes no request
+  (`Activator::activate`). The plugin calls only the services the readme's External services section lists, each only
+  after an administrator sets it up.
+- [x] **No `Update URI` header, and no Pro code or licence calls** in the free plugin: `grep -ri "licen[cs]e\|update uri"`
+  over `src/` and `fluximporter.php` finds only the GPL header. The free plugin offers extension points
+  (`flux_importer/source_providers`, `flux_importer/source_setups`) that Flux Importer Pro uses; it contains no Pro
+  code.
+- [x] **Upsells: only P19's line, and notices.** The one mention of Pro is the Sources tab's empty state, "FTP, FTPS,
+  SFTP and SQL Server sources come with Flux Importer Pro.", linking to fluximporter.com/pricing, and it is hidden
+  while a provider adds kinds. The plugin shows two admin notices, neither promotional: the database-update error
+  (until an update succeeds) and a one-time inline error in the post's Import box after a refused re-import.
+- [x] **`uninstall.php`** removes every `fluximporter_` table, the `flux_importer_*` options and transients, the
+  scheduled `flux_importer_tick` events, the plugin's settings keys, the rollback's user-meta mark and
+  `uploads/flux-importer/`; on a network it visits every site (Task 32). Checked on both fresh installs below, after
+  the browser walk had filled the tables, options, events and uploads.
+- [x] **Bundled libraries are GPL-compatible and keep their licence files.** The JSONata fork
+  (`vendor/fluximporter/jsonata-php/LICENSE`, MIT); league/commonmark (BSD-3-Clause), league/config (BSD-3-Clause),
+  nette/schema and nette/utils (BSD-3-Clause or GPL-2.0 or GPL-3.0), dflydev/dot-access-data (MIT),
+  psr/event-dispatcher (MIT) and symfony/deprecation-contracts (MIT), each with its licence in `vendor-prefixed/`; the
+  fonts' OFL texts in `assets/admin/fonts/`. `bin/check-zip.sh` fails if any is missing.
+- [x] **The text domain is `flux-importer` everywhere.** `npm run makepot` writes 917 strings for `flux-importer`;
+  the same scan with `--ignore-domain` finds the same 917, so no string uses another domain. make-pot warns about 13
+  strings that carry different translator comments in different places (harmless: translators see every comment).
+- [x] **Multisite (Task 32).** Task 32's multisite checks pass: network activation, a new site, a deleted site, and
+  uninstall on a network. `npm run test:wp:multisite` on WordPress 7.2: OK, 22 tests, 293 assertions; the whole
+  single-site suite on the network's main site: OK, 573 tests, 6,020 assertions.
+
+## Fresh installs and the browser walk
+
+Each run destroys the wp-env site, starts it with `WP_ENV_CORE` and `WP_ENV_PHP_VERSION`, installs the zip with
+`wp plugin install <zip> --activate`, runs Plugin Check, converts Markdown through the plugin's `PortableTextHtml`,
+runs the whole browser walk (`tests/e2e/run.mjs`), then deactivates and uninstalls the plugin and looks for anything
+it left.
+
+- [x] **WordPress 6.5.15, PHP 8.1** (wp-env, `WP_ENV_CORE` and `WP_ENV_PHP_VERSION`). Activation created the 8 tables
+  (database version 19) and the 5-minute `flux_importer_tick`; Plugin Check 0 errors; Markdown converted
+  (`<h1>Hello <em>world</em></h1>` and the list). **Browser walk: 39 of 39 steps passed.** Without credentials,
+  `agent/list_templates`, `cron`, `schedules/trigger` and `templates` all answer 401. Uninstall left 0 tables, 0
+  options or transients, 0 tick events, 0 rollback marks and no `uploads/flux-importer/`.
+- [x] **WordPress 7.2, PHP 8.3.** wp-env couldn't build its PHP 8.3 image on this machine (package downloads stall
+  inside Docker builds), so this site ran on the official `wordpress:php8.3` and `wordpress:cli-php8.3` images with
+  MariaDB, WordPress 7.2's files and the same mu-plugins, `WP_ENVIRONMENT_TYPE` `local`. Same checks as above:
+  WordPress 7.2 and PHP 8.3.37 for both the site and WP-CLI; activation created the 8 tables and the tick; Plugin
+  Check 0 errors; Markdown converted. **Browser walk: 39 of 39 steps passed.** The same four routes answer 401
+  without credentials, and uninstall left nothing (0 tables, options, transients, tick events or rollback marks, no
+  `uploads/flux-importer/`).
+
+The walk ran on the zip built from this branch; on 7.2 it first failed 3 steps on walk-side selectors (7.2's
+featured-image control and tab text), fixed in `tests/e2e/run.mjs`, and on 6.5 it first found a real block-layout bug
+(an invalid media-text block), fixed in `PlaceholderFiller`. The 6.5 run above is the walk before the 7.2 selector
+changes, which only add 7.2's selectors.
+
+## wordpress.org assets
+
+`.wordpress-org/` holds what goes in the plugin's SVN `assets/` folder (next to `trunk/`, never inside it), in the sizes
+wordpress.org's [plugin assets page](https://developer.wordpress.org/plugins/wordpress-org/plugin-assets/) names:
+
+- `icon-128x128.png`, `icon-256x256.png` and `icon.svg`: the fluximporter mark (`Logo.astro` on fluximporter.com);
+- `banner-772x250.png` and `banner-1544x500.png`: the site's dark dot-grid hero with the mark, the wordmark and
+  "Import CSV, JSON, XML and Excel into WordPress." in Space Grotesk (`flux.css` colours, the bundled OFL font);
+- `screenshot-1.png` to `screenshot-6.png`, in the order of readme.txt's Screenshots captions: the Jobs tab, the
+  wizard's Map step, a dry run's Preview, the Schedules tab, the rollback dialog and Settings > Advanced with Agent
+  access on. They were taken on WordPress 7.2 with PHP 8.3, on a site with demo content (a furniture shop's product
+  catalog of 24 products through the wizard, its December update through WP-CLI, 8 team members as users, a supplier
+  feed on a nightly schedule), with none of the walk's mu-plugins.
+
+## Known and accepted
+
+- The **"How imports work"** link of the Jobs empty state (Task 14) waits for the WordPress docs on fluximporter.com.
+- **`SiteLocked`** (Task 14) is built and tested but not wired: the WordPress plugin has no site-lock route.
+- **A WordPress upgrade from 7.1 or earlier to 7.2** changes how kses writes HTML (attribute order, `&#39;`), so the
+  first import after the upgrade can update entries whose HTML has more than one attribute on a tag, once.
