@@ -367,6 +367,21 @@ final class TemplateValidator
     }
 
     /**
+     * Why `$key` is no field target an import may write for `$entity` on this site: `fieldTargetProblem`, then the
+     * meta key rules of Rulings 59, 60 and 62 (`FieldTarget::metaKeyProblem`). Null when it is one.
+     */
+    public function writableTargetProblem(string $key, string $entity): ?string
+    {
+        $parsed = FieldTarget::parse($key, $entity, $this->prefixes());
+        if (is_string($parsed)) {
+            return $parsed;
+        }
+        $problem = FieldTarget::metaKeyProblem($entity, $parsed, [$this->site, 'isCapabilityMeta']);
+
+        return null === $problem ? null : $problem['message'];
+    }
+
+    /**
      * Whether this site has what a target names: the post type of a `post` target, the taxonomy of a `term` one.
      *
      * @param array<int|string, mixed> $target

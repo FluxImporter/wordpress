@@ -2962,7 +2962,8 @@ try {
 			await dialog.getByRole( 'button', { name: 'Cancel' } ).click();
 
 			// curl: 401, 202 with a webhook's JSON, then 429 within the minute.
-			const wrong = curl( url, 'x' + token.slice( 1 ) );
+			// Another first character: a token that already starts with "x" (1 in 64) would otherwise be itself.
+			const wrong = curl( url, ( 'x' === token[ 0 ] ? 'y' : 'x' ) + token.slice( 1 ) );
 			const none = curl( url, null );
 			if ( 401 !== wrong.status || 401 !== none.status || JSON.stringify( wrong.body ) !== JSON.stringify( none.body ) ) {
 				throw new Error( `a wrong or missing token answered ${ wrong.status } / ${ none.status }` );

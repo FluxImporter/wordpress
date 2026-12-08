@@ -24,7 +24,9 @@ tags, `anthropic-version: 2026-10-21`), Map says "Suggestions by AI and name
 matching.": Key `sku`, Title `name` and Order `price` (a number) carry the AI
 badge, Author stays empty, and the note says 2 suggestions named fields that do
 not exist and 1 option was dropped (screenshots at 1280 and 390 px); the key goes
-back to the invalid one afterwards. It pauses a dry run over
+back to the invalid one afterwards. Saving that key also clears the plugin's hourly
+AI call count (the stub does it, for the walk only), since every walk spends several calls
+and a few walks in one hour would reach the limit of 30. It pauses a dry run over
 REST while holding its first step, expects the "paused" lead with no "No
 changes" and Run import held, then Try again to finish it. Over REST it then checks the rules
 the wizard relies on: a template of format version 2 and a taken name are

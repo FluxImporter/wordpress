@@ -13,8 +13,9 @@ use WP_Error;
  * key goes only in the provider's auth header. Nothing the provider says is kept but the reply it was asked for: a
  * failure is a code.
  *
- * Anthropic gets the request EmDash's pinned SDK sends (`Authorization: Bearer`, `anthropic-version: 2026-10-21`; the
- * effort and the refusal fallback only on the default model). OpenAI gets Chat Completions with a strict JSON schema.
+ * Anthropic gets the body EmDash's pinned SDK sends (the effort and the refusal fallback only on the default model),
+ * authenticated as every Anthropic call is (`AnthropicAuth`: `x-api-key`, `anthropic-version: 2026-10-21`; EmDash's SDK
+ * sends the key as `Authorization: Bearer`, Ruling 63). OpenAI gets Chat Completions with a strict JSON schema.
  *
  * @phpstan-import-type Ready from MappingProviderInterface
  * @phpstan-import-type Request from MappingProviderInterface
@@ -24,9 +25,6 @@ final class MappingProvider implements MappingProviderInterface
 {
     public const MAX_TOKENS = 16000;
     public const RESPONSE_MAX_BYTES = 262144;
-
-    /** The API version EmDash's Anthropic SDK (1.5.0) sends. */
-    public const ANTHROPIC_VERSION = '2026-10-21';
 
     /** EmDash `FALLBACK_BETA`: the refusal fallback, sent for the default model only. */
     public const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -89,20 +87,17 @@ final class MappingProvider implements MappingProviderInterface
     public function call(array $ai, array $request): array
     {
         $anthropic = 'anthropic' === $ai['provider'];
-        $headers = [
-            'Accept' => 'application/json',
-            'Content-Type' => 'application/json',
-            'Authorization' => 'Bearer ' . $ai['key'],
-        ];
+        $headers = ['Accept' => 'application/json', 'Content-Type' => 'application/json'];
         if ($anthropic) {
             $params = self::anthropicParams($ai['model'], $request);
-            $headers['anthropic-version'] = self::ANTHROPIC_VERSION;
+            $headers += AnthropicAuth::headers($ai['key']);
             if ([] !== $params['betas']) {
                 $headers['anthropic-beta'] = implode(',', $params['betas']);
             }
             $url = $ai['baseUrl'] . '/messages';
             $body = $params['body'];
         } else {
+            $headers['Authorization'] = 'Bearer ' . $ai['key'];
             $url = $ai['baseUrl'] . '/chat/completions';
             $body = [
                 'model' => $ai['model'],

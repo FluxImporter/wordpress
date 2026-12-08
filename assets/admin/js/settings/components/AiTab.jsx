@@ -192,7 +192,7 @@ export function AiTab( { draft, locked, secrets, fieldErrors, onChange } ) {
 						value={ ai.instructions || '' }
 						rows={ 4 }
 						help={ __(
-							'Added to every prompt — for example which fields identify a record, or what never to map.',
+							'Used by Detect with AI only — for example which fields identify a record. Mapping suggestions don’t use them.',
 							'flux-importer'
 						) }
 						onChange={ ( value ) =>

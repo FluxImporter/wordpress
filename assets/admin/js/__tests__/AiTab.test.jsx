@@ -173,6 +173,19 @@ describe( 'AiTab', () => {
 		).toBeInTheDocument();
 	} );
 
+	it( 'says the instructions reach Detect with AI only, not mapping suggestions', () => {
+		renderTab( {
+			draft: {
+				ai: { provider: 'anthropic', model: '', instructions: '' },
+			},
+		} );
+		expect(
+			screen.getByText(
+				'Used by Detect with AI only — for example which fields identify a record. Mapping suggestions don’t use them.'
+			)
+		).toBeInTheDocument();
+	} );
+
 	it( 'tests the connection with the draft values and shows the outcome', async () => {
 		const { connection } = renderTab( {
 			draft: {

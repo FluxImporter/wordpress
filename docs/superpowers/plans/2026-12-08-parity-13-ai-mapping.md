@@ -82,3 +82,15 @@ EmDash's order. The browser's `suggest.js` builds the request (`aiRequest`) and 
 - [x] The AI stub answers EmDash's request for the walk's key; the walk step `wizard-ai-suggestions`; README.
 - [x] Definition of done on WordPress 7.1.5; the walk; PR "Parity slice 13: AI mapping"; rebase onto origin/main;
   merge.
+
+## Fix round 1 (review I1-I3, M1-M2; Ruling 63)
+
+**Files:** `src/Ai/AnthropicAuth.php` (new), `AnthropicClient.php`, `AbstractHttpClient.php` (per-call timeout),
+`MappingProvider.php`, `src/Template/TemplateValidator.php` (`writableTargetProblem`), `src/Api/Endpoints/AiEndpoint.php`,
+`assets/admin/js/settings/components/AiTab.jsx`; tests `AnthropicAuthTest`, `AnthropicClientTest`,
+`MappingProviderTest`, `AiEndpointTest`, `AiTab.test.jsx`.
+
+- [x] One Anthropic auth scheme for all three calls (`x-api-key`, `anthropic-version: 2026-10-21`), tested alike.
+- [x] Detect with AI: no sampling parameters, first text block, refusal and no text as clear failures, 16,000 tokens.
+- [x] Settings help text for the instructions.
+- [x] Custom rows screened by the meta key rules; NUL-leading keys left out.

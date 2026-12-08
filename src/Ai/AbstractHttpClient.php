@@ -37,12 +37,13 @@ abstract class AbstractHttpClient implements AiClientInterface
      * @param  string                    $method
      * @param  string                    $path
      * @param  array<string, mixed>|null $body   Encoded as JSON when given.
+     * @param  int                       $timeout Seconds to wait for the answer.
      * @return array<string, mixed> The decoded response body.
      * @throws AiRequestException When the provider could not be reached, answered outside 2xx, or the body is not
      *                            valid JSON.
      */
     // phpcs:enable SlevomatCodingStandard.TypeHints.ParameterTypeHint.UselessAnnotation
-    protected function request(string $method, string $path, ?array $body = null): array
+    protected function request(string $method, string $path, ?array $body = null, int $timeout = self::TIMEOUT): array
     {
         $args = [
             'method'  => $method,
@@ -50,7 +51,7 @@ abstract class AbstractHttpClient implements AiClientInterface
                 ['Content-Type' => 'application/json', 'Accept' => 'application/json'],
                 $this->headers(),
             ),
-            'timeout' => self::TIMEOUT,
+            'timeout' => $timeout,
         ];
         if (null !== $body) {
             $args['body'] = (string) wp_json_encode($body);

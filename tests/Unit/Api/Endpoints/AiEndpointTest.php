@@ -19,6 +19,7 @@ use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Sources\SourceInterface;
 use FluxImporter\Storage\FileResolver;
 use FluxImporter\Storage\Repositories\FileRepository;
+use FluxImporter\Template\SiteInterface;
 use FluxImporter\Template\TemplateValidator;
 use FluxImporter\Tests\Support\MemoryCallLimit;
 use PHPUnit\Framework\TestCase;
@@ -79,8 +80,61 @@ final class AiEndpointTest extends TestCase
             new FileResolver($this->files),
             new SetupDetector(new DestinationFields()),
             new SourceFieldPaths(),
-            new TemplateValidator(null, []),
+            new TemplateValidator(self::site(), []),
         );
+    }
+
+    /**
+     * A site whose only capability meta is `wp_capabilities` (the unit suite has no database).
+     */
+    private static function site(): SiteInterface
+    {
+        return new class implements SiteInterface {
+            public function postTypeExists(string $postType): bool
+            {
+                return true;
+            }
+
+            public function taxonomyExists(string $taxonomy): bool
+            {
+                return true;
+            }
+
+            public function taxonomiesOf(string $postType): array
+            {
+                return [];
+            }
+
+            public function isHierarchical(string $taxonomy): bool
+            {
+                return false;
+            }
+
+            public function acfActive(): bool
+            {
+                return false;
+            }
+
+            public function supportsThumbnails(string $postType): bool
+            {
+                return true;
+            }
+
+            public function layout(string $pattern): ?array
+            {
+                return null;
+            }
+
+            public function timezone(): string
+            {
+                return 'UTC';
+            }
+
+            public function isCapabilityMeta(string $key): bool
+            {
+                return 'wp_capabilities' === $key;
+            }
+        };
     }
 
     /**
@@ -309,6 +363,41 @@ final class AiEndpointTest extends TestCase
         self::assertNotContains('nope:x', $slugs, 'a target the site has no destination for is not');
         self::assertSame(1, count(array_keys($slugs, 'post_title')));
         self::assertStringNotContainsString('Prefer SKU.', (string) $GLOBALS['wp_test_http_calls'][0]['args']['body']);
+    }
+
+    public function test_suggest_never_sends_a_custom_target_an_import_may_not_write(): void
+    {
+        $this->configure();
+        $GLOBALS['wp_test_http_queue'] = [['body' => $this->goodAnswer(), 'status' => 200]];
+
+        $this->endpoint()->suggestMappings($this->post($this->suggestBody([
+            'target' => ['entity' => 'user'],
+            'custom' => ['meta:wp_capabilities', "meta:caf\u{e9}", 'meta:nickname'],
+        ])));
+
+        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
+        $payload = json_decode(substr($sent['messages'][1]['content'], 14, -15), true);
+        $slugs = array_column($payload['fields'], 'slug');
+        self::assertContains('meta:nickname', $slugs);
+        self::assertNotContains('meta:wp_capabilities', $slugs, 'capability meta (Ruling 59)');
+        self::assertNotContains("meta:caf\u{e9}", $slugs, 'a user key that is not plain ASCII (Ruling 62)');
+    }
+
+    public function test_suggest_leaves_out_a_key_starting_with_nul_instead_of_failing(): void
+    {
+        $this->configure();
+        $GLOBALS['wp_test_http_queue'] = [['body' => $this->goodAnswer(), 'status' => 200]];
+
+        $response = $this->endpoint()->suggestMappings($this->post($this->suggestBody([
+            'sample' => ['format' => 'json', 'keys' => ["\0x", 'sku', 'name'], 'records' => [
+                ["\0x" => 'hidden', 'sku' => 'a', 'name' => 'A'],
+            ]],
+        ])));
+
+        self::assertInstanceOf(WP_REST_Response::class, $response);
+        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
+        $payload = json_decode(substr($sent['messages'][1]['content'], 14, -15), true);
+        self::assertSame(['sku', 'name'], $payload['source']['keys']);
     }
 
     public function test_suggest_an_empty_mapping_list_is_an_object(): void
