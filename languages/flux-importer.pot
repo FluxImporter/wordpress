@@ -1,4 +1,4 @@
-# Copyright (C) 2026 
+# Copyright (C) 2026 Flux Importer
 # This file is distributed under the GPL-2.0-or-later.
 msgid ""
 msgstr ""
@@ -9,12 +9,13 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-08T20:43:08+00:00\n"
+"POT-Creation-Date: 2026-12-08T23:08:33+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: flux-importer\n"
 
 #. Plugin Name of the plugin
+#. Author of the plugin
 #: fluximporter.php
 #: src/Admin/MenuRegistrar.php:19
 #: src/Agent/Abilities.php:61
@@ -22,9 +23,19 @@ msgstr ""
 msgid "Flux Importer"
 msgstr ""
 
+#. Plugin URI of the plugin
+#: fluximporter.php
+msgid "https://www.fluximporter.com/wordpress/"
+msgstr ""
+
 #. Description of the plugin
 #: fluximporter.php
 msgid "Import data from APIs, files and more into WordPress posts, users and terms."
+msgstr ""
+
+#. Author URI of the plugin
+#: fluximporter.php
+msgid "https://www.fluximporter.com/"
 msgstr ""
 
 #: src/Admin/ImportListColumn.php:59
@@ -535,7 +546,7 @@ msgid "Every five minutes (Flux Importer)"
 msgstr ""
 
 #. translators: %s: why the update stopped.
-#: src/Plugin.php:160
+#: src/Plugin.php:161
 #, php-format
 msgid "Flux Importer could not finish updating its database and will try again: %s"
 msgstr ""
@@ -4164,40 +4175,15 @@ msgstr ""
 msgid "See all imports"
 msgstr ""
 
-#: assets/admin/js/settings/components/AdvancedTab.jsx:39
-#: assets/admin/js/settings/components/AiTab.jsx:101
-msgid "Defined in wp-config.php."
-msgstr ""
-
-#: assets/admin/js/settings/components/AdvancedTab.jsx:51
-msgid "Redis queue"
-msgstr ""
-
-#: assets/admin/js/settings/components/AdvancedTab.jsx:55
-msgid "Optional. When a host is set and reachable, import chunks are queued in Redis instead of transients."
-msgstr ""
-
-#: assets/admin/js/settings/components/AdvancedTab.jsx:62
-msgid "Redis host"
-msgstr ""
-
-#: assets/admin/js/settings/components/AdvancedTab.jsx:78
-msgid "Redis port"
-msgstr ""
-
-#: assets/admin/js/settings/components/AdvancedTab.jsx:96
-msgid "Redis password"
-msgstr ""
-
-#: assets/admin/js/settings/components/AdvancedTab.jsx:107
+#: assets/admin/js/settings/components/AdvancedTab.jsx:36
 msgid "Reset"
 msgstr ""
 
-#: assets/admin/js/settings/components/AdvancedTab.jsx:109
-msgid "Restore every setting on this page to its default. Saved credentials (the Redis password and the AI API key) are removed."
+#: assets/admin/js/settings/components/AdvancedTab.jsx:38
+msgid "Restore every setting to its default. A saved AI API key is removed."
 msgstr ""
 
-#: assets/admin/js/settings/components/AdvancedTab.jsx:121
+#: assets/admin/js/settings/components/AdvancedTab.jsx:50
 #: assets/admin/js/settings/components/ResetDialog.jsx:32
 msgid "Reset to defaults"
 msgstr ""
@@ -4261,6 +4247,10 @@ msgstr ""
 
 #: assets/admin/js/settings/components/AiTab.jsx:97
 msgid "API key"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:101
+msgid "Defined in wp-config.php."
 msgstr ""
 
 #: assets/admin/js/settings/components/AiTab.jsx:105
@@ -4345,7 +4335,7 @@ msgid "Reset settings?"
 msgstr ""
 
 #: assets/admin/js/settings/components/ResetDialog.jsx:22
-msgid "Every setting goes back to its default and saved credentials (the Redis password and the AI API key) are removed. Importers and logs are not affected."
+msgid "Every setting goes back to its default and a saved AI API key is removed. Imports, templates and logs are not affected."
 msgstr ""
 
 #: assets/admin/js/settings/components/SecretField.jsx:30

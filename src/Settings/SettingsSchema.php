@@ -34,6 +34,9 @@ final class SettingsSchema
             'max_items' => 100,
             'pattern'   => self::POST_TYPE_PATTERN,
         ],
+        // Kept for clean-up only (Task 24 fix round 1): nothing queues imports in Redis and Settings no longer offers
+        // these, but Reset and uninstall must still remove a password saved before. Remove them, the constants and
+        // SettingsStore::redis() together in a later release.
         'queue.redis_host' => [
             'type'       => 'string',
             'default'    => '',
