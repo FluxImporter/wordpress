@@ -188,10 +188,10 @@ final class ImportListColumnTest extends TestCase
         self::assertSame(1, $queries, 'one query for the page');
 
         foreach ([1, 2, 3] as $n) {
-            self::assertMatchesRegularExpression('/>Today \d\d:\d\d UTC · Unchanged</u', $cells[$imported[$n - 1]]);
+            self::assertMatchesRegularExpression('/>Today \d\d:\d\d UTC · <span class="flux-importer-status is-unchanged">Unchanged<\/span><\/span>/u', $cells[$imported[$n - 1]]);
         }
         foreach ([4, 5] as $n) {
-            self::assertMatchesRegularExpression('/>Today \d\d:\d\d UTC · Created</u', $cells[$imported[$n - 1]]);
+            self::assertMatchesRegularExpression('/>Today \d\d:\d\d UTC · <span class="flux-importer-status is-created">Created<\/span><\/span>/u', $cells[$imported[$n - 1]]);
         }
         foreach ($plain as $id) {
             self::assertStringContainsString('Not imported', $cells[$id]);
@@ -201,7 +201,7 @@ final class ImportListColumnTest extends TestCase
         // Quick Edit renders one row outside the list's query: that row is still answered.
         $GLOBALS['wp_query'] = new WP_Query(['post__in' => [0]]);
         $this->hooked();
-        self::assertMatchesRegularExpression('/Today \d\d:\d\d UTC · Created/u', self::cells('post', [$imported[4]])[$imported[4]]);
+        self::assertMatchesRegularExpression('/Today \d\d:\d\d UTC · <span class="flux-importer-status is-created">Created<\/span>/u', self::cells('post', [$imported[4]])[$imported[4]]);
     }
 
     public function test_one_query_per_list_page_of_pages(): void
@@ -220,13 +220,13 @@ final class ImportListColumnTest extends TestCase
         // The Pages list, as edit.php renders it: a query of ids and parents, then rows in the tree's order.
         $html = $this->pagesList($ids, $queries);
         self::assertSame(1, $queries, 'one query for the page');
-        self::assertSame(4, substr_count($html, ' · Created</span>'), $html);
+        self::assertSame(4, substr_count($html, ' · <span class="flux-importer-status is-created">Created</span></span>'), $html);
         self::assertSame(1, substr_count($html, 'Not imported'));
 
         // Rows rendered where nothing loaded their meta: the column reads it once, then asks once.
         $html = $this->pagesList($ids, $queries, false);
         self::assertSame(2, $queries, 'one query for the meta and one for the imports');
-        self::assertSame(4, substr_count($html, ' · Created</span>'), $html);
+        self::assertSame(4, substr_count($html, ' · <span class="flux-importer-status is-created">Created</span></span>'), $html);
     }
 
     /**
