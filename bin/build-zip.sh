@@ -31,6 +31,16 @@ if [ -z "$version" ]; then
     exit 1
 fi
 
+# Only tracked files go in the zip: stop before touching dist/ if anything untracked sits where it packs from.
+packed=(fluximporter.php uninstall.php readme.txt composer.json composer.lock package.json webpack.config.js
+    src includes assets languages)
+untracked="$(git ls-files --others --exclude-standard -- "${packed[@]}")"
+if [ -n "$untracked" ]; then
+    echo "build-zip: untracked files where the zip packs from; commit or remove them:" >&2
+    echo "$untracked" >&2
+    exit 1
+fi
+
 dist="$root/dist"
 stage="$dist/build"
 pkg="$stage/flux-importer"
@@ -44,14 +54,6 @@ echo "Building flux-importer $version"
 npm run build
 
 # 2. The files the plugin needs at runtime, the sources of its bundles and how they are built.
-packed=(fluximporter.php uninstall.php readme.txt composer.json composer.lock package.json webpack.config.js
-    src includes assets languages)
-untracked="$(git ls-files --others --exclude-standard -- "${packed[@]}")"
-if [ -n "$untracked" ]; then
-    echo "build-zip: untracked files where the zip packs from; commit or remove them:" >&2
-    echo "$untracked" >&2
-    exit 1
-fi
 git ls-files -z -- "${packed[@]}" \
     | grep -zv '/__tests__/' \
     | xargs -0 -I{} cp --parents {} "$pkg/"
