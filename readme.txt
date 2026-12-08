@@ -106,7 +106,7 @@ Flux Importer calls no service on its own: it sends no telemetry, checks no lice
 
 = OpenAI =
 
-Used for AI field mapping suggestions, Detect with AI and Settings > AI > Test connection, and only after an administrator chooses OpenAI and adds an API key. A suggestion sends the source's field names and up to five sample records (values cut short); Detect with AI sends up to ten sample records with the source's field paths, and the site's post types and taxonomies. The request goes to `https://api.openai.com/v1`. Terms: https://openai.com/policies/services-agreement/ Privacy policy: https://openai.com/policies/privacy-policy/
+Used for AI field mapping suggestions, Detect with AI and Settings > AI > Test connection, and only after an administrator chooses OpenAI and adds an API key. A suggestion sends the source's field names, up to five sample records (values cut short), and the fields the import can fill on this site with their labels, types and choices. Detect with AI sends up to ten sample records with the source's field paths, the site's post types and taxonomies, and the AI instructions an administrator wrote in Settings. Test connection sends only the key, to list the provider's models. The request goes to `https://api.openai.com/v1`. Terms: https://openai.com/policies/services-agreement/ Privacy policy: https://openai.com/policies/privacy-policy/
 
 = Anthropic =
 

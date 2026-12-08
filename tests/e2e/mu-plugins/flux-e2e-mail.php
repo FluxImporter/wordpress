@@ -17,6 +17,11 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+// A test double: it does nothing on a site whose environment type is production (Task 24 fix round 1).
+if ( 'production' === wp_get_environment_type() ) {
+    return;
+}
+
 add_filter(
     'pre_wp_mail',
     static function ( $short, array $atts ) {

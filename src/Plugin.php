@@ -145,7 +145,8 @@ final class Plugin
 
     /**
      * Says why the last database update stopped (Migrator::FAILURE_OPTION), on every admin screen, to those who can
-     * act on it, until an attempt succeeds. Each request tries again.
+     * act on it, until an attempt succeeds. Each request tries again. It can be dismissed (wordpress.org's rule for
+     * notices); being an error that needs action, it comes back on the next screen while the update still fails.
      */
     public function migrationNotice(): void
     {
@@ -154,7 +155,7 @@ final class Plugin
             return;
         }
         printf(
-            '<div class="notice notice-error"><p>%s</p></div>',
+            '<div class="notice notice-error is-dismissible"><p>%s</p></div>',
             esc_html(sprintf(
                 /* translators: %s: why the update stopped. */
                 __('Flux Importer could not finish updating its database and will try again: %s', 'flux-importer'),

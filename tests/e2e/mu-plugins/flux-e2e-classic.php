@@ -10,6 +10,15 @@ declare(strict_types=1);
 // Copied into wp-content/mu-plugins/ for the browser walk only; never shipped with the plugin. The walk checks the
 // import meta box (WordPress Task 31) in both editors without installing the Classic Editor plugin.
 
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+// A test double: it does nothing on a site whose environment type is production (Task 24 fix round 1).
+if ( 'production' === wp_get_environment_type() ) {
+    return;
+}
+
 add_filter(
     'use_block_editor_for_post',
     static function ( bool $use ): bool {

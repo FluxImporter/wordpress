@@ -11,6 +11,15 @@ declare(strict_types=1);
 // plugin. It intercepts requests to the two AI provider hosts and answers 401 locally,
 // echoing back the key the request presented so the walk's redaction assertion is real.
 
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+// A test double: it does nothing on a site whose environment type is production (Task 24 fix round 1).
+if ( 'production' === wp_get_environment_type() ) {
+    return;
+}
+
 add_filter(
     'pre_http_request',
     static function ( $preempt, array $parsed_args, string $url ) {

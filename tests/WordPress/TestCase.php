@@ -69,7 +69,15 @@ abstract class TestCase extends PHPUnitTestCase
                 preg_match_all('#' . $attribute . '#', $tag[2], $found, PREG_SET_ORDER);
                 $attributes = [];
                 foreach ($found as $one) {
-                    $attributes[strtolower($one[1])] = isset($one[2]) ? trim($one[2], '"\'') : null;
+                    $name = strtolower($one[1]);
+                    if (array_key_exists($name, $attributes)) {
+                        continue; // HTML keeps the first of a repeated attribute.
+                    }
+                    $value = $one[2] ?? null;
+                    if (null !== $value && 1 === preg_match('/^(["\'])(.*)\1$/s', $value, $quoted)) {
+                        $value = $quoted[2]; // One outer pair of quotes, never a quote inside the value.
+                    }
+                    $attributes[$name] = $value;
                 }
                 ksort($attributes);
                 $out = '<' . strtolower($tag[1]);

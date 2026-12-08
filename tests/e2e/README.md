@@ -152,7 +152,9 @@ here was green in Jest and PHPUnit while the product was broken:
 
 ## Running it
 
-The site must be a real WordPress install with this plugin active.
+The site must be a real WordPress install with this plugin active, and not a production one: the walk's mu-plugins
+are test doubles that do nothing when `wp_get_environment_type()` is `production` (wp-env's sites are `local`; set
+`WP_ENVIRONMENT_TYPE` to `local` or `development` in `wp-config.php` elsewhere).
 
 ```bash
 # 1. Point the install at this working copy and swap out anything that

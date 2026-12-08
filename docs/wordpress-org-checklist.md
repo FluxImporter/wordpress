@@ -4,6 +4,22 @@ Run before every submission to wordpress.org and before every release tag. Each 
 what it found, for the zip `dist/flux-importer-0.1.0.zip` built by `bin/build-zip.sh` on 2026-12-08 from the branch
 `wordpress-org-packaging` (WordPress Task 24).
 
+## Before submitting to wordpress.org
+
+In this order (owner Ruling 65: the site comes before the submission, because the plugin header's Plugin URI and the
+directory listing point at fluximporter.com/wordpress/):
+
+- [ ] **Put your wordpress.org username in `readme.txt`'s `Contributors`** (it is the placeholder
+  `REPLACE-WITH-WPORG-USERNAME`), and the author name you want in the plugin header, by pull request.
+- [ ] **Make one real call to each AI provider you have a key for** (Settings > AI > Test connection, then Detect with
+  AI and the Map step's suggestions): the suites and the walk only ever talk to a local stub.
+- [ ] **Merge the site's WordPress pull requests**: the WordPress page and docs section that replace "coming soon"
+  (Task 24b) and "WordPress agent access docs" (fluximporter-site #24). Merging deploys
+  https://www.fluximporter.com/wordpress/.
+- [ ] **Set the version and build the zip** as below (`bin/set-version.sh`, then `bin/build-zip.sh && bin/check-zip.sh`
+  on a clean `main`), and submit that zip at https://wordpress.org/plugins/developers/add/ asking for the slug
+  `flux-importer`.
+
 ## Before tagging a release
 
 - [ ] **Turn GitHub Actions back on.** It is off in this private repo while it is developed (owner Ruling 48, it bills
@@ -107,8 +123,10 @@ what it found, for the zip `dist/flux-importer-0.1.0.zip` built by `bin/build-zi
   code.
 - [x] **Upsells: only P19's line, and notices.** The one mention of Pro is the Sources tab's empty state, "FTP, FTPS,
   SFTP and SQL Server sources come with Flux Importer Pro.", linking to fluximporter.com/pricing, and it is hidden
-  while a provider adds kinds. The plugin shows two admin notices, neither promotional: the database-update error
-  (until an update succeeds) and a one-time inline error in the post's Import box after a refused re-import.
+  while a provider adds kinds. The plugin shows two admin notices, neither promotional, and both can be dismissed:
+  the database-update error (`is-dismissible`; being an error that needs action, it shows again on the next screen
+  until an update succeeds) and a one-time inline error in the post's Import box after a refused re-import (shown
+  once, then deleted).
 - [x] **`uninstall.php`** removes every `fluximporter_` table, the `flux_importer_*` options and transients, the
   scheduled `flux_importer_tick` events, the plugin's settings keys, the rollback's user-meta mark and
   `uploads/flux-importer/`; on a network it visits every site (Task 32). Checked on both fresh installs below, after
@@ -165,6 +183,10 @@ wordpress.org's [plugin assets page](https://developer.wordpress.org/plugins/wor
   feed on a nightly schedule), with none of the walk's mu-plugins.
 
 ## Known and accepted
+
+- **Settings `queue.redis_host`, `queue.redis_port` and `queue.redis_password`** (and the `FLUXIMPORTER_REDIS_*`
+  constants) are kept for clean-up only. Nothing queues imports in Redis, so Settings no longer offers them (Task 24
+  fix round 1), but Reset and uninstall still remove a password an earlier build saved. Remove them in a later release.
 
 - The **"How imports work"** link of the Jobs empty state (Task 14) waits for the WordPress docs on fluximporter.com.
 - **`SiteLocked`** (Task 14) is built and tested but not wired: the WordPress plugin has no site-lock route.
