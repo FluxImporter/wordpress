@@ -1,9 +1,17 @@
 name: CI
 
+# Actions minutes are billed on this private repo, so pull requests run the smallest useful set:
+# PHP 8.3 and the latest WordPress. The full matrix (PHP 8.1, WordPress 6.5 and 6.9.12) runs weekly,
+# and on demand before a release (Actions -> CI -> Run workflow). Merges to main don't re-run CI:
+# the pull request already did.
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.1', '8.3']
+        php: ${{ fromJSON(github.event_name == 'pull_request' && '["8.3"]' || '["8.1","8.3"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,17 +57,11 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # Pull requests: latest only. Weekly and on demand: also 6.5 (the lowest version the plugin header
+      # allows) and 6.9.12 (.wp-env.json's own core; bump both together). Latest matters because the
+      # HTML API internals HtmlTags reads change with core.
       matrix:
-        include:
-          # The lowest version the plugin header allows.
-          - wp: '6.5'
-            core: https://downloads.wordpress.org/release/wordpress-6.5.zip
-          # .wp-env.json's own core, the latest 6.x when it was pinned. Bump both together.
-          - wp: '6.9.12'
-            core: ''
-          # Whatever wordpress.org ships now: the HTML API internals HtmlTags reads change with core.
-          - wp: 'latest'
-            core: https://wordpress.org/latest.zip
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"wp":"latest","core":"https://wordpress.org/latest.zip"}]' || '[{"wp":"6.5","core":"https://downloads.wordpress.org/release/wordpress-6.5.zip"},{"wp":"6.9.12","core":""},{"wp":"latest","core":"https://wordpress.org/latest.zip"}]') }}
     steps:
       - uses: actions/checkout@v4
 
