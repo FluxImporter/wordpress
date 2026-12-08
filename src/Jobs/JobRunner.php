@@ -66,7 +66,8 @@ use Throwable;
  *     minRecords?: mixed,
  *     onlyKey?: mixed,
  *     reuseStaged?: bool,
- *     template?: mixed
+ *     template?: mixed,
+ *     budgetMs?: int
  * }
  */
 final class JobRunner
@@ -84,7 +85,8 @@ final class JobRunner
         'cancel' => ['created', 'running', 'paused', 'failed'],
     ];
 
-    private const ORIGINS = ['wizard', 'schedule', 'cli', 'api'];
+    /** Who made a job; `agent` is an AI agent's, through the agent tools (parity slice 14). */
+    private const ORIGINS = ['wizard', 'schedule', 'cli', 'api', 'agent'];
 
     /** The longest `onlyKey`: any key a template reads (EmDash's `ONLY_KEY_MAX`, Ruling 39). */
     public const ONLY_KEY_MAX = TemplateEngine::MAX_KEY_LENGTH;
@@ -252,7 +254,7 @@ final class JobRunner
             'publish' => (bool) $publish,
             'force_run' => true === ($options['force'] ?? false),
             'source_kind' => $source->kind,
-            'source_ref' => JobSource::FILE === $source->kind ? '' : $source->id,
+            'source_ref' => in_array($source->kind, [JobSource::FILE, JobSource::TEXT], true) ? '' : $source->id,
             'path' => $path,
             'staged_id' => $stagedId,
             'sha256' => $sha256,
@@ -282,6 +284,8 @@ final class JobRunner
                 'minRecords' => MinRecords::of($minRecords),
                 // WordPress Task 30: only the records with this key (`run()`); none is `KEY_NOT_FOUND`.
                 'onlyKey' => $onlyKey,
+                // Parity slice 14 (spec D9): an agent's time per step, in milliseconds; its real run inherits it.
+                'budgetMs' => self::budgetMs($options['budgetMs'] ?? null),
             ], static fn (mixed $v): bool => null !== $v),
             'created_by' => get_current_user_id(),
         ]);
@@ -309,11 +313,12 @@ final class JobRunner
 
     /**
      * The real run of a finished dry run (spec J11, EmDash's `startFromDryRun`): it claims the dry run, so a repeated
-     * call returns the same job.
+     * call returns the same job. `budgetMs` (parity slice 14) replaces the dry run's time per step.
      *
+     * @param  array{budgetMs?: int} $options
      * @throws JobException When the dry run can't be started.
      */
-    public function start(int $dryRunId): int
+    public function start(int $dryRunId, array $options = []): int
     {
         $dry = $this->jobs->find($dryRunId);
         if (null === $dry) {
@@ -352,7 +357,7 @@ final class JobRunner
             // A one-off run: no saved template to compare, but the site may have changed since the dry run.
             $this->runnable(self::oneOff(JsonValue::decodeTemplate((string) $dry['template'])));
 
-            return $this->startLocked($dryRunId);
+            return $this->startLocked($dryRunId, $options);
         }
         $template = $this->templates->find((string) $dry['templateId']);
         if (null === $template) {
@@ -370,15 +375,16 @@ final class JobRunner
         // `startFromDryRun` checks again through `createJob`.
         $this->runnable($template);
 
-        return $this->exclusive((string) $dry['templateId'], fn (): int => $this->startLocked($dryRunId));
+        return $this->exclusive((string) $dry['templateId'], fn (): int => $this->startLocked($dryRunId, $options));
     }
 
     /**
      * `start()`'s insert and claim, while no other create or start of the template is between its check and insert.
      *
+     * @param  array{budgetMs?: int} $options
      * @throws JobException When another job of the template is unfinished.
      */
-    private function startLocked(int $dryRunId): int
+    private function startLocked(int $dryRunId, array $options = []): int
     {
         $dry = $this->jobs->find($dryRunId);
         if (null === $dry) {
@@ -416,7 +422,10 @@ final class JobRunner
                 (array) $dry['warnings'],
                 static fn (mixed $w): bool => $w !== ($dry['stats']['missing']['warning'] ?? null),
             )),
-            'stats' => ['journal' => true] + array_diff_key(
+            'stats' => ['journal' => true] + array_filter(
+                ['budgetMs' => self::budgetMs($options['budgetMs'] ?? null)],
+                static fn (mixed $v): bool => null !== $v,
+            ) + array_diff_key(
                 $dry['stats'],
                 // The real run counts its records again (`count()`), as EmDash's real job does.
                 ['launch' => true, 'announced' => true, 'run' => true, 'missing' => true, 'counted' => true],
@@ -1888,6 +1897,13 @@ final class JobRunner
                     throw new JobException('file_not_found', 'The file could not be read', 404);
                 }
                 return [$source->id, null, null, null, null];
+            case JobSource::TEXT:
+                // Parity slice 14 (spec D7): an agent's text, staged; the job keeps its staged id, never its path.
+                $path = $this->staged->path($source->id);
+                if (null === $path) {
+                    throw new JobException('file_not_found', 'The text to plan from is no longer stored', 404);
+                }
+                return [$path, $source->id, (string) hash_file('sha256', $path), null, null];
             default:
                 throw new JobException('invalid_options', 'A job reads an upload or a source', 400);
         }
@@ -2173,6 +2189,14 @@ final class JobRunner
             'startedAt' => $job['startedAt'],
             'finishedAt' => $job['finishedAt'],
         ];
+    }
+
+    /**
+     * A step's time in milliseconds as an agent gives it (EmDash's `budgetMs`, 500 to 25,000), or null.
+     */
+    private static function budgetMs(mixed $value): ?int
+    {
+        return is_int($value) && $value >= 500 && $value <= 25000 ? $value : null;
     }
 
     /**

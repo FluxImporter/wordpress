@@ -31,11 +31,13 @@ export function statusLabel( status ) {
 /**
  * Who started a job.
  *
- * @param {string} origin `wizard`, `schedule`, `cli` or `api`.
+ * @param {string} origin `wizard`, `schedule`, `cli`, `api` or `agent`.
  * @return {string} The words.
  */
 export function originLabel( origin ) {
 	switch ( origin ) {
+		case 'agent':
+			return __( 'AI agent', 'flux-importer' );
 		case 'wizard':
 			return __( 'Wizard', 'flux-importer' );
 		case 'schedule':

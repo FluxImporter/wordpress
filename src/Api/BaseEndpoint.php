@@ -29,6 +29,15 @@ abstract class BaseEndpoint
 
     protected function checkPermission(): bool
     {
+        return self::canManageOptions();
+    }
+
+    /**
+     * Whether the current user may use the plugin: `manage_options` through the plugin's filter. The REST routes and
+     * the agent tools (parity slice 14) share it.
+     */
+    public static function canManageOptions(): bool
+    {
         $can = current_user_can('manage_options');
         /** @var bool $filtered */
         $filtered = apply_filters('flux-importer/user/can-manage-options', $can);
