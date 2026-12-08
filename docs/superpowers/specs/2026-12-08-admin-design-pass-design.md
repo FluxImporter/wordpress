@@ -97,7 +97,15 @@ switches and spinners read as the brand under every admin colour scheme.
 
 ## 5. Screens
 
-Every screen, at 1280 and 782 px. The before and after screenshots are in the pull request.
+Every screen, at 1280 and 782 px. The screenshots stay out of the repository:
+
+- the full before and after sets (Fresh, Modern and RTL; WordPress 7.1.5 and 6.5; Pro) are in the emdash repo's
+  `.superpowers/sdd/2026-11-30-wordpress-track/task-23b-shots/` (local, not committed), with the polish follow-up's in
+  its `polish/` folder;
+- the key before/after pairs are in pull request #99 and in the secret gist
+  https://gist.github.com/danlapteacru/156f2b83a466caafdec938ada76777e8.
+
+The screens:
 
 - Imports home: Jobs, Templates, Sources, Schedules; each empty; loading; failed to load; forbidden (403).
 - Jobs: the dry runs line, a dry run's plan, the rollback dialog.
@@ -112,12 +120,16 @@ Every screen, at 1280 and 782 px. The before and after screenshots are in the pu
   admin screen, so they stay core notices. The free plugin has no multisite notices of its own.
 - No leaks: Posts, Media, Settings → General and the Dashboard, before and after.
 
+Task 24 carries the fonts' OFL credit from `README.md` into `readme.txt`, which doesn't exist yet.
+
 ## 6. Contrast
 
 Every text pair passes WCAG AA (4.5:1) and every control edge, focus ring and state line passes 3:1. The lowest are
 the focus ring on a card (`#b38600` on `#f2f5f7`, 3.03:1), warning text on the warning notice (`#b45309` on
 `#fff3e8`, 4.60:1) and the disabled primary button (`#55667a` on `#e7edf1`, 4.98:1). The site's lines (`#9fb0bd`,
-2.2:1) don't reach 3:1, so form controls take the muted text colour for their edge. axe's colour-contrast rule
+2.2:1) don't reach 3:1, so form controls take the muted text colour for their edge. Inside an error notice or a destructive
+confirmation the focus ring takes the danger colour (`#c62828` on `#fdeeee`, 4.99:1), since the accent line is 2.95:1
+there. axe's colour-contrast rule
 runs on every screen in the browser walk of this task.
 
 ## 7. Also in this change
@@ -127,5 +139,7 @@ webpack's 244 KiB hint (Task 21b's Minor 8). `AssetEnqueuer` loads the one `?vie
 (`flux-importer-imports`), so the script translations and `fluxImporterImports` work as before.
 
 The theme is `assets/admin/css/theme.css`, registered on every admin screen as `flux-importer-admin-theme`
-(`AssetEnqueuer::THEME_HANDLE`) and loaded only by the screens that depend on it. Flux Importer Pro's screens depend on
+(`AssetEnqueuer::THEME_HANDLE`) and loaded only by the screens that depend on it. Its version is the plugin's version
+plus the file's modification time, so a changed theme is never served stale; the bundles are versioned by webpack's
+content hash (`*.asset.php`), and the font URLs carry the Fontsource release (`?ver=5.3.1`). Flux Importer Pro's screens depend on
 that handle; they copy no CSS.
