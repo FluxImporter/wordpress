@@ -12,6 +12,7 @@ import {
 	deleteCredential,
 	listCredentials,
 	listSources,
+	runSetup,
 	setSecret,
 	updateSource,
 } from './api.js';
@@ -27,6 +28,9 @@ import {
 
 /** `sources/create`'s longest name. */
 const NAME_MAX = 100;
+
+/** A setup's value in Kind, before its id: kinds never contain a colon. */
+const SETUP = 'setup:';
 
 /**
  * Why a save failed, in words: EmDash's name clash wording, else the server's message.
@@ -106,17 +110,23 @@ export function providerPinChanged( row, config ) {
  * An edit sends only what changed. Changing where a source reads from pauses the schedules that
  * read it until they are resumed (spec C13), so the dialog names them first.
  *
+ * A setup (`flux_importer/source_setups`) is listed in Kind after the kinds, for a new source
+ * only. Its form's values, secrets as typed, go to its own endpoint with the name, which saves
+ * the source; its error's code and message show next to the fields.
+ *
  * @param {Object}        props
  * @param {Object}        [props.source]    The source to edit; none to add one.
  * @param {Object[]|null} props.kinds       `sources/kinds`, or null while unknown.
+ * @param {Object[]}      [props.setups]    The add-ons' setups, from `sources/kinds`.
  * @param {Object[]}      [props.schedules] The schedules, to name those that read the source.
  * @param {Function}      props.onClose     Closes the dialog.
- * @param {Function}      props.onSaved     Called with the saved row.
+ * @param {Function}      props.onSaved     Called with the saved row, and a setup's message.
  * @return {JSX.Element} The dialog.
  */
 export function SourceDialog( {
 	source,
 	kinds,
+	setups = [],
 	schedules = [],
 	onClose,
 	onSaved,
@@ -169,10 +179,15 @@ export function SourceDialog( {
 
 	/** The kinds a source can be added as: those whose provider has a form. */
 	const formKinds = ( kinds ?? [] ).filter( ( k ) => null !== k.form );
+	const setup = source
+		? null
+		: setups.find( ( s ) => SETUP + s.id === kind ) ?? null;
 	const form =
 		URL_KIND === kind
 			? null
-			: formKinds.find( ( k ) => k.kind === kind )?.form ?? null;
+			: setup?.form ??
+			  formKinds.find( ( k ) => k.kind === kind )?.form ??
+			  null;
 	const stored = source?.config;
 	const values =
 		entered ?? ( null === form ? null : initialValues( form, stored ) );
@@ -181,7 +196,7 @@ export function SourceDialog( {
 
 	// What a provider's save would send, from the lists already read; the save reads them again.
 	const plan =
-		null === form || null === values
+		null === form || null === values || null !== setup
 			? null
 			: providerSave( form, values, {
 					sourceName: trimmedName,
@@ -303,6 +318,23 @@ export function SourceDialog( {
 		}
 	};
 
+	/**
+	 * A setup: its endpoint saves the source from the name and the values, secrets as typed.
+	 *
+	 * @return {Promise<Object>} `{source, message?}`.
+	 */
+	const saveSetup = () => {
+		const { config } = providerSave(
+			form,
+			{ ...values, secrets: {} },
+			{ sourceName: trimmedName, credentials: [], sources: [] }
+		);
+		return runSetup( setup.endpoint, {
+			name: trimmedName,
+			values: { ...config, ...values.secrets },
+		} );
+	};
+
 	// Save stays enabled while saving, so focus stays in the dialog; a second press is ignored.
 	const save = async ( event ) => {
 		event.preventDefault();
@@ -315,6 +347,11 @@ export function SourceDialog( {
 		setFieldErrors( {} );
 		try {
 			let row;
+			if ( null !== setup ) {
+				const answer = await saveSetup();
+				onSaved( answer.source, answer.message );
+				return;
+			}
 			if ( null !== form ) {
 				row = await saveProvider();
 			} else if ( source ) {
@@ -333,10 +370,23 @@ export function SourceDialog( {
 				null === form || 'name_taken' === e?.code
 					? null
 					: fieldOfMessage( form, e?.message );
+			// A setup's error names its code too (Flux Relay's `UNAUTHORIZED`).
+			const said =
+				null !== setup &&
+				e?.code &&
+				e?.message &&
+				'name_taken' !== e.code
+					? sprintf(
+							/* translators: 1: why the setup failed, 2: its error code. */
+							__( '%1$s (%2$s)', 'flux-importer' ),
+							e.message,
+							e.code
+					  )
+					: failure( e );
 			if ( null === field ) {
-				setError( failure( e ) );
+				setError( said );
 			} else {
-				setFieldErrors( { [ field ]: failure( e ) } );
+				setFieldErrors( { [ field ]: said } );
 			}
 			setSaving( false );
 		}
@@ -385,7 +435,7 @@ export function SourceDialog( {
 						{ credentialsError }
 					</Notice>
 				) : null }
-				{ ! source && formKinds.length > 0 ? (
+				{ ! source && formKinds.length + setups.length > 0 ? (
 					<SelectControl
 						__nextHasNoMarginBottom
 						label={ __( 'Kind', 'flux-importer' ) }
@@ -405,6 +455,10 @@ export function SourceDialog( {
 							},
 							...formKinds.map( ( k ) => ( {
 								value: k.kind,
+								label: k.label,
+							} ) ),
+							...setups.map( ( k ) => ( {
+								value: SETUP + k.id,
 								label: k.label,
 							} ) ),
 						] }

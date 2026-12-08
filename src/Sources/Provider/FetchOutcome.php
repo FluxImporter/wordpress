@@ -21,7 +21,8 @@ final class FetchOutcome
 
     /**
      * EmDash's `FetchOutcome` (`plugin/sources.ts:150-155`), plus `done` and `step`; `pagesRead`, the page requests a
-     * URL source's fetch made (1 without paging), as EmDash's `sources/fetch` answers it.
+     * URL source's fetch made (1 without paging), as EmDash's `sources/fetch` answers it; `contentType`, the media
+     * type a URL source's server named, when it named one.
      *
      * @return array<string, mixed>
      */
@@ -41,6 +42,9 @@ final class FetchOutcome
         ];
         if (null !== $this->fetch->pages) {
             $out['pagesRead'] = $this->fetch->pages;
+        }
+        if (null !== $this->fetch->contentType) {
+            $out['contentType'] = $this->fetch->contentType;
         }
 
         return $out;

@@ -72,6 +72,31 @@ final class UrlProviderTest extends TestCase
         self::assertSame([], $this->h->partFiles());
     }
 
+    public function test_the_media_type_is_kept_so_the_wizard_can_propose_a_format(): void
+    {
+        $rows = "{\"sku\":\"A-1\"}\n";
+        $this->h->server->serveFile(
+            self::RELAY,
+            new FakeFile($rows, 'abc', null, null, true, true, true, 'Application/JSONL; charset=utf-8'),
+        );
+        $id = $this->h->source(self::RELAY);
+
+        $first = $this->h->runner->run($id);
+        self::assertSame('application/jsonl', $first->fetch?->contentType);
+        self::assertSame('application/jsonl', $first->toArray()['contentType']);
+        self::assertSame('application/jsonl', $this->h->row($id)['lastFetch']?->contentType);
+
+        // A 304 names no type: the last fetch's stays.
+        $again = $this->h->runner->run($id);
+        self::assertFalse($again->changed);
+        self::assertSame('application/jsonl', $again->fetch?->contentType);
+
+        // No type, or one that isn't type/subtype, is none.
+        $this->h->server->serveFile(self::RELAY, new FakeFile('a', 'def', null, null, true, true, true, 'jsonl'));
+        self::assertNull($this->h->runner->run($id, true)->fetch?->contentType);
+        self::assertArrayNotHasKey('contentType', $this->h->runner->run($id, true)->toArray());
+    }
+
     public function test_a_failure_without_an_error_body_shows_the_status(): void
     {
         $this->h->server->on(self::RELAY, new FakeResponse(500, ['Content-Type' => 'text/html'], '<h1>Oops</h1>'));

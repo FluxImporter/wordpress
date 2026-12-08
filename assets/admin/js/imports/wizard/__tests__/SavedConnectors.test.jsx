@@ -249,6 +249,40 @@ describe( 'Saved source of every kind', () => {
 		).toHaveValue( 'jsonl' );
 	} );
 
+	it( "reads a URL source whose address names no format in the format its server named (Flux Relay's JSON Lines)", async () => {
+		const calls = answer( {
+			...ROUTES,
+			...sources( [
+				{
+					id: 's5',
+					name: 'Relay products',
+					url: 'https://relay.example.com/v1/sources/products',
+					credential: 'relay-products-token',
+				},
+			] ),
+			'POST sources/s5/fetch': {
+				done: true,
+				changed: true,
+				bytes: 40,
+				contentType: 'application/jsonl',
+			},
+		} );
+		await openSaved();
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Use Relay products' } )
+		);
+		await screen.findByRole( 'cell', { name: 'sku' } );
+
+		expect( screen.queryByText( /Is that its format\?/ ) ).toBeNull();
+		expect(
+			screen.getByRole( 'combobox', { name: 'Format' } )
+		).toHaveValue( 'jsonl' );
+		expect(
+			calls.find( ( c ) => 'POST sample' === c.key )?.data?.source
+		).toEqual( expect.objectContaining( { format: 'jsonl' } ) );
+	} );
+
 	it( 'says when the kinds could not be loaded', async () => {
 		answer( {
 			...ROUTES,

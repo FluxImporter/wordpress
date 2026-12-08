@@ -16,12 +16,14 @@ export const listSources = () => listOrNone( 'sources' );
 export const listCredentials = () => listOrNone( 'credentials' );
 
 /**
- * The source kinds besides URL, with their forms: `GET flux-importer/v1/sources/kinds`, EmDash's
- * `sources/kinds`. A site without the route lists none.
+ * The source kinds besides URL, with their forms, and the add-ons' setup options:
+ * `GET flux-importer/v1/sources/kinds` (EmDash's `sources/kinds`, plus `setups`). A site without
+ * the route lists none.
  *
- * @return {Promise<Object[]>} `[{kind, label, form}]`.
+ * @return {Promise<{kinds: Object[], setups: Object[]}>} `kinds` `[{kind, label, form}]` and
+ *                                                       `setups` `[{id, label, form, endpoint}]`.
  */
-export async function listKinds() {
+export async function listKindsAndSetups() {
 	try {
 		const answer = await apiFetch( {
 			path: `${ NAMESPACE }/sources/kinds`,
@@ -29,14 +31,34 @@ export async function listKinds() {
 		if ( ! Array.isArray( answer?.kinds ) ) {
 			throw { code: 'invalid_answer', message: 'Not a list of kinds.' };
 		}
-		return answer.kinds;
+		return {
+			kinds: answer.kinds,
+			setups: Array.isArray( answer.setups ) ? answer.setups : [],
+		};
 	} catch ( error ) {
 		if ( 'rest_no_route' === error?.code ) {
-			return [];
+			return { kinds: [], setups: [] };
 		}
 		throw error;
 	}
 }
+
+/**
+ * The source kinds besides URL, with their forms (`listKindsAndSetups()`'s `kinds`).
+ *
+ * @return {Promise<Object[]>} `[{kind, label, form}]`.
+ */
+export const listKinds = async () => ( await listKindsAndSetups() ).kinds;
+
+/**
+ * Runs an add-on's setup: `POST` to its endpoint with the source's name and the form's values.
+ *
+ * @param {string} endpoint The setup's REST route (`flux-importer-pro/v1/relay/setup`).
+ * @param {Object} body     `{name, values}`.
+ * @return {Promise<{source: Object, message?: string}>} The source it saved.
+ */
+export const runSetup = ( endpoint, body ) =>
+	apiFetch( { path: `/${ endpoint }`, method: 'POST', data: body } );
 
 /**
  * Saves a source: `POST flux-importer/v1/sources`, EmDash's `sources/create`.

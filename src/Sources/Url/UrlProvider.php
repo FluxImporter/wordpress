@@ -91,7 +91,13 @@ final class UrlProvider implements SourceProviderInterface
         if ($resuming && $offset === $total) {
             // The step that wrote the last byte was killed before it could say so.
             $status = (int) ($cursor['status'] ?? 200);
-            return $this->finished($in, $status, $resumeTag, self::text($cursor['lastModified'] ?? null));
+            return $this->finished(
+                $in,
+                $status,
+                $resumeTag,
+                self::text($cursor['lastModified'] ?? null),
+                contentType: self::text($cursor['contentType'] ?? null),
+            );
         }
         if (! $resuming) {
             $offset = 0;
@@ -179,6 +185,7 @@ final class UrlProvider implements SourceProviderInterface
             'total'    => null,
             'etag'     => null,
             'modified' => null,
+            'type'     => null,
             'resume'   => false,
             'yielded'  => false,
             'result'   => null,
@@ -233,6 +240,7 @@ final class UrlProvider implements SourceProviderInterface
             }
             $r->etag = self::text($h['etag'] ?? null);
             $r->modified = self::text($h['last-modified'] ?? null);
+            $r->type = self::mediaType($h['content-type'] ?? null);
             $r->resume = 'bytes' === strtolower(trim($h['accept-ranges'] ?? ''))
                 && null !== $r->etag && ! str_starts_with($r->etag, 'W/') && null !== $r->total;
             $r->start = $append ? (int) $ctx['offset'] : 0;
@@ -360,7 +368,13 @@ final class UrlProvider implements SourceProviderInterface
                     $r->total,
                 ));
             }
-            return $this->finished($in, 206 === $r->status ? 200 : $r->status, $r->etag, $r->modified);
+            return $this->finished(
+                $in,
+                206 === $r->status ? 200 : $r->status,
+                $r->etag,
+                $r->modified,
+                contentType: $r->type,
+            );
         }
         if ($r->yielded) {
             return FetchStepResult::more([
@@ -368,6 +382,7 @@ final class UrlProvider implements SourceProviderInterface
                 'lastModified' => $r->modified,
                 'total'        => $r->total,
                 'status'       => 206 === $r->status ? 200 : $r->status,
+                'contentType'  => $r->type,
             ]);
         }
         if (TransportResult::DEADLINE === $result->outcome) {
@@ -380,6 +395,7 @@ final class UrlProvider implements SourceProviderInterface
                     'lastModified' => $r->modified,
                     'total'        => $r->total,
                     'status'       => 206 === $r->status ? 200 : $r->status,
+                    'contentType'  => $r->type,
                 ]);
             }
             throw new ProviderError('TIMEOUT', sprintf(
@@ -408,7 +424,8 @@ final class UrlProvider implements SourceProviderInterface
 
     /**
      * The part file is whole: changed, or unchanged when its SHA-256 is the previous fetch's (`fetcher.ts:315-323`).
-     * `$pages` are the page requests the fetch made, and `$paged` the `Paging::key` of a paged fetch.
+     * `$pages` are the page requests the fetch made, `$paged` the `Paging::key` of a paged fetch, and `$contentType`
+     * the media type the server named.
      */
     private function finished(
         FetchStepInput $in,
@@ -416,7 +433,8 @@ final class UrlProvider implements SourceProviderInterface
         ?string $etag,
         ?string $lastModified,
         int $pages = 1,
-        ?string $paged = null
+        ?string $paged = null,
+        ?string $contentType = null
     ): FetchStepResult {
         clearstatcache(true, $in->partPath);
         $bytes = (int) filesize($in->partPath);
@@ -436,12 +454,24 @@ final class UrlProvider implements SourceProviderInterface
                 null,
                 $pages,
                 $paged,
+                $contentType,
             ));
         }
 
-        return FetchStepResult::changed(
-            new LastFetch($at, $status, $etag, $lastModified, $sha256, $bytes, '', null, null, $pages, $paged),
-        );
+        return FetchStepResult::changed(new LastFetch(
+            $at,
+            $status,
+            $etag,
+            $lastModified,
+            $sha256,
+            $bytes,
+            '',
+            null,
+            null,
+            $pages,
+            $paged,
+            $contentType,
+        ));
     }
 
     /**
@@ -879,6 +909,17 @@ final class UrlProvider implements SourceProviderInterface
         $message = mb_substr($message, 0, self::REMOTE_MESSAGE_MAX_CHARS, 'UTF-8');
 
         return '' === $message ? null : ['code' => $error['code'], 'message' => $message];
+    }
+
+    /**
+     * A `Content-Type`'s media type, lower-case and without parameters (`application/jsonl`); null when there is none
+     * or it isn't `type/subtype`.
+     */
+    private static function mediaType(?string $value): ?string
+    {
+        $type = strtolower(trim(explode(';', (string) $value, 2)[0]));
+
+        return 1 === preg_match('/^[a-z0-9!#$&^_.+-]{1,64}\/[a-z0-9!#$&^_.+-]{1,127}$/D', $type) ? $type : null;
     }
 
     /**

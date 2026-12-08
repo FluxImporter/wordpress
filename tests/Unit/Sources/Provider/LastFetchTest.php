@@ -28,9 +28,12 @@ final class LastFetchTest extends TestCase
             str_repeat('0', 32),
             3,
             ['path' => '/x.csv', 'size' => 12, 'mtime' => 1.5],
+            contentType: 'application/jsonl',
         );
 
         $stored = $fetch->toArray();
+        self::assertSame('application/jsonl', $stored['contentType']);
+        self::assertSame('application/jsonl', $fetch->with(['status' => 304])->contentType);
 
         self::assertArrayNotHasKey('lastModified', $stored);
         self::assertEquals($fetch, LastFetch::fromArray(json_decode((string) json_encode($stored), true)));

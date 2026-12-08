@@ -25,14 +25,16 @@ use WP_REST_Response;
 
 /**
  * `GET flux-importer/v1/sources/kinds` on a real WordPress: the route is matched before `sources/{id}`, whose pattern
- * also takes "kinds", it checks the capability the other source routes check, and a provider a plugin adds through
- * `flux_importer/source_providers` is listed with its form.
+ * also takes "kinds", it checks the capability the other source routes check, a provider a plugin adds through
+ * `flux_importer/source_providers` is listed with its form, and a setup added through `flux_importer/source_setups`
+ * is listed in `setups`.
  */
 final class SourceKindsTest extends TestCase
 {
     protected function tearDown(): void
     {
         remove_all_filters(ProviderRegistry::FILTER);
+        remove_all_filters(ProviderRegistry::SETUPS_FILTER);
         parent::tearDown();
     }
 
@@ -122,6 +124,53 @@ final class SourceKindsTest extends TestCase
             . '"required":true}]}}',
             wp_json_encode($kinds[array_search('test-files', array_column($kinds, 'kind'), true)]),
         );
+    }
+
+    public function test_a_setup_added_through_the_filter_is_listed_and_a_malformed_one_left_out(): void
+    {
+        wp_set_current_user(1);
+        $setup = [
+            'id'       => 'test-relay',
+            'label'    => 'Test relay',
+            'form'     => [
+                'label'  => 'Test relay',
+                'fields' => [
+                    ['name' => 'address', 'label' => 'Address', 'type' => 'text', 'required' => true],
+                    ['name' => 'token', 'label' => 'Token', 'type' => 'secret', 'required' => true],
+                ],
+            ],
+            'endpoint' => 'test-plugin/v1/relay/setup',
+        ];
+        add_filter(ProviderRegistry::SETUPS_FILTER, static fn (array $setups): array => array_merge($setups, [
+            ['id' => 'broken', 'label' => 'Broken', 'form' => [], 'endpoint' => 'test-plugin/v1/broken'],
+            $setup,
+        ]));
+        $doingItWrong = [];
+        $listen = static function (string $function, string $message) use (&$doingItWrong): void {
+            $doingItWrong[] = $function . ': ' . $message;
+        };
+        add_action('doing_it_wrong_run', $listen, 10, 2);
+        add_filter('doing_it_wrong_trigger_error', '__return_false');
+        $c = Plugin::getInstance()->container();
+        $endpoint = new SourcesEndpoint(
+            $c->get(SourceRepository::class),
+            ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new CurlTransport())),
+            $c->get(CredentialStore::class),
+            $c->get(FetchRunner::class),
+            $c->get(ScheduleRepository::class),
+            new TemplateValidator(),
+        );
+
+        $answer = $endpoint->kinds()->get_data();
+        $logged = $doingItWrong;
+        $route = $this->call('GET', '/sources/kinds')->get_data();
+        remove_action('doing_it_wrong_run', $listen, 10);
+        remove_filter('doing_it_wrong_trigger_error', '__return_false');
+
+        self::assertSame([$setup], $answer['setups']);
+        self::assertCount(1, $logged);
+        self::assertStringContainsString('Source setup 1 is left out', $logged[0]);
+        self::assertIsArray($route['setups'] ?? null, 'the route answers setups too');
     }
 
     /**

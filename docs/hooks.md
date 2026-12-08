@@ -161,3 +161,29 @@ empty. A plugin that keeps attachment ids where the importer can't see them (its
 and the rollback keeps the attachment with `attachment_in_use` "Used by <name>; it is kept". The deletion is
 permanent, so add a name when unsure. A listener that returns anything but an array is ignored: the list the importer
 found stands.
+
+### `flux_importer/source_setups`
+
+```php
+apply_filters( 'flux_importer/source_setups', array $setups );
+```
+
+Adds setup options to the Sources dialog's Kind picker, after the source kinds. A setup is a form whose values an
+add-on's own REST route turns into a source of a kind that already exists, such as Flux Importer Pro's "SQL Server
+(through Flux Relay)", which checks Relay and saves a URL source. Each entry is an array:
+
+| Key | Type | Value |
+| --- | --- | --- |
+| `id` | `string` | 1-64 characters from a-z, 0-9 and -, unique among the setups |
+| `label` | `string` | What the picker shows, 1-100 characters |
+| `form` | `array` | A form as `FluxImporter\Sources\Provider\DescribesForm::form()` returns it: `label`, optional `notice`, and `fields` |
+| `endpoint` | `string` | The REST route the dialog posts to, without the leading slash: `<namespace>/v<n>/<path>`, at most 200 characters |
+
+The dialog shows the form with the same fields as a source kind's, then posts `{ "name": <the source's name>,
+"values": { <field>: <value> } }` to the endpoint, secrets included as typed (the dialog saves no credential for a
+setup). The route checks its own permission and answers `201` with `{ "source": <the saved source, as
+GET sources/{id} shows it>, "message": <optional text for the admin> }`, or an error whose `code` and `message` the
+dialog shows next to the fields; a message that quotes a field's name in double quotes (`"token"`) shows next to that
+field. A malformed entry is left out of `GET flux-importer/v1/sources/kinds`, with a `_doing_it_wrong` notice, and
+never stops the site.
+
