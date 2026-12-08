@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Api\Endpoints;
 
+use Closure;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Api\CsvResponse;
 use FluxImporter\Expressions\JsonValue;
@@ -34,6 +35,9 @@ final class JobsEndpoint extends BaseEndpoint
     private const LIST_MAX = 100;
     private const RECORDS_LIMIT = 50;
     private const RECORDS_MAX = 200;
+
+    /** The log CSV's row count, sent before its body (parity slice 12, fix round 1). */
+    public const LOG_ROWS = 'X-Flux-Log-Rows';
 
     public function __construct(
         private readonly JobRunner $jobs,
@@ -73,7 +77,8 @@ final class JobsEndpoint extends BaseEndpoint
     /**
      * `GET jobs/<id>/log.csv` (parity slice 12; EmDash `jobs/log.csv`): the job's records in `LogCsv::COLUMNS` order,
      * all of them or those of `status`, as the file `fluximporter-<id>.csv`. It is streamed a page of rows at a time,
-     * so it has no size limit (EmDash, which builds it in memory, refuses one over 8 MiB with `LOG_TOO_LARGE`).
+     * so it has no size cap (EmDash, which builds it in memory, refuses one over 8 MiB with `LOG_TOO_LARGE`). The
+     * `X-Flux-Log-Rows` header gives the row count before the body, so the admin can refuse a file cut off part-way.
      *
      * @param WP_REST_Request<array<string, mixed>> $request
      */
@@ -89,9 +94,10 @@ final class JobsEndpoint extends BaseEndpoint
 
         return new CsvResponse(
             sprintf('fluximporter-%d.csv', (int) $job['id']),
-            static function ($out) use ($log, $job, $status): void {
-                $log->write($job, $status, $out);
+            static function ($out, Closure $sent) use ($log, $job, $status): void {
+                $log->write($job, $status, $out, $sent);
             },
+            [self::LOG_ROWS => (string) $log->rows((int) $job['id'], $status)],
         );
     }
 

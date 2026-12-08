@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Jobs;
 
+use Closure;
 use FluxImporter\Vendor\Jsonata\JsNumber;
 
 // The log is written to the stream it is given (the response body), which WP_Filesystem doesn't cover.
@@ -62,13 +63,24 @@ final class LogCsv
     }
 
     /**
-     * Writes the job's log to `$out`: all its rows, or those of one status (EmDash `buildLogCsv`).
-     *
-     * @param array<string, mixed> $job    As `job()` reads it.
-     * @param string|null          $status Only the rows of this status; null for all.
-     * @param resource             $out    Where the CSV goes.
+     * How many rows `write()` writes for the job and status, as counted now: the `X-Flux-Log-Rows` header, which lets
+     * the admin tell a log cut off part-way from a whole one.
      */
-    public function write(array $job, ?string $status, $out): void
+    public function rows(int $jobId, ?string $status): int
+    {
+        return $this->records->count($jobId, $status);
+    }
+
+    /**
+     * Writes the job's log to `$out`: all its rows, or those of one status (EmDash `buildLogCsv`). `$paged` runs after
+     * each page is written, to push it on to the client.
+     *
+     * @param array<string, mixed>  $job    As `job()` reads it.
+     * @param string|null           $status Only the rows of this status; null for all.
+     * @param resource              $out    Where the CSV goes.
+     * @param (Closure():void)|null $paged  Called after each page.
+     */
+    public function write(array $job, ?string $status, $out, ?Closure $paged = null): void
     {
         $id = (int) $job['id'];
         $rollback = 'rollback' === ($job['kind'] ?? null);
@@ -92,6 +104,9 @@ final class LogCsv
             }
             fwrite($out, $lines);
             fflush($out);
+            if (null !== $paged) {
+                $paged();
+            }
             $full = count($rows) === $this->page;
         } while ($full);
     }

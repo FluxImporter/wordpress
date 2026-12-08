@@ -115,6 +115,13 @@ final class LogCsvTest extends TestCase
         );
         self::assertSame(self::HEADER, self::body($this->call('GET', '/jobs/' . $id . '/log.csv?status=unchanged')));
 
+        // The row count goes before the body, with the same filter, so the admin can tell a log cut off part-way.
+        $rows = fn (string $query): string => (string) $this->call('GET', '/jobs/' . $id . '/log.csv' . $query)
+            ->get_headers()['X-Flux-Log-Rows'];
+        self::assertSame('2', $rows(''));
+        self::assertSame('1', $rows('?status=failed'));
+        self::assertSame('0', $rows('?status=unchanged'));
+
         $bad = $this->call('GET', '/jobs/' . $id . '/log.csv?status=nonsense');
         self::assertSame(400, $bad->get_status());
         self::assertSame('rest_invalid_param', $bad->get_data()['code']);
@@ -178,10 +185,19 @@ final class LogCsvTest extends TestCase
         $_SERVER['REQUEST_METHOD'] = 'GET';
         try {
             do_action('rest_api_init', $server);
+            // This test's buffer holds a mark, so serve() keeps it; the empty one above it (a caching plugin's) is
+            // ended, so the body isn't held back in it.
             ob_start();
+            echo '#';
+            $level = ob_get_level();
+            ob_start();
+            set_time_limit(30);
             $server->serve_request('/flux-importer/v1/jobs/' . $job['id'] . '/log.csv');
-            $body = (string) ob_get_clean();
+            $limit = ini_get('max_execution_time');
+            $levelAfter = ob_get_level();
+            $body = substr((string) ob_get_clean(), 1);
         } finally {
+            set_time_limit(0);
             $GLOBALS['wp_rest_server'] = $previous;
             if (null === $method) {
                 unset($_SERVER['REQUEST_METHOD']);
@@ -192,6 +208,9 @@ final class LogCsvTest extends TestCase
         $sent = $server->sent;
 
         self::assertSame(self::HEADER . "1,created,S1,{$lamp},create,,,,\r\n", $body);
+        self::assertSame($level, $levelAfter, 'the empty buffer above was ended');
+        self::assertSame('0', $limit, 'the time limit is lifted for the stream');
+        self::assertSame('1', $sent['X-Flux-Log-Rows'] ?? null);
         self::assertSame('200', $sent['status'] ?? null);
         self::assertSame('text/csv; charset=utf-8', $sent['Content-Type'] ?? null);
         self::assertSame(
