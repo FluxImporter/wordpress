@@ -30,6 +30,12 @@ add_filter(
             }
         }
 
+        // The mapping walk's key: answer a mapping suggestion as a model would, once the request is the one EmDash
+        // sends (its system prompt, the JSON schema output, the payload between <import_data> tags).
+        if ( 'sk-ant-e2e-mapping' === $api_key && 'api.anthropic.com' === $host ) {
+            return flux_e2e_ai_mapping_answer( $parsed_args, $headers );
+        }
+
         if ( 'api.anthropic.com' === $host ) {
             $body = wp_json_encode(
                 [
@@ -66,6 +72,71 @@ add_filter(
     10,
     3
 );
+
+/**
+ * A Messages API answer to a mapping suggestion: Title from `name`, Order from `price` with a decimal comma its
+ * values don't have (dropped), and two targets that were never sent (dropped). A request that isn't EmDash's shape
+ * is refused with a 400, so the walk fails.
+ *
+ * @param array<string, mixed>  $parsed_args The request.
+ * @param array<string, string> $headers     Its headers.
+ * @return array<string, mixed>
+ */
+function flux_e2e_ai_mapping_answer( array $parsed_args, array $headers ): array {
+    $request = json_decode( (string) ( $parsed_args['body'] ?? '' ), true );
+    $lower   = array_change_key_case( $headers );
+    $user    = (string) ( $request['messages'][0]['content'] ?? '' );
+    $shaped  = is_array( $request )
+        && str_starts_with( (string) ( $request['system'] ?? '' ), 'You map columns of a data feed' )
+        && 'json_schema' === ( $request['output_config']['format']['type'] ?? '' )
+        && str_starts_with( $user, "<import_data>\n" )
+        && '2026-10-21' === ( $lower['anthropic-version'] ?? '' );
+    if ( ! $shaped ) {
+        return [
+            'headers'  => [],
+            'body'     => wp_json_encode( [ 'type' => 'error', 'error' => [ 'message' => 'not the mapping request' ] ] ),
+            'response' => [ 'code' => 400, 'message' => 'Bad Request' ],
+            'cookies'  => [],
+            'http_response' => null,
+        ];
+    }
+    $item  = static fn ( string $field, ?string $from, array $extra = [] ): array => $extra + [
+        'field'              => $field,
+        'from'               => $from,
+        'confidence'         => 'high',
+        'rationale'          => 'The column names this field.',
+        'dateFormat'         => null,
+        'decimalComma'       => null,
+        'portableTextFormat' => null,
+    ];
+    $reply = [
+        'key'    => 'sku',
+        'slug'   => null,
+        'fields' => [
+            $item( 'post_title', 'name' ),
+            $item( 'menu_order', 'price', [ 'confidence' => 'low', 'decimalComma' => true ] ),
+            $item( 'post_author', 'sku' ),
+            $item( 'meta:invented', 'price' ),
+        ],
+    ];
+    $message = [
+        'id'          => 'msg_e2e',
+        'type'        => 'message',
+        'role'        => 'assistant',
+        'model'       => (string) ( $request['model'] ?? '' ),
+        'stop_reason' => 'end_turn',
+        'content'     => [ [ 'type' => 'text', 'text' => wp_json_encode( $reply ) ] ],
+        'usage'       => [ 'input_tokens' => 500, 'output_tokens' => 120 ],
+    ];
+
+    return [
+        'headers'       => [ 'content-type' => 'application/json' ],
+        'body'          => wp_json_encode( $message ),
+        'response'      => [ 'code' => 200, 'message' => 'OK' ],
+        'cookies'       => [],
+        'http_response' => null,
+    ];
+}
 
 add_action(
     'admin_notices',

@@ -169,7 +169,7 @@ describe( 'AiTab', () => {
 			screen.getByRole( 'option', { name: 'Anthropic' } )
 		).toBeInTheDocument();
 		expect(
-			screen.getByText( 'Leave empty to use claude-haiku-4-5-20251001.' )
+			screen.getByText( 'Leave empty to use claude-opus-5-5.' )
 		).toBeInTheDocument();
 	} );
 

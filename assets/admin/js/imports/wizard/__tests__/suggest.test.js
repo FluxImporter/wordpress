@@ -1,4 +1,4 @@
-import { byName, fromAi } from '../map/suggest.js';
+import { aiNotes, aiRequest, byName, fromAi } from '../map/suggest.js';
 import { lookupNote, namesFor, suggestable } from '../fields.js';
 
 const posts = {
@@ -44,28 +44,25 @@ describe( 'lookup fields are never suggested (Ruling 58)', () => {
 		] );
 	} );
 
-	it( 'drops the AI answer for them too', () => {
+	it( 'drops an AI answer for them too', () => {
 		const answer = {
-			unique_fields: [ 'sku' ],
-			mappings: [
-				{ destination: 'post_author', source: 'author' },
-				{ destination: 'post_parent', source: 'parent' },
-				{ destination: 'post_excerpt', source: 'summary' },
+			method: 'ai',
+			fields: [
+				{ field: 'post_author', from: 'author' },
+				{ field: 'post_excerpt', from: 'summary' },
 			],
+			template: {
+				key: { from: 'sku' },
+				fields: {
+					post_author: { type: 'text', from: 'author' },
+					post_excerpt: { type: 'text', from: 'summary' },
+				},
+			},
 		};
 
-		expect( rows( fromAi( answer, posts ) ) ).toEqual( [
-			'key',
-			'field:post_excerpt',
-		] );
 		expect(
-			rows(
-				fromAi(
-					{ mappings: [ { destination: 'role', source: 'role' } ] },
-					users
-				)
-			)
-		).toEqual( [] );
+			rows( fromAi( answer, posts, {}, [ 'sku', 'summary' ], [] ) )
+		).toEqual( [ 'key', 'field:post_excerpt' ] );
 	} );
 
 	it( 'names them in a note', () => {
@@ -79,5 +76,124 @@ describe( 'lookup fields are never suggested (Ruling 58)', () => {
 			'Role looks up an existing role, so it isn’t suggested.'
 		);
 		expect( lookupNote( 'term' ) ).toBeNull();
+	} );
+} );
+
+describe( 'AI suggestions (parity slice 13)', () => {
+	const sample = {
+		columns: [ 'sku', 'title', 'name', 'body', 'cost' ].map( ( key ) => ( {
+			key,
+		} ) ),
+		records: [ { sku: 'a', title: 'A', name: 'N', body: 'B', cost: '1' } ],
+	};
+
+	it( 'settles a field matched by its own name or label', () => {
+		const out = byName( posts, [ 'sku', 'title', 'body' ], [] );
+
+		expect(
+			out.map( ( [ row, , , settled ] ) => [ row, settled ] )
+		).toEqual( [
+			[ 'key', false ],
+			[ 'field:post_title', true ],
+			[ 'field:post_content', false ],
+		] );
+	} );
+
+	it( 'sends the kept mappings, the settled fields, the key column and the sample', () => {
+		const base = {
+			...posts,
+			fields: { 'meta:price': { type: 'number', from: 'cost' } },
+		};
+		const named = byName( base, [ 'sku', 'title', 'body' ], [] );
+
+		const body = aiRequest(
+			base,
+			named,
+			[
+				'key',
+				'field:post_title',
+				'field:meta:price',
+				'field:meta:colour',
+			],
+			sample,
+			'csv'
+		);
+
+		expect( body ).toEqual( {
+			target: { entity: 'post', postType: 'page' },
+			template: {
+				fields: {
+					'meta:price': { type: 'number', from: 'cost' },
+					post_title: { type: 'text', from: 'title' },
+				},
+				taxonomies: {},
+			},
+			custom: [ 'meta:colour' ],
+			key_column: 'sku',
+			sample: {
+				format: 'csv',
+				keys: [ 'sku', 'title', 'name', 'body', 'cost' ],
+				records: sample.records,
+			},
+		} );
+	} );
+
+	it( 'merges the answer over name matching as EmDash does', () => {
+		const template = {
+			...posts,
+			key: { from: 'sku' },
+			fields: {
+				post_title: { type: 'text', from: 'name' },
+				post_content: { type: 'text', from: 'body' },
+				post_excerpt: { type: 'text', from: 'title' },
+			},
+		};
+		const meta = {
+			key: { origin: 'name' },
+			'field:post_title': { origin: 'name' },
+			'field:post_content': { origin: 'name' },
+			'field:post_excerpt': { origin: 'user' },
+		};
+		const answer = {
+			method: 'ai',
+			fields: [
+				{ field: 'post_status', from: 'name' },
+				{ field: 'post_content', from: null },
+			],
+			template: {
+				fields: { post_status: { type: 'text', from: 'name' } },
+			},
+		};
+
+		const out = fromAi(
+			answer,
+			template,
+			meta,
+			[ 'sku', 'name', 'body', 'title' ],
+			[]
+		);
+
+		expect( out ).toEqual( [
+			[ 'field:post_status', { type: 'text', from: 'name' }, 'ai' ],
+			// The AI's empty answer is final for its field.
+			[ 'field:post_content', null, 'ai' ],
+			// Name matching's Title used the key the AI took: it drops, then nothing else fits it.
+			[ 'field:post_title', null, 'ai' ],
+		] );
+	} );
+
+	it( 'says each AI warning in plain words, never the provider’s', () => {
+		expect(
+			aiNotes( [
+				{ code: 'ai_auth_failed' },
+				{ code: 'ai_unknown_field', count: 2 },
+				{ code: 'ai_option_dropped', count: 1 },
+				{ code: 'reference_not_suggested', fields: [ 'post_author' ] },
+			] )
+		).toEqual( [
+			'The AI provider refused the key, so only name matching was used.',
+			'2 AI suggestions named fields that do not exist and were dropped.',
+			'1 option the AI suggested is not allowed and was dropped.',
+		] );
 	} );
 } );

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Multisite;
 
 use FluxImporter\Admin\ImportMetaBox;
+use FluxImporter\Ai\AiRateLimit;
 use FluxImporter\Importer\StepBudget;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Plugin;
@@ -392,7 +393,7 @@ final class SiteLifecycle
         self::deleteUploadedSources($wpdb, $uploads);
         Migrator::dropTables();
 
-        foreach ([CredentialStore::OPTION, CronToken::OPTION, Migrator::LOCK] as $name) {
+        foreach ([CredentialStore::OPTION, CronToken::OPTION, Migrator::LOCK, AiRateLimit::OPTION] as $name) {
             delete_option($name);
         }
         // Its own transients only, by name (through the API too, for a site whose transients live in an object cache)

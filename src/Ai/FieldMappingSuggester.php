@@ -5,311 +5,359 @@ declare(strict_types=1);
 namespace FluxImporter\Ai;
 
 use FluxImporter\Destination\DestinationFields;
-use FluxImporter\Importer\MappingTransforms;
+use FluxImporter\Sources\Readers\SourcePaths;
+use stdClass;
 
 /**
- * Asks the model for a field mapping and keeps only what the import engine can use.
+ * AI mapping suggestions for the Map step (parity slice 13; EmDash `plugin/suggest.ts` steps 1 and 6). The fields of
+ * the target that the draft leaves empty are sent with the free keys and up to five records, in EmDash's payload,
+ * prompt and schema; the reply is validated as EmDash validates it, and each pairing comes back as a template field
+ * mapping (`type`, `from` and the options its values read with), keyed by the WordPress field target.
  *
- * The prompt carries the exact vocabulary — core fields, the meta_ rule, the tax_
- * slugs for the post type, the registered transforms — and the answer is filtered
- * against the same lists, so a key the model invents is reported, never applied.
+ * The model can only answer for the targets it was sent: core fields of the entity (never the lookups `post_author`,
+ * `post_parent` and `role`, which EmDash's `reference_not_suggested` leaves out too) and the custom fields the Map step
+ * lists. An item for any other target, a taxonomy included, is dropped and counted (`ai_unknown_field`).
+ *
+ * Every provider-side failure is a warning code on the answer, never an error (EmDash Ruling 35): the Map step keeps
+ * the suggestions by name. Name matching itself runs in the browser, which merges this answer over it.
+ *
+ * @phpstan-import-type Field from SuggestPayload
+ * @phpstan-import-type Sample from SuggestPayload
+ * @phpstan-import-type Warning from SuggestPayload
+ * @phpstan-import-type Sent from SuggestPayload
+ * @phpstan-type Suggestion array{field: string, from: string|null, confidence: float, rationale: string,
+ *     origin: string, mapping?: string}
+ * @phpstan-type Template array{key?: array{from: string}, slug?: array{from: string},
+ *     fields: array<string, array<string, mixed>>}
+ * @phpstan-type Answer array{method: string, ai: array{available: bool, provider?: string, model?: string},
+ *     key: string|null, slug: string|null, fields: list<Suggestion>, template: Template, warnings: list<Warning>,
+ *     sent: Sent|null}
+ * @phpstan-type Reply array{items: list<array<string, mixed>>, key: string|null, slug: string|null,
+ *     warnings: list<Warning>}
  */
 final class FieldMappingSuggester
 {
-    public const MAX_RECORDS      = 10;
-    public const MAX_VALUE_LENGTH = 200;
-    public const MAX_SAMPLE_CHARS = 12000;
+    /** EmDash `SAMPLE_MAX`: the records the value checks read. */
+    public const SAMPLE_MAX = 20;
+
+    /** EmDash `PATHS_MAX_COUNT`: only the first keys are matched or sent. */
+    public const KEYS_MAX = 1000;
 
     /**
-     * Upper bound on the "Source fields:" listing, so a wide source cannot use up the
-     * whole MAX_SAMPLE_CHARS budget and leave no room for any record data — the model
-     * would then be asked to map fields onto a destination having seen no values at all.
-     * AiEndpoint admits up to 500 fields of 200 characters, which is 100,000 characters
-     * of field list against a 12,000-character message; a third of the budget holds a
-     * few hundred ordinary field paths and still leaves two thirds for the sample.
+     * The fields a suggestion may fill, by entity: `[target, label, EmDash field type, required]`. The lookups
+     * (`post_author`, `post_parent`, `role`) are not here (Ruling 58).
      */
-    public const MAX_FIELD_CHARS = 4000;
+    private const TARGETS = [
+        'post' => [
+            ['post_title', 'Title', 'string', true],
+            ['post_content', 'Content', 'portableText', false],
+            ['post_excerpt', 'Excerpt', 'text', false],
+            ['post_status', 'Status', 'string', false],
+            ['post_date', 'Date', 'datetime', false],
+            ['menu_order', 'Order', 'integer', false],
+            ['post_thumbnail', 'Featured image', 'image', false],
+        ],
+        'user' => [
+            ['user_login', 'Username', 'string', true],
+            ['user_email', 'Email', 'string', true],
+            ['user_pass', 'Password', 'string', false],
+            ['display_name', 'Display name', 'string', false],
+            ['first_name', 'First name', 'string', false],
+            ['last_name', 'Last name', 'string', false],
+            ['description', 'Biographical info', 'text', false],
+            ['user_url', 'Website', 'url', false],
+        ],
+        'term' => [
+            ['name', 'Name', 'string', true],
+            ['description', 'Description', 'text', false],
+            ['parent', 'Parent', 'string', false],
+        ],
+    ];
+
+    /** The lookups name matching and the AI leave to the user, by entity (Ruling 58). */
+    public const LOOKUPS = ['post' => ['post_author', 'post_parent'], 'user' => ['role']];
 
     public function __construct(
-        private readonly MappingTransforms $transforms,
+        private readonly AiSettings $settings,
+        private readonly MappingProviderInterface $provider,
+        private readonly CallLimitInterface $limit,
         private readonly DestinationFields $destinations
     ) {
     }
 
     /**
-     * @param AiClientInterface          $client       Provider to ask; the endpoint builds this from the factory.
-     * @param list<array<string, mixed>> $records      Sample records from the source, after filters.
-     * @param list<string>               $sourceFields Flattened source paths the wizard offers.
-     * @param string                     $entityType   One of "post", "term", "user".
-     * @param string                     $postType     Destination post type; only meaningful for "post".
-     * @param string                     $taxonomy     Destination taxonomy; only meaningful for "term".
-     * @param string                     $instructions Free-text guidance from the site owner, or "".
-     * @return array{
-     *     title_source: string,
-     *     content_template: string,
-     *     mappings: list<array{source: string, destination: string, transform: string}>,
-     *     unique_fields: list<string>,
-     *     confidence: float,
-     *     reasoning: string,
-     *     dropped: list<array{source: string, destination: string, transform: string, reason: string}>
-     * }
-     * @throws \FluxImporter\Ai\Exceptions\AiRequestException When the provider could not be reached or refused
-     *                                                         the request.
-     * @throws \FluxImporter\Ai\Exceptions\AiBadResponseException When a second answer is still not a JSON object.
+     * The suggestion for the fields the draft leaves empty.
+     *
+     * @param array{entity: string, postType?: string, taxonomy?: string}     $target  What the records become.
+     * @param array<string, mixed>                                            $draft   The draft's kept mappings: `key`,
+     *                                                                                 `slug`, `fields`, `taxonomies`.
+     * @param list<string>                                                    $custom  Custom field targets the Map step
+     *                                                                                 lists (`meta:price`), checked.
+     * @param string|null                                                     $keyColumn The key column name matching
+     *                                                                                   chose, when the draft has none.
+     * @param array{format: string, keys: list<string>, records: list<mixed>} $sample The records read.
+     * @return Answer
      */
-    public function suggest(
-        AiClientInterface $client,
-        array $records,
-        array $sourceFields,
-        string $entityType,
-        string $postType,
-        string $taxonomy,
-        string $instructions
-    ): array {
-        $taxonomies = $this->destinations->taxonomiesFor($entityType, $postType);
-        $answer     = (new StructuredCompletion($client))->ask(
-            $this->systemPrompt($entityType, $postType, $taxonomy, $taxonomies, $instructions),
-            $this->userPrompt($records, $sourceFields),
+    public function suggest(array $target, array $draft, array $custom, ?string $keyColumn, array $sample): array
+    {
+        $entity = $target['entity'];
+        $read = $this->settings->read();
+        $ai = $read['available']
+            ? ['available' => true, 'provider' => $read['ready']['provider']]
+            : (isset($read['provider']) ? ['available' => false, 'provider' => $read['provider']]
+                : ['available' => false]);
+        $warnings = [];
+        $lookups = self::LOOKUPS[$entity] ?? [];
+        if ([] !== $lookups) {
+            $warnings[] = ['code' => 'reference_not_suggested', 'fields' => $lookups];
+        }
+
+        $kept = self::froms($draft);
+        $keyFrom = self::from($draft['key'] ?? null);
+        $keyColumn = $keyFrom ?? $keyColumn;
+        $fields = array_values(array_filter(
+            $this->fields($entity, $custom),
+            static fn (array $f): bool => ! array_key_exists($f['slug'], (array) ($draft['fields'] ?? [])),
+        ));
+        $rows = self::rows($sample);
+        // The key column is always sent; keys the draft maps, other than the key alone, never are.
+        $keys = array_values(array_filter(
+            array_slice($sample['keys'], 0, self::KEYS_MAX),
+            static fn (string $k): bool => $k === $keyColumn || ! isset($kept[$k]),
+        ));
+        /** @var Answer $answer */
+        $answer = [
+            'method' => 'fallback',
+            'ai' => $ai,
+            'key' => null,
+            'slug' => null,
+            'fields' => [],
+            'template' => ['fields' => []],
+            'warnings' => $warnings,
+            'sent' => null,
+        ];
+        if (! $read['available']) {
+            return self::stop($answer, AiSettings::warningFor($read['reason']));
+        }
+        if ([] === $fields || [] === $keys) {
+            return $answer;
+        }
+        $ready = $read['ready'];
+
+        $built = SuggestPayload::build($this->collection($target), $fields, $rows, $keys);
+        foreach ($built['warnings'] as $w) {
+            if ('sample_trimmed' !== $w['code']) {
+                $answer['warnings'][] = $w;
+            }
+        }
+        if (! $built['ok']) {
+            return self::stop($answer, 'ai_payload_too_large');
+        }
+        if (! $this->limit->take()) {
+            return self::stop($answer, 'ai_rate_limited');
+        }
+        $outcome = $this->provider->call($ready, [
+            'system' => SuggestReply::SYSTEM_PROMPT,
+            'user' => SuggestPayload::userMessage($built['data']),
+            'schema' => SuggestReply::schema(),
+            'timeoutMs' => MappingProvider::timeoutMs($built['sent']['fields']),
+        ]);
+        $sent = $outcome['ok'] || 'ai_url_blocked' !== $outcome['code'] ? $built['sent'] : null;
+        if (null !== $sent && [] !== $built['steps']) {
+            $answer['warnings'][] = ['code' => 'sample_trimmed'];
+        }
+        if (! $outcome['ok']) {
+            return self::stop($answer, $outcome['code'], $sent);
+        }
+        $answer['ai']['model'] = 1 === preg_match(AiSettings::MODEL_RE, $outcome['model'])
+            ? $outcome['model']
+            : $ready['model'];
+        $reply = SuggestReply::validate(
+            $outcome['value'],
+            $built['fieldsSent'],
+            $built['keysSent'],
+            $rows,
+            $keyColumn,
+            null !== $keyFrom,
+            null !== self::from($draft['slug'] ?? null),
         );
-        return $this->filter($answer, $sourceFields, $entityType, $taxonomies);
+        if (null === $reply) {
+            return self::stop($answer, 'ai_invalid_output', $sent);
+        }
+        array_push($answer['warnings'], ...$reply['warnings']);
+
+        return $this->answer($answer, $reply, $sent);
     }
 
     /**
-     * @param string       $entityType   One of "post", "term", "user".
-     * @param string       $postType     Destination post type; only meaningful for "post".
-     * @param string       $taxonomy     Destination taxonomy; only meaningful for "term".
-     * @param list<string> $taxonomies   Slugs from taxonomiesFor().
-     * @param string       $instructions Free-text guidance from the site owner, or "".
+     * The answer without a mapping: the failure's code, if any, and what was sent.
+     *
+     * @param  Answer      $answer The answer so far.
+     * @param  string|null $code   The warning.
+     * @param  Sent|null   $sent   What reached the provider.
+     * @return Answer
      */
-    private function systemPrompt(
-        string $entityType,
-        string $postType,
-        string $taxonomy,
-        array $taxonomies,
-        string $instructions
-    ): string {
-        $target = match ($entityType) {
-            'user'  => 'WordPress users',
-            'term'  => sprintf('WordPress terms in the "%s" taxonomy', $taxonomy),
-            default => sprintf('WordPress posts of type "%s"', '' !== $postType ? $postType : 'post'),
+    private static function stop(array $answer, ?string $code, ?array $sent = null): array
+    {
+        if (null !== $code) {
+            $answer['warnings'][] = ['code' => $code];
+        }
+        $answer['sent'] = $sent;
+
+        return $answer;
+    }
+
+    /**
+     * The validated reply as suggestions and template mappings.
+     *
+     * @param  Answer    $answer The answer so far.
+     * @param  Reply     $reply  The validated reply.
+     * @param  Sent|null $sent   What was sent.
+     * @return Answer
+     */
+    private function answer(array $answer, array $reply, ?array $sent): array
+    {
+        $used = false;
+        foreach ($reply['items'] as $item) {
+            $field = (string) $item['field'];
+            $from = is_string($item['from']) ? $item['from'] : null;
+            $suggestion = [
+                'field' => $field,
+                'from' => $from,
+                'confidence' => round((int) $item['hundredths'] / 100, 2),
+                'rationale' => (string) $item['rationale'],
+                'origin' => 'ai',
+            ];
+            if (null !== $from && is_array($item['mapping'] ?? null)) {
+                $suggestion['mapping'] = (string) $item['mapping']['type'];
+                $answer['template']['fields'][$field] = $item['mapping'];
+                $used = true;
+            }
+            $answer['fields'][] = $suggestion;
+        }
+        if (null !== $reply['key']) {
+            $answer['key'] = $reply['key'];
+            $answer['template']['key'] = ['from' => $reply['key']];
+            $used = true;
+        }
+        if (null !== $reply['slug']) {
+            $answer['slug'] = $reply['slug'];
+            $answer['template']['slug'] = ['from' => $reply['slug']];
+            $used = true;
+        }
+        $answer['method'] = $used ? 'ai' : 'fallback';
+        $answer['sent'] = $sent;
+
+        return $answer;
+    }
+
+    /**
+     * The fields sent for an entity: its core fields, then the custom fields, as EmDash's `SuggestField`.
+     *
+     * @param  string       $entity The target's entity.
+     * @param  list<string> $custom The custom field targets.
+     * @return list<Field>
+     */
+    public function fields(string $entity, array $custom): array
+    {
+        $fields = [];
+        foreach (self::TARGETS[$entity] ?? [] as [$slug, $label, $type, $required]) {
+            $fields[] = ['slug' => $slug, 'label' => $label, 'type' => $type, 'required' => $required];
+        }
+        foreach ($custom as $target) {
+            $colon = strpos($target, ':');
+            $label = false === $colon ? $target : substr($target, $colon + 1);
+            $fields[] = ['slug' => $target, 'label' => $label, 'type' => 'string', 'required' => false];
+        }
+
+        return $fields;
+    }
+
+    /**
+     * The collection EmDash names, as WordPress has it: the post type, users, or the taxonomy, with its label.
+     *
+     * @param  array{entity: string, postType?: string, taxonomy?: string} $target
+     * @return array{slug: string, label: string}
+     */
+    private function collection(array $target): array
+    {
+        if ('user' === $target['entity']) {
+            return ['slug' => 'user', 'label' => 'Users'];
+        }
+        $term = 'term' === $target['entity'];
+        $slug = (string) ($term ? ($target['taxonomy'] ?? '') : ($target['postType'] ?? 'post'));
+        $rows = $term ? $this->destinations->taxonomies() : $this->destinations->postTypes();
+        foreach ($rows as $row) {
+            if ($row['slug'] === $slug) {
+                return ['slug' => $slug, 'label' => $row['label']];
+            }
+        }
+
+        return ['slug' => $slug, 'label' => $slug];
+    }
+
+    /**
+     * The sample as the suggester reads it: the first records, each holding the keys that resolve in it.
+     *
+     * @param  array{format: string, keys: list<string>, records: list<mixed>} $sample
+     * @return Sample
+     */
+    private static function rows(array $sample): array
+    {
+        $missing = new stdClass();
+        $keys = array_slice($sample['keys'], 0, self::KEYS_MAX);
+        $rows = [];
+        foreach (array_slice($sample['records'], 0, self::SAMPLE_MAX) as $record) {
+            $row = [];
+            foreach ($keys as $key) {
+                $value = SourcePaths::resolve($record, $key, $sample['format'], $missing);
+                if ($value !== $missing) {
+                    $row[$key] = $value;
+                }
+            }
+            $rows[] = $row;
+        }
+
+        return ['format' => $sample['format'], 'keys' => $sample['keys'], 'rows' => $rows];
+    }
+
+    /**
+     * The keys the draft's kept field, slug and taxonomy mappings read (EmDash `baseKeysOf`): the key column only
+     * when one of them maps it too.
+     *
+     * @param  array<string, mixed> $draft
+     * @return array<string, true>
+     */
+    private static function froms(array $draft): array
+    {
+        $out = [];
+        $add = static function (mixed $mapping) use (&$out): void {
+            $from = self::from($mapping);
+            if (null !== $from) {
+                $out[$from] = true;
+            }
+            if (is_array($mapping) && is_array($mapping['alt'] ?? null)) {
+                $alt = self::from($mapping['alt']);
+                if (null !== $alt) {
+                    $out[$alt] = true;
+                }
+            }
         };
-        $lines = [
-            'You help configure a WordPress import. Given sample records from a data source, propose how to map'
-            . ' source fields onto ' . $target . '.',
-            'Rules:',
-            '- Use only these destination keys: ' . implode(', ', $this->destinations->coreFields($entityType))
-            . '.',
-            '- A custom field is "meta_" followed by a lowercase key of letters, digits and underscores, for example'
-            . ' meta_sku.',
-        ];
-        if ([] !== $taxonomies) {
-            $lines[] = '- Terms are assigned with one of: '
-                . implode(', ', array_map(static fn (string $slug): string => 'tax_' . $slug, $taxonomies)) . '.';
+        $add($draft['slug'] ?? null);
+        foreach ((array) ($draft['fields'] ?? []) as $mapping) {
+            $add($mapping);
         }
-        $lines[] = '- Use only the source fields listed in the message, exactly as written.';
-        $lines[] = '- "transform" is one of: ' . implode(', ', $this->transforms->names()) . ', or null.';
-        $lines[] = '- "title_source" is the source field for the title. "content_template" is text with'
-            . ' {{field}} placeholders for the main content, or an empty string.';
-        $lines[] = '- "unique_fields" lists the source fields that identify a record across imports (an id or sku),'
-            . ' most stable first.';
-        $lines[] = '- "confidence" is a number from 0 to 1. "reasoning" is one sentence.';
-        $lines[] = 'Answer with only a JSON object of this exact shape:';
-        $lines[] = '{"title_source": "", "content_template": "", "mappings": [{"source": "", "destination": "",'
-            . ' "transform": null}], "unique_fields": [], "confidence": 0.0, "reasoning": ""}';
-        if ('' !== trim($instructions)) {
-            $lines[] = 'Additional instructions from the site owner:';
-            $lines[] = $instructions;
+        foreach ((array) ($draft['taxonomies'] ?? []) as $mapping) {
+            $add($mapping);
         }
-        return implode("\n", $lines);
+
+        return $out;
     }
 
-    /**
-     * Builds the sample the model reasons over. The field list gets its own bound
-     * (MAX_FIELD_CHARS), truncated by whole names only — see fieldsSection() — so a
-     * source with many fields, or one enormous field path, cannot crowd every record
-     * out of the message: MAX_SAMPLE_CHARS used to cap the encoded JSON alone while
-     * this prefix ran unbounded. Whatever is left of MAX_SAMPLE_CHARS after the field
-     * list goes to the JSON, via the record-popping loop below.
-     *
-     * The truncation marker's own length is reserved out of the JSON budget from the
-     * start, not added afterward: if it were appended only after a cut decided against
-     * that smaller budget, the assembled message would overshoot MAX_SAMPLE_CHARS by
-     * exactly the marker's length, and the final mb_strcut below — needed as a backstop
-     * against fieldsSection() ever slipping its own cap — would then silently trim the
-     * marker itself off the end, leaving a truncated sample with no signal that
-     * anything was cut. Reserving the room first means a cut, when one happens, always
-     * fits its marker inside MAX_SAMPLE_CHARS. mb_strcut cuts on a character boundary,
-     * so a multi-byte character at the edge survives whole either way.
-     *
-     * NOTE: this method and fieldsSection() are a second copy of the algorithm in
-     * SetupDetector::userPrompt() and SetupDetector::fieldsSection(), differing only in
-     * the constants and in this class not throwing on an unencodable sample. The two
-     * should be merged into one shared helper; that refactor is deliberately separate
-     * from the fix that introduced this copy.
-     *
-     * @param list<array<string, mixed>> $records
-     * @param list<string>               $sourceFields
-     */
-    private function userPrompt(array $records, array $sourceFields): string
+    private static function from(mixed $mapping): ?string
     {
-        $sample = array_slice($records, 0, self::MAX_RECORDS);
-        $sample = array_map(fn (array $record): array => $this->truncate($record), $sample);
-
-        $fields = $this->fieldsSection($sourceFields);
-        $label  = "Sample records (JSON):\n";
-        $marker = "\n…(sample truncated)";
-        $budget = max(strlen($label), self::MAX_SAMPLE_CHARS - strlen($fields) - strlen($marker));
-
-        $json   = (string) wp_json_encode($sample);
-        $length = strlen($label . $json);
-        $count  = count($sample);
-        while ($length > $budget && $count > 1) {
-            array_pop($sample);
-            $json   = (string) wp_json_encode($sample);
-            $length = strlen($label . $json);
-            $count  = count($sample);
-        }
-        $body = $label . $json;
-        if (strlen($body) > $budget) {
-            $body = mb_strcut($body, 0, $budget, 'UTF-8') . $marker;
-        }
-
-        $full = $fields . $body;
-        if (strlen($full) > self::MAX_SAMPLE_CHARS) {
-            // Backstop only. With the marker's room reserved above, this does not fire from an ordinary
-            // truncation — it would only fire if fieldsSection()'s own cap or the budget above stopped
-            // holding, so a future change to either cannot silently exceed MAX_SAMPLE_CHARS unnoticed.
-            $full = mb_strcut($full, 0, self::MAX_SAMPLE_CHARS, 'UTF-8');
-        }
-        return $full;
-    }
-
-    /**
-     * The "Source fields:" listing, built by including whole names only — never a
-     * partial one — while the running header-plus-names tally stays within
-     * MAX_FIELD_CHARS, with a count of what was left out so the model knows the list
-     * is not exhaustive. The tally checked against MAX_FIELD_CHARS covers only the
-     * header and the included names; the trailing blank line and the
-     * "…(+N more fields)" marker are appended after that check, so the string this
-     * returns can run a little past the constant itself (a few dozen bytes at most).
-     * userPrompt() accounts for that by measuring this return value's real strlen(),
-     * not by assuming MAX_FIELD_CHARS.
-     *
-     * There is no escape hatch that forces the first name in regardless of its size:
-     * the wizard flattens nested keys into dot paths without bounding the result, so an
-     * oversized path can land first. If even the first candidate does not fit, no names
-     * are included at all — only the marker — because a whole-names-or-nothing list is
-     * the only shape that keeps this section, and so the whole message, bounded by
-     * construction.
-     *
-     * @param list<string> $sourceFields
-     */
-    private function fieldsSection(array $sourceFields): string
-    {
-        if ([] === $sourceFields) {
-            return '';
-        }
-        $header   = 'Source fields:';
-        $included = [];
-        $length   = strlen($header);
-        foreach ($sourceFields as $field) {
-            $addition = strlen("\n- " . $field);
-            if ($length + $addition > self::MAX_FIELD_CHARS) {
-                break;
-            }
-            $included[] = $field;
-            $length    += $addition;
-        }
-        $omitted = count($sourceFields) - count($included);
-        $lines   = array_map(static fn (string $field): string => '- ' . $field, $included);
-        if ($omitted > 0) {
-            $lines[] = "…(+{$omitted} more fields)";
-        }
-        return $header . "\n" . implode("\n", $lines) . "\n\n";
-    }
-
-    /**
-     * @param array<array-key, mixed> $value
-     * @return array<array-key, mixed>
-     */
-    private function truncate(array $value): array
-    {
-        foreach ($value as $key => $item) {
-            if (is_array($item)) {
-                $value[$key] = $this->truncate($item);
-            } elseif (is_string($item) && mb_strlen($item) > self::MAX_VALUE_LENGTH) {
-                $value[$key] = mb_substr($item, 0, self::MAX_VALUE_LENGTH) . '…';
-            }
-        }
-        return $value;
-    }
-
-    /**
-     * @param array<string, mixed> $answer       Decoded JSON answer from the model.
-     * @param list<string>         $sourceFields Flattened source paths the wizard offers.
-     * @param string               $entityType   One of "post", "term", "user".
-     * @param list<string>         $taxonomies   Slugs from taxonomiesFor().
-     * @return array{
-     *     title_source: string,
-     *     content_template: string,
-     *     mappings: list<array{source: string, destination: string, transform: string}>,
-     *     unique_fields: list<string>,
-     *     confidence: float,
-     *     reasoning: string,
-     *     dropped: list<array{source: string, destination: string, transform: string, reason: string}>
-     * }
-     */
-    private function filter(array $answer, array $sourceFields, string $entityType, array $taxonomies): array
-    {
-        $known    = array_fill_keys($sourceFields, true);
-        $seen     = [];
-        $mappings = [];
-        $dropped  = [];
-        foreach ((array) ($answer['mappings'] ?? []) as $row) {
-            if (! is_array($row)) {
-                continue;
-            }
-            $source      = is_string($row['source'] ?? null) ? $row['source'] : '';
-            $destination = is_string($row['destination'] ?? null) ? $row['destination'] : '';
-            $transform   = is_string($row['transform'] ?? null) ? $row['transform'] : '';
-            $entry       = ['source' => $source, 'destination' => $destination, 'transform' => $transform];
-
-            $reason = null;
-            if (! isset($known[$source])) {
-                $reason = 'unknown_source';
-            } elseif (! $this->destinations->isAllowed($destination, $entityType, $taxonomies)) {
-                $reason = 'unknown_destination';
-            } elseif ('' !== $transform && ! $this->transforms->has($transform)) {
-                $reason = 'unknown_transform';
-            } elseif (isset($seen[$source])) {
-                $reason = 'duplicate_source';
-            }
-
-            if (null === $reason) {
-                $seen[$source] = true;
-                $mappings[]    = $entry;
-            } else {
-                $dropped[] = $entry + ['reason' => $reason];
-            }
-        }
-
-        $unique = [];
-        foreach ((array) ($answer['unique_fields'] ?? []) as $field) {
-            if (is_string($field) && isset($known[$field])) {
-                $unique[] = $field;
-            }
-        }
-        $title      = is_string($answer['title_source'] ?? null) ? $answer['title_source'] : '';
-        $confidence = is_numeric($answer['confidence'] ?? null) ? (float) $answer['confidence'] : 0.0;
-
-        return [
-            'title_source'     => isset($known[$title]) ? $title : '',
-            'content_template' => is_string($answer['content_template'] ?? null) ? $answer['content_template'] : '',
-            'mappings'         => $mappings,
-            'unique_fields'    => $unique,
-            'confidence'       => max(0.0, min(1.0, $confidence)),
-            'reasoning'        => is_string($answer['reasoning'] ?? null) ? $answer['reasoning'] : '',
-            'dropped'          => $dropped,
-        ];
+        return is_array($mapping) && is_string($mapping['from'] ?? null) && '' !== $mapping['from']
+            ? $mapping['from']
+            : null;
     }
 }

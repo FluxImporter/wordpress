@@ -20,7 +20,7 @@ const FALLBACK_PROVIDERS = [
 	{
 		id: 'anthropic',
 		label: 'Anthropic',
-		default_model: 'claude-haiku-4-5-20251001',
+		default_model: 'claude-opus-5-5',
 		models: [],
 	},
 ];

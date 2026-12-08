@@ -23,9 +23,10 @@ final class ProviderRegistryTest extends TestCase
         self::assertSame('gpt-4o-mini', $all['openai']['default_model']);
         self::assertSame(['gpt-4o-mini', 'gpt-4o'], $all['openai']['models']);
         self::assertSame('https://api.anthropic.com/v1', $all['anthropic']['base_url']);
-        self::assertSame('claude-haiku-4-5-20251001', $all['anthropic']['default_model']);
+        // EmDash's default model (plugin/ai/settings.ts DEFAULT_MODEL), parity slice 13.
+        self::assertSame('claude-opus-5-5', $all['anthropic']['default_model']);
         self::assertSame(
-            ['claude-haiku-4-5-20251001', 'claude-sonnet-5', 'claude-opus-5'],
+            ['claude-opus-5-5', 'claude-haiku-4-5-20251001', 'claude-sonnet-5', 'claude-opus-5'],
             $all['anthropic']['models'],
         );
     }

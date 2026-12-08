@@ -1,5 +1,12 @@
-import { CORE, namesFor, normalise, suggestable } from '../fields.js';
-import { mappingFor, rowOf } from '../state.js';
+import { __, _n, sprintf } from '@wordpress/i18n';
+import {
+	CORE,
+	coreLabel,
+	namesFor,
+	normalise,
+	suggestable,
+} from '../fields.js';
+import { mappingFor, rowOf, withRow } from '../state.js';
 
 /**
  * The rows the Map step lists for the draft's target (spec §4.2): Key, Slug, the entity's core
@@ -37,12 +44,13 @@ export function rowsOf( template, taxonomies ) {
 
 /**
  * Name matching (spec §4.3): each empty row whose names match a source key gets that key. A key is
- * given to one row at most, the first that wants it.
+ * given to one row at most, the first that wants it. A field matched by its own name or label is
+ * settled, as EmDash's exact-name match is (Ruling 51): the AI is not asked about it.
  *
  * @param {Object}   template   The draft.
  * @param {string[]} keys       The sample's keys.
  * @param {Object[]} taxonomies The site's taxonomies.
- * @return {Array[]} `[row, mapping, 'name']` for each match.
+ * @return {Array[]} `[row, mapping, 'name', settled]` for each match.
  */
 export function byName( template, keys, taxonomies ) {
 	const byNorm = new Map();
@@ -72,7 +80,12 @@ export function byName( template, keys, taxonomies ) {
 			const key = byNorm.get( name );
 			if ( key && ! used.has( key ) ) {
 				used.add( key );
-				out.push( [ row, mappingFor( template, row, key ), 'name' ] );
+				out.push( [
+					row,
+					mappingFor( template, row, key ),
+					'name',
+					settles( template, row, key ),
+				] );
 				break;
 			}
 		}
@@ -80,52 +93,262 @@ export function byName( template, keys, taxonomies ) {
 	return out;
 }
 
-/** The rewrite's destination names that are spelled otherwise in a template (template-format.md §3). */
-const OLD_NAMES = {
-	post_name: 'slug',
-	term_name: 'field:name',
-	term_slug: 'slug',
-	term_description: 'field:description',
-};
+/**
+ * Whether a key settles a field row: it is the field's own name or label (EmDash's exact-name rule).
+ *
+ * @param {Object} template The draft.
+ * @param {string} row      The row id.
+ * @param {string} key      The source key.
+ * @return {boolean} Whether it does.
+ */
+function settles( template, row, key ) {
+	if ( ! row.startsWith( 'field:' ) ) {
+		return false;
+	}
+	const name = row.slice( 6 );
+	const own = name.includes( ':' )
+		? name.slice( name.indexOf( ':' ) + 1 )
+		: name;
+	const label = coreLabel( template.target?.entity ?? 'post', name );
+	const n = normalise( key );
+	return '' !== n && ( n === normalise( own ) || n === normalise( label ) );
+}
 
 /**
- * The rows of an `ai/suggest-mappings` answer, in the rewrite's vocabulary (`meta_<k>`, `tax_<t>`,
- * `unique_fields`, `title_source`), as template rows.
+ * What `ai/suggest-mappings` is sent (parity slice 13): the draft's kept mappings (those made by hand
+ * or from a template, and the fields name matching settled), the custom fields the step lists, the key
+ * column, and the sample.
  *
- * @param {Object} answer   The answer.
- * @param {Object} template The draft.
- * @return {Array[]} `[row, mapping, 'ai']`.
+ * @param {Object}   base   The draft before name matching.
+ * @param {Array[]}  named  Name matching's rows.
+ * @param {string[]} rows   The rows the step lists.
+ * @param {Object}   sample The sample (`columns`, `records`).
+ * @param {string}   format The source format.
+ * @return {Object} The request.
  */
-export function fromAi( answer, template ) {
-	const entity = template.target?.entity ?? 'post';
+export function aiRequest( base, named, rows, sample, format ) {
+	const fields = { ...( base.fields ?? {} ) };
+	const taxonomies = { ...( base.taxonomies ?? {} ) };
+	let keyColumn = base.key?.from ?? null;
+	for ( const [ row, mapping, , settled ] of named ) {
+		if ( 'key' === row ) {
+			keyColumn = keyColumn ?? mapping.from;
+		} else if ( row.startsWith( 'taxonomy:' ) ) {
+			taxonomies[ row.slice( 9 ) ] = mapping;
+		} else if ( settled && row.startsWith( 'field:' ) ) {
+			fields[ row.slice( 6 ) ] = mapping;
+		}
+	}
+	const target = base.target ?? { entity: 'post' };
+	return {
+		target,
+		template: {
+			...( base.key ? { key: base.key } : {} ),
+			...( base.slug ? { slug: base.slug } : {} ),
+			fields,
+			taxonomies,
+		},
+		custom: rows
+			.filter( ( r ) => r.startsWith( 'field:' ) && r.includes( ':', 6 ) )
+			.map( ( r ) => r.slice( 6 ) )
+			.filter( ( name ) => ! fields[ name ] ),
+		key_column: keyColumn,
+		sample: {
+			format,
+			keys: ( sample?.columns ?? [] ).map( ( c ) => c.key ),
+			records: ( sample?.records ?? [] ).slice( 0, 20 ),
+		},
+	};
+}
+
+/**
+ * The rows of an `ai/suggest-mappings` answer, merged over name matching as EmDash merges them: an
+ * AI item is final for its field, an empty one included; a row name matching filled from a key the AI
+ * took is emptied, then name matching fills the rows left with the keys left.
+ *
+ * @param {Object}   answer     The answer.
+ * @param {Object}   template   The draft now.
+ * @param {Object}   meta       Where each row came from.
+ * @param {string[]} keys       The sample's keys.
+ * @param {Object[]} taxonomies The site's taxonomies.
+ * @return {Array[]} `[row, mapping or null, origin]`.
+ */
+export function fromAi( answer, template, meta, keys, taxonomies ) {
 	const out = [];
-	const add = ( row, key ) => {
-		if ( row && key && ! out.some( ( [ r ] ) => r === row ) ) {
-			out.push( [ row, mappingFor( template, row, key ), 'ai' ] );
+	const answered = new Set();
+	const taken = new Set();
+	const add = ( row, mapping ) => {
+		out.push( [ row, mapping, 'ai' ] );
+		answered.add( row );
+		if ( mapping?.from ) {
+			taken.add( mapping.from );
 		}
 	};
-	add( 'key', answer?.unique_fields?.[ 0 ] );
-	if ( 'post' === entity ) {
-		add( 'field:post_title', answer?.title_source );
-	} else if ( 'term' === entity ) {
-		add( 'field:name', answer?.title_source );
+	if ( answer?.template?.key?.from ) {
+		add( 'key', { from: answer.template.key.from } );
 	}
-	for ( const m of answer?.mappings ?? [] ) {
-		const dest = String( m.destination ?? '' );
-		let row = null;
-		if ( dest.startsWith( 'meta_' ) && dest.length > 5 ) {
-			row = `field:meta:${ dest.slice( 5 ) }`;
-		} else if ( dest.startsWith( 'tax_' ) && 'post' === entity ) {
-			row = `taxonomy:${ dest.slice( 4 ) }`;
-		} else if ( OLD_NAMES[ dest ] ) {
-			row = OLD_NAMES[ dest ];
-		} else if (
-			( CORE[ entity ] ?? [] ).includes( dest ) &&
-			suggestable( entity, dest )
-		) {
-			row = `field:${ dest }`;
+	if ( answer?.template?.slug?.from ) {
+		add( 'slug', { from: answer.template.slug.from } );
+	}
+	const entity = template.target?.entity ?? 'post';
+	for ( const item of answer?.fields ?? [] ) {
+		// The server never sends a lookup to the AI (Ruling 58); an answer for one is not applied.
+		if ( ! suggestable( entity, String( item?.field ?? '' ) ) ) {
+			continue;
 		}
-		add( row, m.source );
+		add(
+			`field:${ item.field }`,
+			answer.template?.fields?.[ item.field ] ?? null
+		);
+	}
+	let next = template;
+	for ( const [ row, mapping ] of out ) {
+		if ( 'user' !== meta[ row ]?.origin ) {
+			next = withRow( next, row, mapping );
+		}
+	}
+	for ( const [ row, info ] of Object.entries( meta ) ) {
+		const from = rowOf( next, row )?.from;
+		if (
+			'name' === info?.origin &&
+			! answered.has( row ) &&
+			from &&
+			taken.has( from )
+		) {
+			out.push( [ row, null, 'ai' ] );
+			next = withRow( next, row, null );
+		}
+	}
+	for ( const [ row, mapping ] of byName( next, keys, taxonomies ) ) {
+		if ( ! answered.has( row ) ) {
+			out.push( [ row, mapping, 'name' ] );
+		}
+	}
+	return out;
+}
+
+/**
+ * The AI warnings of a suggestion in plain words, as EmDash says them; never the provider's text.
+ *
+ * @param {Object[]} warnings `{ code, count? }`.
+ * @return {string[]} One sentence each, for the codes it knows.
+ */
+export function aiNotes( warnings = [] ) {
+	const fixed = {
+		ai_not_configured: __(
+			'AI suggestions are not set up completely, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_key_unavailable: __(
+			'The AI provider’s key cannot be read, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_url_blocked: __(
+			'The AI provider’s address is not allowed, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_payload_too_large: __(
+			'The sample was too large to send for AI suggestions, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_rate_limited: __(
+			'The hourly limit of AI suggestions is reached, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_timeout: __(
+			'The AI provider did not answer in time, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_auth_failed: __(
+			'The AI provider refused the key, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_billing: __(
+			'The AI provider asks for payment or credit, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_provider_rate_limited: __(
+			'The AI provider is limiting requests, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_provider_rejected: __(
+			'The AI provider rejected the request, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_provider_error: __(
+			'The AI provider failed, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_refused: __(
+			'The AI provider declined to suggest a mapping, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_truncated: __(
+			'The AI provider’s answer was cut short, so only name matching was used.',
+			'flux-importer'
+		),
+		ai_invalid_output: __(
+			'The AI provider’s answer could not be used, so only name matching was used.',
+			'flux-importer'
+		),
+	};
+	const counted = ( code, n ) => {
+		switch ( code ) {
+			case 'ai_unknown_field':
+				/* translators: %s: how many AI suggestions. */
+				return _n(
+					'%s AI suggestion named a field that does not exist and was dropped.',
+					'%s AI suggestions named fields that do not exist and were dropped.',
+					n,
+					'flux-importer'
+				);
+			case 'ai_duplicate_field':
+				/* translators: %s: how many AI suggestions. */
+				return _n(
+					'%s AI suggestion repeated a field and was dropped.',
+					'%s AI suggestions repeated a field and were dropped.',
+					n,
+					'flux-importer'
+				);
+			case 'ai_unknown_key':
+				/* translators: %s: how many AI suggestions. */
+				return _n(
+					'%s AI suggestion named a source key that does not exist and was dropped.',
+					'%s AI suggestions named source keys that do not exist and were dropped.',
+					n,
+					'flux-importer'
+				);
+			case 'ai_duplicate_key':
+				/* translators: %s: how many AI suggestions. */
+				return _n(
+					'%s AI suggestion reused a source key and was dropped.',
+					'%s AI suggestions reused a source key and were dropped.',
+					n,
+					'flux-importer'
+				);
+			case 'ai_option_dropped':
+				/* translators: %s: how many options. */
+				return _n(
+					'%s option the AI suggested is not allowed and was dropped.',
+					'%s options the AI suggested are not allowed and were dropped.',
+					n,
+					'flux-importer'
+				);
+			default:
+				return null;
+		}
+	};
+	const out = [];
+	for ( const { code, count } of warnings ) {
+		if ( fixed[ code ] ) {
+			out.push( fixed[ code ] );
+			continue;
+		}
+		const n = Number( count ?? 0 );
+		const text = n > 0 ? counted( code, n ) : null;
+		if ( text ) {
+			out.push( sprintf( text, n ) );
+		}
 	}
 	return out;
 }

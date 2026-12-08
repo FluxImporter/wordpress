@@ -21,6 +21,7 @@ use FluxImporter\Core\SourceFactory;
 use FluxImporter\Importer\SourceFieldPaths;
 use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Storage\FileResolver;
+use FluxImporter\Template\TemplateValidator;
 use JsonException;
 use RuntimeException;
 use WP_Error;
@@ -32,13 +33,12 @@ final class AiEndpoint extends BaseEndpoint
     /** A provider call can outlast a shared host's default 30 seconds. */
     public const TIME_LIMIT = 120;
 
-    /** More than 500 fields is not a real feed. */
-    private const MAX_SOURCE_FIELDS = 500;
-
-    /** A source path longer than 200 characters is not a real path. */
-    private const MAX_FIELD_LENGTH = 200;
+    /** EmDash `PATHS_MAX_COUNT`: more keys than this are not matched or sent. */
+    private const MAX_SOURCE_FIELDS = 1000;
 
     private const ENTITY_TYPES = ['post', 'user', 'term'];
+
+    private const FORMATS = ['csv', 'json', 'jsonl', 'xml', 'xlsx'];
 
     public function __construct(
         private readonly ProviderRegistry $registry,
@@ -48,7 +48,8 @@ final class AiEndpoint extends BaseEndpoint
         private readonly SourceFactory $sources,
         private readonly FileResolver $resolver,
         private readonly SetupDetector $detector,
-        private readonly SourceFieldPaths $paths
+        private readonly SourceFieldPaths $paths,
+        private readonly TemplateValidator $validator
     ) {
     }
 
@@ -97,47 +98,60 @@ final class AiEndpoint extends BaseEndpoint
         ]);
     }
 
+    /**
+     * `ai/suggest-mappings` (parity slice 13): the AI's suggestion for the fields the Map step's draft leaves empty,
+     * as template field mappings. Provider failures are warning codes on a 200 answer, as on EmDash; only a malformed
+     * request is an error.
+     */
     public function suggestMappings(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $body    = $this->jsonBody($request);
-        $records = $this->listOfArrays($body['sample_records'] ?? null);
-        $fields  = $this->listOfStrings($body['source_fields'] ?? null);
-        if ([] === $records || [] === $fields) {
-            return $this->error('invalid_request', 'Send at least one sample record and one source field.', 400);
-        }
-        $entityType = is_string($body['entity_type'] ?? null) ? $body['entity_type'] : 'post';
-        if (! in_array($entityType, self::ENTITY_TYPES, true)) {
+        $body = $this->jsonBody($request);
+        $target = is_array($body['target'] ?? null) ? $body['target'] : [];
+        $entity = is_string($target['entity'] ?? null) ? $target['entity'] : '';
+        if (! in_array($entity, self::ENTITY_TYPES, true)) {
             return $this->error('invalid_request', 'Unknown entity type.', 400);
         }
-
-        try {
-            $client = $this->factory->create();
-        } catch (AiNotConfiguredException $e) {
-            return $this->error('ai_not_configured', $e->getMessage(), 409);
+        $sample = is_array($body['sample'] ?? null) ? $body['sample'] : [];
+        $format = is_string($sample['format'] ?? null) ? $sample['format'] : 'csv';
+        if (! in_array($format, self::FORMATS, true)) {
+            return $this->error('invalid_request', 'Unknown source format.', 400);
         }
+        $keys = $this->listOfStrings($sample['keys'] ?? null);
+        $records = array_slice($this->listOfArrays($sample['records'] ?? null), 0, FieldMappingSuggester::SAMPLE_MAX);
+        if ([] === $keys) {
+            return $this->error('invalid_request', 'Send the sample\'s keys.', 400);
+        }
+        $draft = is_array($body['template'] ?? null) ? $body['template'] : [];
+        $custom = [];
+        foreach ($this->listOfStrings($body['custom'] ?? null) as $key) {
+            if (str_contains($key, ':') && null === $this->validator->fieldTargetProblem($key, $entity)) {
+                $custom[] = $key;
+            }
+        }
+        $keyColumn = is_string($body['key_column'] ?? null) && in_array($body['key_column'], $keys, true)
+            ? $body['key_column']
+            : null;
 
         if (function_exists('set_time_limit')) {
             // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions -- a provider call can outlast the host's default limit
             set_time_limit(self::TIME_LIMIT);
         }
 
-        try {
-            $result = $this->suggester->suggest(
-                $client,
-                $records,
-                $fields,
-                $entityType,
-                is_string($body['post_type'] ?? null) ? $body['post_type'] : '',
-                is_string($body['taxonomy'] ?? null) ? $body['taxonomy'] : '',
-                $this->settings->ai()['instructions'],
-            );
-        } catch (AiBadResponseException $e) {
-            return $this->error('ai_bad_response', $e->getMessage(), 502);
-        } catch (AiRequestException $e) {
-            return $this->error('ai_request_failed', $e->getMessage(), 502);
-        }
+        $answer = $this->suggester->suggest(
+            [
+                'entity' => $entity,
+                'postType' => is_string($target['postType'] ?? null) ? $target['postType'] : 'post',
+                'taxonomy' => is_string($target['taxonomy'] ?? null) ? $target['taxonomy'] : '',
+            ],
+            $draft,
+            array_values(array_unique($custom)),
+            $keyColumn,
+            ['format' => $format, 'keys' => $keys, 'records' => $records],
+        );
+        // An empty mapping list is a JSON object, as a template's `fields` is.
+        $answer['template']['fields'] = (object) $answer['template']['fields'];
 
-        return $this->success($result);
+        return $this->success($answer);
     }
 
     /**
@@ -304,7 +318,7 @@ final class AiEndpoint extends BaseEndpoint
             if (count($out) >= self::MAX_SOURCE_FIELDS) {
                 break;
             }
-            if (is_string($item) && '' !== $item && mb_strlen($item) <= self::MAX_FIELD_LENGTH) {
+            if (is_string($item) && '' !== $item) {
                 $out[] = $item;
             }
         }

@@ -33,8 +33,10 @@ final class ProviderRegistry
             'anthropic' => [
                 'label'         => 'Anthropic',
                 'base_url'      => 'https://api.anthropic.com/v1',
-                'default_model' => 'claude-haiku-4-5-20251001',
-                'models'        => ['claude-haiku-4-5-20251001', 'claude-sonnet-5', 'claude-opus-5'],
+                'default_model' => AiSettings::DEFAULT_MODEL,
+                'models'        => [
+                    AiSettings::DEFAULT_MODEL, 'claude-haiku-4-5-20251001', 'claude-sonnet-5', 'claude-opus-5',
+                ],
             ],
         ];
 

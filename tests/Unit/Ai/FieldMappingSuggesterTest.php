@@ -4,332 +4,364 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Ai;
 
+use FluxImporter\Ai\AiSettings;
 use FluxImporter\Ai\FieldMappingSuggester;
+use FluxImporter\Ai\ProviderRegistry;
+use FluxImporter\Ai\SuggestReply;
 use FluxImporter\Destination\DestinationFields;
-use FluxImporter\Importer\MappingTransforms;
-use FluxImporter\Tests\Support\FakeAiClient;
+use FluxImporter\Settings\SettingsSchema;
+use FluxImporter\Settings\SettingsStore;
+use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Tests\Support\FakeMappingProvider;
+use FluxImporter\Tests\Support\MemoryCallLimit;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * Parity slice 13: the Map step's AI suggestions, with a fake provider. The same sample and reply give the mapping
+ * EmDash gives (`SuggestParityTest` checks the payload and the reply rules on the shared cases).
+ */
 final class FieldMappingSuggesterTest extends TestCase
 {
-    private const FIELDS = ['sku', 'name', 'body', 'price', 'category', 'tags[]'];
+    private const KEYS = ['sku', 'name', 'body', 'published', 'stock', 'photo', 'handle', 'author', 'colour'];
+
+    private const RECORDS = [
+        [
+            'sku' => 'A1', 'name' => 'Red shirt', 'body' => '<p>Soft</p>', 'published' => '03/04/2024', 'stock' => '3',
+            'photo' => 'https://example.com/a.jpg', 'handle' => 'red-shirt', 'author' => 'Ann', 'colour' => 'red',
+        ],
+        [
+            'sku' => 'A2', 'name' => 'Blue shirt', 'body' => '<p>Warm</p>', 'published' => '15/04/2024', 'stock' => '5',
+            'photo' => 'https://example.com/b.jpg', 'handle' => 'blue-shirt', 'author' => 'Bo', 'colour' => 'blue',
+        ],
+    ];
+
+    private MemoryCallLimit $limit;
 
     protected function setUp(): void
     {
+        $GLOBALS['wp_test_options'] = [
+            'flux_importer_settings' => ['ai' => ['provider' => 'anthropic', 'api_key' => 'sk-ant-test-key']],
+        ];
         $GLOBALS['wp_test_filters'] = [];
-        $GLOBALS['wp_test_taxonomies'] = [
-            ['name' => 'category', 'label' => 'Categories', 'public' => true, 'object_type' => ['post']],
-            ['name' => 'post_tag', 'label' => 'Tags', 'public' => true, 'object_type' => ['post']],
+        $GLOBALS['wp_test_post_types'] = [['name' => 'post', 'label' => 'Posts', 'public' => true]];
+        $this->limit = new MemoryCallLimit();
+    }
+
+    private function suggester(FakeMappingProvider $provider): FieldMappingSuggester
+    {
+        return new FieldMappingSuggester(
+            new AiSettings(new SettingsStore(new SettingsSchema()), new ProviderRegistry()),
+            $provider,
+            $this->limit,
+            new DestinationFields(),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed> $draft
+     * @param  list<string>         $custom
+     * @return array<string, mixed>
+     */
+    private function suggest(
+        FakeMappingProvider $provider,
+        array $draft = [],
+        array $custom = [],
+        ?string $keyColumn = 'sku'
+    ): array {
+        return $this->suggester($provider)->suggest(
+            ['entity' => 'post', 'postType' => 'post'],
+            $draft,
+            $custom,
+            $keyColumn,
+            ['format' => 'csv', 'keys' => self::KEYS, 'records' => self::RECORDS],
+        );
+    }
+
+    /**
+     * @param  array<string, mixed> $extra
+     * @return array<string, mixed>
+     */
+    private static function item(string $field, ?string $from, array $extra = []): array
+    {
+        return $extra + [
+            'field' => $field,
+            'from' => $from,
+            'confidence' => 'high',
+            'rationale' => 'Fits.',
+            'dateFormat' => null,
+            'decimalComma' => null,
+            'portableTextFormat' => null,
         ];
     }
 
-    private function suggester(): FieldMappingSuggester
-    {
-        return new FieldMappingSuggester(new MappingTransforms(), new DestinationFields());
-    }
-
     /**
-     * @return list<array<string, mixed>>
+     * The user message's payload, decoded.
+     *
+     * @return array<string, mixed>
      */
-    private function records(int $count = 2): array
+    private static function payload(FakeMappingProvider $provider): array
     {
-        $rows = [];
-        for ($i = 1; $i <= $count; $i++) {
-            $rows[] = ['sku' => 'SKU-' . $i, 'name' => 'Product ' . $i, 'body' => '<p>Body</p>', 'price' => '9.99', 'category' => 'Garden', 'tags' => ['a', 'b']];
-        }
-        return $rows;
+        $user = (string) $provider->calls[0]['request']['user'];
+        self::assertStringStartsWith("<import_data>\n", $user);
+        self::assertStringEndsWith("\n</import_data>", $user);
+
+        return (array) json_decode(substr($user, 14, -15), true);
     }
 
-    private function goodAnswer(): string
+    public function test_answer_becomes_template_fields(): void
     {
-        return json_encode([
-            'title_source'     => 'name',
-            'content_template' => '{{body}}',
-            'mappings'         => [
-                ['source' => 'sku', 'destination' => 'meta_sku', 'transform' => 'trim'],
-                ['source' => 'price', 'destination' => 'meta_price', 'transform' => null],
-                ['source' => 'category', 'destination' => 'tax_category', 'transform' => null],
+        $provider = FakeMappingProvider::replying([
+            'key' => 'sku',
+            'slug' => 'handle',
+            'fields' => [
+                self::item('post_title', 'name'),
+                self::item('post_content', 'body', ['confidence' => 'medium']),
+                self::item('post_date', 'published', ['dateFormat' => 'dd/MM/yyyy']),
+                self::item('menu_order', 'stock', ['confidence' => 'low']),
+                self::item('post_thumbnail', 'photo'),
+                self::item('post_excerpt', null),
             ],
-            'unique_fields'    => ['sku'],
-            'confidence'       => 0.9,
-            'reasoning'        => 'SKU identifies products.',
         ]);
-    }
 
-    public function test_prompt_carries_vocabulary_transforms_fields_sample_and_instructions(): void
-    {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
+        $answer = $this->suggest($provider);
 
-        $this->suggester()->suggest($client, $this->records(), self::FIELDS, 'post', 'post', '', "Never map prices.\nPrefer SKU.");
-
-        $system = $client->calls[0]['system'];
-        $user   = $client->calls[0]['user'];
-        foreach (['post_title', 'post_content', 'post_name'] as $core) {
-            self::assertStringContainsString($core, $system);
-        }
-        self::assertStringContainsString('post_date', $system);
-        self::assertStringContainsString('meta_', $system);
-        self::assertStringContainsString('tax_category', $system);
-        self::assertStringContainsString('tax_post_tag', $system);
-        self::assertStringContainsString('to_bool', $system);
-        self::assertStringContainsString('strip_tags', $system);
-        self::assertStringContainsString(
-            '"transform" is one of: trim, lowercase, uppercase, strip_tags, absint, intval, to_bool, or null',
-            $system
+        self::assertSame('ai', $answer['method']);
+        self::assertSame(['available' => true, 'provider' => 'anthropic', 'model' => 'claude-opus-5-5'], $answer['ai']);
+        self::assertSame(
+            [
+                'fields' => [
+                    'post_title' => ['type' => 'text', 'from' => 'name'],
+                    'post_content' => ['type' => 'portableText', 'from' => 'body', 'format' => 'html'],
+                    'post_date' => ['type' => 'date', 'from' => 'published', 'format' => 'dd/MM/yyyy'],
+                    'menu_order' => ['type' => 'number', 'from' => 'stock'],
+                    'post_thumbnail' => ['type' => 'image', 'from' => 'photo'],
+                ],
+                'key' => ['from' => 'sku'],
+                'slug' => ['from' => 'handle'],
+            ],
+            $answer['template'],
         );
-        self::assertStringNotContainsString(
-            'number, boolean',
-            $system,
-            'the product spec\'s guessed transform list is not offered'
+        self::assertSame(
+            ['field' => 'post_content', 'from' => 'body', 'confidence' => 0.6, 'rationale' => 'Fits.',
+                'origin' => 'ai', 'mapping' => 'portableText'],
+            $answer['fields'][1],
         );
-        self::assertStringContainsString("Never map prices.\nPrefer SKU.", $system);
-        self::assertStringContainsString('"title_source"', $system);
-        self::assertStringContainsString('tags[]', $user);
-        self::assertStringContainsString('SKU-1', $user);
-        self::assertStringContainsString('Product 2', $user);
+        self::assertSame(
+            ['field' => 'post_excerpt', 'from' => null, 'confidence' => 0.9, 'rationale' => 'Fits.', 'origin' => 'ai'],
+            $answer['fields'][5],
+        );
+        self::assertSame(['records' => 2, 'keys' => 9, 'fields' => 7, 'bytes' => $answer['sent']['bytes']], $answer['sent']);
+        self::assertSame(1, $this->limit->taken);
+
+        // The suggested mappings make a template the WordPress validator accepts as it stands.
+        $template = [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+        ] + $answer['template'];
+        self::assertSame([], (new TemplateValidator(null, []))->validate($template));
     }
 
-    public function test_a_good_answer_passes_through(): void
+    public function test_unknown_targets_dropped(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
-
-        $result = $this->suggester()->suggest($client, $this->records(), self::FIELDS, 'post', 'post', '', '');
-
-        self::assertSame('name', $result['title_source']);
-        self::assertSame('{{body}}', $result['content_template']);
-        self::assertSame([
-            ['source' => 'sku', 'destination' => 'meta_sku', 'transform' => 'trim'],
-            ['source' => 'price', 'destination' => 'meta_price', 'transform' => ''],
-            ['source' => 'category', 'destination' => 'tax_category', 'transform' => ''],
-        ], $result['mappings']);
-        self::assertSame(['sku'], $result['unique_fields']);
-        self::assertSame(0.9, $result['confidence']);
-        self::assertSame('SKU identifies products.', $result['reasoning']);
-        self::assertSame([], $result['dropped']);
-    }
-
-    public function test_invented_keys_unknown_sources_and_transforms_are_dropped_with_reasons(): void
-    {
-        $client = new FakeAiClient();
-        $client->answers = [json_encode([
-            'title_source'     => 'headline',
-            'content_template' => '',
-            'mappings'         => [
-                ['source' => 'name', 'destination' => 'post_titles', 'transform' => null],
-                ['source' => 'vendor', 'destination' => 'meta_vendor', 'transform' => null],
-                ['source' => 'price', 'destination' => 'meta_price', 'transform' => 'number'],
-                ['source' => 'category', 'destination' => 'tax_brand', 'transform' => null],
-                ['source' => 'sku', 'destination' => 'meta_sku', 'transform' => null],
-                ['source' => 'sku', 'destination' => 'meta_code', 'transform' => null],
-                'not an object',
+        $provider = FakeMappingProvider::replying([
+            'key' => 'id',
+            'slug' => null,
+            'fields' => [
+                self::item('post_title', 'name'),
+                self::item('post_author', 'author'),
+                self::item('post_parent', 'colour'),
+                self::item('meta:invented', 'stock'),
+                self::item('tax_category', 'colour'),
+                self::item('role', 'author'),
+                self::item('post_excerpt', 'nope'),
             ],
-            'unique_fields'    => ['sku', 'uuid'],
-            'confidence'       => 7,
-            'reasoning'        => ['not', 'a', 'string'],
-        ])];
+        ]);
 
-        $result = $this->suggester()->suggest($client, $this->records(), self::FIELDS, 'post', 'post', '', '');
+        $answer = $this->suggest($provider);
 
-        self::assertSame('', $result['title_source'], 'an unknown title source is dropped');
-        self::assertSame([['source' => 'sku', 'destination' => 'meta_sku', 'transform' => '']], $result['mappings']);
-        self::assertSame(['sku'], $result['unique_fields']);
-        self::assertSame(1.0, $result['confidence'], 'confidence is clamped');
-        self::assertSame('', $result['reasoning']);
-        self::assertSame([
-            ['source' => 'name', 'destination' => 'post_titles', 'transform' => '', 'reason' => 'unknown_destination'],
-            ['source' => 'vendor', 'destination' => 'meta_vendor', 'transform' => '', 'reason' => 'unknown_source'],
-            ['source' => 'price', 'destination' => 'meta_price', 'transform' => 'number', 'reason' => 'unknown_transform'],
-            ['source' => 'category', 'destination' => 'tax_brand', 'transform' => '', 'reason' => 'unknown_destination'],
-            ['source' => 'sku', 'destination' => 'meta_code', 'transform' => '', 'reason' => 'duplicate_source'],
-        ], $result['dropped']);
+        // The lookups are never sent, so the model can't be asked to fill them.
+        $sent = array_column(self::payload($provider)['fields'], 'slug');
+        self::assertSame(
+            ['post_title', 'post_content', 'post_excerpt', 'post_status', 'post_date', 'menu_order', 'post_thumbnail'],
+            $sent,
+        );
+        self::assertSame(['post_title' => ['type' => 'text', 'from' => 'name']], $answer['template']['fields']);
+        self::assertSame(['post_title'], array_column($answer['fields'], 'field'));
+        self::assertNull($answer['key']);
+        self::assertContains(['code' => 'ai_unknown_field', 'count' => 5], $answer['warnings']);
+        self::assertContains(['code' => 'ai_unknown_key', 'count' => 2], $answer['warnings']);
+        self::assertContains(
+            ['code' => 'reference_not_suggested', 'fields' => ['post_author', 'post_parent']],
+            $answer['warnings'],
+        );
     }
 
-    public function test_a_meta_destination_with_a_trailing_newline_is_dropped(): void
+    public function test_prompt_matches_emdash_payload_shape(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [json_encode([
-            'title_source' => '', 'content_template' => '',
-            'mappings' => [
-                ['source' => 'sku', 'destination' => "meta_sku\n", 'transform' => null],
-            ],
-            'unique_fields' => [], 'confidence' => 0.5, 'reasoning' => '',
-        ])];
+        $provider = FakeMappingProvider::replying(['key' => null, 'slug' => null, 'fields' => []]);
 
-        $result = $this->suggester()->suggest($client, $this->records(), self::FIELDS, 'post', 'post', '', '');
+        $this->suggest($provider, [], ['meta:colour']);
 
-        self::assertSame([], $result['mappings']);
-        self::assertSame([
-            ['source' => 'sku', 'destination' => "meta_sku\n", 'transform' => '', 'reason' => 'unknown_destination'],
-        ], $result['dropped']);
+        $request = $provider->calls[0]['request'];
+        $shared = (array) json_decode(
+            (string) file_get_contents(dirname(__DIR__, 2) . '/Fixtures/shared/ai-suggest-cases.json'),
+            true,
+        );
+        self::assertSame($shared['system'], $request['system']);
+        self::assertSame(SuggestReply::SYSTEM_PROMPT, $request['system']);
+        self::assertSame(
+            json_encode($shared['schema']),
+            json_encode($request['schema']),
+            'the reply schema is EmDash\'s, property for property and in its order',
+        );
+        self::assertSame(20000 + 600 * 8, $request['timeoutMs']);
+        self::assertSame(
+            ['provider' => 'anthropic', 'model' => 'claude-opus-5-5', 'key' => 'sk-ant-test-key',
+                'baseUrl' => 'https://api.anthropic.com/v1'],
+            $provider->calls[0]['ai'],
+        );
+
+        $payload = self::payload($provider);
+        self::assertSame(['collection', 'fields', 'source', 'records'], array_keys($payload));
+        self::assertSame(['slug' => 'post', 'label' => 'Posts'], $payload['collection']);
+        self::assertSame(
+            ['slug' => 'post_title', 'label' => 'Title', 'type' => 'string', 'required' => true],
+            $payload['fields'][0],
+        );
+        self::assertSame(
+            ['slug' => 'meta:colour', 'label' => 'colour', 'type' => 'string', 'required' => false],
+            $payload['fields'][7],
+        );
+        self::assertSame(['format' => 'csv', 'keys' => self::KEYS], $payload['source']);
+        self::assertSame(self::RECORDS, $payload['records']);
+        // `<` is sent as a JSON escape, never as markup that could close the data block.
+        self::assertStringContainsString('\\u003cp\\u003eSoft\\u003c/p\\u003e', $request['user']);
     }
 
-    public function test_term_and_user_entities_get_their_own_vocabulary(): void
+    public function test_kept_mappings_and_their_keys_are_not_sent(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [json_encode([
-            'title_source' => 'name', 'content_template' => '',
-            'mappings' => [
-                ['source' => 'name', 'destination' => 'term_name', 'transform' => null],
-                ['source' => 'category', 'destination' => 'tax_category', 'transform' => null],
-            ],
-            'unique_fields' => ['sku'], 'confidence' => 0.5, 'reasoning' => 'r',
-        ])];
+        $provider = FakeMappingProvider::replying(['key' => 'name', 'slug' => 'sku', 'fields' => []]);
 
-        $result = $this->suggester()->suggest($client, $this->records(), self::FIELDS, 'term', '', 'category', '');
+        $answer = $this->suggest($provider, [
+            'key' => ['from' => 'sku'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'name']],
+            'taxonomies' => ['category' => ['from' => 'colour']],
+        ], [], null);
 
-        self::assertStringContainsString('term_name', $client->calls[0]['system']);
-        self::assertStringNotContainsString('tax_category', $client->calls[0]['system']);
-        self::assertSame([['source' => 'name', 'destination' => 'term_name', 'transform' => '']], $result['mappings']);
-        self::assertSame('unknown_destination', $result['dropped'][0]['reason']);
+        $payload = self::payload($provider);
+        self::assertNotContains('post_title', array_column($payload['fields'], 'slug'));
+        // The key column stays; the kept field's and taxonomy's keys don't.
+        self::assertSame(['sku', 'body', 'published', 'stock', 'photo', 'handle', 'author'], $payload['source']['keys']);
+        // The draft's key is kept, and a slug on the key column is not taken.
+        self::assertNull($answer['key']);
+        self::assertNull($answer['slug']);
+        self::assertSame('fallback', $answer['method']);
     }
 
-    public function test_sample_is_truncated(): void
+    public function test_a_provider_failure_is_a_warning_and_maps_nothing(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
-        $records = $this->records(30);
-        $records[0]['body'] = str_repeat('x', 1000);
+        $provider = new FakeMappingProvider(['ok' => false, 'code' => 'ai_auth_failed', 'status' => 401]);
 
-        $this->suggester()->suggest($client, $records, self::FIELDS, 'post', 'post', '', '');
+        $answer = $this->suggest($provider);
 
-        $user = $client->calls[0]['user'];
-        self::assertStringContainsString('SKU-10', $user);
-        self::assertStringNotContainsString('SKU-11', $user, 'at most 10 records');
-        self::assertStringNotContainsString(str_repeat('x', 201), $user, 'values are cut at 200 characters');
-        self::assertLessThan(FieldMappingSuggester::MAX_SAMPLE_CHARS + 2000, strlen($user));
-        self::assertStringNotContainsString('(sample truncated)', $user, 'dropping records was already enough');
+        self::assertSame('fallback', $answer['method']);
+        self::assertSame([], $answer['template']['fields']);
+        self::assertContains(['code' => 'ai_auth_failed'], $answer['warnings']);
+        self::assertNotNull($answer['sent'], 'the request reached the provider');
+        self::assertStringNotContainsString('sk-ant-test-key', (string) json_encode($answer));
     }
 
-    public function test_a_single_oversized_record_is_capped_to_the_sample_limit(): void
+    public function test_a_reply_that_breaks_the_schema_is_invalid_output(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
-        $record = [];
-        for ($i = 1; $i <= 500; $i++) {
-            $record['field_' . $i] = str_repeat('x', 400);
-        }
+        $provider = FakeMappingProvider::replying(['mappings' => [['source' => 'name', 'destination' => 'post_title']]]);
 
-        $this->suggester()->suggest($client, [$record], self::FIELDS, 'post', 'post', '', '');
+        $answer = $this->suggest($provider);
 
-        $user = $client->calls[0]['user'];
-        self::assertLessThanOrEqual(FieldMappingSuggester::MAX_SAMPLE_CHARS + 300, strlen($user));
-        self::assertStringContainsString('(sample truncated)', $user);
+        self::assertContains(['code' => 'ai_invalid_output'], $answer['warnings']);
+        self::assertSame([], $answer['fields']);
     }
 
-    public function test_a_single_oversized_multibyte_record_is_cut_on_a_character_boundary(): void
+    public function test_no_provider_makes_no_call_and_warns_nothing(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
-        $record = [];
-        for ($i = 1; $i <= 500; $i++) {
-            $record['field_' . $i] = str_repeat('日', 8000);
-        }
+        $GLOBALS['wp_test_options'] = [];
+        $provider = FakeMappingProvider::replying([]);
 
-        $this->suggester()->suggest($client, [$record], self::FIELDS, 'post', 'post', '', '');
+        $answer = $this->suggest($provider);
 
-        $user = $client->calls[0]['user'];
-        self::assertTrue(mb_check_encoding($user, 'UTF-8'), 'the cut must not split a multi-byte character');
-        self::assertStringEndsWith("\n…(sample truncated)", $user);
+        self::assertSame([], $provider->calls);
+        self::assertSame(['available' => false], $answer['ai']);
+        self::assertSame(['reference_not_suggested'], array_column($answer['warnings'], 'code'));
+        self::assertNull($answer['sent']);
     }
 
-    /**
-     * MAX_SAMPLE_CHARS used to cap the encoded JSON only, while the "Source fields:"
-     * prefix ran unbounded — and AiEndpoint admits up to 500 fields of 200 characters,
-     * so a wide Step 5 source sent a prompt many times the size the constant implied.
-     */
-    public function test_a_wide_field_list_cannot_push_the_whole_message_past_the_cap(): void
+    public function test_a_provider_without_a_key_is_not_configured(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
-        $fields = [];
-        for ($i = 0; $i < 500; $i++) {
-            $fields[] = str_repeat('f', 190) . $i;
-        }
+        $GLOBALS['wp_test_options']['flux_importer_settings']['ai']['api_key'] = '';
+        $provider = FakeMappingProvider::replying([]);
 
-        $this->suggester()->suggest($client, $this->records(), $fields, 'post', 'post', '', '');
+        $answer = $this->suggest($provider);
 
-        $user = $client->calls[0]['user'];
-        self::assertLessThanOrEqual(FieldMappingSuggester::MAX_SAMPLE_CHARS, strlen($user));
-        self::assertTrue(mb_check_encoding($user, 'UTF-8'));
+        self::assertSame([], $provider->calls);
+        self::assertSame(['available' => false, 'provider' => 'anthropic'], $answer['ai']);
+        self::assertContains(['code' => 'ai_not_configured'], $answer['warnings']);
     }
 
-    public function test_a_wide_field_list_still_leaves_real_record_data_in_the_prompt(): void
+    public function test_the_hourly_limit_stops_the_call(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
-        $fields = [];
-        for ($i = 0; $i < 500; $i++) {
-            $fields[] = str_repeat('f', 190) . $i;
-        }
+        $this->limit = new MemoryCallLimit(0);
+        $provider = FakeMappingProvider::replying([]);
 
-        $this->suggester()->suggest($client, $this->records(), $fields, 'post', 'post', '', '');
+        $answer = $this->suggest($provider);
 
-        $user = $client->calls[0]['user'];
-        self::assertStringContainsString('Sample records (JSON):', $user, 'the field list must not eat the label');
-        self::assertStringContainsString('SKU-1', $user, 'at least a slice of real data must survive');
+        self::assertSame([], $provider->calls);
+        self::assertContains(['code' => 'ai_rate_limited'], $answer['warnings']);
+        self::assertNull($answer['sent']);
     }
 
-    public function test_a_truncated_field_list_says_how_many_were_left_out(): void
+    public function test_a_payload_too_large_makes_no_call_and_takes_no_count(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
-        $huge = str_repeat('a', 20000);
+        $keys = array_map(static fn (int $i): string => sprintf('k%03d', $i) . str_repeat('<', 196), range(0, 199));
+        $provider = FakeMappingProvider::replying([]);
 
-        $this->suggester()->suggest($client, $this->records(1), [$huge], 'post', 'post', '', '');
+        $answer = $this->suggester($provider)->suggest(
+            ['entity' => 'post', 'postType' => 'post'],
+            [],
+            [],
+            null,
+            ['format' => 'csv', 'keys' => $keys, 'records' => []],
+        );
 
-        $user = $client->calls[0]['user'];
-        self::assertStringContainsString('…(+1 more fields)', $user);
-        self::assertStringNotContainsString(substr($huge, 0, 50), $user, 'not even a partial slice of the name');
-        self::assertStringContainsString('SKU-1', $user, 'the sample still has room');
-        self::assertLessThanOrEqual(FieldMappingSuggester::MAX_SAMPLE_CHARS, strlen($user));
+        self::assertSame([], $provider->calls);
+        self::assertSame(0, $this->limit->taken);
+        self::assertContains(['code' => 'ai_payload_too_large'], $answer['warnings']);
     }
 
-    public function test_an_untruncated_field_list_carries_no_more_fields_marker(): void
+    public function test_a_model_name_that_is_not_one_reads_as_the_configured_model(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
+        $provider = FakeMappingProvider::replying(['key' => null, 'slug' => null, 'fields' => []], 'bad model!');
 
-        $this->suggester()->suggest($client, $this->records(), self::FIELDS, 'post', 'post', '', '');
+        $answer = $this->suggest($provider);
 
-        $user = $client->calls[0]['user'];
-        self::assertStringNotContainsString('more fields', $user);
-        foreach (self::FIELDS as $field) {
-            self::assertStringContainsString($field, $user);
-        }
+        self::assertSame('claude-opus-5-5', $answer['ai']['model']);
     }
 
-    /**
-     * The case a naive port gets wrong: with the marker appended only after a cut
-     * decided against the full budget, the assembled message overshoots by exactly the
-     * marker's length and the final backstop trims the marker itself off the end,
-     * leaving a truncated sample with no sign that anything was cut.
-     */
-    public function test_a_single_record_too_large_to_reduce_still_carries_the_truncation_marker(): void
+    public function test_user_and_term_targets(): void
     {
-        $client = new FakeAiClient();
-        $client->answers = [$this->goodAnswer()];
-        $record = [];
-        for ($i = 0; $i < 80; $i++) {
-            $record['field_' . $i] = str_repeat('x', 190);
-        }
+        $GLOBALS['wp_test_taxonomies'] = [['name' => 'genre', 'label' => 'Genres', 'public' => true]];
+        $provider = FakeMappingProvider::replying(['key' => null, 'slug' => null, 'fields' => []]);
+        $suggester = $this->suggester($provider);
+        $sample = ['format' => 'csv', 'keys' => ['login'], 'records' => [['login' => 'ann']]];
 
-        $this->suggester()->suggest($client, [$record], self::FIELDS, 'post', 'post', '', '');
+        $suggester->suggest(['entity' => 'user'], [], [], null, $sample);
+        $suggester->suggest(['entity' => 'term', 'taxonomy' => 'genre'], [], [], null, $sample);
 
-        $user = $client->calls[0]['user'];
-        self::assertStringEndsWith("\n…(sample truncated)", $user);
-        self::assertLessThanOrEqual(FieldMappingSuggester::MAX_SAMPLE_CHARS, strlen($user));
-    }
-
-    public function test_a_prose_first_answer_is_re_asked_once(): void
-    {
-        $client = new FakeAiClient();
-        $client->answers = ['Happy to help! Here is my thinking...', $this->goodAnswer()];
-
-        $result = $this->suggester()->suggest($client, $this->records(), self::FIELDS, 'post', 'post', '', '');
-
-        self::assertCount(2, $client->calls);
-        self::assertSame('name', $result['title_source']);
+        $users = self::payload($provider);
+        self::assertSame(['slug' => 'user', 'label' => 'Users'], $users['collection']);
+        self::assertNotContains('role', array_column($users['fields'], 'slug'));
+        $provider->calls = [$provider->calls[1]];
+        $terms = self::payload($provider);
+        self::assertSame(['slug' => 'genre', 'label' => 'Genres'], $terms['collection']);
+        self::assertSame(['name', 'description', 'parent'], array_column($terms['fields'], 'slug'));
     }
 }
