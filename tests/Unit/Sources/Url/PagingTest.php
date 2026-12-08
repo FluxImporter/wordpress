@@ -7,6 +7,7 @@ namespace FluxImporter\Tests\Unit\Sources\Url;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\Url\Paging;
+use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Template\Problem;
 use FluxImporter\Template\TemplateValidator;
 use FluxImporter\Tests\Support\FakeResponse;
@@ -329,6 +330,160 @@ final class PagingTest extends TestCase
         self::assertSame('{"items":[0]}', $this->h->stagedContent((string) $other->fetch?->stagedId));
         self::assertSame(Paging::key(self::paged(['kind' => 'link'], 'items')), $other->fetch?->paged);
         self::assertSame([], $this->h->partFiles(), 'the other fetch\'s part file is gone');
+    }
+
+    public function test_a_fetch_that_loses_the_lease_deletes_nothing(): void
+    {
+        // Review I1: request B, with other paging, reads the row while request A's paged fetch is between steps; A
+        // takes the lease first. B must not delete A's part file before its own lease fails.
+        $this->h->stepSeconds = 120.0;
+        $this->slowPages();
+        $id = $this->h->source(self::API);
+        $byPage = self::paged(['kind' => 'page', 'param' => 'page'], 'items');
+        self::assertFalse($this->h->runner->step($id, false, FetchRunner::WEB_YIELD_SECONDS, $byPage)->done);
+        self::assertCount(1, $this->h->partFiles());
+        $before = $this->partContents();
+        self::assertNotSame([''], $before);
+
+        $GLOBALS['wpdb']->onUpdate = function () use ($id): void {
+            $GLOBALS['wpdb']->onUpdate = null;
+            // Request A leases the row between B's read and B's compare-and-set.
+            $row = $this->h->row($id);
+            $this->h->sources->update($id, (int) $row['revision'], ['fetchState' => array_merge(
+                (array) $row['fetchState'],
+                ['stepStartedAt' => $this->h->clock->now, 'lockUntil' => $this->h->clock->now + 50.0],
+            )]);
+        };
+        try {
+            $this->h->runner->step($id, false, null, self::paged(['kind' => 'link'], 'items'));
+            self::fail('Request B took a lease request A holds');
+        } catch (ProviderError $e) {
+            self::assertSame('FETCH_IN_PROGRESS', $e->errorCode);
+        } finally {
+            $GLOBALS['wpdb']->onUpdate = null;
+        }
+
+        self::assertSame($before, $this->partContents(), 'request A\'s part file is untouched');
+    }
+
+    public function test_the_same_paging_written_another_way_keeps_the_fetch(): void
+    {
+        // Review M1: the wizard's block and the saved template differ in key order or maxPages only.
+        $this->h->stepSeconds = 120.0;
+        $this->slowPages();
+        $id = $this->h->source(self::API);
+        $this->h->runner->step($id, false, FetchRunner::WEB_YIELD_SECONDS, self::paged(
+            ['kind' => 'page', 'param' => 'page'],
+            'items',
+        ));
+        $this->h->server->requests = [];
+
+        $done = $this->h->runner->run($id, false, null, self::paged(
+            ['param' => 'page', 'maxPages' => 50, 'kind' => 'page'],
+            'items',
+        ));
+
+        self::assertSame(self::API . '?page=3', $this->urls()[0], 'the fetch went on from its cursor');
+        self::assertSame('{"items":[1,2,3]}', $this->h->stagedContent((string) $done->fetch?->stagedId));
+    }
+
+    public function test_a_page_over_the_per_page_cap_is_too_large(): void
+    {
+        // Review I2: every page is held and decoded in memory, so one page is capped (EmDash's 8 MiB on Workers).
+        $this->h->maxBytes = 50_000_000;
+        $cap = UrlProvider::pageCap();
+        self::assertLessThanOrEqual(UrlProvider::PAGE_MAX_BYTES, $cap);
+        $this->json(self::API . '?page=1', ['items' => [1]]);
+        $this->h->server->on(self::API . '?page=2', new FakeResponse(
+            200,
+            ['Content-Type' => 'application/json'],
+            '{"items":["' . str_repeat('x', $cap) . '"]}',
+        ));
+        $id = $this->h->source(self::API);
+
+        $error = $this->failure($id, self::paged(['kind' => 'page', 'param' => 'page'], 'items'));
+
+        self::assertSame('TOO_LARGE', $error->errorCode);
+        self::assertSame(413, $error->httpStatus);
+        self::assertSame(
+            sprintf('Page 2 is larger than %d bytes, the most one page may be on this site', $cap),
+            $error->getMessage(),
+        );
+        self::assertSame([], $this->h->partFiles());
+    }
+
+    public function test_one_page_too_many_reads_in_the_singular(): void
+    {
+        // Review M3.
+        $this->json(self::API . '?page=1', ['items' => [1]]);
+        $this->json(self::API . '?page=2', ['items' => [2]]);
+        $id = $this->h->source(self::API);
+
+        $error = $this->failure($id, self::paged(['kind' => 'page', 'param' => 'page', 'maxPages' => 1], 'items'));
+
+        self::assertSame(
+            'The feed has more than 1 page with records, the most source.paging.maxPages allows',
+            $error->getMessage(),
+        );
+    }
+
+    public function test_start_beyond_the_safe_integers_is_a_problem(): void
+    {
+        // Review M7: JavaScript's safe integers, as on EmDash.
+        self::assertSame(
+            [],
+            Paging::problems(['kind' => 'page', 'param' => 'p', 'start' => 9007199254740991], 'json'),
+        );
+        self::assertSame(
+            ['source.paging.start'],
+            array_column(Paging::problems(['kind' => 'page', 'param' => 'p', 'start' => 9007199254740992], 'json'), 0),
+        );
+    }
+
+    public function test_the_timeout_names_the_source_to_fetch(): void
+    {
+        // Review M4: the command names the source, not a placeholder.
+        $this->h->server->on(self::API . '?page=1', new FakeResponse(
+            200,
+            ['Content-Type' => 'application/json'],
+            (string) json_encode(['items' => [str_repeat('x', 1000)]]),
+            20.0,
+        ));
+        $id = $this->h->source(self::API);
+
+        $error = $this->failure($id, self::paged(['kind' => 'page', 'param' => 'page'], 'items'));
+
+        self::assertSame('TIMEOUT', $error->errorCode);
+        self::assertStringContainsString('wp flux-importer fetch ' . $id . ' --template=', $error->getMessage());
+        self::assertStringNotContainsString('<source>', $error->getMessage());
+    }
+
+    /**
+     * Pages 1-3 of one record each and an empty page 4, each 13 s to arrive.
+     */
+    private function slowPages(): void
+    {
+        for ($n = 1; $n <= 4; $n++) {
+            $this->h->server->on(self::API . '?page=' . $n, new FakeResponse(
+                200,
+                ['Content-Type' => 'application/json'],
+                (string) json_encode(['items' => 4 === $n ? [] : [$n]]),
+                null,
+                13.0,
+            ));
+        }
+    }
+
+    /**
+     * @return list<string> The part files' contents.
+     */
+    private function partContents(): array
+    {
+        $out = [];
+        foreach ($this->h->partFiles() as $name) {
+            $out[] = (string) file_get_contents($this->h->dir . '/flux-importer/parts/' . $name);
+        }
+        return $out;
     }
 
     public function test_an_unpaged_fetch_reads_page_1_and_says_so(): void

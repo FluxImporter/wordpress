@@ -169,11 +169,11 @@ final class JobRunner
         if (null !== $problem) {
             throw new JobException('invalid_options', 'The options are invalid', 400, ['problems' => [$problem]]);
         }
-        [$path, $stagedId, $sha256, $sourceDelimiter] = $this->resolve($source);
+        [$path, $stagedId, $sha256, $sourceDelimiter, $sourceRow] = $this->resolve($source);
         $skipsMissing = is_array($missingLimit) && true === ($options['missingUnset'] ?? false)
             && ! array_key_exists('missing', $options);
         if (is_array($missingLimit) && ! $skipsMissing) {
-            $this->refusePartialFeed($row['template'], $source);
+            $this->refusePartialFeed($row['template'], $sourceRow);
         }
         $fetchedId = $stagedId;
         $delimiter ??= $sourceDelimiter;
@@ -1590,19 +1590,20 @@ final class JobRunner
      * Refuses a job whose missing-entries phase would run on part of a paged feed (`template-format.md` §10, EmDash
      * Ruling 34 I6, `partialFeed`): the template pages, and the saved URL source's last fetch was made without that
      * paging (page 1 only, or other paging). Every entry on the other pages would read as missing. Called only when
-     * the job runs the phase; a dry run is refused too, as its real run imports the dry run's file.
+     * the job runs the phase; a dry run is refused too, as its real run imports the dry run's file. `$row` is the
+     * source row `resolve()` read the file from, so the check is of the very fetch the job reads (review M2).
      *
+     * @param  array<string, mixed>|null $row
      * @throws JobException `partial_feed` (409).
      */
-    private function refusePartialFeed(mixed $template, JobSource $source): void
+    private function refusePartialFeed(mixed $template, ?array $row): void
     {
-        if (JobSource::SOURCE !== $source->kind || ! is_array($template)) {
+        if (null === $row || ! is_array($template)) {
             return;
         }
         $paged = Paging::of($template['source'] ?? null);
-        $row = null === $paged ? null : $this->sources->find($source->id);
         // A provider's source never pages, so its fetch has no paging to compare (EmDash Ruling 35).
-        if (null === $paged || null === $row || UrlProvider::KIND !== $row['kind']) {
+        if (null === $paged || UrlProvider::KIND !== $row['kind']) {
             return;
         }
         $fetch = $row['lastFetch'];
@@ -1620,9 +1621,10 @@ final class JobRunner
     }
 
     /**
-     * The file a source names, its staged id and hash, and its CSV delimiter.
+     * The file a source names, its staged id and hash, its CSV delimiter, and the saved source's row (null for an
+     * upload or a file).
      *
-     * @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string}
+     * @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string, 4: array<string, mixed>|null}
      * @throws JobException When it names nothing readable.
      */
     private function resolve(JobSource $source): array
@@ -1639,18 +1641,18 @@ final class JobRunner
                     throw new JobException('not_fetched', 'The source has no fetched file; fetch it first', 409);
                 }
                 $delimiter = is_string($row['delimiter']) ? $row['delimiter'] : null;
-                return [$path, $fetch->stagedId, $fetch->sha256, $delimiter];
+                return [$path, $fetch->stagedId, $fetch->sha256, $delimiter, $row];
             case JobSource::UPLOAD:
                 $file = $this->files->find((int) $source->id);
                 if (null === $file || ! is_file((string) $file['path'])) {
                     throw new JobException('file_not_found', 'fileId names no uploaded file', 404);
                 }
-                return [(string) $file['path'], null, null, null];
+                return [(string) $file['path'], null, null, null, null];
             case JobSource::FILE:
                 if (! is_file($source->id) || ! is_readable($source->id)) {
                     throw new JobException('file_not_found', 'The file could not be read', 404);
                 }
-                return [$source->id, null, null, null];
+                return [$source->id, null, null, null, null];
             default:
                 throw new JobException('invalid_options', 'A job reads an upload or a source', 400);
         }

@@ -1,9 +1,14 @@
 import { SelectControl } from '@wordpress/components';
-import { useState } from '@wordpress/element';
+import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { useWizard } from '../context.js';
+import { pagingProblemsOf } from '../state.js';
 import { CommitField } from './HowToRead.jsx';
+import { Problem } from './tabs.jsx';
+
+/** The paging keys with a field of their own; the server's problems with others show above them. */
+const FIELDS = [ 'path', 'param', 'start', 'size', 'sizeParam', 'maxPages' ];
 
 /** `source.paging.maxPages`: at most, and when empty (`template-format.md` §10). */
 export const PAGING_MAX_PAGES = 1000;
@@ -106,16 +111,42 @@ export function offersPaging( state ) {
  * @return {JSX.Element} The settings.
  */
 export function PagingSettings() {
-	const { state, dispatch } = useWizard();
+	const { state, dispatch, sampling } = useWizard();
 	const block = state.template.source;
 	const paging = block.paging;
 	const kind = paging?.kind ?? 'none';
-	const [ errors, setErrors ] = useState( {} );
+	const [ local, setErrors ] = useState( {} );
+	const box = useRef( null );
+	// The server's problems (review I1): from a refused fetch, or a refused sample.
+	const server = {
+		...pagingProblemsOf( sampling?.error?.data?.problems, FIELDS ),
+		...state.pagingProblems,
+	};
+	const errors = Object.fromEntries(
+		FIELDS.map( ( f ) => [ f, local[ f ] ?? server[ f ] ?? null ] )
+	);
+	// Where the server's problems are: the first refused field, else the Next page select. After
+	// the wizard's own move of focus to the step's heading, which runs after this effect.
+	useEffect( () => {
+		if ( 0 === Object.keys( state.pagingProblems ).length ) {
+			return;
+		}
+		const timer = setTimeout( () => {
+			const field =
+				box.current?.querySelector( '[aria-invalid="true"]' ) ??
+				box.current?.querySelector( 'select' );
+			field?.focus();
+		} );
+		return () => clearTimeout( timer );
+	}, [ state.pagingProblems ] );
 	const labels = kindLabels();
 	const kinds = kindsFor( block.format );
 
+	// The same paging again (a refused field left as it is) is no change: the server's problems stay.
 	const set = ( next ) => {
-		dispatch( { type: 'pagingChanged', paging: next } );
+		if ( JSON.stringify( next ) !== JSON.stringify( paging ?? null ) ) {
+			dispatch( { type: 'pagingChanged', paging: next } );
+		}
 	};
 	/**
 	 * Applies `apply`'s change, or shows why the field's text is refused.
@@ -140,7 +171,7 @@ export function PagingSettings() {
 	const required = __( 'Enter a value.', 'flux-importer' );
 
 	return (
-		<fieldset className="flux-wizard-read flux-wizard-paging">
+		<fieldset className="flux-wizard-read flux-wizard-paging" ref={ box }>
 			<legend>
 				<h3 className="flux-wizard-section">
 					{ __( 'Pages', 'flux-importer' ) }
@@ -152,11 +183,20 @@ export function PagingSettings() {
 					'flux-importer'
 				) }
 			</p>
+			{ server[ '' ] ? <Problem text={ server[ '' ] } /> : null }
 			<div className="flux-wizard-read__grid">
 				<SelectControl
 					__nextHasNoMarginBottom
 					__next40pxDefaultSize
 					label={ __( 'Next page', 'flux-importer' ) }
+					help={
+						'jsonl' === block.format
+							? __(
+									'A JSON Lines file has no document to read a next URL from: use the Link header, a page number or an offset.',
+									'flux-importer'
+							  )
+							: undefined
+					}
 					value={ kind }
 					options={ kinds.map( ( k ) => ( {
 						value: k,
@@ -176,13 +216,14 @@ export function PagingSettings() {
 				/>
 				{ 'next' === paging?.kind ? (
 					<CommitField
+						key={ `${ kind }:path` }
 						label={ __( 'Next URL path', 'flux-importer' ) }
 						help={ __(
 							'Where each page names the next one: dot-separated keys, e.g. meta.next.',
 							'flux-importer'
 						) }
 						value={ paging.path }
-						error={ errors.path ?? null }
+						error={ errors.path }
 						onCommit={ ( text ) => {
 							const path = text.trim();
 							commit( 'path', '' === path ? required : null, {
@@ -194,6 +235,7 @@ export function PagingSettings() {
 				) : null }
 				{ 'page' === paging?.kind || 'offset' === paging?.kind ? (
 					<CommitField
+						key={ `${ kind }:param` }
 						label={
 							'page' === paging.kind
 								? __( 'Page parameter', 'flux-importer' )
@@ -204,7 +246,7 @@ export function PagingSettings() {
 							'flux-importer'
 						) }
 						value={ paging.param }
-						error={ errors.param ?? null }
+						error={ errors.param }
 						onCommit={ ( text ) => {
 							const param = text.trim();
 							let problem = null;
@@ -225,6 +267,7 @@ export function PagingSettings() {
 				) : null }
 				{ 'page' === paging?.kind ? (
 					<CommitField
+						key={ `${ kind }:start` }
 						type="number"
 						min={ 0 }
 						label={ __( 'First page', 'flux-importer' ) }
@@ -237,7 +280,7 @@ export function PagingSettings() {
 								? ''
 								: String( paging.start )
 						}
-						error={ errors.start ?? null }
+						error={ errors.start }
 						onCommit={ ( text ) => {
 							const start = integerOf(
 								text,
@@ -262,6 +305,7 @@ export function PagingSettings() {
 				{ 'offset' === paging?.kind ? (
 					<>
 						<CommitField
+							key={ `${ kind }:size` }
 							type="number"
 							min={ 1 }
 							max={ PAGING_MAX_SIZE }
@@ -275,7 +319,7 @@ export function PagingSettings() {
 								formatNumber( PAGING_MAX_SIZE )
 							) }
 							value={ String( paging.size ) }
-							error={ errors.size ?? null }
+							error={ errors.size }
 							onCommit={ ( text ) => {
 								// The size is required: empty text is out of range too.
 								const size =
@@ -291,13 +335,14 @@ export function PagingSettings() {
 							} }
 						/>
 						<CommitField
+							key={ `${ kind }:sizeParam` }
 							label={ __( 'Size parameter', 'flux-importer' ) }
 							help={ __(
 								'Optional. A query parameter that asks for the page size on every request.',
 								'flux-importer'
 							) }
 							value={ paging.sizeParam ?? '' }
-							error={ errors.sizeParam ?? null }
+							error={ errors.sizeParam }
 							onCommit={ ( text ) => {
 								const sizeParam = text.trim();
 								if ( '' === sizeParam ) {
@@ -324,6 +369,7 @@ export function PagingSettings() {
 				) : null }
 				{ paging ? (
 					<CommitField
+						key={ `${ kind }:maxPages` }
 						type="number"
 						min={ 1 }
 						max={ PAGING_MAX_PAGES }
@@ -342,7 +388,7 @@ export function PagingSettings() {
 								? ''
 								: String( paging.maxPages )
 						}
-						error={ errors.maxPages ?? null }
+						error={ errors.maxPages }
 						onCommit={ ( text ) => {
 							const maxPages = integerOf(
 								text,

@@ -22,6 +22,7 @@ import {
 	minRecordsOf,
 	pagedBlockOf,
 	pagedFetchFor,
+	pagingProblemsOf,
 } from '../state.js';
 import { Problem } from '../source/tabs.jsx';
 
@@ -70,22 +71,36 @@ const PAGING_CODES = [
 ];
 
 /**
- * Why the dry run could not be made or stepped.
+ * Why the dry run could not be made or stepped. A failed fetch of the pages (`fromFetch`) happens
+ * before any dry run, so it is named as the fetch (review M3).
  *
  * @param {Object} e apiFetch's error.
  * @return {string} The sentence.
  */
 function why( e ) {
 	const code = String( e?.code ?? '' ).toUpperCase();
+	const name = e?.fromFetch
+		? __( 'Fetching the pages', 'flux-importer' )
+		: NAME();
 	return PAGING_CODES.includes( code )
 		? sprintf(
 				/* translators: 1: the import's name, 2: why the action failed. */
 				__( '%1$s: %2$s', 'flux-importer' ),
-				NAME(),
+				name,
 				launchError( code )
 		  )
-		: refusal( NAME(), e );
+		: refusal( name, e );
 }
+
+/** The paging keys the Source step shows a field for. */
+const PAGING_FIELDS = [
+	'path',
+	'param',
+	'start',
+	'size',
+	'sizeParam',
+	'maxPages',
+];
 
 /**
  * Preview (spec §5): the dry run of the draft, made once per change and stepped to its end, its
@@ -115,12 +130,31 @@ export function PreviewStep() {
 		if ( paged ) {
 			setFetching( true );
 			try {
-				const last = await fetchSource(
-					paged.id,
-					() => {},
-					keepGoing,
-					paged.sourceBlock
-				);
+				let last;
+				try {
+					last = await fetchSource(
+						paged.id,
+						() => {},
+						keepGoing,
+						paged.sourceBlock
+					);
+				} catch ( e ) {
+					// The server refused the paging itself: its fields on Source say why (review I1).
+					const problems = pagingProblemsOf(
+						e?.data?.problems,
+						PAGING_FIELDS
+					);
+					if (
+						'invalid_source' === e?.code &&
+						Object.keys( problems ).length > 0
+					) {
+						if ( keepGoing() ) {
+							dispatch( { type: 'pagingRefused', problems } );
+						}
+						return null;
+					}
+					throw { ...e, fromFetch: true };
+				}
 				if ( ! last.done || ! keepGoing() ) {
 					return null;
 				}
@@ -323,7 +357,7 @@ export function PreviewStep() {
 				</>
 			) : null }
 			{ ! job && ! problem ? (
-				<p className="flux-imports-plan__checking">
+				<p className="flux-imports-plan__checking" role="status">
 					<Spinner />
 					{ fetching
 						? __( 'Fetching every page…', 'flux-importer' )

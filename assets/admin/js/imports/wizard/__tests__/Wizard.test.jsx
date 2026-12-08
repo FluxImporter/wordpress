@@ -1220,10 +1220,122 @@ describe( 'New import wizard: Pages', () => {
 		next( 'Next: Preview' );
 		expect(
 			await screen.findByText(
-				'The dry run: The feed has more pages than the template allows. Raise Most pages, or narrow the feed.'
+				// Review M3: a failed fetch happens before any dry run exists.
+				'Fetching the pages: The feed has more pages than the template allows. Raise Most pages, or narrow the feed.'
 			)
 		).toBeInTheDocument();
 		expect( calls.map( ( c ) => c.key ) ).not.toContain( 'POST jobs' );
+	} );
+
+	it( 'puts the server problems of the paging on their fields, back on Source', async () => {
+		answer(
+			runRoutes( {
+				...SAVED,
+				'POST sources/s1/fetch': ( request ) =>
+					request.data?.source
+						? Promise.reject( {
+								code: 'invalid_source',
+								message: 'The source block is invalid',
+								data: {
+									status: 400,
+									problems: [
+										'source.paging.path: Use dot-separated keys',
+									],
+								},
+						  } )
+						: Promise.resolve( { done: true, bytes: 40 } ),
+			} )
+		);
+		open();
+		await useSaved();
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Next page' } ),
+			{ target: { value: 'next' } }
+		);
+		next( 'Next: Map' );
+		await screen.findByText( /Suggestions by name matching/ );
+		next( 'Next: Preview' );
+
+		await screen.findByRole( 'heading', { level: 2, name: 'Source' } );
+		const path = screen.getByLabelText( 'Next URL path' );
+		expect(
+			screen.getByText( 'Use dot-separated keys' )
+		).toBeInTheDocument();
+		expect( path ).toHaveAttribute( 'aria-invalid', 'true' );
+		await waitFor( () => expect( path ).toHaveFocus() );
+		expect(
+			screen.queryByText( /The data could not be read/ )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'shows a field refused before a change of kind as it is again', async () => {
+		answer( runRoutes( SAVED ) );
+		open();
+		await useSaved();
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Next page' } ),
+			{ target: { value: 'page' } }
+		);
+		commit( 'Most pages', '0' );
+		expect(
+			screen.getByText( 'Enter a whole number from 1 to 1,000.' )
+		).toBeInTheDocument();
+
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Next page' } ),
+			{ target: { value: 'link' } }
+		);
+
+		// The template has no maxPages: the field says so, not the refused 0.
+		expect( screen.getByLabelText( 'Most pages' ) ).toHaveValue( null );
+	} );
+
+	it( 'discards the dry run when the paging changes after Preview', async () => {
+		const calls = answer( runRoutes( SAVED ) );
+		open();
+		await useSaved();
+		next( 'Next: Map' );
+		await screen.findByText( /Suggestions by name matching/ );
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const jobs = () =>
+			calls.filter( ( c ) => 'POST jobs' === c.key ).length;
+		expect( jobs() ).toBe( 1 );
+
+		fireEvent.click( screen.getByRole( 'button', { name: /Source/ } ) );
+		await screen.findByRole( 'heading', { level: 2, name: 'Source' } );
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Next page' } ),
+			{ target: { value: 'link' } }
+		);
+		next( 'Next: Map' );
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		expect( jobs() ).toBe( 2 );
+		expect(
+			calls.filter( ( c ) => 'POST sources/s1/fetch' === c.key ).pop()
+				.data
+		).toEqual( { source: { format: 'json', paging: { kind: 'link' } } } );
+	} );
+
+	it( 'says a JSON Lines file has no next URL to read', async () => {
+		answer( runRoutes( SAVED ) );
+		open();
+		await useSaved();
+		fireEvent.change( screen.getByRole( 'combobox', { name: 'Format' } ), {
+			target: { value: 'jsonl' },
+		} );
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		expect(
+			screen.getByText(
+				'A JSON Lines file has no document to read a next URL from: use the Link header, a page number or an offset.'
+			)
+		).toBeInTheDocument();
 	} );
 
 	it( 'offers no next URL for JSON Lines and no Pages for an upload', async () => {
