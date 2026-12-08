@@ -48,7 +48,7 @@ final class MappingProviderTest extends TestCase
         ]);
     }
 
-    public function test_anthropic_gets_the_request_emdash_s_sdk_sends(): void
+    public function test_anthropic_gets_emdash_s_body_with_the_shared_auth(): void
     {
         $GLOBALS['wp_test_http_queue'] = [['body' => self::message('{"key":null}'), 'status' => 200]];
 
@@ -57,7 +57,8 @@ final class MappingProviderTest extends TestCase
         $call = $GLOBALS['wp_test_http_calls'][0];
         self::assertSame('https://api.anthropic.com/v1/messages', $call['url']);
         self::assertSame('POST', $call['args']['method']);
-        self::assertSame('Bearer ' . self::KEY, $call['args']['headers']['Authorization']);
+        self::assertSame(self::KEY, $call['args']['headers']['x-api-key']);
+        self::assertArrayNotHasKey('Authorization', $call['args']['headers']);
         self::assertSame('2026-10-21', $call['args']['headers']['anthropic-version']);
         self::assertSame('server-side-fallback-2026-07-01', $call['args']['headers']['anthropic-beta']);
         self::assertSame(24.2, $call['args']['timeout']);

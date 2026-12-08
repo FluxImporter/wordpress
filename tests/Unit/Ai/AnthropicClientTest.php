@@ -18,7 +18,7 @@ final class AnthropicClientTest extends TestCase
 
     private function client(): AnthropicClient
     {
-        return new AnthropicClient('https://api.anthropic.com/v1', 'sk-ant-secret', 'claude-haiku-4-5-20251001');
+        return new AnthropicClient('https://api.anthropic.com/v1', 'sk-ant-secret', 'claude-opus-5-5');
     }
 
     public function test_complete_posts_a_message_and_returns_the_text(): void
@@ -33,13 +33,69 @@ final class AnthropicClientTest extends TestCase
         self::assertSame('https://api.anthropic.com/v1/messages', $call['url']);
         self::assertSame('POST', $call['args']['method']);
         self::assertSame('sk-ant-secret', $call['args']['headers']['x-api-key']);
-        self::assertSame('2023-06-01', $call['args']['headers']['anthropic-version']);
+        self::assertSame('2026-10-21', $call['args']['headers']['anthropic-version']);
         self::assertArrayNotHasKey('Authorization', $call['args']['headers']);
         $body = json_decode((string) $call['args']['body'], true);
-        self::assertSame('claude-haiku-4-5-20251001', $body['model']);
-        self::assertSame(2048, $body['max_tokens']);
+        self::assertSame('claude-opus-5-5', $body['model']);
+        self::assertSame(16000, $body['max_tokens']);
+        self::assertSame(90, $call['args']['timeout']);
         self::assertSame('sys', $body['system']);
         self::assertSame([['role' => 'user', 'content' => 'usr']], $body['messages']);
+    }
+
+    public function test_no_sampling_parameter_is_sent(): void
+    {
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode(['content' => [['type' => 'text', 'text' => 'answer']]]), 'status' => 200],
+        ];
+
+        $this->client()->complete('sys', 'usr');
+
+        $body = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
+        self::assertSame(['model', 'max_tokens', 'system', 'messages'], array_keys($body));
+        foreach (['temperature', 'top_p', 'top_k'] as $sampling) {
+            self::assertArrayNotHasKey($sampling, $body);
+        }
+    }
+
+    public function test_the_answer_is_the_first_text_block_after_thinking(): void
+    {
+        $GLOBALS['wp_test_http_queue'] = [[
+            'body' => json_encode([
+                'stop_reason' => 'end_turn',
+                'content' => [
+                    ['type' => 'thinking', 'thinking' => 'Weighing the columns.', 'signature' => 'sig'],
+                    ['type' => 'text', 'text' => '{"entity_type":"post"}'],
+                    ['type' => 'text', 'text' => 'ignored'],
+                ],
+            ]),
+            'status' => 200,
+        ]];
+
+        self::assertSame('{"entity_type":"post"}', $this->client()->complete('sys', 'usr'));
+    }
+
+    public function test_a_reply_without_text_or_a_refusal_is_a_clear_failure(): void
+    {
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode(['stop_reason' => 'max_tokens', 'content' => [
+                ['type' => 'thinking', 'thinking' => '...', 'signature' => 'sig'],
+            ]]), 'status' => 200],
+            ['body' => json_encode(['stop_reason' => 'refusal', 'content' => [
+                ['type' => 'text', 'text' => 'I can\'t help with that.'],
+            ]]), 'status' => 200],
+        ];
+        $messages = [];
+        foreach ([1, 2] as $attempt) {
+            try {
+                $this->client()->complete('sys', 'usr');
+                self::fail("attempt {$attempt}: expected AiRequestException");
+            } catch (AiRequestException $e) {
+                $messages[] = $e->getMessage();
+            }
+        }
+
+        self::assertSame(['The AI provider returned no text.', 'The AI provider declined to answer.'], $messages);
     }
 
     public function test_a_rejected_key_is_redacted(): void

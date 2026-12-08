@@ -6,25 +6,36 @@ namespace FluxImporter\Ai;
 
 use FluxImporter\Ai\Exceptions\AiRequestException;
 
+/**
+ * Test connection and Detect with AI against Anthropic. Current models think by default, so the answer is the first
+ * `text` block, never `content[0]`, and thinking tokens count against `max_tokens`. No sampling parameter is sent:
+ * the API version (`AnthropicAuth::VERSION`) refuses them.
+ */
 final class AnthropicClient extends AbstractHttpClient
 {
-    public const API_VERSION = '2023-06-01';
-    public const MAX_TOKENS  = 2048;
+    public const API_VERSION = AnthropicAuth::VERSION;
+    public const MAX_TOKENS  = 16000;
+
+    /** A call that may think for a while: EmDash's longest suggestion timeout. */
+    public const COMPLETE_TIMEOUT = 90;
 
     public function complete(string $system, string $user): string
     {
         $data = $this->request('POST', '/messages', [
-            'model'       => $this->model,
-            'max_tokens'  => self::MAX_TOKENS,
-            'temperature' => 0.2,
-            'system'      => $system,
-            'messages'    => [['role' => 'user', 'content' => $user]],
-        ]);
-        $text = $data['content'][0]['text'] ?? null;
-        if (! is_string($text)) {
-            throw new AiRequestException('The AI provider returned no message content.');
+            'model'      => $this->model,
+            'max_tokens' => self::MAX_TOKENS,
+            'system'     => $system,
+            'messages'   => [['role' => 'user', 'content' => $user]],
+        ], self::COMPLETE_TIMEOUT);
+        if ('refusal' === ($data['stop_reason'] ?? null)) {
+            throw new AiRequestException('The AI provider declined to answer.');
         }
-        return $text;
+        foreach ((array) ($data['content'] ?? []) as $block) {
+            if (is_array($block) && 'text' === ($block['type'] ?? null) && is_string($block['text'] ?? null)) {
+                return $block['text'];
+            }
+        }
+        throw new AiRequestException('The AI provider returned no text.');
     }
 
     public function listModels(): array
@@ -34,6 +45,6 @@ final class AnthropicClient extends AbstractHttpClient
 
     protected function headers(): array
     {
-        return ['x-api-key' => $this->apiKey, 'anthropic-version' => self::API_VERSION];
+        return AnthropicAuth::headers($this->apiKey);
     }
 }

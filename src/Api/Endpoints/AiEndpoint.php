@@ -124,7 +124,7 @@ final class AiEndpoint extends BaseEndpoint
         $draft = is_array($body['template'] ?? null) ? $body['template'] : [];
         $custom = [];
         foreach ($this->listOfStrings($body['custom'] ?? null) as $key) {
-            if (str_contains($key, ':') && null === $this->validator->fieldTargetProblem($key, $entity)) {
+            if (str_contains($key, ':') && null === $this->validator->writableTargetProblem($key, $entity)) {
                 $custom[] = $key;
             }
         }
@@ -318,7 +318,8 @@ final class AiEndpoint extends BaseEndpoint
             if (count($out) >= self::MAX_SOURCE_FIELDS) {
                 break;
             }
-            if (is_string($item) && '' !== $item) {
+            // A key starting with NUL can't be a PHP property name, so the payload couldn't hold it.
+            if (is_string($item) && '' !== $item && ! str_starts_with($item, "\0")) {
                 $out[] = $item;
             }
         }
