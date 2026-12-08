@@ -580,3 +580,167 @@ describe( 'Sources tab', () => {
 		expect( steps ).toBe( FETCH_STEPS_MAX );
 	} );
 } );
+
+const RELAY = {
+	id: 'test-relay',
+	label: 'SQL Server (through Test Relay)',
+	endpoint: 'test-plugin/v1/relay/setup',
+	form: {
+		label: 'SQL Server (through Test Relay)',
+		fields: [
+			{
+				name: 'address',
+				label: 'Relay address',
+				type: 'text',
+				required: true,
+			},
+			{
+				name: 'connection',
+				label: 'Connection name',
+				type: 'text',
+				required: true,
+			},
+			{ name: 'token', label: 'Token', type: 'secret', required: true },
+		],
+	},
+};
+
+const SETUP_KEY = 'POST /test-plugin/v1/relay/setup';
+
+/**
+ * Opens Add a source, picks the Relay setup and fills it in.
+ *
+ * @return {Promise<HTMLElement>} The dialog.
+ */
+async function fillRelay() {
+	fireEvent.click( screen.getByRole( 'button', { name: 'Add a source' } ) );
+	const dialog = await screen.findByRole( 'dialog' );
+	fireEvent.change( await within( dialog ).findByLabelText( 'Kind' ), {
+		target: { value: 'setup:test-relay' },
+	} );
+	for ( const [ label, value ] of [
+		[ 'Name', 'Products' ],
+		[ 'Relay address (required)', ' https://relay.example.com ' ],
+		[ 'Connection name (required)', 'products' ],
+		[ 'Token (required)', 'not-a-real-token' ],
+	] ) {
+		fireEvent.change( within( dialog ).getByLabelText( label ), {
+			target: { value },
+		} );
+	}
+	return dialog;
+}
+
+describe( 'Source setups', () => {
+	it( 'lists the setups after the kinds and posts the name and values to the setup', async () => {
+		const writes = answer( {
+			'GET sources/kinds': () =>
+				Promise.resolve( { ...KINDS, setups: [ RELAY ] } ),
+			[ SETUP_KEY ]: ( data ) =>
+				Promise.resolve( {
+					source: { id: 'r1', name: data.name, url: 'x' },
+					message: 'Flux Relay 1.0.0 answered.',
+				} ),
+		} );
+		const list = ready();
+		render( <SourcesTab list={ list } /> );
+
+		const filled = await fillRelay();
+		expect(
+			[
+				...within( filled )
+					.getByLabelText( 'Kind' )
+					.querySelectorAll( 'option' ),
+			].map( ( o ) => o.textContent )
+		).toEqual( [ 'URL', 'Test files', 'SQL Server (through Test Relay)' ] );
+		fireEvent.click(
+			within( filled ).getByRole( 'button', { name: 'Save' } )
+		);
+
+		await waitFor( () => expect( list.retry ).toHaveBeenCalledTimes( 1 ) );
+		// The setup saves the source and its credential itself: the dialog writes nothing else.
+		expect( writes ).toEqual( [
+			{
+				key: SETUP_KEY,
+				data: {
+					name: 'Products',
+					values: {
+						address: 'https://relay.example.com',
+						connection: 'products',
+						token: 'not-a-real-token',
+					},
+				},
+			},
+		] );
+		expect( screen.getByRole( 'status' ) ).toHaveTextContent(
+			'Saved Products. Flux Relay 1.0.0 answered.'
+		);
+	} );
+
+	it( "shows the setup's error code and message, next to the field it names", async () => {
+		let refusal = {
+			code: 'UNAUTHORIZED',
+			message: 'Flux Relay refused the "token"',
+		};
+		const writes = answer( {
+			'GET sources/kinds': () =>
+				Promise.resolve( { kinds: [], setups: [ RELAY ] } ),
+			[ SETUP_KEY ]: () => Promise.reject( refusal ),
+		} );
+		render( <SourcesTab list={ ready() } /> );
+
+		const dialog = await fillRelay();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save' } )
+		);
+		// Beside the field it names, as that field's help.
+		expect(
+			await within( dialog ).findByText(
+				'Flux Relay refused the "token" (UNAUTHORIZED)'
+			)
+		).toHaveAttribute(
+			'id',
+			within( dialog )
+				.getByLabelText( 'Token (required)' )
+				.getAttribute( 'aria-describedby' )
+		);
+
+		refusal = {
+			code: 'LICENCE_INACTIVE',
+			message: "Flux Relay's licence is inactive; its log says why",
+		};
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save' } )
+		);
+		expect(
+			await within( dialog ).findByText(
+				"Flux Relay's licence is inactive; its log says why (LICENCE_INACTIVE)"
+			)
+		).toBeInTheDocument();
+		expect( writes.map( ( w ) => w.key ) ).toEqual( [
+			SETUP_KEY,
+			SETUP_KEY,
+		] );
+	} );
+
+	it( 'shows the code a server named for a failed fetch', async () => {
+		answer();
+		render(
+			<SourcesTab
+				list={ ready( [
+					{
+						...URL_ROW,
+						lastError: {
+							at: '2026-12-08T10:00:00Z',
+							code: 'HTTP_ERROR',
+							remote: { code: 'NOT_STAGED', message: 'Not yet' },
+						},
+					},
+				] ) }
+			/>
+		);
+
+		expect( await screen.findByText( 'NOT_STAGED' ) ).toBeInTheDocument();
+		expect( screen.queryByText( 'HTTP_ERROR' ) ).toBeNull();
+	} );
+} );

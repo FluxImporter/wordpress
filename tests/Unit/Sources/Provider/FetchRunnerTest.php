@@ -323,6 +323,7 @@ final class FetchRunnerTest extends TestCase
         self::assertTrue($outcome->changed);
         self::assertSame($body, $this->h->stagedContent((string) $outcome->fetch?->stagedId));
         self::assertSame('bytes=' . $first->bytes . '-', $this->h->server->requests[0]['headers']['range'] ?? null);
+        self::assertSame('text/csv', $outcome->fetch?->contentType, 'the media type outlives the steps');
     }
 
     public function test_a_web_step_writes_its_first_chunk_before_it_yields(): void

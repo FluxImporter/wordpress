@@ -30,6 +30,38 @@ export function formatOf( name ) {
 	return match ? EXTENSIONS[ match[ 1 ].toLowerCase() ] ?? null : null;
 }
 
+/** The media types that name a format (Flux Relay serves `application/jsonl`, connectors.md §8.4). */
+const TYPES = {
+	'text/csv': 'csv',
+	'application/csv': 'csv',
+	'application/json': 'json',
+	'application/jsonl': 'jsonl',
+	'application/jsonlines': 'jsonl',
+	'application/x-jsonlines': 'jsonl',
+	'application/x-ndjson': 'jsonl',
+	'application/xml': 'xml',
+	'text/xml': 'xml',
+	'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+};
+
+/**
+ * The format a server's media type names (a URL source's last fetch's `contentType`), or null.
+ * `+json` and `+xml` types (`application/feed+json`, `application/rss+xml`) are JSON and XML.
+ *
+ * @param {?string} type The media type, lower-case and without parameters.
+ * @return {?string} `csv`, `json`, `jsonl`, `xml` or `xlsx`.
+ */
+export function formatOfType( type ) {
+	const t = String( type ?? '' );
+	if ( TYPES[ t ] ) {
+		return TYPES[ t ];
+	}
+	if ( t.endsWith( '+json' ) ) {
+		return 'json';
+	}
+	return t.endsWith( '+xml' ) ? 'xml' : null;
+}
+
 /** The formats, in words, for the Format select. */
 export const formatOptions = () => [
 	{ value: 'csv', label: __( 'CSV', 'flux-importer' ) },

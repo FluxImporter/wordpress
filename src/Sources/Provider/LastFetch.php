@@ -11,7 +11,9 @@ namespace FluxImporter\Sources\Provider;
  *
  * A URL source's fetch also has `pages`, the page requests it made (1 without the template's `source.paging`), and,
  * when it paged, `paged`: the `Paging::key` of the format, records path and paging it was fetched with (WordPress
- * Task 28), so a job can tell a whole feed from page 1.
+ * Task 28), so a job can tell a whole feed from page 1. `contentType` is the media type the server named
+ * (`application/jsonl`, lower-case, without parameters), so the wizard can propose a format for an address without a
+ * file extension, such as Flux Relay's (`connectors.md` §8.4); the template's `source.format` still decides.
  */
 final class LastFetch
 {
@@ -29,7 +31,8 @@ final class LastFetch
         public readonly ?int $records = null,
         public readonly ?array $state = null,
         public readonly ?int $pages = null,
-        public readonly ?string $paged = null
+        public readonly ?string $paged = null,
+        public readonly ?string $contentType = null
     ) {
     }
 
@@ -64,6 +67,7 @@ final class LastFetch
             is_array($values['state']) ? $values['state'] : null,
             null === $values['pages'] ? null : (int) $values['pages'],
             null === $values['paged'] ? null : (string) $values['paged'],
+            null === $values['contentType'] ? null : (string) $values['contentType'],
         );
     }
 
@@ -109,6 +113,7 @@ final class LastFetch
             self::validState($state) && is_array($state) ? $state : null,
             is_int($data['pages'] ?? null) ? $data['pages'] : null,
             $optional('paged'),
+            $optional('contentType'),
         );
     }
 
@@ -150,6 +155,7 @@ final class LastFetch
             'state'        => $this->state,
             'pages'        => $this->pages,
             'paged'        => $this->paged,
+            'contentType'  => $this->contentType,
         ];
     }
 }

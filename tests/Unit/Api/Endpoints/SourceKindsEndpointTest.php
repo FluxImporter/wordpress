@@ -48,6 +48,7 @@ final class SourceKindsEndpointTest extends TestCase
     protected function tearDown(): void
     {
         unset($GLOBALS['wp_test_filters'][ProviderRegistry::FILTER]);
+        unset($GLOBALS['wp_test_filters'][ProviderRegistry::SETUPS_FILTER]);
         $this->h->cleanup();
     }
 
@@ -64,7 +65,7 @@ final class SourceKindsEndpointTest extends TestCase
         self::assertSame(['kinds' => [
             ['kind' => 'bare', 'label' => 'bare', 'form' => null],
             ['kind' => 'test-files', 'label' => 'Test files', 'form' => self::FORM],
-        ]], $answer->get_data());
+        ], 'setups' => []], $answer->get_data());
         self::assertSame([], $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? []);
     }
 
@@ -134,7 +135,68 @@ final class SourceKindsEndpointTest extends TestCase
     {
         $this->providers([self::described('url', static fn (): array => self::FORM)]);
 
-        self::assertSame(['kinds' => []], $this->endpoint()->kinds()->get_data());
+        self::assertSame(['kinds' => [], 'setups' => []], $this->endpoint()->kinds()->get_data());
+    }
+
+    public function test_setups_are_listed_after_the_kinds_in_the_order_they_were_added(): void
+    {
+        $this->providers([self::described('test-files', static fn (): array => self::FORM)]);
+        $relay = self::setupOf('relay-sqlserver', 'SQL Server (through Flux Relay)', 'flux-importer-pro/v1/relay/setup');
+        $other = self::setupOf('another', 'Another setup', 'other-plugin/v2/sources/setup');
+        $this->setups([$relay, $other]);
+
+        $answer = $this->endpoint()->kinds()->get_data();
+
+        self::assertSame(['test-files'], array_column($answer['kinds'], 'kind'));
+        self::assertSame([$relay, $other], $answer['setups']);
+        self::assertSame([], $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? []);
+    }
+
+    public function test_a_malformed_setup_is_left_out_without_a_fatal_error(): void
+    {
+        $good = self::setupOf('good', 'Good', 'my-plugin/v1/setup');
+        $this->setups([
+            'not an object',
+            ['label' => 'No id', 'form' => self::FORM, 'endpoint' => 'my-plugin/v1/setup'],
+            self::setupOf('Bad_Id', 'Bad id', 'my-plugin/v1/setup'),
+            self::setupOf('no-label', '  ', 'my-plugin/v1/setup'),
+            self::setupOf('long-label', str_repeat('x', 101), 'my-plugin/v1/setup'),
+            self::setupOf('slash', 'Leading slash', '/my-plugin/v1/setup'),
+            self::setupOf('query', 'Query', 'my-plugin/v1/setup?x=1'),
+            self::setupOf('no-version', 'No version', 'my-plugin/setup'),
+            self::setupOf('long', 'Long endpoint', 'my-plugin/v1/' . str_repeat('a', 190)),
+            ['form' => ['label' => 'Bad', 'fields' => [['name' => 'x', 'label' => 'X', 'type' => 'select']]]]
+                + self::setupOf('bad-form', 'Bad form', 'my-plugin/v1/setup'),
+            $good,
+            self::setupOf('good', 'Good again', 'my-plugin/v1/again'),
+        ]);
+
+        $setups = $this->endpoint()->kinds()->get_data()['setups'];
+
+        self::assertSame([$good], $setups);
+        $logged = array_map(
+            static fn (string $m): string => html_entity_decode($m, ENT_QUOTES),
+            array_column($GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? [], 'message'),
+        );
+        self::assertCount(11, $logged, 'each malformed setup is logged once');
+        self::assertStringContainsString('Source setup 12 is left out: the id "good" is given twice', $logged[10]);
+        self::assertStringContainsString('Source setup 10 is left out: field "x"\'s type', $logged[9]);
+    }
+
+    public function test_setups_are_read_once_when_the_kinds_are_first_listed(): void
+    {
+        $calls = 0;
+        $GLOBALS['wp_test_filters'][ProviderRegistry::SETUPS_FILTER] = static function (array $setups) use (&$calls): array {
+            $calls++;
+            return $setups;
+        };
+        $endpoint = $this->endpoint();
+
+        self::assertSame(0, $calls);
+        $endpoint->kinds();
+        $endpoint->kinds();
+
+        self::assertSame(1, $calls);
     }
 
     public function test_the_route_comes_before_a_source_s_and_checks_the_capability_as_they_do(): void
@@ -164,6 +226,23 @@ final class SourceKindsEndpointTest extends TestCase
     {
         $GLOBALS['wp_test_filters'][ProviderRegistry::FILTER] = static fn (array $others): array =>
             array_merge($others, $providers);
+    }
+
+    /**
+     * @param list<mixed> $setups
+     */
+    private function setups(array $setups): void
+    {
+        $GLOBALS['wp_test_filters'][ProviderRegistry::SETUPS_FILTER] = static fn (array $others): array =>
+            array_merge($others, $setups);
+    }
+
+    /**
+     * @return array{id: string, label: string, form: array<string, mixed>, endpoint: string}
+     */
+    private static function setupOf(string $id, string $label, string $endpoint): array
+    {
+        return ['id' => $id, 'label' => $label, 'form' => self::FORM, 'endpoint' => $endpoint];
     }
 
     private function endpoint(): SourcesEndpoint

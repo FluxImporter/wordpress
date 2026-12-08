@@ -13,7 +13,7 @@ import { When } from '../../ui/When.jsx';
 import { PRICING_URL } from '../links.js';
 import { TabContent, TabSummary } from '../TabContent.jsx';
 import { fetchSource } from '../../wizard/api.js';
-import { listKinds } from './api.js';
+import { listKindsAndSetups } from './api.js';
 import {
 	isUnavailable,
 	isUrlKind,
@@ -56,8 +56,9 @@ function ProLine() {
 }
 
 /**
- * The source kinds besides URL (`sources/kinds`): `{status, items, error}`. Read once; a failure
- * leaves URL sources as they are and says that connector sources can't be edited.
+ * The source kinds besides URL and the add-ons' setups (`sources/kinds`): `{status, items,
+ * setups, error}`. Read once; a failure leaves URL sources as they are and says that connector
+ * sources can't be edited.
  *
  * @return {Object} The kinds.
  */
@@ -65,15 +66,23 @@ function useKinds() {
 	const [ kinds, setKinds ] = useState( {
 		status: 'loading',
 		items: null,
+		setups: [],
 		error: null,
 	} );
 	useEffect( () => {
 		let live = true;
-		listKinds().then(
-			( items ) =>
-				live && setKinds( { status: 'ready', items, error: null } ),
+		listKindsAndSetups().then(
+			( { kinds: items, setups } ) =>
+				live &&
+				setKinds( { status: 'ready', items, setups, error: null } ),
 			( error ) =>
-				live && setKinds( { status: 'failed', items: null, error } )
+				live &&
+				setKinds( {
+					status: 'failed',
+					items: null,
+					setups: [],
+					error,
+				} )
 		);
 		return () => {
 			live = false;
@@ -101,7 +110,8 @@ function LastFetch( { row } ) {
 				{ __( 'Failed', 'flux-importer' ) }{ ' ' }
 				<When iso={ lastError.at } />
 				<span className="description flux-imports-note">
-					{ lastError.code }
+					{ /* The code a server such as Flux Relay named (`NOT_STAGED`), else ours. */ }
+					{ lastError.remote?.code ?? lastError.code }
 				</span>
 			</span>
 		);
@@ -343,17 +353,20 @@ export function SourcesTab( { list, schedules } ) {
 				<SourceDialog
 					source={ dialog.source }
 					kinds={ kinds.items }
+					setups={ kinds.setups }
 					schedules={ schedules?.items ?? [] }
 					onClose={ () => setDialog( null ) }
-					onSaved={ ( row ) => {
+					onSaved={ ( row, message ) => {
 						setDialog( null );
+						const saved = sprintf(
+							/* translators: %s: the saved source's name. */
+							__( 'Saved %s.', 'flux-importer' ),
+							row.name
+						);
 						setSaid( {
 							error: false,
-							text: sprintf(
-								/* translators: %s: the saved source's name. */
-								__( 'Saved %s.', 'flux-importer' ),
-								row.name
-							),
+							// A setup's own words, such as the Flux Relay version it reached.
+							text: message ? `${ saved } ${ message }` : saved,
 						} );
 						list.retry();
 					} }

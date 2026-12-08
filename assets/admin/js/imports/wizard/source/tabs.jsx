@@ -23,7 +23,7 @@ import {
 	whereOf,
 } from '../../home/sources/display.js';
 import { useWizard } from '../context.js';
-import { ACCEPT, formatOf } from './formats.js';
+import { ACCEPT, formatOf, formatOfType } from './formats.js';
 
 /**
  * A failure's sentence: the server's own message, which these routes write for people, or a
@@ -217,15 +217,25 @@ export function Problem( { text } ) {
 
 /**
  * The format a saved source is read in, and whether the admin must confirm it (`connectors.md`
- * §1): a URL source's from its address; a file connector's proposed from its path's extension
- * (CSV when it names none), for the admin to confirm; SQL Server's output is always JSON Lines.
+ * §1): a URL source's from its address, else from the media type its server named (Flux Relay's
+ * `application/jsonl`); a file connector's proposed from its path's extension (CSV when it names
+ * none), for the admin to confirm; SQL Server's output is always JSON Lines.
  *
  * @param {Object} source The source row.
+ * @param {Object} [last] The fetch just made (`sources/fetch`), else the row's `lastFetch`.
  * @return {{format: string, confirm: boolean}} The format.
  */
-export function formatOfSource( source ) {
+export function formatOfSource( source, last ) {
 	if ( isUrlKind( source.kind ) ) {
-		return { format: formatOf( source.url ) ?? 'csv', confirm: false };
+		return {
+			format:
+				formatOf( source.url ) ??
+				formatOfType(
+					last?.contentType ?? source.lastFetch?.contentType
+				) ??
+				'csv',
+			confirm: false,
+		};
 	}
 	if ( 'sqlserver' === source.kind ) {
 		return { format: 'jsonl', confirm: false };
@@ -250,7 +260,7 @@ async function takeSaved( source, dispatch, live, onStep ) {
 	if ( ! live.current || ! last.done ) {
 		return;
 	}
-	const { format, confirm } = formatOfSource( source );
+	const { format, confirm } = formatOfSource( source, last );
 	dispatch( {
 		type: 'sourceReady',
 		source: {
