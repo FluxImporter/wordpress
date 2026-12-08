@@ -1,7 +1,7 @@
 # Parity slice 11 — references, authors and core-field values Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
-> superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** the `reference` mapping type runs on WordPress (posts of the template's post type, by ID, slug or import
 key), and `post_author`, `post_parent`, term `parent` and `role` follow the value rules of the WordPress track's Task 16.
@@ -47,13 +47,13 @@ drops the P6 refusal and checks where a reference may go. The wizard offers the 
 `tests/WordPress/Jobs/UsersTest.php`, `tests/WordPress/Jobs/TermsTest.php`,
 `tests/WordPress/Multisite/NetworkAuthorsTest.php`.
 
-- [ ] `ReferencesTest::test_reference_by_key_slug_id`, plus misses, ambiguity, the dry run's planned key, `post_parent`
+- [x] `ReferencesTest::test_reference_by_key_slug_id`, plus misses, ambiguity, the dry run's planned key, `post_parent`
   from text, an unchanged re-run and the template problems.
-- [ ] `AuthorsTest::test_author_by_id_login_email_never_created`, plus `author_not_found`.
-- [ ] `UsersTest::test_role_administrator_refused`, plus `role_not_found` and an allowed role.
-- [ ] `TermsTest::test_parent_by_slug_name_id`, plus `parent_not_found` and `ambiguous_term`.
-- [ ] `NetworkAuthorsTest`: a network user who isn't a member of the site is `author_not_found`.
-- [ ] Run them: they fail.
+- [x] `AuthorsTest::test_author_by_id_login_email_never_created`, plus `author_not_found`.
+- [x] `UsersTest::test_role_administrator_refused`, plus `role_not_found` and an allowed role.
+- [x] `TermsTest::test_parent_by_slug_name_id`, plus `parent_not_found` and `ambiguous_term`.
+- [x] `NetworkAuthorsTest`: a network user who isn't a member of the site is `author_not_found`.
+- [x] Run them: they fail.
 
 ## Task 3: Conversion and template checks
 
@@ -63,9 +63,9 @@ drops the P6 refusal and checks where a reference may go. The wizard offers the 
 
 **Interfaces:** `ValueConverters::reference(array $o, bool $single): Closure` (spec D1).
 
-- [ ] The converter (split, trim, dedupe, 50 or 1, 200 or 256 characters, `not_scalar`).
-- [ ] The engine converts `reference` mappings; `blocks` stays the only later type.
-- [ ] `checkSite()`: no `not_supported_yet`; a reference on a user or term target, or into a core field other than
+- [x] The converter (split, trim, dedupe, 50 or 1, 200 or 256 characters, `not_scalar`).
+- [x] The engine converts `reference` mappings; `blocks` stays the only later type.
+- [x] `checkSite()`: no `not_supported_yet`; a reference on a user or term target, or into a core field other than
   `post_parent`, is a problem at `fields.<key>`.
 
 ## Task 4: The resolver
@@ -76,21 +76,23 @@ drops the P6 refusal and checks where a reference may go. The wizard offers the 
 **Interfaces:** `LinkResolver::resolve(Template, MappedRecord, ?Closure $plannedKey): void`;
 `RecordRepository::plannedCreate(int $jobId, int $beforeSeq, string $key): bool`.
 
-- [ ] References by `id`, `slug`, `key`; `ambiguous_source_id`, `ambiguous_reference`; the dry run's planned key.
-- [ ] `post_author` (D7), `post_parent` (D8), term `parent` (D9), `role` (D10).
-- [ ] `JobRunner::decide()` resolves after mapping, before media and the plan.
-- [ ] `RecordPlanner::current()` compares a planned key as text, not as `0`.
+- [x] References by `id`, `slug`, `key`; `ambiguous_source_id`, `ambiguous_reference`; the dry run's planned key.
+- [x] `post_author` (D7), `post_parent` (D8), term `parent` (D9), `role` (D10).
+- [x] `JobRunner::decide()` resolves after mapping, before media and the plan.
+- [x] `RecordPlanner::current()` compares a planned key as text, not as `0`.
 
 ## Task 5: Wizard
 
 **Files:** `assets/admin/js/imports/wizard/fields.js`, `assets/admin/js/imports/wizard/map/Fields.jsx`,
 `assets/admin/js/imports/wizard/__tests__/fields.test.js`.
 
-- [ ] `typesFor()` offers `reference` for `post_parent` and post custom fields; `typeLabel('reference')`.
-- [ ] Details: **Match by** and **Separator** for a reference, with existing components only.
+- [x] `typesFor()` offers `reference` for `post_parent` and post custom fields; `typeLabel('reference')`.
+- [x] Details: **Match by** and **Separator** for a reference, with existing components only.
+- [x] The browser walk's block layout import leaves Author unmapped: its `author` column is a byline for the layout,
+  which name matching proposes for Author and which now fails as `author_not_found`.
 
 ## Task 6: Verify and merge
 
-- [ ] The Definition of done, the filtered runs, the multisite suite.
-- [ ] PR "Parity slice 11: references and authors" with the acceptance list and the results; rebase on
+- [x] The Definition of done, the filtered runs, the multisite suite.
+- [x] PR "Parity slice 11: references and authors" with the acceptance list and the results; rebase on
   `origin/main` right before merging; merge with `--merge`.
