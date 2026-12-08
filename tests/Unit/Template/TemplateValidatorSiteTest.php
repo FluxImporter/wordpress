@@ -55,20 +55,52 @@ final class TemplateValidatorSiteTest extends TestCase
         );
     }
 
-    public function test_mappings_of_later_slices_are_not_supported_yet(): void
+    public function test_every_mapping_type_runs(): void
     {
         $t = self::template([
             'target' => ['entity' => 'post', 'postType' => 'post'],
             'fields' => [
                 'meta:photo' => ['type' => 'image', 'from' => 'p'],
                 'meta:ref' => ['type' => 'reference', 'from' => 'r'],
+                'post_parent' => ['type' => 'reference', 'from' => 'r', 'match' => 'key'],
+                'meta:related' => ['type' => 'reference', 'from' => 'r', 'match' => 'slug'],
                 'post_content' => ['type' => 'blocks', 'layout' => ['pattern' => 'shop/plain']],
             ],
         ]);
 
-        $codes = array_map(static fn ($p) => $p->code, self::validator()->checkSite($t));
+        self::assertSame([], self::validator()->checkSite($t), 'image and file (slice 9), blocks (slice 10) and reference (slice 11)');
+    }
 
-        self::assertSame(['not_supported_yet'], $codes, 'image, file (slice 9) and blocks (slice 10) mappings run');
+    public function test_a_reference_needs_a_post_target_and_a_field_that_holds_ids(): void
+    {
+        $user = self::template([
+            'target' => ['entity' => 'user'],
+            'fields' => ['meta:friends' => ['type' => 'reference', 'from' => 'f']],
+        ]);
+        $term = self::template([
+            'target' => ['entity' => 'term', 'taxonomy' => 'category'],
+            'fields' => ['parent' => ['type' => 'reference', 'from' => 'f']],
+        ]);
+        $core = self::template([
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'fields' => [
+                'post_title' => ['type' => 'text', 'from' => 'title'],
+                'post_author' => ['type' => 'reference', 'from' => 'a'],
+            ],
+        ]);
+
+        self::assertSame(
+            ['fields.meta:friends: A reference links posts of the template\'s post type, so it needs a post target'],
+            array_map('strval', self::validator()->checkSite($user)),
+        );
+        self::assertSame(
+            ['fields.parent: A reference links posts of the template\'s post type, so it needs a post target'],
+            array_map('strval', self::validator()->checkSite($term)),
+        );
+        self::assertSame(
+            ['fields.post_author: post_author can\'t hold a reference; map it to post_parent, a meta: or acf: field'],
+            array_map('strval', self::validator()->checkSite($core)),
+        );
     }
 
     public function test_a_block_layout_must_exist_and_its_images_count_as_media(): void
