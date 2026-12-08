@@ -21,6 +21,9 @@ final class RecordRepository
     /** `page()`'s status for the rows that create, update or revert an entity, planned or written. */
     public const CHANGE = 'change';
 
+    /** How many planned rows `parentChanges()` reads at a time. */
+    private const PARENT_PAGE = 2000;
+
     public function __construct(private readonly wpdb $wpdb)
     {
     }
@@ -162,29 +165,41 @@ final class RecordRepository
     public function parentChanges(int $jobId, int $fromSeq, int $beforeSeq, string $field): array
     {
         $t = $this->table();
-        $sql = $this->wpdb->prepare(
-            // @phpstan-ignore argument.type
-            "SELECT * FROM {$t} WHERE job_id = %d AND seq >= %d AND seq < %d AND status = %s"
-            . ' AND entity_id IS NOT NULL AND changes LIKE %s ORDER BY seq ASC',
-            $jobId,
-            $fromSeq,
-            $beforeSeq,
-            RecordRow::PLANNED,
-            '%' . $this->wpdb->esc_like('"' . $field . '"') . '%',
-        );
-        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
         $out = [];
-        foreach (is_array($rows) ? $rows : [] as $row) {
-            $decoded = self::decode($row);
-            foreach ($decoded->changes as $change) {
-                if (! is_array($change) || $field !== ($change['field'] ?? null) || null === $decoded->entityId) {
-                    continue;
+        // A page at a time, and only what is read, so a long dry run's rows never sit in memory together (m-a).
+        for ($at = $fromSeq; $at < $beforeSeq; $at = $last + 1) {
+            $sql = $this->wpdb->prepare(
+                // @phpstan-ignore argument.type
+                "SELECT seq, entity_id, changes FROM {$t} WHERE job_id = %d AND seq >= %d AND seq < %d AND status = %s"
+                . ' AND entity_id IS NOT NULL AND changes LIKE %s ORDER BY seq ASC LIMIT %d',
+                $jobId,
+                $at,
+                $beforeSeq,
+                RecordRow::PLANNED,
+                '%' . $this->wpdb->esc_like('"' . $field . '"') . '%',
+                self::PARENT_PAGE,
+            );
+            $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+            if (! is_array($rows) || [] === $rows) {
+                break;
+            }
+            $last = $at;
+            foreach ($rows as $row) {
+                $last = (int) $row['seq'];
+                $changes = json_decode((string) ($row['changes'] ?? ''), true);
+                foreach (is_array($changes) ? $changes : [] as $change) {
+                    if (! is_array($change) || $field !== ($change['field'] ?? null)) {
+                        continue;
+                    }
+                    // An empty parent is the top level; a post a dry run would create first has no ID yet.
+                    $after = $change['after'] ?? null;
+                    if (null === $after || is_int($after)) {
+                        $out[] = [(int) $row['entity_id'], (int) $after];
+                    }
                 }
-                // An empty parent is the top level; a post a dry run would create first has no ID yet.
-                $after = $change['after'] ?? null;
-                if (null === $after || is_int($after)) {
-                    $out[] = [$decoded->entityId, (int) $after];
-                }
+            }
+            if (count($rows) < self::PARENT_PAGE) {
+                break;
             }
         }
 

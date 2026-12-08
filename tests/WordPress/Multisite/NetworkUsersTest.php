@@ -236,6 +236,58 @@ final class NetworkUsersTest extends TestCase
         self::assertFalse(get_user_by('login', $this->run . '-w'), 'no user is created');
     }
 
+    public function test_look_alike_site_keys_never_reach_a_member_of_the_site(): void
+    {
+        global $wpdb;
+        // An existing member of this site, so its capability row is there for a look-alike key to collate with.
+        $member = wp_insert_user([
+            'user_login' => $this->run . '-m',
+            'user_email' => $this->run . '-m@example.com',
+            'user_pass' => wp_generate_password(),
+            'role' => 'subscriber',
+        ]);
+        self::assertIsInt($member);
+        update_user_meta($member, Migrator::META_KEY, $this->run . '-m');
+        $real = $wpdb->get_blog_prefix($this->site) . 'capabilities';
+        self::assertSame(['subscriber' => true], get_user_meta($member, $real, true));
+        $arabic = strtr((string) $this->site, array_combine(
+            array_map('strval', range(0, 9)),
+            array_map(static fn (int $d): string => mb_chr(0x0660 + $d), range(0, 9)),
+        ));
+        $keys = [
+            $wpdb->base_prefix . $arabic . '_capabilities', // Arabic-Indic digits
+            $wpdb->base_prefix . $this->site . "\u{FF3F}capabilities", // a fullwidth low line
+        ];
+        foreach ($keys as $i => $key) {
+            self::assertTrue(\FluxImporter\Template\WordPressSite::capabilityMeta($key), 'the database backstop: ' . $key);
+
+            $template = $this->members('alike-' . $this->run . '-' . $i);
+            $template['fields']['meta:' . $key] = ['type' => 'json', 'expr' => '{"administrator": true}'];
+            $created = $this->call('POST', '/templates', ['name' => 'Alike ' . $this->run . ' ' . $i, 'template' => $template]);
+            self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+            self::assertSame(
+                ['fields.meta:' . $key],
+                array_map(static fn (string $p): string => strstr($p, ': ', true), $created->get_data()['check']['problems']),
+            );
+
+            // A stored template that predates the check, updating the member: refused before any write.
+            $mapped = new \FluxImporter\Template\MappedRecord();
+            $mapped->key = $this->run . '-m';
+            $mapped->fields = ['meta:' . $key => ['administrator' => true]];
+            $result = (new \FluxImporter\Importer\RecordWriter(new \FluxImporter\Importer\TermResolver(), []))->write(
+                \FluxImporter\Template\Template::fromValidated(\FluxImporter\Expressions\JsonValue::decode((string) wp_json_encode($template))),
+                $mapped,
+                $member,
+                new \FluxImporter\Template\MapContext(),
+            );
+            self::assertSame('failed', $result->status);
+            self::assertStringContainsString(': meta_key_invalid: ', (string) $result->error);
+        }
+        wp_cache_flush();
+        self::assertSame(['subscriber' => true], get_user_meta($member, $real, true), 'the member is still a subscriber');
+        self::assertFalse(user_can($member, 'manage_options'));
+    }
+
     private function members(string $owner): array
     {
         return [

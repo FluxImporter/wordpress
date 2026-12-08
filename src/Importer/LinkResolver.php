@@ -39,6 +39,7 @@ final class LinkResolver
         'delete_users',
         // Each of these lets the user run code on the site (Ruling 60).
         'install_plugins',
+        'install_themes',
         'activate_plugins',
         'edit_plugins',
         'edit_themes',

@@ -148,8 +148,12 @@ stores), so the run journal keeps those keys and a rollback puts them back. One 
 wrote it, and the rollback's row warns `rollback_partial`. On a user target the importer never lets a prefixed
 destination write the user meta that holds roles (`<prefix>capabilities`, `<prefix>user_level`, any site's): the key
 after the prefix, and each meta key `metaKeys()` names, is refused as `capability_meta`, and a key WordPress would
-store without its backslashes as `meta_key_backslash`. A destination that writes such meta under another name must
-refuse it itself. The actions `flux_importer/before_import`, `flux_importer/after_import`
+store without its backslashes as `meta_key_backslash`. A key written to a user must be plain ASCII (`A-Z`, `a-z`,
+`0-9`, `_`, `-`), or it is `meta_key_invalid`. A destination that implements `JournaledFieldInterface` is judged by the
+keys its `metaKeys()` names, when a job is created and before each write; one that doesn't is judged only by the key
+after its prefix, so a destination that writes user meta under another name must refuse role and capability keys
+itself. The same holds for an `acf:` field whose ACF key or group resolves to another meta name: the importer judges the
+name in the template, so a site's administrator shouldn't define ACF user fields named after capability keys. The actions `flux_importer/before_import`, `flux_importer/after_import`
 and `flux_importer/import/*` of the development versions were removed, with the engine that fired them, before 1.0.0;
 use the hooks above instead.
 
