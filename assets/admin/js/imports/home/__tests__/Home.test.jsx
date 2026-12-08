@@ -300,7 +300,7 @@ describe( 'Home', () => {
 		const { container } = render( <Home /> );
 
 		expect(
-			await screen.findByText( whole( 'P', '2 URL sources' ) )
+			await screen.findByText( whole( 'P', '2 sources' ) )
 		).toBeInTheDocument();
 		expect( container ).not.toHaveTextContent( /Pro\b/ );
 

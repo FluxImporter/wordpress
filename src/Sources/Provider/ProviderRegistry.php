@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace FluxImporter\Sources\Provider;
 
 use FluxImporter\Sources\Url\UrlProvider;
+use InvalidArgumentException;
+use Throwable;
 
 /**
  * The source kinds this site fetches: the built-in URL source, and what the filter `flux_importer/source_providers`
  * adds (Pro's connectors). A provider whose kind is `url`, isn't 1-64 characters from a-z, 0-9 and -, or was given
  * already is skipped with `_doing_it_wrong` (EmDash refuses them at start-up, `sources/provider.ts:207-233`; here
  * that would take the site down).
+ *
+ * A provider that describes its config (`DescribesForm`) has its form checked once, here; a malformed one, or a
+ * `form()` that throws, is logged with `_doing_it_wrong` and the kind is listed with `form: null`, so the admin can't
+ * create its sources, while its existing sources still fetch.
  */
 final class ProviderRegistry
 {
@@ -20,6 +26,9 @@ final class ProviderRegistry
 
     /** @var array<string, SourceProviderInterface> */
     private array $providers;
+
+    /** @var array<string, array<string, mixed>|null> Each other kind's checked form, or null. */
+    private array $forms = [];
 
     /**
      * @param list<mixed> $others Providers of other kinds; anything else is skipped.
@@ -35,6 +44,7 @@ final class ProviderRegistry
             }
             /** @var SourceProviderInterface $provider */
             $this->providers[$provider->kind()] = $provider;
+            $this->forms[$provider->kind()] = $this->formOf($provider);
         }
     }
 
@@ -60,6 +70,51 @@ final class ProviderRegistry
     public function kinds(): array
     {
         return array_keys($this->providers);
+    }
+
+    /**
+     * The kinds besides `url`, for `GET sources/kinds` (EmDash `sourceKinds()`, `plugin/routes.ts:406-416`): each
+     * kind, its label (its form's, else the kind) and its form (null without a valid one), ordered by kind.
+     *
+     * @return list<array{kind: string, label: string, form: array<string, mixed>|null}>
+     */
+    public function described(): array
+    {
+        $kinds = [];
+        foreach ($this->forms as $kind => $form) {
+            $kinds[] = [
+                'kind'  => (string) $kind,
+                'label' => is_string($form['label'] ?? null) ? $form['label'] : (string) $kind,
+                'form'  => $form,
+            ];
+        }
+        usort($kinds, static fn (array $a, array $b): int => strcmp($a['kind'], $b['kind']));
+
+        return $kinds;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function formOf(SourceProviderInterface $provider): ?array
+    {
+        if (! $provider instanceof DescribesForm) {
+            return null;
+        }
+        try {
+            return ProviderForm::of($provider->form());
+        } catch (InvalidArgumentException $e) {
+            $problem = $e->getMessage();
+        } catch (Throwable) {
+            $problem = 'form() failed';
+        }
+        _doing_it_wrong(esc_html(self::FILTER), esc_html(sprintf(
+            'The source provider kind "%s" has a malformed form (%s), so the admin can\'t create its sources',
+            $provider->kind(),
+            $problem,
+        )), '0.1.0');
+
+        return null;
     }
 
     private function problem(mixed $provider): ?string

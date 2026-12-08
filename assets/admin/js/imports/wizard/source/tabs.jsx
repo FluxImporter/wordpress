@@ -15,6 +15,13 @@ import {
 	pageData,
 	uploadFile,
 } from '../api.js';
+import { listKinds } from '../../home/sources/api.js';
+import {
+	isUnavailable,
+	isUrlKind,
+	unavailableText,
+	whereOf,
+} from '../../home/sources/display.js';
 import { useWizard } from '../context.js';
 import { ACCEPT, formatOf } from './formats.js';
 
@@ -209,6 +216,28 @@ export function Problem( { text } ) {
 }
 
 /**
+ * The format a saved source is read in, and whether the admin must confirm it (`connectors.md`
+ * §1): a URL source's from its address; a file connector's proposed from its path's extension
+ * (CSV when it names none), for the admin to confirm; SQL Server's output is always JSON Lines.
+ *
+ * @param {Object} source The source row.
+ * @return {{format: string, confirm: boolean}} The format.
+ */
+export function formatOfSource( source ) {
+	if ( isUrlKind( source.kind ) ) {
+		return { format: formatOf( source.url ) ?? 'csv', confirm: false };
+	}
+	if ( 'sqlserver' === source.kind ) {
+		return { format: 'jsonl', confirm: false };
+	}
+	const path = source.config?.path;
+	return {
+		format: ( 'string' === typeof path ? formatOf( path ) : null ) ?? 'csv',
+		confirm: true,
+	};
+}
+
+/**
  * Fetches a saved source and makes it the wizard's data.
  *
  * @param {Object}   source   The source row.
@@ -221,6 +250,7 @@ async function takeSaved( source, dispatch, live, onStep ) {
 	if ( ! live.current || ! last.done ) {
 		return;
 	}
+	const { format, confirm } = formatOfSource( source );
 	dispatch( {
 		type: 'sourceReady',
 		source: {
@@ -228,8 +258,19 @@ async function takeSaved( source, dispatch, live, onStep ) {
 			id: source.id,
 			label: source.name,
 			bytes: last.bytes,
+			// A file connector's format is proposed from its path; the admin confirms it on Source.
+			...( confirm
+				? {
+						formatToConfirm: {
+							proposed: format,
+							named:
+								null !==
+								formatOf( String( source.config?.path ?? '' ) ),
+						},
+				  }
+				: {} ),
 		},
-		sourceBlock: { format: formatOf( source.url ) ?? 'csv' },
+		sourceBlock: { format },
 		delimiter: source.delimiter ?? '',
 	} );
 }
@@ -397,26 +438,34 @@ export function UrlTab() {
 }
 
 /**
- * Saved source: the URL sources saved before; Use fetches one again now.
+ * Saved source: the sources saved before, of every kind (EmDash `SavedSourceTab`); Use fetches
+ * one again now. A provider's source shows its kind, host and path; one whose provider is gone
+ * (its plugin was deactivated) says so and can't be used.
  *
  * @return {JSX.Element} The tab.
  */
 export function SavedTab() {
 	const { dispatch } = useWizard();
 	const [ list, setList ] = useState( null );
+	const [ kinds, setKinds ] = useState( null );
 	const [ busy, setBusy ] = useState( '' );
 	const [ problem, setProblem ] = useState( null );
 	const live = useLive();
 
 	useEffect( () => {
 		listSources()
-			.then(
-				( l ) =>
-					live.current &&
-					setList(
-						l.items.filter( ( s ) => ! s.kind || 'url' === s.kind )
-					)
-			)
+			.then( ( l ) => {
+				if ( ! live.current ) {
+					return;
+				}
+				setList( l.items );
+				// A provider's source is named with its kind's label, read only when there is one.
+				if ( l.items.some( ( s ) => ! isUrlKind( s.kind ) ) ) {
+					listKinds()
+						.then( ( k ) => live.current && setKinds( k ) )
+						.catch( () => {} );
+				}
+			} )
 			.catch( ( e ) => live.current && setProblem( failure( e ) ) );
 	}, [ live ] );
 
@@ -465,71 +514,87 @@ export function SavedTab() {
 						</tr>
 					</thead>
 					<tbody>
-						{ list.map( ( s ) => (
-							<tr key={ s.id } className="is-expanded">
-								<td className="column-primary">
-									<strong>{ s.name }</strong>
-									{ s.lastError ? (
-										<span className="description flux-imports-note is-error">
-											{ __(
-												'Last fetch failed',
-												'flux-importer'
-											) }
-										</span>
-									) : null }
-									{ ! s.lastFetch && ! s.lastError ? (
-										<span className="description flux-imports-note">
-											{ __(
-												'Never fetched',
-												'flux-importer'
-											) }
-										</span>
-									) : null }
-								</td>
-								<td
-									data-colname={ __(
-										'Address',
-										'flux-importer'
-									) }
-								>
-									<code>{ s.url }</code>
-								</td>
-								<td>
-									<Button
-										variant="secondary"
-										isBusy={ busy === s.id }
-										disabled={ '' !== busy }
-										aria-label={ sprintf(
-											/* translators: %s: a source's name. */
-											__( 'Use %s', 'flux-importer' ),
-											s.name
+						{ list.map( ( s ) => {
+							const gone = isUnavailable( s, kinds );
+							return (
+								<tr key={ s.id } className="is-expanded">
+									<td className="column-primary">
+										<strong>{ s.name }</strong>
+										{ gone ? (
+											<span className="description flux-imports-note is-error">
+												{ unavailableText( s ) }
+											</span>
+										) : null }
+										{ ! gone && s.lastError ? (
+											<span className="description flux-imports-note is-error">
+												{ __(
+													'Last fetch failed',
+													'flux-importer'
+												) }
+											</span>
+										) : null }
+										{ ! gone &&
+										! s.lastFetch &&
+										! s.lastError ? (
+											<span className="description flux-imports-note">
+												{ __(
+													'Never fetched',
+													'flux-importer'
+												) }
+											</span>
+										) : null }
+									</td>
+									<td
+										data-colname={ __(
+											'Address',
+											'flux-importer'
 										) }
-										onClick={ async () => {
-											setProblem( null );
-											setBusy( s.id );
-											try {
-												await takeSaved(
-													s,
-													dispatch,
-													live,
-													() => {}
-												);
-											} catch ( e ) {
-												if ( live.current ) {
-													setProblem( failure( e ) );
-												}
-											} finally {
-												if ( live.current ) {
-													setBusy( '' );
-												}
-											}
-										} }
 									>
-										{ __( 'Use', 'flux-importer' ) }
-									</Button>
-								</td>
-							</tr>
-						) ) }
+										{ isUrlKind( s.kind ) ? (
+											<code>{ s.url }</code>
+										) : (
+											whereOf( s, kinds )
+										) }
+									</td>
+									<td>
+										<Button
+											variant="secondary"
+											isBusy={ busy === s.id }
+											disabled={ '' !== busy || gone }
+											aria-label={ sprintf(
+												/* translators: %s: a source's name. */
+												__( 'Use %s', 'flux-importer' ),
+												s.name
+											) }
+											onClick={ async () => {
+												setProblem( null );
+												setBusy( s.id );
+												try {
+													await takeSaved(
+														s,
+														dispatch,
+														live,
+														() => {}
+													);
+												} catch ( e ) {
+													if ( live.current ) {
+														setProblem(
+															failure( e )
+														);
+													}
+												} finally {
+													if ( live.current ) {
+														setBusy( '' );
+													}
+												}
+											} }
+										>
+											{ __( 'Use', 'flux-importer' ) }
+										</Button>
+									</td>
+								</tr>
+							);
+						} ) }
 					</tbody>
 				</table>
 			) : null }

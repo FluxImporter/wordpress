@@ -26,7 +26,8 @@ use WP_REST_Response;
 /**
  * `flux-importer/v1/sources` (spec U1, U3, U23; EmDash `sources/*`, `plugin/routes.ts:849-918`): list, create, get,
  * update, delete, and one step of a fetch. A URL source takes `url` and `credential`; a provider's source (`kind`)
- * takes `config`. Bodies are capped at 262,144 bytes (`SOURCE_BODY_MAX_BYTES`).
+ * takes `config`. Bodies are capped at 262,144 bytes (`SOURCE_BODY_MAX_BYTES`). `sources/kinds` lists the other kinds
+ * with their forms (EmDash `sources/kinds`), for the admin's Sources dialog and wizard.
  */
 final class SourcesEndpoint extends BaseEndpoint
 {
@@ -50,6 +51,8 @@ final class SourcesEndpoint extends BaseEndpoint
     public function register(): void
     {
         $id = 'sources/(?P<id>[A-Za-z0-9-]+)';
+        // Before `sources/{id}`, whose pattern takes "kinds" too: WordPress matches routes in the order they came.
+        $this->registerRoute('sources/kinds', ['methods' => 'GET', 'callback' => [$this, 'kinds']]);
         // Two calls for one route: WordPress adds the second method's handler to the first.
         $this->registerRoute('sources', ['methods' => 'GET', 'callback' => [$this, 'list']]);
         $this->registerRoute('sources', ['methods' => 'POST', 'callback' => [$this, 'create']]);
@@ -64,6 +67,15 @@ final class SourcesEndpoint extends BaseEndpoint
         $items = array_map([self::class, 'json'], $this->sources->all());
 
         return new WP_REST_Response(['items' => $items, 'hasMore' => false, 'total' => count($items)]);
+    }
+
+    /**
+     * `GET sources/kinds`: `{kinds: [{kind, label, form}]}`, EmDash `sourceKinds()` (`plugin/routes.ts:406-416`). The
+     * URL source isn't listed: the admin has its own form for it.
+     */
+    public function kinds(): WP_REST_Response
+    {
+        return new WP_REST_Response(['kinds' => $this->providers->described()]);
     }
 
     public function get(WP_REST_Request $request): WP_REST_Response|WP_Error

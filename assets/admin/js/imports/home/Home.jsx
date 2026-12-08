@@ -88,7 +88,9 @@ export function Home() {
 				schedules={ lists.schedules }
 			/>
 		),
-		sources: () => <SourcesTab list={ lists.sources } />,
+		sources: () => (
+			<SourcesTab list={ lists.sources } schedules={ lists.schedules } />
+		),
 		schedules: () => (
 			<SchedulesTab
 				list={ lists.schedules }

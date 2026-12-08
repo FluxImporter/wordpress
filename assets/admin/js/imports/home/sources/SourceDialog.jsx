@@ -1,0 +1,443 @@
+import {
+	Button,
+	Modal,
+	Notice,
+	SelectControl,
+	TextControl,
+} from '@wordpress/components';
+import { useEffect, useRef, useState } from '@wordpress/element';
+import { __, _n, sprintf } from '@wordpress/i18n';
+import {
+	createSource,
+	deleteCredential,
+	listCredentials,
+	listSources,
+	setSecret,
+	updateSource,
+} from './api.js';
+import { isUrlKind, URL_KIND } from './display.js';
+import {
+	fieldOfMessage,
+	initialValues,
+	providerReady,
+	providerSave,
+	ProviderFields,
+} from './ProviderFields.jsx';
+
+/** `sources/create`'s longest name. */
+const NAME_MAX = 100;
+
+/**
+ * Why a save failed, in words: EmDash's name clash wording, else the server's message.
+ *
+ * @param {Object} error apiFetch's error.
+ * @return {string} The message.
+ */
+function failure( error ) {
+	if ( 'name_taken' === error?.code ) {
+		return __( 'A source with this name already exists.', 'flux-importer' );
+	}
+	return (
+		error?.message ||
+		__( 'The source could not be saved.', 'flux-importer' )
+	);
+}
+
+/**
+ * JSON with each object's keys sorted, to compare two configs.
+ *
+ * @param {*} value The value.
+ * @return {string} The JSON.
+ */
+export function canonicalJson( value ) {
+	const sorted = ( v ) => {
+		if ( Array.isArray( v ) ) {
+			return v.map( sorted );
+		}
+		if ( null !== v && 'object' === typeof v ) {
+			return Object.fromEntries(
+				Object.keys( v )
+					.sort()
+					.map( ( k ) => [ k, sorted( v[ k ] ) ] )
+			);
+		}
+		return v;
+	};
+	return JSON.stringify( sorted( value ?? null ) );
+}
+
+/**
+ * Add a source (no `source`) or edit one (EmDash `home/sources/SourceDialog.tsx`). A URL source
+ * has a name, an address and, optionally, a header credential to send. When `sources/kinds`
+ * lists kinds with a form, Add offers them in Kind, and a provider's source is added and edited
+ * through its form (`ProviderFields`): its secrets are saved first as `secret` credentials and
+ * named in `config.credentials`, and credentials this save made are deleted again when the server
+ * refuses the source. The server checks the config with the provider's `parseConfig`; a message
+ * that names a field shows next to it.
+ *
+ * An edit sends only what changed. Changing where a source reads from pauses the schedules that
+ * read it until they are resumed (spec C13), so the dialog names them first.
+ *
+ * @param {Object}        props
+ * @param {Object}        [props.source]    The source to edit; none to add one.
+ * @param {Object[]|null} props.kinds       `sources/kinds`, or null while unknown.
+ * @param {Object[]}      [props.schedules] The schedules, to name those that read the source.
+ * @param {Function}      props.onClose     Closes the dialog.
+ * @param {Function}      props.onSaved     Called with the saved row.
+ * @return {JSX.Element} The dialog.
+ */
+export function SourceDialog( {
+	source,
+	kinds,
+	schedules = [],
+	onClose,
+	onSaved,
+} ) {
+	const [ kind, setKind ] = useState(
+		undefined === source || isUrlKind( source.kind )
+			? URL_KIND
+			: source.kind
+	);
+	const [ entered, setValues ] = useState( null );
+	const [ name, setName ] = useState( source?.name ?? '' );
+	const [ url, setUrl ] = useState( source?.url ?? '' );
+	const [ credential, setCredential ] = useState( source?.credential ?? '' );
+	const [ credentials, setCredentials ] = useState( [] );
+	const [ credentialsError, setCredentialsError ] = useState( null );
+	const [ saving, setSaving ] = useState( false );
+	const [ error, setError ] = useState( null );
+	const [ fieldErrors, setFieldErrors ] = useState( {} );
+	// Set at once, unlike `saving`: two submits in one tick both see `saving` still false.
+	const sending = useRef( false );
+
+	useEffect( () => {
+		let live = true;
+		listCredentials().then(
+			( { items } ) => {
+				if ( live ) {
+					setCredentials( items );
+				}
+			},
+			( e ) => {
+				if ( live ) {
+					setCredentialsError(
+						sprintf(
+							/* translators: %s: why the request failed. */
+							__(
+								'The credentials could not be loaded, so none can be chosen: %s',
+								'flux-importer'
+							),
+							e?.message ||
+								__( 'the request failed.', 'flux-importer' )
+						)
+					);
+				}
+			}
+		);
+		return () => {
+			live = false;
+		};
+	}, [] );
+
+	/** The kinds a source can be added as: those whose provider has a form. */
+	const formKinds = ( kinds ?? [] ).filter( ( k ) => null !== k.form );
+	const form =
+		URL_KIND === kind
+			? null
+			: formKinds.find( ( k ) => k.kind === kind )?.form ?? null;
+	const stored = source?.config;
+	const values =
+		entered ?? ( null === form ? null : initialValues( form, stored ) );
+	const trimmedName = name.trim();
+	const trimmedUrl = url.trim();
+
+	// What a provider's save would send, from the lists already read; the save reads them again.
+	const plan =
+		null === form || null === values
+			? null
+			: providerSave( form, values, {
+					sourceName: trimmedName,
+					...( source ? { source } : {} ),
+					credentials,
+					sources: [],
+			  } );
+	const edit = {};
+	if ( source ) {
+		if ( trimmedName !== source.name ) {
+			edit.name = trimmedName;
+		}
+		if ( null === plan ) {
+			if ( trimmedUrl !== ( source.url ?? '' ) ) {
+				edit.url = trimmedUrl;
+			}
+			if ( ( credential || null ) !== ( source.credential ?? null ) ) {
+				edit.credential = credential || null;
+			}
+		} else if ( canonicalJson( plan.config ) !== canonicalJson( stored ) ) {
+			edit.config = plan.config;
+		}
+	}
+	// What a schedule pins (`Scheduler::sourcePin`): a URL source's address and credential, a provider's
+	// config. A secret replaced in place keeps the config, so it pauses nothing.
+	const moving =
+		source && ( 'url' in edit || 'credential' in edit || 'config' in edit );
+	const reading = moving
+		? schedules.filter( ( s ) => s.sourceId === source.id && s.enabled )
+		: [];
+	const filled =
+		null === form
+			? URL_KIND === kind && '' !== trimmedUrl
+			: null !== values && providerReady( form, values, stored );
+	const changed =
+		Object.keys( edit ).length > 0 || ( plan?.writes.length ?? 0 ) > 0;
+	const ready = '' !== trimmedName && filled && ( ! source || changed );
+
+	/**
+	 * A provider's source: saves its secrets, then the source, with the lists read again now.
+	 * Credentials this save made are deleted again (best effort) when a step fails.
+	 *
+	 * @return {Promise<Object>} The saved row.
+	 */
+	const saveProvider = async () => {
+		const [ fresh, all ] = await Promise.all( [
+			listCredentials(),
+			listSources(),
+		] );
+		const { config, writes } = providerSave( form, values, {
+			sourceName: trimmedName,
+			...( source ? { source } : {} ),
+			credentials: fresh.items,
+			sources: all.items,
+		} );
+		const made = [];
+		try {
+			for ( const w of writes ) {
+				await setSecret( w.name, w.value );
+				if ( w.created ) {
+					made.push( w );
+				}
+			}
+			if ( ! source ) {
+				return await createSource( {
+					name: trimmedName,
+					kind,
+					config,
+				} );
+			}
+			const body = {
+				...( trimmedName === source.name ? {} : { name: trimmedName } ),
+				...( canonicalJson( config ) === canonicalJson( source.config )
+					? {}
+					: { config } ),
+			};
+			// Only a secret replaced in place: the source itself is unchanged.
+			if ( 0 === Object.keys( body ).length ) {
+				return source;
+			}
+			return await updateSource( source.id, body );
+		} catch ( e ) {
+			await Promise.allSettled(
+				made.map( ( w ) => deleteCredential( w.name ) )
+			);
+			throw e;
+		}
+	};
+
+	// Save stays enabled while saving, so focus stays in the dialog; a second press is ignored.
+	const save = async ( event ) => {
+		event.preventDefault();
+		if ( ! ready || sending.current ) {
+			return;
+		}
+		sending.current = true;
+		setSaving( true );
+		setError( null );
+		setFieldErrors( {} );
+		try {
+			let row;
+			if ( null !== form ) {
+				row = await saveProvider();
+			} else if ( source ) {
+				row = await updateSource( source.id, edit );
+			} else {
+				row = await createSource( {
+					name: trimmedName,
+					url: trimmedUrl,
+					...( '' === credential ? {} : { credential } ),
+				} );
+			}
+			onSaved( row );
+		} catch ( e ) {
+			sending.current = false;
+			const field =
+				null === form || 'name_taken' === e?.code
+					? null
+					: fieldOfMessage( form, e?.message );
+			if ( null === field ) {
+				setError( failure( e ) );
+			} else {
+				setFieldErrors( { [ field ]: failure( e ) } );
+			}
+			setSaving( false );
+		}
+	};
+
+	const headers = credentials.filter( ( c ) => 'header' === c.kind );
+	if (
+		source?.credential &&
+		! headers.some( ( c ) => c.name === source.credential )
+	) {
+		headers.push( { name: source.credential, header: '' } );
+	}
+
+	return (
+		<Modal
+			title={
+				source
+					? sprintf(
+							/* translators: %s: the source's name. */
+							__( 'Edit %s', 'flux-importer' ),
+							source.name
+					  )
+					: __( 'Add a source', 'flux-importer' )
+			}
+			onRequestClose={ onClose }
+			className={
+				null === form
+					? 'flux-imports-dialog'
+					: 'flux-imports-dialog flux-imports-dialog--wide'
+			}
+		>
+			<form onSubmit={ save } className="flux-imports-dialog__form">
+				<p>
+					{ __(
+						'A source is where the site fetches its data from.',
+						'flux-importer'
+					) }
+				</p>
+				{ error ? (
+					<Notice status="error" isDismissible={ false }>
+						{ error }
+					</Notice>
+				) : null }
+				{ credentialsError && null === form ? (
+					<Notice status="warning" isDismissible={ false }>
+						{ credentialsError }
+					</Notice>
+				) : null }
+				{ ! source && formKinds.length > 0 ? (
+					<SelectControl
+						__nextHasNoMarginBottom
+						label={ __( 'Kind', 'flux-importer' ) }
+						value={ kind }
+						onChange={ ( v ) => {
+							if ( v !== kind ) {
+								setKind( v );
+								setValues( null );
+								setFieldErrors( {} );
+								setError( null );
+							}
+						} }
+						options={ [
+							{
+								value: URL_KIND,
+								label: __( 'URL', 'flux-importer' ),
+							},
+							...formKinds.map( ( k ) => ( {
+								value: k.kind,
+								label: k.label,
+							} ) ),
+						] }
+					/>
+				) : null }
+				<TextControl
+					__nextHasNoMarginBottom
+					label={ __( 'Name', 'flux-importer' ) }
+					value={ name }
+					maxLength={ NAME_MAX }
+					onChange={ setName }
+				/>
+				{ null !== form && null !== values ? (
+					<ProviderFields
+						form={ form }
+						values={ values }
+						stored={ stored }
+						errors={ fieldErrors }
+						onChange={ ( v ) => {
+							setValues( v );
+							setFieldErrors( {} );
+						} }
+					/>
+				) : (
+					<>
+						<TextControl
+							__nextHasNoMarginBottom
+							label={ __( 'Address', 'flux-importer' ) }
+							type="url"
+							value={ url }
+							placeholder="https://"
+							onChange={ setUrl }
+						/>
+						<SelectControl
+							__nextHasNoMarginBottom
+							label={ __( 'Credential', 'flux-importer' ) }
+							value={ credential }
+							onChange={ setCredential }
+							options={ [
+								{
+									value: '',
+									label: __(
+										'No credential',
+										'flux-importer'
+									),
+								},
+								...headers.map( ( c ) => ( {
+									value: c.name,
+									label: c.header
+										? sprintf(
+												/* translators: 1: a credential's name, 2: the header it is sent in. */
+												__(
+													'%1$s (%2$s)',
+													'flux-importer'
+												),
+												c.name,
+												c.header
+										  )
+										: c.name,
+								} ) ),
+							] }
+						/>
+					</>
+				) }
+				{ reading.length > 0 ? (
+					<Notice status="warning" isDismissible={ false }>
+						{ sprintf(
+							/* translators: 1: a number of schedules, 2: their names. */
+							_n(
+								'%1$s schedule reads this source: %2$s. Saving this change pauses it until you resume it on the Schedules tab.',
+								'%1$s schedules read this source: %2$s. Saving this change pauses them until you resume them on the Schedules tab.',
+								reading.length,
+								'flux-importer'
+							),
+							reading.length,
+							reading.map( ( s ) => s.name ).join( ', ' )
+						) }
+					</Notice>
+				) : null }
+				<div className="flux-imports-dialog__actions">
+					<Button variant="tertiary" onClick={ onClose }>
+						{ __( 'Close', 'flux-importer' ) }
+					</Button>
+					<Button
+						variant="primary"
+						type="submit"
+						isBusy={ saving }
+						disabled={ ! ready }
+					>
+						{ __( 'Save', 'flux-importer' ) }
+					</Button>
+				</div>
+			</form>
+		</Modal>
+	);
+}

@@ -1,12 +1,25 @@
 import { Button } from '@wordpress/components';
-import { createInterpolateElement, useState } from '@wordpress/element';
+import {
+	createInterpolateElement,
+	useEffect,
+	useState,
+} from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { LinkIcon } from '../../ui/icons.jsx';
 import { EmptyState } from '../../ui/states.jsx';
+import { When } from '../../ui/When.jsx';
 import { PRICING_URL } from '../links.js';
 import { TabContent, TabSummary } from '../TabContent.jsx';
-import { AddSourceDialog } from './AddSourceDialog.jsx';
+import { fetchNow, listKinds } from './api.js';
+import {
+	isUnavailable,
+	isUrlKind,
+	kindInfo,
+	unavailableText,
+	whereOf,
+} from './display.js';
+import { SourceDialog } from './SourceDialog.jsx';
 
 function PricingLink( { children } ) {
 	return (
@@ -41,72 +54,285 @@ function ProLine() {
 }
 
 /**
- * Add a source, the dialog it opens, and the line that says what was saved. The line belongs
- * to the tab, so the list reading again after a save does not take it away.
+ * The source kinds besides URL (`sources/kinds`): `{status, items, error}`. Read once; a failure
+ * leaves URL sources as they are and says that connector sources can't be edited.
  *
- * @param {Object}      props
- * @param {string|null} props.saved   The name last saved, if any.
- * @param {Function}    props.onSaved Called with the saved row.
- * @param {Function}    props.onOpen  Called when the dialog opens.
- * @return {JSX.Element} The toolbar.
+ * @return {Object} The kinds.
  */
-function AddSource( { saved, onSaved, onOpen } ) {
-	const [ open, setOpen ] = useState( false );
+function useKinds() {
+	const [ kinds, setKinds ] = useState( {
+		status: 'loading',
+		items: null,
+		error: null,
+	} );
+	useEffect( () => {
+		let live = true;
+		listKinds().then(
+			( items ) =>
+				live && setKinds( { status: 'ready', items, error: null } ),
+			( error ) =>
+				live && setKinds( { status: 'failed', items: null, error } )
+		);
+		return () => {
+			live = false;
+		};
+	}, [] );
+	return kinds;
+}
+
+/**
+ * A source's last fetch (EmDash `lastFetchState`): the newer of `lastFetch` and `lastError`.
+ *
+ * @param {Object} props
+ * @param {Object} props.row The source.
+ * @return {JSX.Element} The state.
+ */
+function LastFetch( { row } ) {
+	const { lastFetch, lastError } = row;
+	if (
+		lastError &&
+		( ! lastFetch ||
+			Date.parse( lastError.at ) > Date.parse( lastFetch.at ) )
+	) {
+		return (
+			<span className="flux-imports-note is-error">
+				{ __( 'Failed', 'flux-importer' ) }{ ' ' }
+				<When iso={ lastError.at } />
+				<span className="description flux-imports-note">
+					{ lastError.code }
+				</span>
+			</span>
+		);
+	}
+	if ( lastFetch ) {
+		return (
+			<span>
+				{ __( 'Fetched', 'flux-importer' ) }{ ' ' }
+				<When iso={ lastFetch.at } />
+			</span>
+		);
+	}
 	return (
-		<div className="flux-imports-toolbar">
-			<Button
-				variant="secondary"
-				onClick={ () => {
-					onOpen();
-					setOpen( true );
-				} }
-			>
-				{ __( 'Add a source', 'flux-importer' ) }
-			</Button>
-			{ saved ? (
-				<p role="status" className="flux-imports-toolbar__status">
-					{ sprintf(
-						/* translators: %s: the saved source's name. */
-						__( 'Saved %s.', 'flux-importer' ),
-						saved
-					) }
-				</p>
-			) : null }
-			{ open ? (
-				<AddSourceDialog
-					onClose={ () => setOpen( false ) }
-					onSaved={ ( row ) => {
-						setOpen( false );
-						onSaved( row );
-					} }
-				/>
-			) : null }
-		</div>
+		<span className="description">
+			{ __( 'Never fetched', 'flux-importer' ) }
+		</span>
 	);
 }
 
 /**
- * The Sources tab (Sources.dc.html): Add a source, then its state and the summary line. The
- * table, Fetch now and the credential dialogs come with the wizard (Task 15).
+ * The sources' table (Sources.dc.html, EmDash `SourcesTab`): each source with where it reads
+ * from, its last fetch, Fetch now and Edit. A provider's source shows its kind, host and path,
+ * and Edit only while its kind has a provider with a form; one whose provider is gone says so.
+ *
+ * @param {Object}        props
+ * @param {Object[]}      props.items   The sources.
+ * @param {Object[]|null} props.kinds   `sources/kinds`, or null while unknown.
+ * @param {?string}       props.busy    The source being fetched.
+ * @param {Function}      props.onFetch Fetches a source now.
+ * @param {Function}      props.onEdit  Opens a source's dialog.
+ * @return {JSX.Element} The table.
+ */
+function SourcesTable( { items, kinds, busy, onFetch, onEdit } ) {
+	const col = {
+		source: __( 'Source', 'flux-importer' ),
+		lastFetch: __( 'Last fetch', 'flux-importer' ),
+		actions: __( 'Actions', 'flux-importer' ),
+	};
+	const editable = ( row ) =>
+		isUrlKind( row.kind ) ||
+		null !== ( kindInfo( row.kind, kinds )?.form ?? null );
+	return (
+		<table className="wp-list-table widefat striped flux-imports-sources">
+			<thead>
+				<tr>
+					<th scope="col" className="column-primary">
+						{ col.source }
+					</th>
+					<th scope="col">{ col.lastFetch }</th>
+					<th scope="col">
+						<span className="screen-reader-text">
+							{ col.actions }
+						</span>
+					</th>
+				</tr>
+			</thead>
+			<tbody>
+				{ items.map( ( row ) => {
+					const gone = isUnavailable( row, kinds );
+					return (
+						<tr key={ row.id } className="is-expanded">
+							<td className="column-primary">
+								<strong>{ row.name }</strong>
+								<span
+									className={
+										isUrlKind( row.kind )
+											? 'flux-imports-note flux-imports-where is-address'
+											: 'flux-imports-note flux-imports-where'
+									}
+								>
+									{ whereOf( row, kinds ) }
+								</span>
+								{ gone ? (
+									<span className="description flux-imports-note is-error">
+										{ unavailableText( row ) }
+									</span>
+								) : null }
+							</td>
+							<td data-colname={ col.lastFetch }>
+								<LastFetch row={ row } />
+							</td>
+							<td
+								data-colname={ col.actions }
+								className="flux-imports-sources__actions"
+							>
+								<Button
+									variant="secondary"
+									isBusy={ busy === row.id }
+									disabled={ null !== busy || gone }
+									aria-label={ sprintf(
+										/* translators: %s: a source's name. */
+										__( 'Fetch %s now', 'flux-importer' ),
+										row.name
+									) }
+									onClick={ () => onFetch( row ) }
+								>
+									{ __( 'Fetch now', 'flux-importer' ) }
+								</Button>
+								{ editable( row ) ? (
+									<Button
+										variant="tertiary"
+										aria-label={ sprintf(
+											/* translators: %s: a source's name. */
+											__( 'Edit %s', 'flux-importer' ),
+											row.name
+										) }
+										onClick={ () => onEdit( row ) }
+									>
+										{ __( 'Edit', 'flux-importer' ) }
+									</Button>
+								) : null }
+							</td>
+						</tr>
+					);
+				} ) }
+			</tbody>
+		</table>
+	);
+}
+
+/**
+ * The Sources tab (Sources.dc.html): Add a source, then the summary line and the sources. Add
+ * and Edit open the source dialog; Fetch now fetches a source to its end. The line that says
+ * what was saved or fetched belongs to the tab, so the list reading again does not take it away.
  *
  * @param {Object} props
- * @param {Object} props.list The URL sources, from `useList`.
+ * @param {Object} props.list        The sources, from `useList`.
+ * @param {Object} [props.schedules] The schedules, from `useList`.
  * @return {JSX.Element} The tab.
  */
-export function SourcesTab( { list } ) {
-	const [ saved, setSaved ] = useState( null );
+export function SourcesTab( { list, schedules } ) {
+	const kinds = useKinds();
+	const [ dialog, setDialog ] = useState( null );
+	const [ said, setSaid ] = useState( null );
+	const [ fetching, setFetching ] = useState( null );
 	const n = list.total;
 	// Shown once the list has loaded, and kept while it reads again after a save.
 	const toolbar =
-		'ready' === list.status || ( 'loading' === list.status && saved );
+		'ready' === list.status || ( 'loading' === list.status && said );
+
+	const fetchOne = async ( row ) => {
+		setFetching( row.id );
+		setSaid( null );
+		try {
+			const outcome = await fetchNow( row.id );
+			setSaid( {
+				error: false,
+				text: outcome.changed
+					? sprintf(
+							/* translators: %s: a source's name. */
+							__( 'Fetched %s: new content.', 'flux-importer' ),
+							row.name
+					  )
+					: sprintf(
+							/* translators: %s: a source's name. */
+							__(
+								'Fetched %s: no change since the last fetch.',
+								'flux-importer'
+							),
+							row.name
+					  ),
+			} );
+		} catch ( e ) {
+			setSaid( {
+				error: true,
+				text: sprintf(
+					/* translators: 1: a source's name, 2: why the fetch failed. */
+					__( '%1$s could not be fetched: %2$s', 'flux-importer' ),
+					row.name,
+					e?.message || __( 'the request failed.', 'flux-importer' )
+				),
+			} );
+		} finally {
+			setFetching( null );
+			// The fetch saved its result, or its failure, on the row either way.
+			list.refresh?.();
+		}
+	};
+
 	return (
 		<>
 			{ toolbar ? (
-				<AddSource
-					saved={ saved }
-					onOpen={ () => setSaved( null ) }
+				<div className="flux-imports-toolbar">
+					<Button
+						variant="secondary"
+						onClick={ () => {
+							setSaid( null );
+							setDialog( { source: undefined } );
+						} }
+					>
+						{ __( 'Add a source', 'flux-importer' ) }
+					</Button>
+					{ said ? (
+						<p
+							role={ said.error ? 'alert' : 'status' }
+							className={
+								said.error
+									? 'flux-imports-toolbar__status is-error'
+									: 'flux-imports-toolbar__status'
+							}
+						>
+							{ said.text }
+						</p>
+					) : null }
+				</div>
+			) : null }
+			{ 'failed' === kinds.status &&
+			list.items.some( ( r ) => ! isUrlKind( r.kind ) ) ? (
+				<div className="notice notice-warning inline flux-imports-notice">
+					<p>
+						{ __(
+							"Source kinds could not be loaded, so connector sources can't be edited.",
+							'flux-importer'
+						) }
+					</p>
+				</div>
+			) : null }
+			{ dialog ? (
+				<SourceDialog
+					source={ dialog.source }
+					kinds={ kinds.items }
+					schedules={ schedules?.items ?? [] }
+					onClose={ () => setDialog( null ) }
 					onSaved={ ( row ) => {
-						setSaved( row.name );
+						setDialog( null );
+						setSaid( {
+							error: false,
+							text: sprintf(
+								/* translators: %s: the saved source's name. */
+								__( 'Saved %s.', 'flux-importer' ),
+								row.name
+							),
+						} );
 						list.retry();
 					} }
 				/>
@@ -133,18 +359,24 @@ export function SourcesTab( { list } ) {
 				summary={
 					<TabSummary
 						lead={ sprintf(
-							/* translators: %s: a number of URL sources. */
-							_n(
-								'%s URL source',
-								'%s URL sources',
-								n,
-								'flux-importer'
-							),
+							/* translators: %s: a number of sources. */
+							_n( '%s source', '%s sources', n, 'flux-importer' ),
 							formatNumber( n )
 						) }
 					/>
 				}
-			/>
+			>
+				<SourcesTable
+					items={ list.items }
+					kinds={ kinds.items }
+					busy={ fetching }
+					onFetch={ fetchOne }
+					onEdit={ ( row ) => {
+						setSaid( null );
+						setDialog( { source: row } );
+					} }
+				/>
+			</TabContent>
 		</>
 	);
 }
