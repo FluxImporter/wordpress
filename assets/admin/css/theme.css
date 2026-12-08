@@ -21,7 +21,7 @@
 	font-style: normal;
 	font-display: swap;
 	font-weight: 100 900;
-	src: url(../fonts/inter-latin-wght-normal.woff2) format("woff2");
+	src: url(../fonts/inter-latin-wght-normal.woff2?ver=5.3.1) format("woff2");
 	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
@@ -30,7 +30,7 @@
 	font-style: normal;
 	font-display: swap;
 	font-weight: 100 900;
-	src: url(../fonts/inter-latin-ext-wght-normal.woff2) format("woff2");
+	src: url(../fonts/inter-latin-ext-wght-normal.woff2?ver=5.3.1) format("woff2");
 	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
@@ -39,7 +39,7 @@
 	font-style: normal;
 	font-display: swap;
 	font-weight: 300 700;
-	src: url(../fonts/space-grotesk-latin-wght-normal.woff2) format("woff2");
+	src: url(../fonts/space-grotesk-latin-wght-normal.woff2?ver=5.3.1) format("woff2");
 	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
@@ -48,7 +48,7 @@
 	font-style: normal;
 	font-display: swap;
 	font-weight: 300 700;
-	src: url(../fonts/space-grotesk-latin-ext-wght-normal.woff2) format("woff2");
+	src: url(../fonts/space-grotesk-latin-ext-wght-normal.woff2?ver=5.3.1) format("woff2");
 	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
@@ -57,7 +57,7 @@
 	font-style: normal;
 	font-display: swap;
 	font-weight: 100 800;
-	src: url(../fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2");
+	src: url(../fonts/jetbrains-mono-latin-wght-normal.woff2?ver=5.3.1) format("woff2");
 	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
@@ -66,7 +66,7 @@
 	font-style: normal;
 	font-display: swap;
 	font-weight: 100 800;
-	src: url(../fonts/jetbrains-mono-latin-ext-wght-normal.woff2) format("woff2");
+	src: url(../fonts/jetbrains-mono-latin-ext-wght-normal.woff2?ver=5.3.1) format("woff2");
 	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
@@ -783,6 +783,30 @@
 	border-color: transparent;
 	background: var(--fx-bg-2);
 	color: var(--fx-text-2);
+}
+
+/*
+ * ---- Focus on the danger surfaces ----
+ * The accent line is 2.95:1 on the danger tint (#fdeeee), under the 3:1 a focus ring needs (WCAG 1.4.11): inside an
+ * error notice or a destructive confirmation the ring takes the danger colour (4.99:1 there).
+ */
+.flux-admin :is(.notice-error, .components-notice.is-error, .flux-imports-confirm) :focus-visible,
+.flux-admin :is(.notice-error, .components-notice.is-error, .flux-imports-confirm) .components-button:focus-visible:not(:disabled) {
+	outline-color: var(--fx-danger);
+}
+
+/*
+ * ---- Select heights ----
+ * At 782 px and below core makes text fields 40 px tall, but WordPress 6.5's SelectControl stays 32 px (its styles are
+ * injected after this sheet with a tripled class, hence the four classes here). Selects match the fields there, as
+ * 6.6+ draws them.
+ */
+@media screen and (max-width: 782px) {
+
+	.flux-admin .components-base-control .components-input-control__container .components-select-control__input {
+		height: 40px;
+		min-height: 40px;
+	}
 }
 
 /* ---- Motion ---- */

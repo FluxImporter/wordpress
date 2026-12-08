@@ -183,6 +183,19 @@ final class Plugin
         $this->container->get(\FluxImporter\Admin\AssetEnqueuer::class)->enqueue($hookSuffix);
     }
 
+    /**
+     * The admin theme's version for the browser's cache: the plugin's version and the stylesheet's modification time,
+     * so a changed `theme.css` is never served from an old cache entry, in development as in a release.
+     */
+    private static function themeVersion(): string
+    {
+        $version = defined('FLUX_IMPORTER_VERSION') ? (string) FLUX_IMPORTER_VERSION : '';
+        $file = defined('FLUX_IMPORTER_PLUGIN_DIR') ? FLUX_IMPORTER_PLUGIN_DIR . 'assets/admin/css/theme.css' : '';
+        $changed = '' !== $file && is_file($file) ? filemtime($file) : false;
+
+        return false === $changed ? $version : ltrim($version . '.' . $changed, '.');
+    }
+
     private function registerCoreServices(): void
     {
         $version = defined('FLUX_IMPORTER_DB_VERSION') ? (int) FLUX_IMPORTER_DB_VERSION : 10;
@@ -658,7 +671,7 @@ final class Plugin
                 themeUrl: defined('FLUX_IMPORTER_PLUGIN_URL')
                     ? FLUX_IMPORTER_PLUGIN_URL . 'assets/admin/css/theme.css'
                     : '',
-                themeVersion: defined('FLUX_IMPORTER_VERSION') ? FLUX_IMPORTER_VERSION : '',
+                themeVersion: self::themeVersion(),
             ),
         );
         // WordPress Task 31: import info on posts.
