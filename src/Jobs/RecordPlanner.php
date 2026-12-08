@@ -461,7 +461,9 @@ final class RecordPlanner
                 }
                 if (in_array($parsed->name, ['post_author', 'post_parent', 'menu_order', 'parent'], true)) {
                     $before = (int) self::core($entity, $id, $parsed->name);
-                    return [$before, null === $value ? 0 : (int) $value, Diff::PLAIN];
+                    // A dry run's parent it would create first (parity slice 11, spec D6) is text: never the same.
+                    $after = is_string($value) && ! is_numeric($value) ? $value : (int) $value;
+                    return [$before, $after, Diff::PLAIN];
                 }
                 if ('user_pass' === $parsed->name) {
                     return [null, $value, Diff::PLAIN];

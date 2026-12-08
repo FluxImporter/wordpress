@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\WordPress\Jobs;
+
+use FluxImporter\Jobs\RecordRow;
+use FluxImporter\Storage\Database\Migrator;
+use FluxImporter\Tests\WordPress\TestCase;
+
+/**
+ * The `reference` mapping type (parity slice 11, spec D1-D6, D8): posts of the template's own post type, found by ID,
+ * slug or import key, written as one ID into `post_parent` and as a list of IDs into meta; and `post_parent` from text.
+ */
+final class ReferencesTest extends TestCase
+{
+    use JobFixtures;
+
+    private const HEADER = "sku,name,slug,parent,related,ids\n";
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        wp_set_current_user(1);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->removeTempFiles();
+        parent::tearDown();
+    }
+
+    public function test_reference_by_key_slug_id(): void
+    {
+        $templateId = $this->saveTemplate('Pages', self::pages());
+        $first = $this->import($templateId, $this->upload(self::HEADER . "R1,Root,root-page,,,\nR2,Other,other-page,,,\n"));
+        self::assertSame(2, $first['counters']['created'], (string) wp_json_encode(self::rows((int) $first['id'])));
+        $root = self::postFor('R1')->ID;
+        $other = self::postFor('R2')->ID;
+
+        $csv = self::HEADER . "C1,Child,child-page,R1,other-page,{$root}|{$other}\n";
+        $job = $this->import($templateId, $this->upload($csv));
+
+        self::assertSame(1, $job['counters']['created'], (string) wp_json_encode(self::rows((int) $job['id'])));
+        $child = self::postFor('C1');
+        self::assertSame($root, $child->post_parent, 'post_parent by import key');
+        self::assertSame([$other], get_post_meta($child->ID, 'related', true), 'meta by slug, as a list of IDs');
+        self::assertSame([$root, $other], get_post_meta($child->ID, 'ids', true), 'meta by ID, in the source order');
+
+        $again = $this->import($templateId, $this->upload($csv));
+        self::assertSame(1, $again['counters']['unchanged'], 'a second run of the same feed changes nothing');
+    }
+
+    public function test_misses_and_limits_fail_the_record(): void
+    {
+        $templateId = $this->saveTemplate('Pages', self::pages());
+        $this->import($templateId, $this->upload(self::HEADER . "R1,Root,root-page,,,\nR2,Other,other-page,,,\n"));
+        $csv = self::HEADER
+            . "M1,Missing key,m1,NOPE,,\n"
+            . "M2,Missing slug,m2,,no-such-page,\n"
+            . "M3,Not an ID,m3,,,abc\n"
+            . "M4,Two parents,m4,\"R1,R2\",,\n"
+            . "M5,Long key,m5," . str_repeat('k', 257) . ",,\n";
+
+        $job = $this->import($templateId, $this->upload($csv));
+
+        self::assertSame(5, $job['counters']['failed']);
+        $errors = array_map(static fn (RecordRow $r): array => $r->errors[0] ?? [], self::rows((int) $job['id']));
+        self::assertSame(
+            [
+                ['post_parent', 'reference_not_found'],
+                ['meta:related', 'reference_not_found'],
+                ['meta:ids', 'reference_not_found'],
+                ['post_parent', 'too_many_items'],
+                ['post_parent', 'too_long'],
+            ],
+            array_map(static fn (array $e): array => [$e['field'] ?? null, $e['code'] ?? null], $errors),
+        );
+        self::assertSame('No post of type "page" was imported with the key "NOPE"', $errors[0]['message']);
+        self::assertSame('No post of type "page" has the slug "no-such-page"', $errors[1]['message']);
+        self::assertSame('No post of type "page" has the ID "abc"', $errors[2]['message']);
+        self::assertSame('2 items; at most 1 is allowed', $errors[3]['message']);
+        self::assertSame([], self::postsFor('M1'), 'a failed record writes nothing');
+    }
+
+    public function test_only_posts_of_the_template_type_are_found(): void
+    {
+        $post = (int) wp_insert_post(['post_type' => 'post', 'post_title' => 'A post', 'post_name' => 'a-post', 'post_status' => 'publish']);
+        $trashed = (int) wp_insert_post(['post_type' => 'page', 'post_title' => 'Gone', 'post_name' => 'gone', 'post_status' => 'trash']);
+        $templateId = $this->saveTemplate('Pages', self::pages());
+
+        $job = $this->import($templateId, $this->upload(self::HEADER . "T1,One,t1,,a-post,\nT2,Two,t2,,,{$post}\nT3,Three,t3,,,{$trashed}\n"));
+
+        self::assertSame(3, $job['counters']['failed']);
+        self::assertSame(
+            ['reference_not_found', 'reference_not_found', 'reference_not_found'],
+            array_map(static fn (RecordRow $r): ?string => $r->errors[0]['code'] ?? null, self::rows((int) $job['id'])),
+        );
+    }
+
+    public function test_ambiguous_slug_and_key(): void
+    {
+        $a = (int) wp_insert_post(['post_type' => 'page', 'post_title' => 'A', 'post_status' => 'publish']);
+        $b = (int) wp_insert_post(['post_type' => 'page', 'post_title' => 'B', 'post_status' => 'publish']);
+        foreach ([$a, $b] as $parent) {
+            $child = (int) wp_insert_post([
+                'post_type' => 'page',
+                'post_title' => 'Shared',
+                'post_name' => 'shared',
+                'post_parent' => $parent,
+                'post_status' => 'publish',
+            ]);
+            update_post_meta($child, Migrator::META_KEY, 'TWICE');
+        }
+        $templateId = $this->saveTemplate('Pages', self::pages());
+
+        $job = $this->import($templateId, $this->upload(self::HEADER . "D1,Slug,d1,,shared,\nD2,Key,d2,TWICE,,\n"));
+
+        $rows = self::rows((int) $job['id']);
+        self::assertSame(['ambiguous_reference', 'ambiguous_source_id'], [$rows[0]->errors[0]['code'] ?? null, $rows[1]->errors[0]['code'] ?? null]);
+        self::assertSame('More than one post of type "page" has the slug "shared"', $rows[0]->errors[0]['message']);
+        self::assertSame('More than one post of type "page" has the key "TWICE"', $rows[1]->errors[0]['message']);
+    }
+
+    public function test_dry_run_counts_a_key_an_earlier_record_would_create(): void
+    {
+        $templateId = $this->saveTemplate('Pages', self::pages());
+        $csv = self::HEADER . "P1,Parent,p1,,,\nK1,Kid,k1,P1,,\nK2,Early,k2,K3,,\nK3,Late,k3,,,\n";
+
+        $dry = $this->dryRun($templateId, $this->upload($csv));
+
+        $rows = self::rows((int) $dry['id']);
+        self::assertSame([RecordRow::PLANNED, 'create'], [$rows[1]->status, $rows[1]->action]);
+        $parent = array_values(array_filter($rows[1]->changes, static fn (array $c): bool => 'post_parent' === $c['field']));
+        self::assertSame('P1 (new post)', $parent[0]['after'] ?? null);
+        self::assertSame(['reference_not_found'], array_column($rows[2]->errors, 'code'), 'a later record is not foreseen');
+
+        $started = $this->call('POST', '/jobs/' . $dry['id'] . '/start');
+        $real = $this->drive((int) $started->get_data()['id']);
+        self::assertSame([3, 1], [$real['counters']['created'], $real['counters']['failed']]);
+        self::assertSame(self::postFor('P1')->ID, self::postFor('K1')->post_parent);
+    }
+
+    public function test_post_parent_from_text_is_a_post_id_of_the_type(): void
+    {
+        $page = (int) wp_insert_post(['post_type' => 'page', 'post_title' => 'Page', 'post_status' => 'publish']);
+        $post = (int) wp_insert_post(['post_type' => 'post', 'post_title' => 'Post', 'post_status' => 'publish']);
+        $template = self::pages();
+        $template['fields']['post_parent'] = ['type' => 'text', 'from' => 'parent'];
+
+        $job = $this->import(
+            $this->saveTemplate('Pages', $template),
+            $this->upload(self::HEADER . "X1,By ID,x1,{$page},,\nX2,Top,x2,0,,\nX3,Post,x3,{$post},,\nX4,Word,x4,root,,\n"),
+        );
+
+        self::assertSame([2, 2], [$job['counters']['created'], $job['counters']['failed']]);
+        self::assertSame($page, self::postFor('X1')->post_parent);
+        self::assertSame(0, self::postFor('X2')->post_parent);
+        $rows = self::rows((int) $job['id']);
+        self::assertSame(['parent_not_found', 'parent_not_found'], [$rows[2]->errors[0]['code'] ?? null, $rows[3]->errors[0]['code'] ?? null]);
+        self::assertSame('No post of type "page" has the ID "' . $post . '"', $rows[2]->errors[0]['message']);
+    }
+
+    public function test_a_reference_needs_a_post_target_and_a_field_that_holds_ids(): void
+    {
+        $users = [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'user'],
+            'key' => ['from' => 'sku'],
+            'fields' => ['meta:friends' => ['type' => 'reference', 'from' => 'friends']],
+        ];
+        $pages = self::pages();
+        $pages['fields']['post_excerpt'] = ['type' => 'reference', 'from' => 'related'];
+
+        foreach (['user' => $users, 'title' => $pages] as $name => $template) {
+            $created = $this->call('POST', '/templates', ['name' => 'Refs ' . $name, 'template' => $template]);
+            self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+            $job = $this->call('POST', '/jobs', [
+                'templateId' => $created->get_data()['template']['id'],
+                'fileId' => $this->upload(self::HEADER),
+                'dryRun' => true,
+            ]);
+            self::assertSame([422, 'template_not_runnable'], [$job->get_status(), $job->get_data()['code'] ?? null]);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function pages(): array
+    {
+        return [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'post', 'postType' => 'page'],
+            'key' => ['from' => 'sku'],
+            'slug' => ['from' => 'slug'],
+            'fields' => [
+                'post_title' => ['type' => 'text', 'from' => 'name'],
+                'post_parent' => ['type' => 'reference', 'from' => 'parent', 'match' => 'key'],
+                'meta:related' => ['type' => 'reference', 'from' => 'related', 'match' => 'slug'],
+                'meta:ids' => ['type' => 'reference', 'from' => 'ids', 'separator' => '|'],
+            ],
+        ];
+    }
+}

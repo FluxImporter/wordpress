@@ -37,6 +37,8 @@
         <exclude-pattern>src/Importer/JobException.php</exclude-pattern>
         <exclude-pattern>src/Importer/RecordWriter.php</exclude-pattern>
         <exclude-pattern>src/Importer/TermResolver.php</exclude-pattern>
+        <!-- References and core-field lookups (parity slice 11) port EmDash's link resolution the same way. -->
+        <exclude-pattern>src/Importer/LinkResolver.php</exclude-pattern>
         <exclude-pattern>src/Storage/Database/ImporterMigration.php</exclude-pattern>
         <exclude-pattern>src/Storage/Repositories/TemplateRepository.php</exclude-pattern>
         <!-- URL sources and fetch steps (parity slice 3) port EmDash's sources the same way. -->

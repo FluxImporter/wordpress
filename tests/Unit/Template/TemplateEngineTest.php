@@ -284,6 +284,30 @@ final class TemplateEngineTest extends TestCase
         self::assertSame(['post_title' => '1'], $out->fields);
     }
 
+    public function test_references_become_items_one_for_post_parent(): void
+    {
+        $t = self::template([
+            'target' => ['entity' => 'post', 'postType' => 'page'],
+            'key' => ['from' => 'id'],
+            'fields' => [
+                'post_parent' => ['type' => 'reference', 'from' => 'parent', 'match' => 'key'],
+                'meta:related' => ['type' => 'reference', 'from' => 'related', 'separator' => '|'],
+                'meta:none' => ['type' => 'reference', 'from' => 'missing'],
+            ],
+        ]);
+
+        $out = $this->engine->map($t, self::record(['id' => '1', 'parent' => ' P1 ', 'related' => '3| 4 |3||5']), new MapContext());
+        $two = $this->engine->map($t, self::record(['id' => '2', 'parent' => 'P1,P2', 'related' => [1, 2]]), new MapContext());
+
+        self::assertSame([], $out->errors);
+        self::assertSame(['post_parent' => ['P1'], 'meta:related' => ['3', '4', '5'], 'meta:none' => null], $out->fields);
+        self::assertSame(
+            [['field' => 'post_parent', 'code' => 'too_many_items', 'message' => '2 items; at most 1 is allowed']],
+            $two->errors,
+        );
+        self::assertSame(['1', '2'], $two->fields['meta:related']);
+    }
+
     public function test_image_and_file_mappings_become_normalized_urls_with_alt(): void
     {
         $t = self::template([

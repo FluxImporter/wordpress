@@ -12,6 +12,7 @@ use FluxImporter\Blocks\PlaceholderFiller;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\JobException;
+use FluxImporter\Importer\LinkResolver;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\StepBudget;
 use FluxImporter\Media\MediaConfigError;
@@ -116,6 +117,8 @@ final class JobRunner
 
     private readonly PlaceholderFiller $filler;
 
+    private readonly LinkResolver $links;
+
     /** @var array<int, list<array<string, mixed>>> Each job's block layout, parsed once (parity slice 10, spec B3). */
     private array $layouts = [];
 
@@ -143,6 +146,7 @@ final class JobRunner
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
         $this->filler = new PlaceholderFiller();
+        $this->links = new LinkResolver();
     }
 
     /**
@@ -1261,6 +1265,13 @@ final class JobRunner
         }
         $entity = $template->entity() ?? 'post';
         $owner = $template->owner();
+        if (! $mapped->failed()) {
+            // Parity slice 11 (spec D11): references, authors, parents and roles, looked up before anything is planned.
+            $planned = $job['dryRun']
+                ? fn (string $key): bool => $this->records->plannedCreate($id, $seq, $key)
+                : null;
+            $this->links->resolve($template, $mapped, $planned);
+        }
         // Parity slice 9 (spec I12): the record's media, looked up without the network.
         $files = $mapped->failed() ? null : RecordMedia::of($template, $mapped);
         if (null !== $files) {

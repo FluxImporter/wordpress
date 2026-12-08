@@ -196,6 +196,56 @@ function Details( { row, label, id } ) {
 					} }
 				/>
 			) : null }
+			{ 'reference' === mapping?.type ? (
+				<SelectControl
+					__nextHasNoMarginBottom
+					__next40pxDefaultSize
+					label={ __( 'Match by', 'flux-importer' ) }
+					help={ __(
+						'Links posts of the same post type. Import key finds the post an import created from a record with that key.',
+						'flux-importer'
+					) }
+					value={ mapping.match ?? 'id' }
+					options={ [
+						{
+							value: 'id',
+							label: __( 'Post ID', 'flux-importer' ),
+						},
+						{ value: 'slug', label: __( 'Slug', 'flux-importer' ) },
+						{
+							value: 'key',
+							label: __( 'Import key', 'flux-importer' ),
+						},
+					] }
+					onChange={ ( match ) => {
+						const next = { ...mapping, match };
+						if ( 'id' === match ) {
+							delete next.match;
+						}
+						set( next );
+					} }
+				/>
+			) : null }
+			{ 'reference' === mapping?.type && 'post_parent' !== name ? (
+				<TextControl
+					__nextHasNoMarginBottom
+					__next40pxDefaultSize
+					label={ __( 'Separator', 'flux-importer' ) }
+					help={ __(
+						'Splits a value into several posts. Empty means a comma.',
+						'flux-importer'
+					) }
+					maxLength={ 10 }
+					value={ mapping.separator ?? '' }
+					onChange={ ( separator ) => {
+						const next = { ...mapping, separator };
+						if ( '' === separator ) {
+							delete next.separator;
+						}
+						set( next );
+					} }
+				/>
+			) : null }
 			{ mapping?.from ? (
 				<div>
 					<strong>{ __( 'Sample values', 'flux-importer' ) }</strong>
