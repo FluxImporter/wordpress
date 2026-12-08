@@ -82,6 +82,28 @@ final class TermsTest extends TestCase
         self::assertNull(term_exists('Lost', 'category'), 'a failed record writes nothing');
     }
 
+    public function test_a_parent_loop_fails_the_record(): void
+    {
+        $templateId = $this->saveTemplate('Categories', self::template());
+        $this->import($templateId, $this->upload("sku,name,parent\nL1,Loop top,\nL2,Loop child,Loop top\n"));
+        $top = self::termNamed('Loop top')->term_id;
+        $child = self::termNamed('Loop child')->term_id;
+        self::assertSame($top, self::termNamed('Loop child')->parent);
+
+        $job = $this->import($templateId, $this->upload("sku,name,parent\nL1,Loop top,Loop child\nL2,Loop child,Loop child\n"));
+
+        $rows = self::rows((int) $job['id']);
+        self::assertSame(
+            [['parent', 'parent_loop'], ['parent', 'parent_loop']],
+            array_map(static fn ($r): array => [$r->errors[0]['field'] ?? null, $r->errors[0]['code'] ?? null], $rows),
+        );
+        self::assertSame('The parent ' . $child . ' is below the category term ' . $top . ', so it would make a loop', $rows[0]->errors[0]['message']);
+        self::assertSame('The category term ' . $child . ' can\'t be its own parent', $rows[1]->errors[0]['message']);
+        self::assertSame(0, self::termNamed('Loop top')->parent, 'nothing is written');
+        $dry = self::rows((int) $job['dryRunOf']);
+        self::assertSame(['parent_loop', 'parent_loop'], array_map(static fn ($r): ?string => $r->errors[0]['code'] ?? null, $dry), 'the dry run agrees');
+    }
+
     private static function term(string $name, string $slug, int $parent = 0): int
     {
         $made = wp_insert_term($name, 'category', ['slug' => $slug, 'parent' => $parent]);

@@ -122,6 +122,20 @@ final class ReferencesTest extends TestCase
         self::assertSame('More than one post of type "page" has the key "TWICE"', $rows[1]->errors[0]['message']);
     }
 
+    public function test_a_key_is_matched_as_written(): void
+    {
+        $upper = (int) wp_insert_post(['post_type' => 'page', 'post_title' => 'Upper', 'post_status' => 'publish']);
+        update_post_meta($upper, Migrator::META_KEY, 'CASE');
+        $accent = (int) wp_insert_post(['post_type' => 'page', 'post_title' => 'Accent', 'post_status' => 'publish']);
+        update_post_meta($accent, Migrator::META_KEY, 'cäse');
+        $templateId = $this->saveTemplate('Pages', self::pages());
+
+        $job = $this->import($templateId, $this->upload(self::HEADER . "E1,Exact,e1,CASE,,\nE2,Lower,e2,case,,\n"));
+
+        self::assertSame($upper, self::postFor('E1')->post_parent, 'not ambiguous with the accented key');
+        self::assertSame(['reference_not_found'], array_column(self::rows((int) $job['id'])[1]->errors, 'code'));
+    }
+
     public function test_dry_run_counts_a_key_an_earlier_record_would_create(): void
     {
         $templateId = $this->saveTemplate('Pages', self::pages());
@@ -159,6 +173,32 @@ final class ReferencesTest extends TestCase
         $rows = self::rows((int) $job['id']);
         self::assertSame(['parent_not_found', 'parent_not_found'], [$rows[2]->errors[0]['code'] ?? null, $rows[3]->errors[0]['code'] ?? null]);
         self::assertSame('No post of type "page" has the ID "' . $post . '"', $rows[2]->errors[0]['message']);
+    }
+
+    public function test_a_parent_loop_fails_the_record_in_the_dry_run_and_the_real_run(): void
+    {
+        $templateId = $this->saveTemplate('Pages', self::pages());
+        $this->import($templateId, $this->upload(self::HEADER . "LA,A,la,,,\nLB,B,lb,LA,,\n"));
+        $a = self::postFor('LA')->ID;
+        $b = self::postFor('LB')->ID;
+        self::assertSame($a, self::postFor('LB')->post_parent);
+
+        $self = $this->dryRun($templateId, $this->upload(self::HEADER . "LA,A,la,LA,,\n"));
+        $cycle = $this->import($templateId, $this->upload(self::HEADER . "LA,A,la,LB,,\n"));
+
+        $selfRow = self::rows((int) $self['id'])[0];
+        self::assertSame([RecordRow::FAILED, 'post_parent', 'parent_loop'], [$selfRow->status, $selfRow->errors[0]['field'] ?? null, $selfRow->errors[0]['code'] ?? null]);
+        self::assertSame('The post ' . $a . ' can\'t be its own parent', $selfRow->errors[0]['message']);
+        $dry = self::rows((int) $cycle['dryRunOf'])[0];
+        $real = self::rows((int) $cycle['id'])[0];
+        self::assertSame(['parent_loop', 'parent_loop'], [$dry->errors[0]['code'] ?? null, $real->errors[0]['code'] ?? null], 'dry run and real run agree');
+        self::assertSame('The parent ' . $b . ' is below the post ' . $a . ', so it would make a loop', $real->errors[0]['message']);
+        self::assertSame(0, self::postFor('LA')->post_parent, 'nothing is written');
+
+        $text = self::pages();
+        $text['fields']['post_parent'] = ['type' => 'number', 'from' => 'parent'];
+        $byId = $this->import($this->saveTemplate('Pages by ID', $text), $this->upload(self::HEADER . "LA,A,la,{$a},,\n"));
+        self::assertSame('parent_loop', self::rows((int) $byId['id'])[0]->errors[0]['code'] ?? null, 'by ID too');
     }
 
     public function test_a_reference_needs_a_post_target_and_a_field_that_holds_ids(): void
