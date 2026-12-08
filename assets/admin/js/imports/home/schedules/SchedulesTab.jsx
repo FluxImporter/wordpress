@@ -777,6 +777,8 @@ export function SchedulesTab( { list, templates, sources, goTo = () => {} } ) {
 					sources={ sources }
 					goTo={ goTo }
 					required={ asking }
+					// The token applies at once: the list reads again, so a reopened dialog shows it.
+					onTriggerChange={ refresh }
 					onClose={ () => {
 						setFocusAfter( returnTo( editing ) );
 						setEditing( undefined );

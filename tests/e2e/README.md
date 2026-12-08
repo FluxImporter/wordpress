@@ -79,7 +79,12 @@ and the Run log lists the one alert (at 390 px). It then schedules a 3-record fe
 than this many records" set to 50 (0 is refused), runs it and checks the job failed with `TOO_FEW_RECORDS`
 having written nothing; the Jobs tab shows why and offers no Resume. It edits the schedule at 390 px, clears
 the setting and checks the route drops it, then sets 50 on the wizard's Map step: the dry run reports the same
-problem and Run import stays disabled. It then fetches the feed with semicolons
+problem and Run import stays disabled. It then gives a schedule a webhook trigger in its Edit dialog (at 1280 and
+390 px): Create shows the token once and focuses it, Rotate shows a new one, Revoke asks first and focuses Create, and
+the reopened dialog shows the URL without the token. With `curl` (no login), a wrong and a missing token get the same
+401, the token with a JSON body gets 202 and a second call 429 with `Retry-After`; the tick then runs one job (2
+created). The paused schedule answers 429 until the minute is over, then 409 `schedule_paused`; resumed, with a real
+import of its template unfinished, it answers 409 `schedule_busy` and nothing is queued. It then fetches the feed with semicolons
 (`&sep=semicolon`) From a URL in the wizard, chooses Delimiter `;`, checks the
 saved source keeps it, saves and runs the template, then schedules it on that
 source and runs the schedule: its run reads the same 2 records (2 unchanged,

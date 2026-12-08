@@ -57,6 +57,12 @@ final class Migrator
      */
     public const NOTIFICATIONS_VERSION = 16;
 
+    /**
+     * Version 17 (WordPress Task 29): a schedule's push trigger, the SHA-256 of its token (`trigger_token_hash`) and
+     * when its last trigger was accepted (`last_trigger_at`).
+     */
+    public const TRIGGER_VERSION = 17;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -156,6 +162,8 @@ final class Migrator
             missing longtext,
             min_records int unsigned,
             notify longtext,
+            trigger_token_hash char(64),
+            last_trigger_at datetime,
             launch_failures int NOT NULL DEFAULT 0,
             armed_by bigint(20) unsigned NOT NULL DEFAULT 0,
             next_run_at datetime,

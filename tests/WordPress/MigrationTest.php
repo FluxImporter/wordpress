@@ -119,8 +119,24 @@ final class MigrationTest extends TestCase
             $wpdb->get_col("SHOW COLUMNS FROM {$table}"), // phpcs:ignore WordPress.DB
         );
         self::assertSame(16, Migrator::NOTIFICATIONS_VERSION);
-        self::assertSame(Migrator::NOTIFICATIONS_VERSION, FLUX_IMPORTER_DB_VERSION);
         self::assertSame(Migrator::NOTIFICATIONS_VERSION, (int) get_option(Migrator::OPTION_NAME));
+    }
+
+    public function test_version_17_adds_the_push_trigger_columns(): void
+    {
+        global $wpdb;
+        $schedules = $wpdb->prefix . 'fluximporter_schedules';
+        $wpdb->query("ALTER TABLE {$schedules} DROP COLUMN trigger_token_hash, DROP COLUMN last_trigger_at"); // phpcs:ignore WordPress.DB
+        update_option(Migrator::OPTION_NAME, Migrator::NOTIFICATIONS_VERSION);
+
+        (new Migrator(Migrator::TRIGGER_VERSION))->run();
+
+        $columns = $wpdb->get_col("SHOW COLUMNS FROM {$schedules}"); // phpcs:ignore WordPress.DB
+        self::assertContains('trigger_token_hash', $columns);
+        self::assertContains('last_trigger_at', $columns);
+        self::assertSame(17, Migrator::TRIGGER_VERSION);
+        self::assertSame(Migrator::TRIGGER_VERSION, FLUX_IMPORTER_DB_VERSION);
+        self::assertSame(Migrator::TRIGGER_VERSION, (int) get_option(Migrator::OPTION_NAME));
     }
 
     public function test_v5_importer_rows_become_templates(): void

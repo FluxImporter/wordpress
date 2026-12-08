@@ -14,9 +14,11 @@ use wpdb;
  * the fields later slices add, plus `lastImport` (C8).
  *
  * A row reads as `{id, name, templateId, templateRevision, sourceId, sourcePin, cron, publish, enabled, pause, due,
- * current, lastLaunch, lastImport, missing, minRecords, notify, launchFailures, armedBy, nextRunAt, revision, version,
- * createdAt, updatedAt, createdBy, updatedBy}`; times are ISO 8601 in UTC. `revision` is the route revision;
- * `version` is what every write compares, so a tick's write never makes a route's revision stale.
+ * current, lastLaunch, lastImport, missing, minRecords, notify, triggerTokenHash, lastTriggerAt, launchFailures,
+ * armedBy, nextRunAt, revision, version, createdAt, updatedAt, createdBy, updatedBy}`; times are ISO 8601 in UTC.
+ * `triggerTokenHash` is the SHA-256 (hex) of the push trigger's token, never shown (WordPress Task 29). `revision`
+ * is the route revision; `version` is what every write compares, so a tick's write never makes a route's revision
+ * stale.
  */
 final class ScheduleRepository
 {
@@ -56,7 +58,15 @@ final class ScheduleRepository
 
     private const BOOLS = ['publish' => 'publish', 'enabled' => 'enabled'];
 
-    private const TIMES = ['nextRunAt' => 'next_run_at', 'updatedAt' => 'updated_at'];
+    private const TIMES = [
+        'nextRunAt'     => 'next_run_at',
+        'updatedAt'     => 'updated_at',
+        // WordPress Task 29: when the push trigger was last accepted; null when never.
+        'lastTriggerAt' => 'last_trigger_at',
+    ];
+
+    /** A stored trigger hash: the SHA-256 of the token, in lower-case hex. */
+    private const HASH = '/^[0-9a-f]{64}$/D';
 
     public function __construct(private readonly wpdb $wpdb)
     {
@@ -248,6 +258,11 @@ final class ScheduleRepository
                 $set[$column] = null === $fields[$key] ? null : (string) wp_json_encode($fields[$key]);
             }
         }
+        if (array_key_exists('triggerTokenHash', $fields)) {
+            // WordPress Task 29: null removes the trigger; anything but a hash is never stored.
+            $hash = $fields['triggerTokenHash'];
+            $set['trigger_token_hash'] = is_string($hash) && 1 === preg_match(self::HASH, $hash) ? $hash : null;
+        }
         foreach (self::TIMES as $key => $column) {
             if (array_key_exists($key, $fields)) {
                 $time = is_string($fields[$key]) ? strtotime($fields[$key]) : false;
@@ -291,6 +306,8 @@ final class ScheduleRepository
             'missing'          => self::missing($row['missing'] ?? null),
             'minRecords'       => self::minRecords($row['min_records'] ?? null),
             'notify'           => NotifySetting::of($json($row['notify'] ?? null)),
+            'triggerTokenHash' => self::hash($row['trigger_token_hash'] ?? null),
+            'lastTriggerAt'    => $time($row['last_trigger_at'] ?? null),
             'launchFailures'   => (int) ($row['launch_failures'] ?? 0),
             'armedBy'          => (int) ($row['armed_by'] ?? 0),
             'nextRunAt'        => $time($row['next_run_at'] ?? null),
@@ -316,6 +333,14 @@ final class ScheduleRepository
         }
 
         return is_array($value) && is_int($value['maxPercent'] ?? null) ? ['maxPercent' => $value['maxPercent']] : null;
+    }
+
+    /**
+     * The stored trigger hash; null when there is no trigger.
+     */
+    private static function hash(mixed $column): ?string
+    {
+        return is_string($column) && 1 === preg_match(self::HASH, $column) ? $column : null;
     }
 
     /**
