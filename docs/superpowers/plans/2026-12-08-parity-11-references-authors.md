@@ -110,3 +110,11 @@ drops the P6 refusal and checks where a reference may go. The wizard offers the 
 - [x] Ruling 59 (M3): `role_not_allowed` also for `edit_users`, `create_users`, `delete_users` and any `manage_network*`;
   `capability_meta` for `<prefix>[<site>_]capabilities|user_level` at job creation (`SiteInterface::isCapabilityMeta`)
   and in `RecordWriter::write()` (spec D10a).
+
+## Fix round 2 (re-review of #103, #104; Ruling 60)
+
+- [x] Keys judged as stored (`FieldTarget::storedKey`, `metaKeyProblem`): `meta_key_backslash`; `capability_meta` also
+  for registered destinations on users; the database compares exact keys only (spec D10a).
+- [x] Roles that can run code are refused too (spec D10).
+- [x] `parent_loop` in a dry run reads its earlier records' planned parents (`RecordRepository::parentChanges`,
+  `JobRunner::plannedParents`, `RecordPlanner::decide(..., $parents)`; spec D14).
