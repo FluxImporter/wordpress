@@ -62,6 +62,17 @@ if (! class_exists('WP_REST_Response')) {
         {
             return $this->status;
         }
+
+        /** @return array<string, string> */
+        public function get_headers(): array
+        {
+            return $this->headers;
+        }
+
+        public function header(string $key, string $value): void
+        {
+            $this->headers[$key] = $value;
+        }
     }
 }
 
@@ -107,6 +118,79 @@ if (! class_exists('WP_REST_Request')) {
         public function get_file_params(): array
         {
             return $GLOBALS['wp_test_files'] ?? [];
+        }
+
+        /** @var array<string, list<string>> Header values by canonical name, as core keeps them. */
+        private array $headers = [];
+
+        /** @var array<string, mixed> */
+        private array $urlParams = [];
+
+        /** @var array<string, mixed> */
+        private array $queryParams = [];
+
+        private ?string $body = null;
+
+        /**
+         * Core's `canonicalize_header_name()`: lower case, dashes as underscores.
+         */
+        private static function headerKey(string $name): string
+        {
+            return str_replace('-', '_', strtolower($name));
+        }
+
+        public function set_header(string $name, string $value): void
+        {
+            $this->headers[self::headerKey($name)] = [$value];
+        }
+
+        public function add_header(string $name, string $value): void
+        {
+            $this->headers[self::headerKey($name)][] = $value;
+        }
+
+        /**
+         * As core: the values joined by a comma; null when the header is absent.
+         */
+        public function get_header(string $name): ?string
+        {
+            $values = $this->headers[self::headerKey($name)] ?? null;
+
+            return null === $values ? null : implode(',', $values);
+        }
+
+        /** @param array<string, mixed> $params */
+        public function set_url_params(array $params): void
+        {
+            $this->urlParams = $params;
+        }
+
+        /** @return array<string, mixed> */
+        public function get_url_params(): array
+        {
+            return $this->urlParams;
+        }
+
+        /** @param array<string, mixed> $params */
+        public function set_query_params(array $params): void
+        {
+            $this->queryParams = $params;
+        }
+
+        /** @return array<string, mixed> */
+        public function get_query_params(): array
+        {
+            return $this->queryParams;
+        }
+
+        public function set_body(string $body): void
+        {
+            $this->body = $body;
+        }
+
+        public function get_body(): ?string
+        {
+            return $this->body;
         }
     }
 }

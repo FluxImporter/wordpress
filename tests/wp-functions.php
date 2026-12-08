@@ -1490,6 +1490,15 @@ if (! function_exists('wp_schedule_single_event')) {
     }
 }
 
+if (! function_exists('spawn_cron')) {
+    /** Records the call; core sends a non-blocking request to wp-cron.php. */
+    function spawn_cron(int $gmt_time = 0): bool
+    {
+        $GLOBALS['wp_test_spawned_cron'] = ($GLOBALS['wp_test_spawned_cron'] ?? 0) + 1;
+        return true;
+    }
+}
+
 if (! function_exists('wp_schedule_event')) {
     /** @param array<int, mixed> $args */
     function wp_schedule_event(int $timestamp, string $recurrence, string $hook, array $args = []): bool

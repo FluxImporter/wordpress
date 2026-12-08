@@ -84,3 +84,32 @@ export const getScheduleRuns = ( id ) =>
 	apiFetch( {
 		path: `${ NAMESPACE }/schedules/${ encodeURIComponent( id ) }/runs`,
 	} );
+
+/**
+ * Makes (or rotates) the schedule's push trigger token: `POST schedules/{id}/trigger-token`.
+ * The token is answered once, with the trigger's URL; only its hash is kept.
+ *
+ * @param {string} id The schedule.
+ * @return {Promise<{token: string, url: string}>} The new token and the URL.
+ */
+export const createTriggerToken = ( id ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/schedules/${ encodeURIComponent(
+			id
+		) }/trigger-token`,
+		method: 'POST',
+	} );
+
+/**
+ * Revokes the schedule's push trigger token: every trigger then answers 401.
+ *
+ * @param {string} id The schedule.
+ * @return {Promise<{revoked: boolean}>} The answer.
+ */
+export const revokeTriggerToken = ( id ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/schedules/${ encodeURIComponent(
+			id
+		) }/trigger-token`,
+		method: 'DELETE',
+	} );

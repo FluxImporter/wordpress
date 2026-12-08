@@ -2,6 +2,7 @@
 // Every locator is scoped to the plugin's React root so WordPress admin chrome
 // (sidebar "Posts", "Editor", ...) can never be matched by accident.
 
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -2559,6 +2560,265 @@ try {
 			}
 			const templates = await rest( 'GET', 'templates' );
 			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => t.name === tpl ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
+	// ---------------------------------------------------------- the push trigger (Task 29)
+	// The Edit dialog's Webhook trigger at 1280 and 390 px: Create shows the token once and focuses
+	// it, Rotate replaces it, Revoke asks first and focuses Create. Then curl, with no WordPress
+	// login: a wrong token is 401, the token with a JSON body is 202 and a second call 429 with
+	// Retry-After; the tick starts one job. After the minute, a paused schedule is 409
+	// schedule_paused, and an unfinished import of its template is 409 schedule_busy, nothing queued.
+	await step( page, 'schedules-push-trigger', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-trig-${ stamp }`;
+		const name = `E2E Trigger ${ stamp }`;
+		const feed = `E2E Trigger Feed ${ stamp }`;
+		const ruled = `${ NAME } trigger`;
+		const made = new Set();
+		let busyJob = null;
+		const setFeed = async ( query ) => {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&${ query }` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+		};
+		const schedule = async () =>
+			( await rest( 'GET', 'schedules' ) ).body.items.find( ( item ) => item.name === name );
+		// A plain curl, as a webhook sender is: no cookie, no nonce.
+		const curl = ( url, token, body = '' ) => {
+			const args = [ '-s', '-D', '-', '-o', '-', '-X', 'POST', url ];
+			if ( null !== token ) {
+				args.push( '-H', `X-Flux-Trigger-Token: ${ token }` );
+			}
+			if ( '' !== body ) {
+				args.push( '-H', 'Content-Type: application/json', '--data-binary', body );
+			}
+			const out = execFileSync( 'curl', args, { encoding: 'utf8' } );
+			const [ head, ...rest ] = out.split( /\r?\n\r?\n/ );
+			const status = Number( /^HTTP\/[\d.]+ (\d+)/.exec( head )?.[ 1 ] );
+			const retry = /^retry-after:\s*(\S+)/im.exec( head )?.[ 1 ] ?? null;
+			return { status, retry, body: JSON.parse( rest.join( '\n\n' ) || 'null' ) };
+		};
+		const openEdit = async () => {
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: `Actions for ${ name }` } ).click();
+			await page.getByRole( 'menuitem', { name: 'Edit' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: `Edit ${ name }` } );
+			await dialog.waitFor( { timeout: 5000 } );
+			await dialog.getByText( 'Webhook trigger' ).scrollIntoViewIfNeeded();
+			return dialog;
+		};
+		const tokenShown = async ( dialog ) => {
+			const field = dialog.getByLabel( 'Trigger token' );
+			await field.waitFor( { timeout: 10000 } );
+			const value = await field.inputValue();
+			if ( ! /^[A-Za-z0-9_-]{43}$/.test( value ) ) {
+				throw new Error( `the token reads "${ value.length }" characters` );
+			}
+			const focused = await page.evaluate( () => document.activeElement?.value ?? null );
+			if ( focused !== value ) {
+				throw new Error( 'the new token does not have focus' );
+			}
+			return value;
+		};
+		const noSideways = async ( dialog, where ) => {
+			const over = await dialog.evaluate( ( el ) => el.scrollWidth - el.clientWidth );
+			const doc = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( over > 0 || doc > 0 ) {
+				throw new Error( `${ where } scrolls sideways by ${ Math.max( over, doc ) }px` );
+			}
+		};
+		try {
+			await setFeed( 'keys=1,2' );
+			const t = await rest( 'POST', 'templates', {
+				name: ruled,
+				template: {
+					version: 1,
+					source: { format: 'csv' },
+					target: { entity: 'post', postType: 'post' },
+					key: { from: 'sku' },
+					fields: { post_title: { type: 'text', from: 'name' } },
+					rules: { owner: prefix },
+				},
+			} );
+			const source = await rest( 'POST', 'sources', { name: feed, url: `${ FEED_BASE }/?flux_e2e_feed=${ prefix }` } );
+			const created = await rest( 'POST', 'schedules', {
+				name,
+				templateId: t.body.template?.id,
+				templateRevision: t.body.template?.revision,
+				sourceId: source.body.source?.id ?? source.body.id,
+				cron: '0 6 * * *',
+			} );
+			if ( 201 !== created.status ) {
+				throw new Error( `the schedule answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
+			}
+			const id = created.body.schedule.id;
+
+			// The dialog at 1280 px: none, Create, Rotate, Revoke after a confirmation.
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			let dialog = await openEdit();
+			await dialog.getByText( 'No webhook can start this schedule yet.' ).waitFor( { timeout: 5000 } );
+			await shot( page, `trigger-none-1280-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Create a trigger token' } ).click();
+			const first = await tokenShown( dialog );
+			const url = await dialog.getByLabel( 'Trigger URL' ).inputValue();
+			if ( ! url.includes( `flux-importer/v1/schedules/trigger` ) || ! url.includes( `id=${ id }` ) ) {
+				throw new Error( `the URL reads ${ url }` );
+			}
+			await dialog.getByText( "Copy it now: it's shown only once." ).waitFor();
+			await shot( page, `trigger-token-1280-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Rotate the token' } ).click();
+			for ( let i = 0; i < 50 && first === ( await dialog.getByLabel( 'Trigger token' ).inputValue() ); i++ ) {
+				await page.waitForTimeout( 100 );
+			}
+			const second = await tokenShown( dialog );
+			if ( second === first ) {
+				throw new Error( 'Rotate did not show a new token' );
+			}
+			await dialog.getByRole( 'button', { name: 'Revoke the token' } ).click();
+			await dialog.getByText( 'Revoke the token? The service that uses it gets 401 from now on.' ).waitFor();
+			await shot( page, `trigger-revoke-confirm-1280-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Yes, revoke it' } ).click();
+			const createButton = dialog.getByRole( 'button', { name: 'Create a trigger token' } );
+			await createButton.waitFor( { timeout: 10000 } );
+			await page.waitForFunction( () => 'Create a trigger token' === document.activeElement?.textContent );
+			if ( 401 !== curl( url, second ).status ) {
+				throw new Error( 'a revoked token was not refused' );
+			}
+			await dialog.getByRole( 'button', { name: 'Cancel' } ).click();
+			if ( await schedule().then( ( s ) => s.trigger ) ) {
+				throw new Error( 'the list still shows a trigger after Revoke' );
+			}
+
+			// At 390 px: Create, the token in full width, no sideways scroll; the confirm step.
+			await page.setViewportSize( { width: 390, height: 844 } );
+			dialog = await openEdit();
+			await dialog.getByRole( 'button', { name: 'Create a trigger token' } ).click();
+			const token = await tokenShown( dialog );
+			await noSideways( dialog, 'at 390 px the Edit dialog' );
+			await shot( page, `trigger-token-390-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Revoke the token' } ).click();
+			await dialog.getByRole( 'button', { name: 'Keep the token' } ).waitFor();
+			await noSideways( dialog, 'at 390 px the confirm step' );
+			await shot( page, `trigger-revoke-confirm-390-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Keep the token' } ).click();
+			await dialog.getByRole( 'button', { name: 'Cancel' } ).click();
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			dialog = await openEdit();
+			await dialog.getByText( 'A token is set. It was shown once, when it was made; rotate it to get a new one.' ).waitFor();
+			if ( url !== await dialog.getByLabel( 'Trigger URL' ).inputValue() ) {
+				throw new Error( 'the reopened dialog shows another URL' );
+			}
+			await shot( page, `trigger-set-1280-${ SCHEME }` );
+			await dialog.getByRole( 'button', { name: 'Cancel' } ).click();
+
+			// curl: 401, 202 with a webhook's JSON, then 429 within the minute.
+			const wrong = curl( url, 'x' + token.slice( 1 ) );
+			const none = curl( url, null );
+			if ( 401 !== wrong.status || 401 !== none.status || JSON.stringify( wrong.body ) !== JSON.stringify( none.body ) ) {
+				throw new Error( `a wrong or missing token answered ${ wrong.status } / ${ none.status }` );
+			}
+			const accepted = curl( url, token, JSON.stringify( { event: 'entry.publish', id: 'other' } ) );
+			const acceptedAt = Date.now();
+			if ( 202 !== accepted.status || ! accepted.body?.due ) {
+				throw new Error( `the trigger answered ${ accepted.status }: ${ JSON.stringify( accepted.body ) }` );
+			}
+			const again = curl( url, token );
+			if ( 429 !== again.status || 'too_many_triggers' !== again.body?.code || ! /^(59|60)$/.test( again.retry ?? '' ) ) {
+				throw new Error( `a second trigger answered ${ again.status } ${ again.body?.code }, Retry-After ${ again.retry }` );
+			}
+
+			// The tick starts one job, which imports the feed.
+			let s = null;
+			for ( let i = 0; i < 40; i++ ) {
+				const ticked = await page.request.get( `${ BASE }/?flux_e2e_tick=1` );
+				if ( 'ticked' !== ( await ticked.text() ) ) {
+					throw new Error( 'the tick did not run: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+				}
+				s = await schedule();
+				if ( s.lastLaunch?.jobId && null === s.current && ! s.due ) {
+					break;
+				}
+				await page.waitForTimeout( 500 );
+			}
+			const job = ( await rest( 'GET', `jobs/${ s.lastLaunch?.jobId }` ) ).body;
+			const records = await rest( 'GET', `jobs/${ job.id }/records?limit=50` );
+			( records.body.items ?? [] ).forEach( ( r ) => r.entityId && made.add( r.entityId ) );
+			const jobs = ( await rest( 'GET', 'jobs?limit=100' ) ).body.items.filter(
+				( j ) => j.templateId === t.body.template.id && ! j.dryRun
+			);
+			if ( 'completed' !== job.status || 2 !== job.counters?.created || 1 !== jobs.length ) {
+				throw new Error( `the trigger's run: ${ job.status }, ${ JSON.stringify( job.counters ) }, ${ jobs.length } job(s)` );
+			}
+
+			// Paused: 429 until the minute is over (the interval comes first), then 409. The server's
+			// clock decides, so the walk asks again rather than counting the seconds itself.
+			let row = await schedule();
+			await rest( 'PATCH', `schedules/${ id }`, { revision: row.revision, enabled: false } );
+			let paused = curl( url, token );
+			while ( 429 === paused.status && Date.now() - acceptedAt < 120000 ) {
+				await page.waitForTimeout( 1000 * Math.max( 1, Number( paused.retry ) ) );
+				paused = curl( url, token );
+			}
+			if ( 409 !== paused.status || 'schedule_paused' !== paused.body?.code ) {
+				throw new Error( `a paused schedule answered ${ paused.status } ${ paused.body?.code }` );
+			}
+			row = await schedule();
+			const resumed = await rest( 'PATCH', `schedules/${ id }`, { revision: row.revision, enabled: true } );
+			if ( 200 !== resumed.status ) {
+				throw new Error( `resuming answered ${ resumed.status }: ${ JSON.stringify( resumed.body ).slice( 0, 200 ) }` );
+			}
+			const file = await page.evaluate( async ( body ) => {
+				const { restUrl, restNonce } = window.__fluxRest();
+				const form = new FormData();
+				form.append( 'file', new File( [ body ], 'busy.csv', { type: 'text/csv' } ) );
+				const res = await fetch( restUrl + 'files', { method: 'POST', headers: { 'X-WP-Nonce': restNonce }, body: form } );
+				return ( await res.json() ).data.id;
+			}, `sku,name\n${ prefix }-1,Feed walk 1\n` );
+			const dry = await rest( 'POST', 'jobs', { templateId: t.body.template.id, fileId: file, dryRun: true } );
+			for ( let i = 0; i < 20 && ( await rest( 'POST', `jobs/${ dry.body.id }/run` ) ).body.more; i++ ) {
+				// The dry run steps to its end.
+			}
+			const real = await rest( 'POST', `jobs/${ dry.body.id }/start` );
+			busyJob = real.body.id;
+			const busy = curl( url, token );
+			const after = await schedule();
+			if ( 409 !== busy.status || 'schedule_busy' !== busy.body?.code || after.due || JSON.stringify( busy.body ).includes( String( busyJob ) ) ) {
+				throw new Error( `with an import of its template unfinished it answered ${ busy.status } ${ JSON.stringify( busy.body ) }` );
+			}
+			return `token made, rotated, revoked (after a confirmation) at 1280 and 390 px, focus on the new token and on Create; `
+				+ `curl: 401 alike for a wrong and no token, 202 with a JSON body (due ${ accepted.body.due }), 429 Retry-After `
+				+ `${ again.retry }; the tick ran job ${ job.id } (2 created, the only job); after the minute 409 schedule_paused, `
+				+ `then 409 schedule_busy while job ${ busyJob } was unfinished, nothing queued`;
+		} finally {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			if ( null !== busyJob ) {
+				await rest( 'POST', `jobs/${ busyJob }/cancel` );
+			}
+			await setFeed( 'keys=&delete=1' );
+			const left = await rest( 'GET', 'schedules' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === name ) ) {
+				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+			}
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.__fluxRest();
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const postId of ids ) {
+					await fetch( `${ core }posts/${ postId }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, [ ...made ] );
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( i ) => i.name === ruled ) ) {
 				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
 			}
 		}

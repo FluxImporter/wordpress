@@ -588,6 +588,8 @@ final class Plugin
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
             \FluxImporter\Api\Endpoints\SourcesEndpoint::class,
             \FluxImporter\Api\Endpoints\CredentialsEndpoint::class,
+            // Before SchedulesEndpoint: its `schedules/<id>` would take `schedules/trigger` as an id.
+            \FluxImporter\Schedules\TriggerEndpoint::class,
             \FluxImporter\Api\Endpoints\SchedulesEndpoint::class,
             \FluxImporter\Schedules\CronEndpoint::class,
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
@@ -728,6 +730,14 @@ final class Plugin
             static fn (): \FluxImporter\Schedules\CronToken => new \FluxImporter\Schedules\CronToken(),
         );
         $this->container->set(
+            \FluxImporter\Schedules\RunnerJobs::class,
+            static fn (Container $c): \FluxImporter\Schedules\RunnerJobs => new \FluxImporter\Schedules\RunnerJobs(
+                $c->get(\FluxImporter\Jobs\JobRunner::class),
+                $c->get(\FluxImporter\Jobs\JobRepository::class),
+                $c->get(\FluxImporter\Jobs\Retention::class),
+            ),
+        );
+        $this->container->set(
             \FluxImporter\Schedules\Scheduler::class,
             static fn (Container $c): \FluxImporter\Schedules\Scheduler => new \FluxImporter\Schedules\Scheduler(
                 $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
@@ -735,11 +745,7 @@ final class Plugin
                 $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
                 $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
                 $c->get(\FluxImporter\Sources\StagedFiles::class),
-                new \FluxImporter\Schedules\RunnerJobs(
-                    $c->get(\FluxImporter\Jobs\JobRunner::class),
-                    $c->get(\FluxImporter\Jobs\JobRepository::class),
-                    $c->get(\FluxImporter\Jobs\Retention::class),
-                ),
+                $c->get(\FluxImporter\Schedules\RunnerJobs::class),
                 $c->get(\FluxImporter\Schedules\OptionLock::class),
                 notifier: $c->get(\FluxImporter\Notifications\Notifier::class),
             ),
@@ -779,6 +785,15 @@ final class Plugin
                 $c->get(\FluxImporter\Schedules\Scheduler::class),
                 $c->get(\FluxImporter\Schedules\CronToken::class),
             ),
+        );
+        // WordPress Task 29: the push trigger.
+        $this->container->set(
+            \FluxImporter\Schedules\TriggerEndpoint::class,
+            static fn (Container $c): \FluxImporter\Schedules\TriggerEndpoint =>
+                new \FluxImporter\Schedules\TriggerEndpoint(
+                    $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
+                    $c->get(\FluxImporter\Schedules\RunnerJobs::class),
+                ),
         );
         $this->container->set(
             \FluxImporter\Cli\CronTokenCommand::class,

@@ -36,6 +36,7 @@ function stored( fields = {} ) {
 function open( schedule = null ) {
 	const onSaved = jest.fn();
 	const onClose = jest.fn();
+	const onTriggerChange = jest.fn();
 	render(
 		<ScheduleDialog
 			schedule={ schedule }
@@ -44,9 +45,10 @@ function open( schedule = null ) {
 			goTo={ jest.fn() }
 			onClose={ onClose }
 			onSaved={ onSaved }
+			onTriggerChange={ onTriggerChange }
 		/>
 	);
-	return { onSaved, onClose };
+	return { onSaved, onClose, onTriggerChange };
 }
 
 function fillNew() {
@@ -270,6 +272,159 @@ describe( 'ScheduleDialog', () => {
 		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
 			revision: 4,
 			notify: null,
+		} );
+	} );
+
+	describe( 'webhook trigger', () => {
+		const URL =
+			'https://example.test/wp-json/flux-importer/v1/schedules/trigger?id=a1';
+		const TOKEN = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456';
+		let writeText;
+
+		beforeEach( () => {
+			writeText = jest.fn( () => Promise.resolve() );
+			Object.defineProperty( window.navigator, 'clipboard', {
+				value: { writeText },
+				configurable: true,
+			} );
+			apiFetch.mockImplementation( ( { method } ) =>
+				Promise.resolve(
+					'DELETE' === method
+						? { revoked: true }
+						: { token: TOKEN, url: URL }
+				)
+			);
+		} );
+
+		it( 'has no trigger section before the schedule is saved', () => {
+			open();
+			expect( screen.queryByText( 'Webhook trigger' ) ).toBeNull();
+			expect(
+				screen.queryByRole( 'button', {
+					name: 'Create a trigger token',
+				} )
+			).toBeNull();
+		} );
+
+		it( 'creates a token, shows the URL and the token once, and focuses the token', async () => {
+			const { onTriggerChange } = open( stored() );
+			expect(
+				screen.getByText( 'No webhook can start this schedule yet.' )
+			).toBeInTheDocument();
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Create a trigger token' } )
+			);
+			const token = await screen.findByLabelText( 'Trigger token' );
+			expect( apiFetch.mock.calls[ 0 ][ 0 ] ).toMatchObject( {
+				path: '/flux-importer/v1/schedules/a1/trigger-token',
+				method: 'POST',
+			} );
+			expect( token ).toHaveValue( TOKEN );
+			expect( token ).toHaveAttribute( 'readonly' );
+			await waitFor( () => expect( token ).toHaveFocus() );
+			expect( screen.getByLabelText( 'Trigger URL' ) ).toHaveValue( URL );
+			expect(
+				screen.getByText( "Copy it now: it's shown only once." )
+			).toBeInTheDocument();
+			expect( onTriggerChange ).toHaveBeenCalled();
+		} );
+
+		it( 'shows the URL but no token when reopened, and copies the URL', async () => {
+			open( stored( { trigger: true, triggerUrl: URL } ) );
+			expect( screen.queryByLabelText( 'Trigger token' ) ).toBeNull();
+			expect(
+				screen.getByText(
+					'A token is set. It was shown once, when it was made; rotate it to get a new one.'
+				)
+			).toBeInTheDocument();
+			expect( screen.getByLabelText( 'Trigger URL' ) ).toHaveValue( URL );
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Copy the URL' } )
+			);
+			expect( await screen.findByText( 'URL copied.' ) ).toHaveAttribute(
+				'role',
+				'status'
+			);
+			expect( writeText ).toHaveBeenCalledWith( URL );
+		} );
+
+		it( 'copies the token, and says so when copying fails', async () => {
+			open( stored( { trigger: true, triggerUrl: URL } ) );
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Rotate the token' } )
+			);
+			await screen.findByLabelText( 'Trigger token' );
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Copy the token' } )
+			);
+			expect(
+				await screen.findByText( 'Token copied.' )
+			).toBeInTheDocument();
+			expect( writeText ).toHaveBeenCalledWith( TOKEN );
+			writeText.mockImplementation( () => Promise.reject( new Error() ) );
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Copy the token' } )
+			);
+			expect(
+				await screen.findByText(
+					"Couldn't copy. Select the text and copy it yourself."
+				)
+			).toBeInTheDocument();
+		} );
+
+		it( 'revokes the token only after a confirmation, then focuses Create', async () => {
+			const { onTriggerChange } = open(
+				stored( { trigger: true, triggerUrl: URL } )
+			);
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Revoke the token' } )
+			);
+			expect(
+				screen.getByText(
+					'Revoke the token? The service that uses it gets 401 from now on.'
+				)
+			).toBeInTheDocument();
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Keep the token' } )
+			);
+			expect( apiFetch ).not.toHaveBeenCalled();
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Revoke the token' } )
+			);
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Yes, revoke it' } )
+			);
+			const create = await screen.findByRole( 'button', {
+				name: 'Create a trigger token',
+			} );
+			expect( apiFetch.mock.calls[ 0 ][ 0 ] ).toMatchObject( {
+				path: '/flux-importer/v1/schedules/a1/trigger-token',
+				method: 'DELETE',
+			} );
+			await waitFor( () => expect( create ).toHaveFocus() );
+			expect( screen.queryByLabelText( 'Trigger URL' ) ).toBeNull();
+			expect( onTriggerChange ).toHaveBeenCalled();
+		} );
+
+		it( 'shows a refusal and keeps the state', async () => {
+			apiFetch.mockImplementation( () =>
+				Promise.reject( {
+					code: 'schedule_not_found',
+					message: 'Schedule not found',
+				} )
+			);
+			open( stored() );
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Create a trigger token' } )
+			);
+			expect(
+				await screen.findByText( 'Schedule not found', {
+					selector: '.components-notice__content',
+				} )
+			).toBeInTheDocument();
+			expect(
+				screen.getByText( 'No webhook can start this schedule yet.' )
+			).toBeInTheDocument();
 		} );
 	} );
 } );

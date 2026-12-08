@@ -17,6 +17,7 @@ use FluxImporter\Schedules\PauseWords;
 use FluxImporter\Schedules\RunVerdict;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
+use FluxImporter\Schedules\TriggerEndpoint;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\Problem;
@@ -64,6 +65,10 @@ final class SchedulesEndpoint extends BaseEndpoint
         $this->registerRoute($id, ['methods' => 'DELETE', 'callback' => [$this, 'delete']]);
         $this->registerRoute($id . '/run', ['methods' => 'POST', 'callback' => [$this, 'run']]);
         $this->registerRoute($id . '/runs', ['methods' => 'GET', 'callback' => [$this, 'runs']]);
+        // WordPress Task 29: the push trigger's token, made (or rotated) and revoked by an administrator.
+        $token = $id . '/trigger-token';
+        $this->registerRoute($token, ['methods' => 'POST', 'callback' => [$this, 'createTriggerToken']]);
+        $this->registerRoute($token, ['methods' => 'DELETE', 'callback' => [$this, 'revokeTriggerToken']]);
     }
 
     public function list(): WP_REST_Response
@@ -385,6 +390,55 @@ final class SchedulesEndpoint extends BaseEndpoint
     }
 
     /**
+     * `POST schedules/<id>/trigger-token` (WordPress Task 29; EmDash `createTriggerToken`): a new token for the
+     * schedule's push trigger, replacing any other (a rotation), with the trigger's URL. The token is answered once;
+     * only its SHA-256 is stored. Not a route edit: the revision stays, so an open edit dialog still saves.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function createTriggerToken(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = $this->routeParam($request, 'id');
+        $made = TriggerEndpoint::newToken();
+        $written = $this->writeTriggerHash($id, $made['hash']);
+        if ($written instanceof WP_Error) {
+            return $written;
+        }
+
+        return new WP_REST_Response(['token' => $made['token'], 'url' => TriggerEndpoint::url($id)], 201);
+    }
+
+    /**
+     * `DELETE schedules/<id>/trigger-token` (EmDash `revokeTriggerToken`): no trigger; every token answers 401.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function revokeTriggerToken(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $written = $this->writeTriggerHash($this->routeParam($request, 'id'), null);
+
+        return $written instanceof WP_Error ? $written : new WP_REST_Response(['revoked' => true]);
+    }
+
+    /**
+     * Sets the trigger's hash (null removes it) on the newest row, leaving the revision as it is.
+     */
+    private function writeTriggerHash(string $id, ?string $hash): ?WP_Error
+    {
+        for ($attempt = 0; $attempt < self::WRITE_ATTEMPTS; $attempt++) {
+            $row = $this->schedules->find($id);
+            if (null === $row) {
+                return $this->notFound();
+            }
+            if (null !== $this->schedules->write($id, (int) $row['version'], ['triggerTokenHash' => $hash])) {
+                return null;
+            }
+        }
+
+        return $this->error('conflict', 'The schedule kept changing; try again', 409);
+    }
+
+    /**
      * `GET schedules/<id>/runs` (WordPress Task 27, the run log): the schedule's last `RUNS_SHOWN` runs, newest first,
      * each `{jobId, at, outcome, counters, notified?}` as EmDash's `RunEntry`, and `alerts`, its emails about launches
      * that made no job, newest first. `notified` says who was emailed about the run's latest ending, and whether it
@@ -436,15 +490,21 @@ final class SchedulesEndpoint extends BaseEndpoint
     }
 
     /**
-     * What the routes show: the row without the storage version and `lastImport`, with the pause in words.
+     * What the routes show: the row without the storage version and `lastImport`, with the pause in words. A push
+     * trigger shows as `trigger` and its URL, never its token's hash (EmDash `viewOf`).
      *
      * @param  array<string, mixed> $row
      * @return array<string, mixed>
      */
     public static function view(array $row): array
     {
-        unset($row['version'], $row['lastImport']);
-        foreach (['missing', 'minRecords', 'notify'] as $key) {
+        $trigger = is_string($row['triggerTokenHash'] ?? null);
+        unset($row['version'], $row['lastImport'], $row['triggerTokenHash']);
+        if ($trigger) {
+            $row['trigger'] = true;
+            $row['triggerUrl'] = TriggerEndpoint::url((string) $row['id']);
+        }
+        foreach (['missing', 'minRecords', 'notify', 'lastTriggerAt'] as $key) {
             if (null === ($row[$key] ?? null)) {
                 // Shown only when set (EmDash `viewOf`).
                 unset($row[$key]);

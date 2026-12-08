@@ -7,10 +7,16 @@ import {
 	Spinner,
 	TextControl,
 } from '@wordpress/components';
-import { useEffect, useRef, useState } from '@wordpress/element';
+import { useEffect, useId, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
-import { createSchedule, getSchedule, updateSchedule } from './api.js';
+import {
+	createSchedule,
+	createTriggerToken,
+	getSchedule,
+	revokeTriggerToken,
+	updateSchedule,
+} from './api.js';
 import { clock, dayNames, fromCron, runsLabel, toCron } from './cron.js';
 
 /** `schedules/create`'s longest name. */
@@ -303,13 +309,14 @@ function NothingToSchedule( { onClose, goTo } ) {
  * `templateRevision` whenever the template changes (EmDash `ScheduleForm`).
  *
  * @param {Object}      props
- * @param {Object|null} props.initial   The schedule to edit; null creates one.
- * @param {Object[]}    props.templates The saved templates.
- * @param {Object[]}    props.sources   The saved sources.
- * @param {boolean}     props.required  Opened because the server asks for a missing setting.
- * @param {Function}    props.onStale   Reads the templates again.
- * @param {Function}    props.onClose   Closes the dialog.
- * @param {Function}    props.onSaved   Called with the saved schedule and whether it is new.
+ * @param {Object|null} props.initial         The schedule to edit; null creates one.
+ * @param {Object[]}    props.templates       The saved templates.
+ * @param {Object[]}    props.sources         The saved sources.
+ * @param {boolean}     props.required        Opened because the server asks for a missing setting.
+ * @param {Function}    props.onStale         Reads the templates again.
+ * @param {Function}    props.onClose         Closes the dialog.
+ * @param {Function}    props.onSaved         Called with the saved schedule and whether it is new.
+ * @param {Function}    props.onTriggerChange Called when the trigger's token is made or revoked.
  * @return {JSX.Element} The form.
  */
 function ScheduleForm( {
@@ -320,6 +327,7 @@ function ScheduleForm( {
 	onStale = () => {},
 	onClose,
 	onSaved,
+	onTriggerChange = () => {},
 } ) {
 	const [ base, setBase ] = useState( initial );
 	const [ form, setForm ] = useState( () => initialForm( initial ) );
@@ -907,6 +915,13 @@ function ScheduleForm( {
 					] }
 				/>
 			</fieldset>
+			{ null === base ? null : (
+				<TriggerSection
+					schedule={ base }
+					disabled={ busy }
+					onChange={ onTriggerChange }
+				/>
+			) }
 			{ changed ? (
 				<div
 					className="notice notice-error inline flux-imports-notice"
@@ -963,18 +978,279 @@ function ScheduleForm( {
 }
 
 /**
+ * A read-only value with a Copy button beside it; the help goes below both.
+ *
+ * @param {Object}   props
+ * @param {string}   props.label     The field's label.
+ * @param {string}   props.value     The value.
+ * @param {string}   props.copyLabel The Copy button's accessible name.
+ * @param {string}   props.help      What the field's help says.
+ * @param {Object}   props.fieldRef  A ref to the field's wrapper, to focus its input.
+ * @param {Function} props.onCopy    Copies the value.
+ * @return {JSX.Element} The field.
+ */
+function CopyField( { label, value, copyLabel, help, fieldRef, onCopy } ) {
+	const helpId = useId();
+	return (
+		<div className="flux-imports-copy" ref={ fieldRef }>
+			<div className="flux-imports-copy__row">
+				<div className="flux-imports-copy__field">
+					<TextControl
+						__nextHasNoMarginBottom
+						label={ label }
+						value={ value }
+						readOnly
+						spellCheck={ false }
+						autoComplete="off"
+						aria-describedby={ helpId }
+						onChange={ () => {} }
+						onFocus={ ( e ) => e.target.select() }
+					/>
+				</div>
+				<Button
+					variant="secondary"
+					aria-label={ copyLabel }
+					onClick={ onCopy }
+				>
+					{ __( 'Copy', 'flux-importer' ) }
+				</Button>
+			</div>
+			<p id={ helpId } className="flux-imports-dialog__note">
+				{ help }
+			</p>
+		</div>
+	);
+}
+
+/**
+ * The push trigger of a saved schedule (WordPress Task 29; EmDash `TriggerSection`): its URL, and
+ * a token shown once, when it is made or rotated, each with a Copy button. The token calls change
+ * no field the form edits, so they apply at once, without Save, and leave the schedule's revision
+ * as it is. Focus follows the change: to the new token, or to Create after a revoke, which asks
+ * first.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.schedule The saved schedule.
+ * @param {boolean}  props.disabled While the form is saving.
+ * @param {Function} props.onChange Called after the token is made or revoked.
+ * @return {JSX.Element} The section.
+ */
+function TriggerSection( { schedule, disabled, onChange } ) {
+	const id = schedule.id;
+	const [ set, setSet ] = useState( true === schedule.trigger );
+	const [ url, setUrl ] = useState( schedule.triggerUrl ?? '' );
+	const [ token, setToken ] = useState( null );
+	const [ working, setWorking ] = useState( null );
+	const [ confirming, setConfirming ] = useState( false );
+	const [ copied, setCopied ] = useState( '' );
+	const [ failure, setFailure ] = useState( null );
+	const [ focus, setFocus ] = useState( null );
+	const tokenRef = useRef( null );
+	const createRef = useRef( null );
+	useEffect( () => {
+		if ( 'token' === focus ) {
+			tokenRef.current?.querySelector( 'input' )?.focus();
+		}
+		if ( 'create' === focus ) {
+			createRef.current?.focus();
+		}
+	}, [ focus ] );
+
+	const act = async ( action ) => {
+		setWorking( action );
+		setFailure( null );
+		setCopied( '' );
+		setFocus( null );
+		try {
+			if ( 'create' === action ) {
+				const reply = await createTriggerToken( id );
+				setToken( reply.token );
+				setUrl( reply.url );
+				setSet( true );
+				setFocus( 'token' );
+			} else {
+				await revokeTriggerToken( id );
+				setToken( null );
+				setSet( false );
+				setFocus( 'create' );
+			}
+			setConfirming( false );
+			onChange();
+		} catch ( e ) {
+			setFailure( e );
+		} finally {
+			setWorking( null );
+		}
+	};
+	const copy = async ( text, done ) => {
+		try {
+			await window.navigator.clipboard.writeText( text );
+			setCopied( done );
+		} catch {
+			setCopied(
+				__(
+					"Couldn't copy. Select the text and copy it yourself.",
+					'flux-importer'
+				)
+			);
+		}
+	};
+	const off = disabled || null !== working;
+
+	return (
+		<fieldset className="flux-imports-dialog__group">
+			<legend>{ __( 'Webhook trigger', 'flux-importer' ) }</legend>
+			{ set ? (
+				<>
+					<p className="flux-imports-dialog__note">
+						{ __(
+							'Give this URL and token to a service that can call a webhook. Keep the token secret; it can start this schedule.',
+							'flux-importer'
+						) }
+					</p>
+					<CopyField
+						label={ __( 'Trigger URL', 'flux-importer' ) }
+						value={ url }
+						copyLabel={ __( 'Copy the URL', 'flux-importer' ) }
+						help={ `${ __(
+							"Send a POST with the token in the X-Flux-Trigger-Token header; any body is ignored. The schedule starts shortly after, at most once a minute. If it's already running, the answer is 409: try again once the run has ended.",
+							'flux-importer'
+						) } ${ __(
+							'If a security plugin or firewall limits the REST API, let this URL through, or the webhook gets its refusal.',
+							'flux-importer'
+						) }` }
+						onCopy={ () =>
+							copy( url, __( 'URL copied.', 'flux-importer' ) )
+						}
+					/>
+					{ null === token ? (
+						<p className="flux-imports-dialog__note">
+							{ __(
+								'A token is set. It was shown once, when it was made; rotate it to get a new one.',
+								'flux-importer'
+							) }
+						</p>
+					) : (
+						<CopyField
+							label={ __( 'Trigger token', 'flux-importer' ) }
+							value={ token }
+							copyLabel={ __(
+								'Copy the token',
+								'flux-importer'
+							) }
+							help={ __(
+								"Copy it now: it's shown only once.",
+								'flux-importer'
+							) }
+							fieldRef={ tokenRef }
+							onCopy={ () =>
+								copy(
+									token,
+									__( 'Token copied.', 'flux-importer' )
+								)
+							}
+						/>
+					) }
+					<p role="status" className="flux-imports-dialog__note">
+						{ copied }
+					</p>
+					{ confirming ? (
+						<div className="flux-imports-confirm">
+							<p>
+								{ __(
+									'Revoke the token? The service that uses it gets 401 from now on.',
+									'flux-importer'
+								) }
+							</p>
+							<div className="flux-imports-dialog__buttons">
+								<Button
+									variant="primary"
+									isDestructive
+									isBusy={ 'revoke' === working }
+									disabled={ off }
+									onClick={ () => act( 'revoke' ) }
+								>
+									{ __( 'Yes, revoke it', 'flux-importer' ) }
+								</Button>
+								<Button
+									variant="secondary"
+									disabled={ off }
+									onClick={ () => setConfirming( false ) }
+								>
+									{ __( 'Keep the token', 'flux-importer' ) }
+								</Button>
+							</div>
+						</div>
+					) : (
+						<div className="flux-imports-dialog__buttons">
+							<Button
+								variant="secondary"
+								isBusy={ 'create' === working }
+								disabled={ off }
+								onClick={ () => act( 'create' ) }
+							>
+								{ __( 'Rotate the token', 'flux-importer' ) }
+							</Button>
+							<Button
+								variant="secondary"
+								isDestructive
+								disabled={ off }
+								onClick={ () => setConfirming( true ) }
+							>
+								{ __( 'Revoke the token', 'flux-importer' ) }
+							</Button>
+						</div>
+					) }
+				</>
+			) : (
+				<>
+					<p className="flux-imports-dialog__note">
+						{ __(
+							'No webhook can start this schedule yet.',
+							'flux-importer'
+						) }
+					</p>
+					<div>
+						<Button
+							ref={ createRef }
+							variant="secondary"
+							isBusy={ 'create' === working }
+							disabled={ off }
+							onClick={ () => act( 'create' ) }
+						>
+							{ __( 'Create a trigger token', 'flux-importer' ) }
+						</Button>
+					</div>
+				</>
+			) }
+			{ null === failure ? null : (
+				<Notice status="error" isDismissible={ false }>
+					{ failure?.message ||
+						__(
+							'The trigger token could not be changed.',
+							'flux-importer'
+						) }
+				</Notice>
+			) }
+		</fieldset>
+	);
+}
+
+/**
  * Create or edit a schedule (EmDash `home/schedules/ScheduleDialog.tsx`, without the fields
  * later slices add). Without a template or a source, it says what to create first.
  *
  * @param {Object}      props
- * @param {Object|null} props.schedule  The schedule to edit; null creates one.
- * @param {Object}      props.templates The templates, from `useList`.
- * @param {Object}      props.sources   The URL sources, from `useList`.
- * @param {Function}    props.goTo      Opens a tab.
- * @param {boolean}     props.required  Opened because the server asks for a missing setting:
- *                                      the select starts with that error, focused.
- * @param {Function}    props.onClose   Closes the dialog.
- * @param {Function}    props.onSaved   Called with the saved schedule and whether it is new.
+ * @param {Object|null} props.schedule        The schedule to edit; null creates one.
+ * @param {Object}      props.templates       The templates, from `useList`.
+ * @param {Object}      props.sources         The URL sources, from `useList`.
+ * @param {Function}    props.goTo            Opens a tab.
+ * @param {boolean}     props.required        Opened because the server asks for a missing setting:
+ *                                            the select starts with that error, focused.
+ * @param {Function}    props.onClose         Closes the dialog.
+ * @param {Function}    props.onSaved         Called with the saved schedule and whether it is new.
+ * @param {Function}    props.onTriggerChange Called when the trigger's token is made or revoked,
+ *                                            which applies at once, without Save.
  * @return {JSX.Element} The dialog.
  */
 export function ScheduleDialog( {
@@ -985,6 +1261,7 @@ export function ScheduleDialog( {
 	required = false,
 	onClose,
 	onSaved,
+	onTriggerChange,
 } ) {
 	let body;
 	if ( 'ready' !== templates.status || 'ready' !== sources.status ) {
@@ -1020,6 +1297,7 @@ export function ScheduleDialog( {
 				onStale={ templates.refresh ?? templates.retry }
 				onClose={ onClose }
 				onSaved={ onSaved }
+				onTriggerChange={ onTriggerChange }
 			/>
 		);
 	}

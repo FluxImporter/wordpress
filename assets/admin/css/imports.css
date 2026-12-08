@@ -221,6 +221,56 @@
 	font-weight: 600;
 }
 
+/* A line in a group: a hint, a state or a status (hidden while empty). */
+.flux-imports-dialog__note {
+	margin: 0;
+	color: #50575e;
+}
+
+.flux-imports-dialog__note:empty {
+	display: none;
+}
+
+/* Buttons in a row, wrapping when narrow (Rotate and Revoke). */
+.flux-imports-dialog__buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+/* A read-only value, its Copy button beside it and the hint below. */
+.flux-imports-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+
+.flux-imports-copy__row {
+	display: flex;
+	align-items: flex-end;
+	gap: 8px;
+}
+
+.flux-imports-copy__field {
+	flex: 1;
+	min-width: 0;
+}
+
+/* An inline confirmation of a destructive step (Revoke the token). */
+.flux-imports-confirm {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 12px;
+	border: 1px solid #d63638;
+	border-radius: 4px;
+}
+
+.flux-imports-confirm p {
+	margin: 0;
+}
+
 .flux-imports-dialog .has-error .components-base-control__help {
 	color: #b32d2e;
 }
