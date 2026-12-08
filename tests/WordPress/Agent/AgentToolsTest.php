@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Agent;
 
+use FluxImporter\Agent\Abilities;
+use FluxImporter\Agent\AgentAccess;
 use FluxImporter\Agent\AgentError;
 use FluxImporter\Agent\AgentTools;
 use FluxImporter\Agent\ToolCatalog;
@@ -353,11 +355,16 @@ final class AgentToolsTest extends TestCase
     public function test_the_abilities_exist_only_where_wordpress_has_the_api(): void
     {
         if (! function_exists('wp_get_ability')) {
-            // WordPress 6.5 to 6.8: no Abilities API, and nothing fatal; REST and WP-CLI serve agents.
+            // WordPress 6.5 to 6.8: no Abilities API, and nothing fatal even with access on; REST and WP-CLI serve.
             self::assertFalse(function_exists('wp_register_ability'));
+            $this->turnOn();
+            self::abilities()->registerCategory();
+            self::abilities()->registerAbilities();
             self::assertSame(200, $this->call('POST', '/agent/list_templates', [])->get_status());
             return;
         }
+        $this->turnOn();
+        self::register();
         foreach (ToolCatalog::tools() as $tool => $spec) {
             $ability = wp_get_ability($spec['ability']);
             self::assertNotNull($ability, $spec['ability']);
@@ -402,6 +409,96 @@ final class AgentToolsTest extends TestCase
         $denied = wp_get_ability('flux-importer/list-templates')->execute([]);
         remove_filter('doing_it_wrong_trigger_error', '__return_false');
         self::assertInstanceOf(WP_Error::class, $denied);
+        self::unregister();
+    }
+
+    public function test_the_abilities_are_registered_only_while_agent_access_is_on(): void
+    {
+        $access = Plugin::getInstance()->container()->get(AgentAccess::class);
+        if (! function_exists('wp_get_ability')) {
+            self::assertFalse($access->view()['available']);
+            self::assertSame(AgentAccess::OFF, $access->state());
+            return;
+        }
+        // Off by default, and after an upgrade: no setting and no opt-in.
+        self::assertSame(AgentAccess::OFF, $access->state());
+        self::register();
+        self::assertNull(wp_get_ability('flux-importer/dry-run'));
+
+        // On: the Settings route turns it on and opts in to the tools as they are.
+        $this->turnOn();
+        self::assertSame(ToolCatalog::hash(), get_option(AgentAccess::OPTION));
+        self::register();
+        self::assertNotNull(wp_get_ability('flux-importer/dry-run'));
+
+        // The tools changed since the opt-in: off until an administrator turns it on again.
+        update_option(AgentAccess::OPTION, hash('sha256', 'the tools of an older release'));
+        self::assertSame(AgentAccess::TOOLS_CHANGED, $access->state());
+        $view = $this->call('GET', '/settings')->get_data()['data'];
+        self::assertFalse($view['values']['agent']['enabled']);
+        self::assertSame(AgentAccess::TOOLS_CHANGED, $view['agent']['state']);
+        self::register();
+        self::assertNull(wp_get_ability('flux-importer/dry-run'));
+
+        // The filter decides last, both ways.
+        add_filter(AgentAccess::FILTER, '__return_true');
+        self::register();
+        self::assertNotNull(wp_get_ability('flux-importer/dry-run'));
+        remove_filter(AgentAccess::FILTER, '__return_true');
+        $this->turnOn();
+        add_filter(AgentAccess::FILTER, '__return_false');
+        self::register();
+        self::assertNull(wp_get_ability('flux-importer/dry-run'));
+        remove_filter(AgentAccess::FILTER, '__return_false');
+
+        // The REST route and WP-CLI are not gated (Ruling 64), with access off as here.
+        $this->call('PATCH', '/settings', ['agent' => ['enabled' => false]]);
+        self::assertFalse(get_option(AgentAccess::OPTION));
+        self::assertSame(200, $this->call('POST', '/agent/list_templates', [])->get_status());
+        self::unregister();
+    }
+
+    /**
+     * Turns agent access on as an administrator does, through the Settings route.
+     */
+    private function turnOn(): void
+    {
+        $on = $this->call('PATCH', '/settings', ['agent' => ['enabled' => true]]);
+        self::assertSame(200, $on->get_status(), (string) wp_json_encode($on->get_data()));
+        self::assertSame(AgentAccess::ON, $on->get_data()['data']['agent']['state']);
+    }
+
+    private static function abilities(): Abilities
+    {
+        return Plugin::getInstance()->container()->get(Abilities::class);
+    }
+
+    /**
+     * Registers the abilities again as `wp_abilities_api_init` would, after removing any this process registered:
+     * the registry is built once per request, and each test changes what access allows.
+     */
+    private static function register(): void
+    {
+        global $wp_current_filter;
+        wp_get_abilities();
+        self::unregister();
+        if (! wp_has_ability_category(Abilities::CATEGORY)) {
+            $wp_current_filter[] = 'wp_abilities_api_categories_init';
+            self::abilities()->registerCategory();
+            array_pop($wp_current_filter);
+        }
+        $wp_current_filter[] = 'wp_abilities_api_init';
+        self::abilities()->registerAbilities();
+        array_pop($wp_current_filter);
+    }
+
+    private static function unregister(): void
+    {
+        foreach (ToolCatalog::tools() as $spec) {
+            if (wp_has_ability($spec['ability'])) {
+                wp_unregister_ability($spec['ability']);
+            }
+        }
     }
 
     /**

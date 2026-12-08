@@ -305,6 +305,62 @@ try {
 		return 'chunk size 2 persisted; Advanced tab renders';
 	} );
 
+	// Task 19 fix round 1 (Ruling 64): agent access is off until an administrator turns it on; on, the tab lists
+	// the 8 tools; saved and reloaded, it stays on; turned off again at the end.
+	await step( page, 'settings-agent-access', async () => {
+		const box = () => settingsApp().getByLabel( 'Let AI agents use the import tools' );
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, { waitUntil: 'networkidle' } );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
+		await page.waitForTimeout( 800 );
+		const before = await rest( 'GET', 'settings' );
+		if ( 'off' !== before.body?.data?.agent?.state || ( await box().isChecked() ) ) {
+			throw new Error( 'agent access was not off: ' + JSON.stringify( before.body?.data?.agent ).slice( 0, 200 ) );
+		}
+		let t = await settingsApp().innerText();
+		if ( ! /whatever this setting says/.test( t ) || /flux-importer\/dry-run/.test( t ) ) {
+			throw new Error( 'the off state is wrong: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+		await box().check();
+		await page.waitForTimeout( 300 );
+		t = await settingsApp().innerText();
+		const listed = [ 'list-templates', 'get-template', 'list-sources', 'list-schedules', 'dry-run', 'start-import',
+			'next-batch', 'import-status' ].filter( ( n ) => t.includes( `flux-importer/${ n }` ) );
+		if ( 8 !== listed.length ) {
+			throw new Error( `the tab lists ${ listed.length } of the 8 tools` );
+		}
+		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+		await page.waitForTimeout( 2000 );
+		await page.reload( { waitUntil: 'networkidle' } );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
+		await page.waitForTimeout( 800 );
+		if ( ! ( await box().isChecked() ) ) {
+			throw new Error( 'agent access did not stay on after a reload' );
+		}
+		const on = await rest( 'GET', 'settings' );
+		if ( 'on' !== on.body?.data?.agent?.state ) {
+			throw new Error( 'the server does not say on: ' + JSON.stringify( on.body?.data?.agent ).slice( 0, 200 ) );
+		}
+		await shot( page, `settings-agent-access-on-1280-${ SCHEME }` );
+		await page.setViewportSize( { width: 390, height: 900 } );
+		await page.waitForTimeout( 500 );
+		const wide = await page.evaluate( () => document.documentElement.scrollWidth > window.innerWidth + 1 );
+		await shot( page, `settings-agent-access-on-390-${ SCHEME }` );
+		await page.setViewportSize( { width: 1500, height: 1100 } );
+		if ( wide ) {
+			throw new Error( 'the Advanced tab scrolls sideways at 390 px' );
+		}
+		await box().uncheck();
+		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+		await page.waitForTimeout( 2000 );
+		const off = await rest( 'GET', 'settings' );
+		if ( 'off' !== off.body?.data?.agent?.state ) {
+			throw new Error( 'agent access did not turn off' );
+		}
+		return 'off by default; on lists the 8 tools and survives a reload; off again';
+	} );
+
 	await step( page, 'settings-ai-bad-key', async () => {
 		await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
 		await page.waitForTimeout( 800 );

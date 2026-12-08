@@ -30,6 +30,8 @@ final class AgentViews
     public const SITE_PATH = '[site]';
     public const INTERNAL_JOB_MESSAGE = 'An unexpected error stopped the batch; the next call retries it';
     public const INTERNAL_RECORD_MESSAGE = 'An unexpected error';
+    /** A call that failed in an unexpected way (EmDash's `INTERNAL_ERROR`): nothing about why reaches the agent. */
+    public const INTERNAL_CALL_MESSAGE = 'An unexpected error stopped the call; calling again is safe';
 
     /** A staged or part file's name (`StagedFiles`): 128 random bits in hex. */
     private const STAGED_NAME = '/[0-9a-f]{32}(?:\.part)?/i';
@@ -170,14 +172,20 @@ final class AgentViews
     }
 
     /**
-     * Staged file names become `[staged file]`, and the site's own paths `[site]`, as EmDash replaces upload IDs.
+     * Staged file names become `[staged file]`, and the site's own paths (ABSPATH, the content and uploads folders)
+     * `[site]`, as EmDash replaces upload IDs.
      */
     public static function redact(string $text): string
     {
         $text = (string) preg_replace(self::STAGED_NAME, self::STAGED_FILE, $text);
         $paths = [];
+        $values = [];
         foreach (['WP_CONTENT_DIR', 'ABSPATH'] as $constant) {
-            $value = defined($constant) ? constant($constant) : null;
+            $values[] = defined($constant) ? constant($constant) : null;
+        }
+        // An uploads folder moved outside them (`UPLOADS`, the `upload_dir` filter) holds the staged files too.
+        $values[] = function_exists('wp_upload_dir') ? (wp_upload_dir(null, false)['basedir'] ?? null) : null;
+        foreach ($values as $value) {
             $path = is_string($value) ? rtrim($value, '/\\') : '';
             if (strlen($path) > 1) {
                 $paths[] = $path;

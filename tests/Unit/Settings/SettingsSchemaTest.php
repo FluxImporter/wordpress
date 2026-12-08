@@ -15,6 +15,8 @@ final class SettingsSchemaTest extends TestCase
             'general'        => ['chunk_size' => 50, 'last_import_columns' => []],
             'queue'          => ['redis_host' => '', 'redis_port' => 6379, 'redis_password' => ''],
             'ai'             => ['provider' => '', 'api_key' => '', 'model' => '', 'instructions' => ''],
+            // Task 19 fix round 1 (Ruling 64): agent access is off until an administrator turns it on.
+            'agent'          => ['enabled' => false],
         ], (new SettingsSchema())->defaults());
     }
 

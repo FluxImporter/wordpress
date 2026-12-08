@@ -95,16 +95,23 @@ final class AgentTools
         }
         $input = self::input($tool, $input);
 
-        return match ($tool) {
-            'list_templates' => $this->listTemplates($input),
-            'get_template' => $this->getTemplate($input),
-            'list_sources' => $this->listSources($input),
-            'list_schedules' => $this->listSchedules($input),
-            'dry_run' => $this->dryRun($input),
-            'start_import' => $this->startImport($input),
-            'next_batch' => $this->nextBatch($input),
-            default => $this->importStatus($input),
-        };
+        try {
+            return match ($tool) {
+                'list_templates' => $this->listTemplates($input),
+                'get_template' => $this->getTemplate($input),
+                'list_sources' => $this->listSources($input),
+                'list_schedules' => $this->listSchedules($input),
+                'dry_run' => $this->dryRun($input),
+                'start_import' => $this->startImport($input),
+                'next_batch' => $this->nextBatch($input),
+                default => $this->importStatus($input),
+            };
+        } catch (AgentError $e) {
+            throw $e;
+        } catch (Throwable) {
+            // Review M2 (EmDash's `agentError`): an unexpected failure is `internal_error`, never a fatal or its text.
+            throw new AgentError('internal_error', AgentViews::INTERNAL_CALL_MESSAGE, 500);
+        }
     }
 
     /**
@@ -207,8 +214,10 @@ final class AgentTools
      */
     private function listSchedules(array $input): array
     {
+        // One page of rows first, so each schedule's runs are read for that page only (review M5).
+        $page = self::page($this->schedules->all(), $input['cursor'] ?? null, self::SCHEDULE_PAGE);
         $items = [];
-        foreach ($this->schedules->all() as $row) {
+        foreach ($page['items'] as $row) {
             $item = [
                 'id' => (string) $row['id'],
                 'name' => (string) $row['name'],
@@ -247,8 +256,9 @@ final class AgentTools
             $item['updatedAt'] = $row['updatedAt'];
             $items[] = $item;
         }
+        $page['items'] = $items;
 
-        return self::page($items, $input['cursor'] ?? null, self::SCHEDULE_PAGE);
+        return $page;
     }
 
     /**
@@ -556,8 +566,9 @@ final class AgentTools
     /**
      * One page of `$items` from the offset `$cursor` gives.
      *
-     * @param  list<array<string, mixed>> $items
-     * @return array{items: list<array<string, mixed>>, cursor?: string, hasMore: bool}
+     * @template T
+     * @param  list<T> $items
+     * @return array{items: list<T>, cursor?: string, hasMore: bool}
      * @throws AgentError `invalid_cursor`.
      */
     private static function page(array $items, mixed $cursor, int $size): array

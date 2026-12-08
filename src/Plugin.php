@@ -435,6 +435,7 @@ final class Plugin
                     $c->get(\FluxImporter\Settings\SettingsSchema::class),
                     $c->get(\FluxImporter\Settings\SettingsStore::class),
                     $c->get(\FluxImporter\Settings\SettingsValidator::class),
+                    $c->get(\FluxImporter\Agent\AgentAccess::class),
                 ),
         );
 
@@ -716,6 +717,12 @@ final class Plugin
     private function registerAgentServices(): void
     {
         $this->container->set(
+            \FluxImporter\Agent\AgentAccess::class,
+            static fn (Container $c): \FluxImporter\Agent\AgentAccess => new \FluxImporter\Agent\AgentAccess(
+                $c->get(\FluxImporter\Settings\SettingsStore::class),
+            ),
+        );
+        $this->container->set(
             \FluxImporter\Agent\AgentTools::class,
             static fn (Container $c): \FluxImporter\Agent\AgentTools => new \FluxImporter\Agent\AgentTools(
                 $c->get(\FluxImporter\Jobs\JobRunner::class),
@@ -732,7 +739,10 @@ final class Plugin
             $c->get(\FluxImporter\Agent\AgentTools::class);
         $this->container->set(
             \FluxImporter\Agent\Abilities::class,
-            static fn (Container $c): \FluxImporter\Agent\Abilities => new \FluxImporter\Agent\Abilities($tools($c)),
+            static fn (Container $c): \FluxImporter\Agent\Abilities => new \FluxImporter\Agent\Abilities(
+                $tools($c),
+                $c->get(\FluxImporter\Agent\AgentAccess::class),
+            ),
         );
         $this->container->set(
             \FluxImporter\Api\Endpoints\AgentEndpoint::class,

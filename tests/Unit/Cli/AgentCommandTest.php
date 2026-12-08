@@ -68,6 +68,16 @@ final class AgentCommandTest extends TestCase
         self::assertTrue($read);
     }
 
+    public function test_input_without_a_value_is_refused(): void
+    {
+        try {
+            (new AgentCommand(self::refusingTools()))(['list_templates'], ['input' => true]);
+            self::fail('the command went on');
+        } catch (WpCliExit $e) {
+            self::assertStringStartsWith('[invalid_input] --input takes a JSON object', $e->getMessage());
+        }
+    }
+
     /**
      * Tools that refuse before they read anything, so they need no repositories.
      *

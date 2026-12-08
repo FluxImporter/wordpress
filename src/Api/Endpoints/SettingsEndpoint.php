@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Api\Endpoints;
 
+use FluxImporter\Agent\AgentAccess;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Settings\SettingsSchema;
 use FluxImporter\Settings\SettingsStore;
@@ -17,7 +18,8 @@ final class SettingsEndpoint extends BaseEndpoint
     public function __construct(
         private readonly SettingsSchema $schema,
         private readonly SettingsStore $store,
-        private readonly SettingsValidator $validator
+        private readonly SettingsValidator $validator,
+        private readonly ?AgentAccess $agent = null
     ) {
     }
 
@@ -49,6 +51,13 @@ final class SettingsEndpoint extends BaseEndpoint
         }
 
         $this->store->update($this->validator->coerce($patch));
+        // Ruling 64: turning agent access on opts in to the tools as they are now; turning it off forgets that.
+        $agent = is_array($patch['agent'] ?? null) ? ($patch['agent']['enabled'] ?? null) : null;
+        if (true === $agent) {
+            $this->agent?->consent();
+        } elseif (false === $agent) {
+            $this->agent?->revoke();
+        }
         return $this->success($this->envelope());
     }
 
@@ -56,13 +65,17 @@ final class SettingsEndpoint extends BaseEndpoint
     {
         unset($request);
         $this->store->reset();
+        $this->agent?->revoke();
         return $this->success($this->envelope());
     }
 
     /**
-     * Effective values with every secret removed, plus what is locked and which secrets are set.
+     * Effective values with every secret removed, plus what is locked and which secrets are set. Agent access
+     * (Ruling 64) reads on only while its opt-in names the current tools, and `agent` says why it is off and lists
+     * the tools.
      *
-     * @return array{values: array<string, array<string, mixed>>, locked: list<string>, secrets: array<string, bool>}
+     * @return array{values: array<string, array<string, mixed>>, locked: list<string>, secrets: array<string, bool>,
+     *     agent?: array<string, mixed>}
      */
     private function envelope(): array
     {
@@ -71,10 +84,16 @@ final class SettingsEndpoint extends BaseEndpoint
             [$section, $name] = SettingsSchema::parts($key);
             unset($values[$section][$name]);
         }
-        return [
+        $envelope = [
             'values'  => $values,
             'locked'  => $this->store->locked(),
             'secrets' => $this->store->secretsSet(),
         ];
+        if (null !== $this->agent) {
+            $agent = $this->agent->view();
+            $envelope['values']['agent']['enabled'] = AgentAccess::ON === $agent['state'];
+            $envelope['agent'] = $agent;
+        }
+        return $envelope;
     }
 }

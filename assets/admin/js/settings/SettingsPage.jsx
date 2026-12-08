@@ -47,10 +47,11 @@ function renderTab( tab, tabProps ) {
  * @param {Object}   props.values  Effective values from the server, nested by section.
  * @param {string[]} props.locked  Dotted keys defined by wp-config constants.
  * @param {Object}   props.secrets Dotted secret key => whether a value is saved.
+ * @param {Object}   [props.agent] The agent access view, or null.
  * @param {Function} props.onSave  `( patch )`; resolves with the new envelope.
  * @param {Function} props.onReset `()`; resolves with the defaults envelope.
  */
-function SettingsForm( { values, locked, secrets, onSave, onReset } ) {
+function SettingsForm( { values, locked, secrets, agent, onSave, onReset } ) {
 	const [ draft, setDraft ] = useState( values );
 	const [ busy, setBusy ] = useState( false );
 	const [ fieldErrors, setFieldErrors ] = useState( {} );
@@ -103,6 +104,7 @@ function SettingsForm( { values, locked, secrets, onSave, onReset } ) {
 		postTypes: window.fluxImporterMain?.postTypes ?? [],
 		locked,
 		secrets,
+		agent,
 		fieldErrors,
 		onChange: setField,
 		onResetRequest: () => setConfirmingReset( true ),
@@ -200,8 +202,17 @@ function SettingsForm( { values, locked, secrets, onSave, onReset } ) {
  * only exists once there is something to edit.
  */
 export function SettingsPage() {
-	const { phase, values, locked, secrets, error, save, reset, reload } =
-		useSettings();
+	const {
+		phase,
+		values,
+		locked,
+		secrets,
+		agent,
+		error,
+		save,
+		reset,
+		reload,
+	} = useSettings();
 
 	if ( SETTINGS_PHASES.LOADING === phase ) {
 		return (
@@ -233,6 +244,7 @@ export function SettingsPage() {
 			values={ values }
 			locked={ locked }
 			secrets={ secrets }
+			agent={ agent }
 			onSave={ save }
 			onReset={ reset }
 		/>

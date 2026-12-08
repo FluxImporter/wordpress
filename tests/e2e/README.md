@@ -1,8 +1,10 @@
 # Browser end-to-end walk
 
 `run.mjs` drives the plugin through a real WordPress admin in Chromium: the
-Settings screen (chunk size, the range error, the AI tab against a stubbed
-provider, reset), then the New import wizard
+Settings screen (chunk size, the range error, AI agent access on the Advanced
+tab, which is off until turned on, lists the 8 agent tools once on, stays on
+after a reload and is turned off again, at 1280 and 390 px; the AI tab against a
+stubbed provider, reset), then the New import wizard
 (`admin.php?page=flux-importer&view=new`). The Imports screen has no
 `fluxImporterMain`, so the walk reads the REST root and nonce from the Settings
 page and adds `window.__fluxRest()` to every page for its own REST calls.

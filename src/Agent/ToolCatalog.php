@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Agent;
 
+use stdClass;
+
 /**
  * The eight agent tools (parity slice 14, spec D2, D6), EmDash's `MCP_TOOLS` (`plugin/mcp.ts`): each tool's ability
  * name, description, annotations and input schema. The inputs are EmDash's (`docs/shared/fixtures/
@@ -169,6 +171,16 @@ final class ToolCatalog
         };
     }
 
+    /**
+     * The SHA-256 of every tool's name, ability, description, annotations and input schema: what an administrator
+     * opts in to (`AgentAccess`). Any change to them needs the opt-in again, as EmDash's consent snapshot does
+     * (`plugin/mcp.ts`, spec F3). Labels, which are translated, are not part of it.
+     */
+    public static function hash(): string
+    {
+        return hash('sha256', (string) wp_json_encode(self::tools(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
+
     public static function has(string $tool): bool
     {
         return array_key_exists($tool, self::tools());
@@ -220,8 +232,8 @@ final class ToolCatalog
         if ([] !== $required) {
             $input['required'] = $required;
         } else {
-            // A call with no input is an empty object (WP_Ability::normalize_input reads `default`).
-            $input['default'] = [];
+            // A call with no input is an empty object (WP_Ability::normalize_input reads `default`); `{}` in JSON.
+            $input['default'] = new stdClass();
         }
         if ($strict) {
             $input['additionalProperties'] = false;
