@@ -143,11 +143,15 @@ final class MediaImporterTest extends TestCase
             self::assertNull($result->attachmentId, $path);
             self::assertSame('media_type_not_allowed', $result->warning['code'] ?? null, $path);
         }
+        // A network can narrow the types its sites accept (`upload_filetypes`; wp-env's network takes images only).
+        $network = static fn (mixed $types): mixed => is_string($types) ? $types . ' pdf' : $types;
+        add_filter('site_option_upload_filetypes', $network);
         $pdf = $media->fromUrl($this->server->url('/manual.pdf'), null, false, 0);
         self::assertSame('media_type_not_allowed', $pdf->warning['code'] ?? null, 'an image mapping takes images only');
         self::assertStringContainsString('application/pdf', (string) ($pdf->warning['message'] ?? ''));
 
         $file = $media->fromUrl($this->server->url('/manual.pdf'), null, false, 0, 'file');
+        remove_filter('site_option_upload_filetypes', $network);
         self::assertNull($file->warning, (string) wp_json_encode($file->warning));
         self::assertSame('application/pdf', get_post_mime_type((int) $file->attachmentId));
     }

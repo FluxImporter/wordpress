@@ -208,7 +208,9 @@ if (! class_exists('wpdb')) {
     class wpdb
     {
         public string $prefix = 'wp_';
+        public string $base_prefix = 'wp_';
         public string $options = 'wp_options';
+        public string $blogs = 'wp_blogs';
 
         /** @var (\Closure(string, array<string, mixed>): void)|null Runs before each update; a test may throw. */
         public ?\Closure $onUpdate = null;
@@ -235,13 +237,14 @@ if (! class_exists('wpdb')) {
         }
 
         /**
-         * Records the SQL and claims success. The stub parses nothing here, so a caller
-         * asserts on what was asked for rather than on any effect it had.
+         * Records the SQL and claims success: one row for a statement that writes rows, as wpdb counts them, and true
+         * for any other. The stub parses nothing here, so a caller asserts on what was asked for rather than on any
+         * effect it had.
          */
-        public function query(string $query): bool
+        public function query(string $query): bool|int
         {
             $GLOBALS['wp_test_calls']['wpdb_query'][] = $query;
-            return true;
+            return 1 === preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $query) ? 1 : true;
         }
 
         public function esc_like(string $text): string
@@ -337,6 +340,25 @@ if (! class_exists('wpdb')) {
         public function get_results(string $query, string $output = ARRAY_A): array
         {
             return $this->runSelect($query);
+        }
+
+        /**
+         * The sites of `wp_test_sites` for `SELECT blog_id FROM wp_blogs WHERE blog_id > N ... LIMIT M`, as a network
+         * walk asks; nothing for anything else (`SHOW TABLES` finds no table).
+         *
+         * @return list<string>
+         */
+        public function get_col(string $query): array
+        {
+            $GLOBALS['wp_test_calls']['wpdb_get_col'][] = $query;
+            if (1 !== preg_match('/FROM wp_blogs WHERE blog_id > (\d+) .*LIMIT (\d+)/', $query, $m)) {
+                return [];
+            }
+            $ids = array_map(static fn (array $s): int => (int) $s['id'], $GLOBALS['wp_test_sites'] ?? []);
+            sort($ids);
+            $ids = array_values(array_filter($ids, static fn (int $id): bool => $id > (int) $m[1]));
+
+            return array_map('strval', array_slice($ids, 0, (int) $m[2]));
         }
 
         public function get_var(string $query): mixed

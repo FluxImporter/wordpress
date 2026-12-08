@@ -257,11 +257,13 @@ final class RecordRepository
     /**
      * Each entity's latest import (WordPress Task 31; EmDash's `entries/info`): its newest row of a real job whose
      * template writes `$entity`, in one query. Dry runs write nothing, so they never count; a job deleted by retention
-     * takes its rows with it, and one it has started deleting no longer counts. Rows of one second are told apart by
-     * the later job, then the later record. An entity without such a row is left out.
+     * takes its rows with it, and one it has started deleting no longer counts. The latest is the row of the newest
+     * job (the highest id), then its latest record: `updated_at` has whole seconds, so two runs that finish in the same
+     * second, or a clock that steps back, can't make an older run the latest. An entity without such a row is left
+     * out.
      *
-     * Each id is its own `ORDER BY ... LIMIT 1` part of a `UNION ALL`, which reads the `(entity_id, updated_at)` key
-     * from its newest end and stops at the first row of a real job: MySQL 5.5 has no window functions.
+     * Each id is its own `ORDER BY ... LIMIT 1` part of a `UNION ALL`, which reads the entity's rows by the
+     * `(entity_id, updated_at)` key: MySQL 5.5 has no window functions.
      *
      * @param  list<int> $ids
      * @return array<int, array{jobId: int, kind: string, status: string, at: string, key: ?string,
@@ -288,7 +290,7 @@ final class RecordRepository
             . " LEFT JOIN {$schedules} s ON s.id = j.schedule_id AND j.origin = 'schedule'"
             . ' WHERE r.entity_id = %d AND j.dry_run = 0 AND j.entity = %s'
             . ' AND (j.stats IS NULL OR j.stats NOT LIKE %s)'
-            . ' ORDER BY r.updated_at DESC, r.job_id DESC, r.seq DESC LIMIT 1)';
+            . ' ORDER BY r.job_id DESC, r.updated_at DESC, r.seq DESC LIMIT 1)';
         // A job retention has started deleting (`Retention::prune` marks its stats first) is going: EmDash skips it.
         $purging = '%' . $this->wpdb->esc_like('"purging":true') . '%';
         $args = [];

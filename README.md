@@ -6,6 +6,25 @@ WordPress plugin that imports data from APIs and files into WordPress posts, use
 
 Work-in-progress rewrite. See `RECREATE_PROMPT.md` for the full product spec and `docs/superpowers/specs/` for per-slice designs.
 
+## Multisite
+
+Each site of a network keeps its own templates, sources, schedules, jobs and settings. Activated for the whole
+network, the plugin installs as many sites as about ten seconds allow, and the rest on their first request; a site
+added later is installed as it is made. A deleted site loses the plugin's tables, options, scheduled ticks and
+`uploads/…/flux-importer/` files.
+
+Things to know:
+
+- A site deleted while the plugin is active on that site alone (not network-wide) keeps the plugin's tables: WordPress
+  doesn't load a plugin that is only active on the site being deleted, so nothing runs to drop them. Uninstalling the
+  plugin drops the tables of sites that no longer exist.
+- Users belong to the whole network. Rolling back an import on one site takes the users it created off that site and
+  keeps their accounts; importing the same records again with the same template owner adds them back.
+- Uninstall on a large network may need more than one request: if it runs out of time it says so, and deleting the
+  plugin again goes on where it stopped. `wp plugin uninstall` (WP-CLI) has no time limit.
+- Network deactivation removes the scheduled ticks of every site that has one. On a very large network the request
+  can run out of time; the plugin then stays active, and deactivating it again finishes the job.
+
 ## Development
 
 ```bash

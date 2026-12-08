@@ -72,6 +72,26 @@ final class MigrationTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_a_migration_another_request_is_running_is_skipped_without_waiting(): void
+    {
+        $before = FLUX_IMPORTER_DB_VERSION - 1;
+        update_option(Migrator::OPTION_NAME, $before);
+        // Another request holds the migration's lock (an options row, as the schedules' locks are).
+        add_option(Migrator::LOCK, (time() + 300) . ':other', '', false);
+
+        $started = microtime(true);
+        (new Migrator(FLUX_IMPORTER_DB_VERSION))->run();
+
+        self::assertLessThan(1.0, microtime(true) - $started, 'it does not wait');
+        self::assertSame($before, (int) get_option(Migrator::OPTION_NAME), 'left for the next request');
+
+        delete_option(Migrator::LOCK);
+        (new Migrator(FLUX_IMPORTER_DB_VERSION))->run();
+
+        self::assertSame(FLUX_IMPORTER_DB_VERSION, (int) get_option(Migrator::OPTION_NAME));
+        self::assertFalse(get_option(Migrator::LOCK), 'the lock is released');
+    }
+
     public function test_version_7_adds_the_sources_table(): void
     {
         global $wpdb;

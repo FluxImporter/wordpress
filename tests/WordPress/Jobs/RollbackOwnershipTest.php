@@ -122,7 +122,7 @@ final class RollbackOwnershipTest extends TestCase
         $done = self::runner()->runToEnd(self::rollback()->start((int) $job['id']));
 
         self::assertSame([1, 2], [$done['plan']['toDelete'], $done['plan']['kept']], 'to delete, kept');
-        self::assertFalse(get_userdata($quiet), 'a created user nobody built on goes');
+        self::assertUserRemoved($quiet, 'a created user nobody built on goes');
         self::assertNotFalse(get_userdata($signedIn), 'a user who signed in stays');
         self::assertNotFalse(get_userdata($commenter), 'a user who commented stays');
 
@@ -175,7 +175,7 @@ final class RollbackOwnershipTest extends TestCase
         $done = self::runner()->runToEnd(self::rollback()->start((int) $job['id']));
 
         self::assertSame([1, 2], [$done['plan']['toDelete'], $done['plan']['kept']], 'to delete, kept');
-        self::assertFalse(get_userdata($quiet), 'a member who never signed in goes');
+        self::assertUserRemoved($quiet, 'a member who never signed in goes');
         self::assertNotFalse(get_userdata($left->ID), 'a member who signed in and out stays');
         self::assertNotFalse(get_userdata($reset->ID), 'a member who reset the password stays');
     }
@@ -338,6 +338,21 @@ final class RollbackOwnershipTest extends TestCase
             remove_filter('query', $bump);
         }
         self::assertFalse(self::jobRows()->hasRollback($import), 'the rollback job went');
+    }
+
+    /**
+     * The rollback removed the user it created: deleted on a single site; on a network, removed from this site while
+     * the network account stays (Ruling 49).
+     */
+    private static function assertUserRemoved(int $id, string $message): void
+    {
+        clean_user_cache($id);
+        if (! is_multisite()) {
+            self::assertFalse(get_userdata($id), $message);
+            return;
+        }
+        self::assertNotFalse(get_userdata($id), $message . ': the network account stays');
+        self::assertFalse(is_user_member_of_blog($id), $message . ' from this site');
     }
 
     private static function rollback(): Rollback

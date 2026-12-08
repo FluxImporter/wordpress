@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Storage\Database;
 
 use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Schedules\OptionLock;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use wpdb;
 
@@ -99,6 +100,12 @@ final class Migrator
     /** Why the last migration attempt stopped, for the admin notice (spec S14); gone once one succeeds. */
     public const FAILURE_OPTION = 'flux_importer_migration_failure';
 
+    /** The options row a running migration holds (`OptionLock`), so another request skips it rather than run it too. */
+    public const LOCK = 'flux_importer_migration_lock';
+
+    /** How long a migration whose request died keeps the lock. */
+    private const LOCK_SECONDS = 300;
+
     /** How long a failure already logged and recorded stays quiet while every request tries again. */
     private const FAILURE_QUIET_SECONDS = 3600;
 
@@ -110,11 +117,37 @@ final class Migrator
 
     public function run(): void
     {
-        $stored = (int) get_option(self::OPTION_NAME, 0);
-        if ($stored >= $this->currentVersion) {
+        if ((int) get_option(self::OPTION_NAME, 0) >= $this->currentVersion) {
             return;
         }
+        /** @var wpdb $wpdb */
+        global $wpdb;
+        // One request migrates at a time: another that finds it running skips the migration and leaves it to the next
+        // request, rather than waiting or running it twice (network activation, a new site and the site's own first
+        // request can meet).
+        $lock = new OptionLock($wpdb, null, self::LOCK_SECONDS);
+        $token = $lock->acquire(self::LOCK);
+        if (null === $token) {
+            return;
+        }
+        try {
+            // Read again past the options cache: the request that held the lock may have just finished.
+            wp_cache_delete('alloptions', 'options');
+            wp_cache_delete(self::OPTION_NAME, 'options');
+            $stored = (int) get_option(self::OPTION_NAME, 0);
+            if ($stored < $this->currentVersion) {
+                $this->migrate($stored);
+            }
+        } finally {
+            $lock->release(self::LOCK, $token);
+        }
+    }
 
+    /**
+     * Brings the site's tables from version `$stored` to the current one.
+     */
+    private function migrate(int $stored): void
+    {
         if (! function_exists('dbDelta')) {
             require_once ABSPATH . 'wp-admin/includes/upgrade.php';
         }

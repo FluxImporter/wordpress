@@ -73,7 +73,7 @@ final class RecordPlanner
     {
         $entity = $t->entity() ?? 'post';
         $key = (string) $mapped->key;
-        $existing = $this->writer->find($t, $key);
+        $existing = $this->writer->find($t, $key, true);
         $writing = null !== $prior && RecordRow::WRITING === $prior->status;
         $adopted = false;
         $refused = null;
@@ -272,6 +272,14 @@ final class RecordPlanner
                 $decision['changes'][] = ['field' => 'post_status', 'before' => 'draft', 'after' => 'publish'];
                 $decision['action'] = 'update';
             }
+        }
+        if (RecordWriter::offSite($entity, $existing)) {
+            // A network user a rollback took off this site (Ruling 50): the update adds them back, changed or not.
+            $decision['action'] = 'update';
+            $decision['warnings'][] = [
+                'code' => 'added_to_site',
+                'message' => 'The user\'s network account was added back to this site',
+            ];
         }
 
         return $decision;

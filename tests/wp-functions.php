@@ -1609,6 +1609,72 @@ if (! function_exists('get_sites')) {
     }
 }
 
+if (! function_exists('get_site')) {
+    /** A site of `wp_test_sites`, as an object with `blog_id` and `network_id`, or null. */
+    function get_site(int $id): ?object
+    {
+        foreach ($GLOBALS['wp_test_sites'] ?? [] as $site) {
+            if ((int) $site['id'] === $id) {
+                return (object) ['blog_id' => (string) $id, 'network_id' => (string) $site['network_id']];
+            }
+        }
+        return null;
+    }
+}
+
+if (! function_exists('get_site_option')) {
+    function get_site_option(string $option, mixed $default = false): mixed
+    {
+        return $GLOBALS['wp_test_network_options'][get_current_network_id()][$option] ?? $default;
+    }
+}
+
+if (! function_exists('update_site_option')) {
+    function update_site_option(string $option, mixed $value): bool
+    {
+        $GLOBALS['wp_test_calls']['update_site_option'][] = [$option, $value];
+        $GLOBALS['wp_test_network_options'][get_current_network_id()][$option] = $value;
+        return true;
+    }
+}
+
+if (! function_exists('delete_site_option')) {
+    function delete_site_option(string $option): bool
+    {
+        $GLOBALS['wp_test_calls']['delete_site_option'][] = $option;
+        unset($GLOBALS['wp_test_network_options'][get_current_network_id()][$option]);
+        return true;
+    }
+}
+
+if (! function_exists('wp_raise_memory_limit')) {
+    function wp_raise_memory_limit(string $context = 'admin'): string|false
+    {
+        $GLOBALS['wp_test_calls']['wp_raise_memory_limit'][] = $context;
+        return false;
+    }
+}
+
+if (! function_exists('wp_cache_supports')) {
+    function wp_cache_supports(string $feature): bool
+    {
+        return 'flush_runtime' === $feature;
+    }
+}
+
+if (! function_exists('wp_die')) {
+    /**
+     * Records the call and throws, as the request would end there.
+     *
+     * @param array<string, mixed> $args
+     */
+    function wp_die(string $message = '', string $title = '', array $args = []): never
+    {
+        $GLOBALS['wp_test_calls']['wp_die'][] = compact('message', 'title', 'args');
+        throw new \RuntimeException('wp_die: ' . $message);
+    }
+}
+
 if (! function_exists('get_network_option')) {
     function get_network_option(?int $networkId, string $option, mixed $default = false): mixed
     {
