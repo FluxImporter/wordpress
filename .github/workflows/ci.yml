@@ -1,9 +1,9 @@
 name: CI
 
 # Actions minutes are billed on this private repo, so pull requests run the smallest useful set:
-# PHP 8.3 and the latest WordPress. The full matrix (PHP 8.1, WordPress 6.5 and 6.9.12) runs weekly,
-# and on demand before a release (Actions -> CI -> Run workflow). Merges to main don't re-run CI:
-# the pull request already did.
+# PHP 8.3 and the latest WordPress. The full matrix (PHP 8.1, WordPress 6.5 and 6.9.12) and the
+# multisite suite run weekly, and on demand before a release (Actions -> CI -> Run workflow).
+# Merges to main don't re-run CI: the pull request already did.
 on:
   pull_request:
     paths-ignore:
@@ -96,6 +96,39 @@ jobs:
           fi
 
       - run: npm run test:wp
+
+  wordpress-multisite:
+    name: Real-WordPress suite on multisite (WordPress latest)
+    # Weekly and on demand only, not on pull requests: it needs its own wp-env, and what it checks (site setup and
+    # teardown, per-site cron and uninstall) changes rarely. Run it locally with `npm run wp-env:multisite start`
+    # and `npm run test:wp:multisite` when a change touches activation, tables, options, cron or files.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The vendor directory is mounted into wp-env's PHP 8.1 containers, so install it with PHP 8.1.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          coverage: none
+          tools: composer:v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: composer install --no-interaction --no-progress
+      - run: npm ci
+
+      # .wp-env.multisite.json: the same install as .wp-env.json, with `"multisite": true`.
+      - name: Start the multisite wp-env
+        run: npm run wp-env:multisite start
+        env:
+          WP_ENV_CORE: https://wordpress.org/latest.zip
+
+      - run: npm run test:wp:multisite
 
   shared-fixtures:
     name: Shared fixtures match their emdash commit

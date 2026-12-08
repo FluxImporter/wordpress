@@ -391,7 +391,7 @@ final class MigrationTest extends TestCase
         // Administrators see why on every admin screen until a retry succeeds.
         wp_set_current_user(1);
         ob_start();
-        do_action('admin_notices');
+        self::adminNotices();
         $notice = (string) ob_get_clean();
         self::assertStringContainsString('notice-error', $notice);
         self::assertStringContainsString('Books', $notice);
@@ -401,7 +401,7 @@ final class MigrationTest extends TestCase
         self::assertSame(6, (int) get_option(Migrator::OPTION_NAME));
         self::assertFalse(get_option(Migrator::FAILURE_OPTION));
         ob_start();
-        do_action('admin_notices');
+        self::adminNotices();
         self::assertStringNotContainsString('Books', (string) ob_get_clean());
     }
 
@@ -446,7 +446,7 @@ final class MigrationTest extends TestCase
         self::assertSame(5, (int) get_option(Migrator::OPTION_NAME));
         wp_set_current_user(1);
         ob_start();
-        do_action('admin_notices');
+        self::adminNotices();
         self::assertStringContainsString('Books', (string) ob_get_clean());
     }
 
@@ -652,5 +652,25 @@ final class MigrationTest extends TestCase
         }
 
         self::assertSame(['sha256' => str_repeat('c', 64), 'at' => '2026-11-28T03:00:00Z'], json_decode((string) $row['last_import'], true));
+    }
+
+    /**
+     * Fires `admin_notices` with only the plugin's notice. Once a test has loaded wp-admin/includes/admin.php
+     * (AdminFixtures does), core's privacy-policy notice is hooked too, and it reads a current screen these tests
+     * don't have.
+     */
+    private static function adminNotices(): void
+    {
+        $privacy = has_action('admin_notices', ['WP_Privacy_Policy_Content', 'notice']);
+        if (false !== $privacy) {
+            remove_action('admin_notices', ['WP_Privacy_Policy_Content', 'notice'], $privacy);
+        }
+        try {
+            do_action('admin_notices');
+        } finally {
+            if (false !== $privacy) {
+                add_action('admin_notices', ['WP_Privacy_Policy_Content', 'notice'], $privacy);
+            }
+        }
     }
 }

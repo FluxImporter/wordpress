@@ -10,7 +10,9 @@
     "lint:js": "wp-scripts lint-js assets/admin/js",
     "lint:css": "wp-scripts lint-style 'assets/admin/css/**/*.css'",
     "test:wp": "wp-env run tests-cli --env-cwd=wp-content/plugins/$(basename \"$PWD\") vendor/bin/phpunit -c phpunit-wp.xml",
-    "wp-env": "wp-env"
+    "test:wp:multisite": "wp-env --config .wp-env.multisite.json run tests-cli --env-cwd=wp-content/plugins/$(basename \"$PWD\") vendor/bin/phpunit -c phpunit-wp-multisite.xml",
+    "wp-env": "wp-env",
+    "wp-env:multisite": "wp-env --config .wp-env.multisite.json"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",

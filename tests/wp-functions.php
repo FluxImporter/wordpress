@@ -1532,3 +1532,102 @@ if (! function_exists('wp_unschedule_hook')) {
         return $before - count($GLOBALS['wp_test_cron']);
     }
 }
+
+// Multisite (WordPress Task 32). `wp_test_multisite` turns it on; `wp_test_sites` lists the sites as
+// ['id' => int, 'network_id' => int]; switching sets `wp_test_blog_id` and the stub wpdb's prefixes.
+if (! function_exists('is_multisite')) {
+    function is_multisite(): bool
+    {
+        return (bool) ($GLOBALS['wp_test_multisite'] ?? false);
+    }
+}
+
+if (! function_exists('get_current_blog_id')) {
+    function get_current_blog_id(): int
+    {
+        return (int) ($GLOBALS['wp_test_blog_id'] ?? 1);
+    }
+}
+
+if (! function_exists('get_current_network_id')) {
+    function get_current_network_id(): int
+    {
+        return (int) ($GLOBALS['wp_test_network_id'] ?? 1);
+    }
+}
+
+if (! function_exists('flux_test_use_blog')) {
+    function flux_test_use_blog(int $id): void
+    {
+        $GLOBALS['wp_test_blog_id'] = $id;
+        if (isset($GLOBALS['wpdb']) && $GLOBALS['wpdb'] instanceof \wpdb) {
+            $GLOBALS['wpdb']->prefix = $GLOBALS['wpdb']->get_blog_prefix($id);
+            $GLOBALS['wpdb']->options = $GLOBALS['wpdb']->prefix . 'options';
+        }
+    }
+}
+
+if (! function_exists('switch_to_blog')) {
+    function switch_to_blog(int $id): bool
+    {
+        $GLOBALS['wp_test_calls']['switch_to_blog'][] = $id;
+        $GLOBALS['wp_test_blog_stack'][] = get_current_blog_id();
+        flux_test_use_blog($id);
+        return true;
+    }
+}
+
+if (! function_exists('restore_current_blog')) {
+    function restore_current_blog(): bool
+    {
+        $GLOBALS['wp_test_calls']['restore_current_blog'][] = get_current_blog_id();
+        $stack = $GLOBALS['wp_test_blog_stack'] ?? [];
+        if ([] === $stack) {
+            return false;
+        }
+        flux_test_use_blog((int) array_pop($stack));
+        $GLOBALS['wp_test_blog_stack'] = $stack;
+        return true;
+    }
+}
+
+if (! function_exists('get_sites')) {
+    /**
+     * @param  array<string, mixed> $args Supports `fields` => 'ids', `number`, `offset` and `network_id`.
+     * @return list<int>
+     */
+    function get_sites(array $args = []): array
+    {
+        $GLOBALS['wp_test_calls']['get_sites'][] = $args;
+        $sites = $GLOBALS['wp_test_sites'] ?? [];
+        if (isset($args['network_id'])) {
+            $sites = array_filter($sites, static fn (array $s): bool => (int) $s['network_id'] === (int) $args['network_id']);
+        }
+        $ids = array_map(static fn (array $s): int => (int) $s['id'], array_values($sites));
+        sort($ids);
+        return array_slice($ids, (int) ($args['offset'] ?? 0), (int) ($args['number'] ?? 100) ?: null);
+    }
+}
+
+if (! function_exists('get_network_option')) {
+    function get_network_option(?int $networkId, string $option, mixed $default = false): mixed
+    {
+        return $GLOBALS['wp_test_network_options'][(int) $networkId][$option] ?? $default;
+    }
+}
+
+if (! function_exists('delete_metadata')) {
+    function delete_metadata(string $type, int $objectId, string $key, mixed $value = '', bool $all = false): bool
+    {
+        $GLOBALS['wp_test_calls']['delete_metadata'][] = compact('type', 'objectId', 'key', 'value', 'all');
+        return true;
+    }
+}
+
+if (! function_exists('wp_cache_delete')) {
+    function wp_cache_delete(int|string $key, string $group = ''): bool
+    {
+        $GLOBALS['wp_test_calls']['wp_cache_delete'][] = [$key, $group];
+        return true;
+    }
+}

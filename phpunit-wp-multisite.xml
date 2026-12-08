@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The multisite part of the real-WordPress suite. Run it with `npm run test:wp:multisite`, inside the tests-cli
+     container of the multisite wp-env that .wp-env.multisite.json describes. -->
+<phpunit
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+    bootstrap="tests/WordPress/bootstrap.php"
+    colors="true"
+    cacheDirectory=".phpunit.cache/wordpress-multisite"
+    executionOrder="random"
+    failOnWarning="true"
+    failOnRisky="true"
+    beStrictAboutOutputDuringTests="true"
+>
+    <testsuites>
+        <testsuite name="wordpress-multisite">
+            <directory>tests/WordPress/Multisite</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>src</directory>
+        </include>
+    </source>
+</phpunit>

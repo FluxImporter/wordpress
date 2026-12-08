@@ -290,9 +290,11 @@ trait JobFixtures
      */
     private static function child(string $code, string $before = ''): string
     {
+        // The suite's host: on a multisite install, the network's, without which WordPress can't pick the site.
         $script = sprintf(
-            '%s $_SERVER["HTTP_HOST"] = "localhost"; require %s; %s',
+            '%s $_SERVER["HTTP_HOST"] = %s; require %s; %s',
             $before,
+            var_export($_SERVER['HTTP_HOST'] ?? 'localhost', true),
             var_export(self::wpLoad(), true),
             $code,
         );

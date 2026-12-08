@@ -37,14 +37,15 @@ if (file_exists(__DIR__ . '/vendor/autoload.php')) {
     require_once __DIR__ . '/includes/class-autoloader.php';
 }
 
-register_activation_hook(__FILE__, static function (): void {
+register_activation_hook(__FILE__, static function (bool $networkWide = false): void {
     \FluxImporter\Activator::activate(
         \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Storage\Database\Migrator::class),
+        $networkWide,
     );
 });
 
-register_deactivation_hook(__FILE__, static function (): void {
-    \FluxImporter\Deactivator::deactivate();
+register_deactivation_hook(__FILE__, static function (bool $networkWide = false): void {
+    \FluxImporter\Deactivator::deactivate($networkWide);
 });
 
 \FluxImporter\Plugin::getInstance()->boot();

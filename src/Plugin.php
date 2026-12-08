@@ -61,6 +61,10 @@ final class Plugin
         add_action('after_password_reset', [\FluxImporter\Jobs\Revert::class, 'signedIn']);
         // WordPress Task 27, fix round 1: a scheduled job that ends outside its schedule's launch is told too.
         add_action(\FluxImporter\Jobs\Hooks::JOB_FINISHED, [$this, 'runEnded'], 10, 2);
+        // WordPress Task 32: sites added to and deleted from a network.
+        if (is_multisite()) {
+            $this->container->get(\FluxImporter\Multisite\SiteLifecycle::class)->register();
+        }
     }
 
     /**
@@ -186,6 +190,12 @@ final class Plugin
         $this->container->set(
             Migrator::class,
             static fn (): Migrator => new Migrator(currentVersion: $version),
+        );
+
+        $this->container->set(
+            \FluxImporter\Multisite\SiteLifecycle::class,
+            static fn (Container $c): \FluxImporter\Multisite\SiteLifecycle =>
+                \FluxImporter\Multisite\SiteLifecycle::forPlugin($c->get(Migrator::class)),
         );
 
         $this->container->set(
