@@ -30,10 +30,16 @@ describe( 'normalizeEnvelope', () => {
 			values: {},
 			locked: [],
 			secrets: {},
+			agent: null,
 		} );
 		expect(
 			normalizeEnvelope( { values: { a: {} }, locked: 'x' } )
-		).toEqual( { values: { a: {} }, locked: [], secrets: {} } );
+		).toEqual( {
+			values: { a: {} },
+			locked: [],
+			secrets: {},
+			agent: null,
+		} );
 	} );
 } );
 
@@ -166,6 +172,7 @@ describe( 'useSettings', () => {
 			values: ENVELOPE.values,
 			locked: [],
 			secrets: ENVELOPE.secrets,
+			agent: null,
 		} );
 	} );
 } );

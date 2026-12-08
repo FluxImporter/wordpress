@@ -203,7 +203,7 @@ final class SettingsStoreTest extends TestCase
         $all = $this->store()->all();
 
         self::assertArrayNotHasKey('legacy', $all);
-        self::assertSame(['general', 'queue', 'ai'], array_keys($all));
+        self::assertSame(['general', 'queue', 'ai', 'agent'], array_keys($all));
         self::assertSame(10, $all['general']['chunk_size']);
     }
 

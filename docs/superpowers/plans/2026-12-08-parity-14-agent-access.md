@@ -83,3 +83,19 @@ annotations and input schema; `AgentViews` builds the redacted summaries. `Abili
 
 - [x] The Definition of done on 7.1.5 and 6.5; WP-CLI in wp-env; REST with an application password.
 - [x] PR "Parity slice 14: agent access" with the acceptance list; rebase onto origin/main; merge with `--merge`.
+
+## Task 7: Fix round 1 (review I1, Ruling 64; minors)
+
+**Files:** `src/Agent/AgentAccess.php`, `src/Agent/Abilities.php`, `src/Agent/ToolCatalog.php` (`hash()`, object
+default), `src/Settings/SettingsSchema.php` (`agent.enabled`), `src/Api/Endpoints/SettingsEndpoint.php` (opt-in,
+revoke, the `agent` view), `src/Multisite/SiteLifecycle.php` (the option on uninstall), `src/Agent/AgentTools.php`,
+`src/Agent/AgentViews.php`, `src/Cli/AgentCommand.php`; `assets/admin/js/settings/components/AgentAccessPanel.jsx`,
+`AdvancedTab.jsx`, `SettingsPage.jsx`, `hooks/useSettings.js`; tests `tests/Unit/Agent/AgentAccessTest.php`,
+`SettingsEndpointTest`, `AbilitiesTest`, `AgentToolsTest`, `AgentViewsTest`, `AgentCommandTest`,
+`tests/WordPress/Agent/AgentToolsTest.php`, `assets/admin/js/__tests__/AgentAccessPanel.test.jsx`.
+
+- [x] Failing tests first: off → no abilities; on → registered; a catalog hash change → off; the filter overrides;
+  6.5 doesn't fatal.
+- [x] Agent access (spec D24); minors M1-M6 (spec D25).
+- [x] The Definition of done on 7.1.5 and 6.5, the agent tests on 6.9.12, the browser walk of Settings.
+

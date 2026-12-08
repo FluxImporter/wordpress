@@ -10,8 +10,8 @@ use WP_Error;
 
 /**
  * The agent tools as Abilities API abilities (parity slice 14, spec D2): WordPress 6.9 and later, where
- * `wp_register_ability()` exists. Before 6.9 the hooks never fire and nothing is registered; the REST routes and
- * WP-CLI commands serve agents there.
+ * `wp_register_ability()` exists, and only while `AgentAccess` is on (Task 19 fix round 1, Ruling 64). Before 6.9
+ * the hooks never fire and nothing is registered; the REST routes and WP-CLI commands serve agents there.
  */
 final class Abilities
 {
@@ -25,11 +25,13 @@ final class Abilities
 
     /**
      * @param Closure(): AgentTools                               $tools            Built on first use.
+     * @param AgentAccess                                         $access           Whether agents may use them.
      * @param (Closure(string, array<string, mixed>): mixed)|null $registerAbility  `wp_register_ability` by default.
      * @param (Closure(string, array<string, mixed>): mixed)|null $registerCategory `wp_register_ability_category`.
      */
     public function __construct(
         private readonly Closure $tools,
+        private readonly AgentAccess $access,
         ?Closure $registerAbility = null,
         ?Closure $registerCategory = null
     ) {
@@ -52,19 +54,20 @@ final class Abilities
     public function registerCategory(): void
     {
         $register = $this->registerCategory;
-        if (null === $register) {
+        if (null === $register || ! $this->access->enabled()) {
             return;
         }
         $register(self::CATEGORY, [
             'label' => __('Flux Importer', 'flux-importer'),
-            'description' => __('Plan and run imports from saved templates, a dry run first.', 'flux-importer'),
+            // phpcs:ignore Generic.Files.LineLength.TooLong -- one translatable string
+            'description' => __('Plan and run imports from saved templates, a dry run first. Each ability is a Flux Importer agent tool: flux-importer/dry-run is dry_run, and so on. Run the read-only ones with GET on wp-abilities/v1, the input in the input query parameter.', 'flux-importer'),
         ]);
     }
 
     public function registerAbilities(): void
     {
         $register = $this->registerAbility;
-        if (null === $register) {
+        if (null === $register || ! $this->access->enabled()) {
             return;
         }
         foreach (ToolCatalog::tools() as $tool => $spec) {

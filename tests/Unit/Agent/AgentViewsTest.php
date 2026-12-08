@@ -131,6 +131,9 @@ final class AgentViewsTest extends TestCase
             self::assertSame('[site]/wp-config.php', AgentViews::redact(rtrim((string) ABSPATH, '/') . '/wp-config.php'));
         }
         self::assertSame(str_repeat('é', 300) . '…', AgentViews::shown(str_repeat('é', 301)));
+        // An uploads folder outside ABSPATH and the content folder (review M6).
+        $GLOBALS['wp_test_uploads_base'] = '/srv/moved-uploads';
+        self::assertSame('read [site]/flux-importer/x.csv', AgentViews::redact('read /srv/moved-uploads/flux-importer/x.csv'));
     }
 
     public function test_the_step_reply_gives_a_total_once_known(): void

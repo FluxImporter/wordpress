@@ -6,14 +6,16 @@ import {
 	TextControl,
 } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
+import { AgentAccessPanel } from './AgentAccessPanel.jsx';
 import { FieldError } from './FieldError.jsx';
 import { SecretField } from './SecretField.jsx';
 
 /**
- * Advanced tab: the Redis queue connection and the reset section.
+ * Advanced tab: AI agent access, the Redis queue connection and the reset section.
  *
  * @param {Object}   props                 Props.
  * @param {Object}   props.draft           Draft values nested by section.
+ * @param {Object}   [props.agent]         The server's agent access view.
  * @param {string[]} props.locked          Dotted keys defined by wp-config constants.
  * @param {Object}   props.secrets         Dotted secret key => whether a value is saved.
  * @param {Object}   props.fieldErrors     Dotted key => server error code.
@@ -24,6 +26,7 @@ import { SecretField } from './SecretField.jsx';
  */
 export function AdvancedTab( {
 	draft,
+	agent,
 	locked,
 	secrets,
 	fieldErrors,
@@ -38,6 +41,12 @@ export function AdvancedTab( {
 
 	return (
 		<Panel>
+			<AgentAccessPanel
+				draft={ draft }
+				agent={ agent }
+				fieldErrors={ fieldErrors }
+				onChange={ onChange }
+			/>
 			<PanelBody
 				title={ __( 'Redis queue', 'flux-importer' ) }
 				initialOpen

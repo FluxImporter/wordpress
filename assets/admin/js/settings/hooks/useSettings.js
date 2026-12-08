@@ -7,13 +7,14 @@ export const SETTINGS_PHASES = {
 	ERROR: 'error',
 };
 
-const EMPTY = { values: {}, locked: [], secrets: {} };
+const EMPTY = { values: {}, locked: [], secrets: {}, agent: null };
 
 /**
  * Normalises a settings envelope from the REST API so every part is present.
  *
  * @param {Object} payload Raw `data` from GET/PATCH settings or POST settings/reset.
- * @return {Object} `{ values, locked, secrets }`.
+ * @return {Object} `{ values, locked, secrets, agent }`; `agent` is the agent access
+ *                  view, or null when the server sends none.
  */
 export function normalizeEnvelope( payload ) {
 	const source = payload && 'object' === typeof payload ? payload : {};
@@ -27,6 +28,10 @@ export function normalizeEnvelope( payload ) {
 			source.secrets && 'object' === typeof source.secrets
 				? source.secrets
 				: {},
+		agent:
+			source.agent && 'object' === typeof source.agent
+				? source.agent
+				: null,
 	};
 }
 
@@ -37,7 +42,7 @@ export function normalizeEnvelope( payload ) {
  * envelope and reject with the normalised restClient error, so the page decides
  * how to show a 422 versus anything else.
  *
- * @return {Object} `{ phase, values, locked, secrets, error, save, reset, reload }`.
+ * @return {Object} `{ phase, values, locked, secrets, agent, error, save, reset, reload }`.
  */
 export function useSettings() {
 	const [ phase, setPhase ] = useState( SETTINGS_PHASES.LOADING );
@@ -101,6 +106,7 @@ export function useSettings() {
 		values: data.values,
 		locked: data.locked,
 		secrets: data.secrets,
+		agent: data.agent,
 		error,
 		save,
 		reset,

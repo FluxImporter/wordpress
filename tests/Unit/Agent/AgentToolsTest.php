@@ -199,10 +199,36 @@ final class AgentToolsTest extends TestCase
         }
     }
 
+    public function test_an_unexpected_failure_is_internal_error_without_its_text(): void
+    {
+        $h = new SourcesHarness();
+        try {
+            $GLOBALS['wp_test_current_user_can'] = true;
+            $broken = new class () extends \wpdb {
+                /** @return list<array<string, mixed>> */
+                public function get_results(string $query, string $output = ARRAY_A): array
+                {
+                    unset($query, $output);
+                    throw new \RuntimeException('secret /srv/www/wp-config.php detail');
+                }
+            };
+            try {
+                self::tools($h, new TemplateRepository($broken))->call('list_templates', []);
+                self::fail('the failure was not reported');
+            } catch (AgentError $e) {
+                self::assertSame('internal_error', $e->errorCode);
+                self::assertSame(500, $e->status);
+                self::assertStringNotContainsString('secret', $e->getMessage());
+            }
+        } finally {
+            $h->cleanup();
+        }
+    }
+
     /**
-     * The tools over the unit suite's in-memory database.
+     * The tools over the unit suite's in-memory database; `$broken` replaces the templates' repository.
      */
-    private static function tools(SourcesHarness $h): AgentTools
+    private static function tools(SourcesHarness $h, ?TemplateRepository $broken = null): AgentTools
     {
         /** @var wpdb $db */
         $db = $GLOBALS['wpdb'];
@@ -233,7 +259,7 @@ final class AgentToolsTest extends TestCase
             $runner,
             $jobs,
             $records,
-            $templates,
+            $broken ?? $templates,
             $h->sources,
             new ScheduleRepository($db),
             $h->runner,

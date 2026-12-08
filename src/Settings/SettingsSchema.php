@@ -76,6 +76,12 @@ final class SettingsSchema
             'default'    => '',
             'max_length' => 4000,
         ],
+        // Task 19 fix round 1 (Ruling 64): AI agents may use the import tools as abilities. Off until an administrator
+        // turns it on; `AgentAccess` also needs the opt-in to name the tools as they are.
+        'agent.enabled' => [
+            'type'    => 'bool',
+            'default' => false,
+        ],
     ];
 
     /**

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Api\Endpoints;
 
+use FluxImporter\Agent\AgentAccess;
+use FluxImporter\Agent\ToolCatalog;
 use FluxImporter\Api\Endpoints\SettingsEndpoint;
 use FluxImporter\Settings\SettingsSchema;
 use FluxImporter\Settings\SettingsStore;
@@ -29,7 +31,12 @@ final class SettingsEndpointTest extends TestCase
     {
         $schema = new SettingsSchema();
         $store  = new SettingsStore($schema, $constants);
-        return new SettingsEndpoint($schema, $store, new SettingsValidator($schema, $store));
+        return new SettingsEndpoint(
+            $schema,
+            $store,
+            new SettingsValidator($schema, $store),
+            new AgentAccess($store),
+        );
     }
 
     /**
@@ -225,5 +232,50 @@ final class SettingsEndpointTest extends TestCase
         self::assertSame(['provider' => 'openai', 'model' => 'gpt-4o-mini', 'instructions' => ''], $data['values']['ai']);
         self::assertStringNotContainsString('sk-predecessor', (string) json_encode($data));
         self::assertTrue($data['secrets']['ai.api_key']);
+    }
+
+    public function test_agent_access_is_off_until_an_administrator_turns_it_on(): void
+    {
+        $data = $this->endpoint()->get(new WP_REST_Request('GET', ''))->get_data()['data'];
+        self::assertSame(['enabled' => false], $data['values']['agent']);
+        self::assertSame(AgentAccess::OFF, $data['agent']['state']);
+        self::assertCount(8, $data['agent']['tools']);
+
+        $on = $this->endpoint()->update($this->patch(['agent' => ['enabled' => true]]));
+        self::assertInstanceOf(WP_REST_Response::class, $on);
+        self::assertTrue($on->get_data()['data']['values']['agent']['enabled']);
+        self::assertSame(AgentAccess::ON, $on->get_data()['data']['agent']['state']);
+        self::assertSame(ToolCatalog::hash(), get_option(AgentAccess::OPTION), 'the opt-in names the tools');
+
+        $off = $this->endpoint()->update($this->patch(['agent' => ['enabled' => false]]));
+        self::assertInstanceOf(WP_REST_Response::class, $off);
+        self::assertFalse($off->get_data()['data']['values']['agent']['enabled']);
+        self::assertFalse(get_option(AgentAccess::OPTION));
+    }
+
+    public function test_agent_access_reads_off_once_the_tools_change_and_reset_forgets_it(): void
+    {
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['agent' => ['enabled' => true]];
+        $GLOBALS['wp_test_options'][AgentAccess::OPTION] = 'a hash of older tools';
+
+        $data = $this->endpoint()->get(new WP_REST_Request('GET', ''))->get_data()['data'];
+        self::assertFalse($data['values']['agent']['enabled']);
+        self::assertSame(AgentAccess::TOOLS_CHANGED, $data['agent']['state']);
+
+        $this->endpoint()->update($this->patch(['agent' => ['enabled' => true]]));
+        $this->endpoint()->reset(new WP_REST_Request('POST', ''));
+        self::assertFalse(get_option(AgentAccess::OPTION));
+        self::assertSame(
+            AgentAccess::OFF,
+            $this->endpoint()->get(new WP_REST_Request('GET', ''))->get_data()['data']['agent']['state'],
+        );
+    }
+
+    public function test_agent_access_must_be_a_boolean(): void
+    {
+        $refused = $this->endpoint()->update($this->patch(['agent' => ['enabled' => 'yes']]));
+
+        self::assertInstanceOf(WP_Error::class, $refused);
+        self::assertFalse(get_option(AgentAccess::OPTION));
     }
 }

@@ -44,8 +44,8 @@ final class AgentCommand
      *
      * Every tool needs a user who can manage options: pass --user.
      *
-     * @param list<string>          $args
-     * @param array<string, string> $assoc
+     * @param list<string>               $args
+     * @param array<string, string|bool> $assoc
      */
     public function __invoke(array $args, array $assoc): void
     {
@@ -58,6 +58,11 @@ final class AgentCommand
             return;
         }
         $json = $assoc['input'] ?? '{}';
+        if (! is_string($json)) {
+            // `--input` with no value reaches the command as true (review M4).
+            \WP_CLI::error('[invalid_input] --input takes a JSON object, or - to read one from standard input');
+            return;
+        }
         if ('-' === $json) {
             // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, Generic.PHP.ForbiddenFunctions.Found
             $json = null === $this->stdin ? (string) file_get_contents('php://stdin') : ($this->stdin)();
