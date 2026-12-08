@@ -171,15 +171,20 @@ final class SiteLifecycle
     }
 
     /**
-     * Network deactivation: removes every tick from each site of network `$networkId` that has one. No time budget:
-     * a request that runs out of time leaves the plugin network-active (WordPress saves the deactivation after this
-     * runs), and deactivating it again goes through the sites still holding a tick, as the others are skipped by a
-     * look at their `cron` option, without switching to them. Returns how many sites it unscheduled.
+     * Network deactivation: removes every tick from each site of network `$networkId` that has one. No time budget,
+     * and PHP's time limit is lifted where it can be. A request that still runs out of time (a web server's own limit)
+     * leaves the plugin network-active, as WordPress saves the deactivation after this runs; deactivating it again
+     * goes through the sites still holding a tick, as the others are skipped by a look at their `cron` option, without
+     * switching to them. Returns how many sites it unscheduled.
      */
     public static function unscheduleNetwork(int $networkId): int
     {
         /** @var wpdb $wpdb */
         global $wpdb;
+        wp_raise_memory_limit('admin');
+        if (function_exists('set_time_limit')) {
+            set_time_limit(0); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- a pass over every site
+        }
         $done = 0;
         $offset = 0;
         do {
@@ -350,11 +355,23 @@ final class SiteLifecycle
                 continue;
             }
             $id = '' === $m[1] ? 1 : (int) $m[1];
-            if (null === get_site($id)) {
+            $prefix = '' === $m[1] ? $base : $base . $m[1] . '_';
+            if (null === get_site($id) && ! self::isInstall($wpdb, $prefix)) {
                 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- one of the plugin's tables, matched above
                 $wpdb->query("DROP TABLE IF EXISTS `{$name}`");
             }
         }
+    }
+
+    /**
+     * Whether the tables of `$prefix` are another WordPress install's in the same database (a prefix such as `wp_9_`
+     * nested in this network's `wp_`): it has an options table of its own, which a deleted site never keeps.
+     */
+    private static function isInstall(wpdb $wpdb, string $prefix): bool
+    {
+        $sql = (string) $wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($prefix . 'options'));
+
+        return null !== $wpdb->get_var($sql); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
     }
 
     /**

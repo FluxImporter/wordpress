@@ -274,7 +274,7 @@ final class RecordPlanner
             }
         }
         if (RecordWriter::offSite($entity, $existing)) {
-            // A network user a rollback took off this site (Ruling 50): the update adds them back, changed or not.
+            // A user this site's rollback took off it (Rulings 50, 51): the update adds them back, changed or not.
             $decision['action'] = 'update';
             $decision['warnings'][] = [
                 'code' => 'added_to_site',

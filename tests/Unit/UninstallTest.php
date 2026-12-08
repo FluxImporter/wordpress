@@ -164,11 +164,18 @@ final class UninstallTest extends TestCase
                 return [
                     'wp_fluximporter_templates',
                     'wp_2_fluximporter_records',
+                    'wp_8_fluximporter_jobs',
                     'wp_9_fluximporter_jobs',
                     'wp_9_fluximporter_journal',
                     'wp_9_fluximporter_someone_elses',
                     'wp_9x_fluximporter_jobs',
                 ];
+            }
+
+            public function get_var(string $query): mixed
+            {
+                // `wp_8_` is another WordPress install in the same database: it has its own options table.
+                return 1 === preg_match('/SHOW TABLES .*8.{1,4}options/', $query) ? 'wp_8_options' : null;
             }
         };
 

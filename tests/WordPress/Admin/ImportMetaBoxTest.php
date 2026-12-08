@@ -21,7 +21,9 @@ use WP_Post;
 final class ImportMetaBoxTest extends TestCase
 {
     use AdminFixtures;
-    use JobFixtures;
+    use JobFixtures {
+        drive as private driveJob;
+    }
 
     private ?LocalHttpServer $feed = null;
 
@@ -45,6 +47,21 @@ final class ImportMetaBoxTest extends TestCase
         global $wp_meta_boxes;
         $wp_meta_boxes = [];
         parent::tearDown();
+    }
+
+    /**
+     * Runs the job to its end, then pins its rows a second after the last run's. The box names the run that wrote the
+     * post last (`updated_at`, whole seconds, as EmDash); the test's runs follow each other, and pinning says so
+     * whatever the clock does (two runs in one second, or a clock that steps back, made this flaky).
+     *
+     * @return array<string, mixed>
+     */
+    private function drive(int $id): array
+    {
+        $job = $this->driveJob($id);
+        self::pinRun($id);
+
+        return $job;
     }
 
     private static function box(): ImportMetaBox

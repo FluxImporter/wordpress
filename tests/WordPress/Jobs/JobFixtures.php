@@ -122,6 +122,20 @@ trait JobFixtures
     }
 
     /**
+     * Pins the job's record rows a second after the last run pinned in this test class, today: for a test whose runs
+     * follow each other and that reads which wrote an entity last (`updated_at` has whole seconds, so two runs in one
+     * second, or a clock that steps back, would make it flaky).
+     */
+    private static function pinRun(int $jobId): void
+    {
+        static $runs = 0;
+        global $wpdb;
+        $today = (int) strtotime(gmdate('Y-m-d') . ' 00:00:00 UTC');
+        $at = gmdate('Y-m-d H:i:s', max($today, time() - 3600) + ++$runs);
+        $wpdb->update($wpdb->prefix . 'fluximporter_records', ['updated_at' => $at], ['job_id' => $jobId]);
+    }
+
+    /**
      * A dry run over REST, run to its end.
      *
      * @param  array<string, mixed> $extra

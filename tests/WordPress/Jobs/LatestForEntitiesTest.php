@@ -105,19 +105,21 @@ final class LatestForEntitiesTest extends TestCase
         self::assertSame([900002], array_keys(self::records()->latestForEntities('term', [900002, 900001])));
     }
 
-    public function test_the_newer_job_wins_a_same_second_tie_and_an_older_jobs_later_rewrite(): void
+    public function test_the_run_that_wrote_last_is_the_latest_even_an_older_job(): void
     {
+        // EmDash's entry-info.ts orders the rows by `updatedAt desc`: of two runs that overlap, the one that wrote the
+        // entity last left it as it is. A long run (the older job) writes the post after a newer job did.
         $older = self::job('post');
         $newer = self::job('post');
         self::row($older, 1, 900007, 'created', 'T', '2026-12-05 10:00:00');
         self::row($newer, 1, 900007, 'updated', 'T', '2026-12-05 10:00:00');
 
-        self::assertSame($newer, self::records()->latestForEntities('post', [900007])[900007]['jobId'], 'same second');
+        self::assertSame($newer, self::records()->latestForEntities('post', [900007])[900007]['jobId'], 'a tie: the later job');
 
-        // The older job's row written again a second later (a resumed step, say) doesn't make it the latest run.
-        self::row($older, 1, 900007, 'created', 'T', '2026-12-05 10:00:01');
+        self::row($older, 2, 900007, 'updated', 'T', '2026-12-05 10:00:01');
 
-        self::assertSame($newer, self::records()->latestForEntities('post', [900007])[900007]['jobId']);
+        $found = self::records()->latestForEntities('post', [900007])[900007];
+        self::assertSame([$older, 'updated'], [$found['jobId'], $found['status']], 'the older job wrote it last');
     }
 
     public function test_a_job_being_purged_does_not_count(): void

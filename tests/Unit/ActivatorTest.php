@@ -51,8 +51,12 @@ final class ActivatorTest extends TestCase
     {
         $GLOBALS['wp_test_multisite'] = true;
         $GLOBALS['wp_test_sites'] = [['id' => 1, 'network_id' => 1], ['id' => 2, 'network_id' => 1]];
+        // An uninstall that stopped part way left its cursor: the next one walks every site again.
+        $GLOBALS['wp_test_network_options'][1]['flux_importer_uninstall_cursor'] = 2;
 
         Activator::activate(new Migrator(currentVersion: 3), false);
+
+        self::assertFalse(get_site_option('flux_importer_uninstall_cursor'));
 
         self::assertArrayNotHasKey('switch_to_blog', $GLOBALS['wp_test_calls']);
         self::assertCount(1, $GLOBALS['wp_test_calls']['dbDelta']);

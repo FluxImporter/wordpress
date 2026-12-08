@@ -9,6 +9,7 @@ use FluxImporter\Destination\FindExistingPostFilter;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Jobs\Fingerprints;
 use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Jobs\RecordRepository;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MapContext;
@@ -134,15 +135,17 @@ final class RecordWriter
         if (null !== $owner && null === $existing) {
             $keys[Migrator::META_OWNER] = $owner;
         }
+        $added = false;
         if (null !== $existing && self::offSite($entity, $existing)) {
-            // A network user a rollback took off this site (Ruling 50): back on it, with the mapped role.
+            // A network user this site's rollback took off it (Rulings 50, 51): back on it, with the mapped role.
             $role = is_scalar($core['role'] ?? null) && '' !== self::text($core['role'])
                 ? self::text($core['role'])
                 : (string) get_option('default_role', 'subscriber');
-            $added = add_user_to_blog(get_current_blog_id(), $existing, $role);
-            if ($added instanceof WP_Error) {
-                return ImportResult::failed('user: write_failed: ' . $added->get_error_message(), $warnings);
+            $result = add_user_to_blog(get_current_blog_id(), $existing, $role);
+            if ($result instanceof WP_Error) {
+                return ImportResult::failed('user: write_failed: ' . $result->get_error_message(), $warnings);
             }
+            $added = true;
         }
         $sendSlug = null !== $mapped->slug && $sends('slug');
         $sendDate = $mapped->hasPublishAt && $sends('publishAt');
@@ -164,6 +167,10 @@ final class RecordWriter
             };
         }
         if (is_string($written)) {
+            if ($added && null !== $existing) {
+                // The update failed: the user leaves the site again, as they were.
+                remove_user_from_blog($existing, get_current_blog_id());
+            }
             return ImportResult::failed($written, $warnings);
         }
 
@@ -209,10 +216,12 @@ final class RecordWriter
     /**
      * The entity whose key is `$key` within the template's target, after the `find_existing_post` filter.
      *
-     * With `$network`, on a multisite network a user who isn't a member of this site is found as well (Ruling 50):
-     * one with the key and the template's owner, as a rollback here leaves it (Ruling 49), which the import then adds
-     * back to the site (`write()`). A template without an owner, or another owner's user, is never taken: a user's
-     * account is the whole network's, and another site's import may use the same keys.
+     * With `$network`, on a multisite network a user who isn't a member of this site is found as well (Ruling 50), but
+     * only with this site's own proof (Ruling 51): this site's import, under a template with the same owner, created
+     * the user with the key, and this site's rollback of it took them away (Ruling 49). The import then adds them back
+     * to the site (`write()`). An owner string alone proves nothing (a template's author picks it, and a clone or an
+     * export shares it), and a user's account is the whole network's: another site's user is never taken, and the
+     * import fails on the existing login as before.
      */
     public function find(Template $t, string $key, bool $network = false): ?int
     {
@@ -360,10 +369,13 @@ final class RecordWriter
     }
 
     /**
-     * The network's user with the key and owner `$owner`, whichever sites they belong to, or null.
+     * The network's user with the key and owner `$owner` who isn't a member of this site and whom this site's own
+     * records show its import created and its rollback took away (Ruling 51), or null.
      */
     private static function networkUser(string $key, string $owner): ?int
     {
+        /** @var \wpdb $wpdb */
+        global $wpdb;
         // phpcs:disable WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- the key lookup
         $ids = get_users([
             'blog_id' => 0,
@@ -372,12 +384,26 @@ final class RecordWriter
                 ['key' => Migrator::META_KEY, 'value' => $key],
                 ['key' => Migrator::META_OWNER, 'value' => $owner],
             ],
-            'number' => 1,
+            'number' => 10,
             'fields' => 'ID',
         ]);
         // phpcs:enable
+        $records = new RecordRepository($wpdb);
+        foreach ($ids as $id) {
+            $id = (int) $id;
+            if (is_user_member_of_blog($id)) {
+                continue;
+            }
+            foreach ($records->removedUserTemplates($id, $key) as $json) {
+                $template = json_decode($json, true);
+                $rules = is_array($template) && is_array($template['rules'] ?? null) ? $template['rules'] : [];
+                if ($owner === ($rules['owner'] ?? null)) {
+                    return $id;
+                }
+            }
+        }
 
-        return [] !== $ids ? (int) $ids[0] : null;
+        return null;
     }
 
     /**
