@@ -257,8 +257,8 @@ final class RecordRepository
     /**
      * Each entity's latest import (WordPress Task 31; EmDash's `entries/info`): its newest row of a real job whose
      * template writes `$entity`, in one query. Dry runs write nothing, so they never count; a job deleted by retention
-     * takes its rows with it. Rows of one second are told apart by the later job, then the later record. An entity
-     * without such a row is left out.
+     * takes its rows with it, and one it has started deleting no longer counts. Rows of one second are told apart by
+     * the later job, then the later record. An entity without such a row is left out.
      *
      * Each id is its own `ORDER BY ... LIMIT 1` part of a `UNION ALL`, which reads the `(entity_id, updated_at)` key
      * from its newest end and stops at the first row of a real job: MySQL 5.5 has no window functions.
@@ -287,14 +287,18 @@ final class RecordRepository
             . " LEFT JOIN {$templates} t ON t.id = j.template_id AND j.template_id <> ''"
             . " LEFT JOIN {$schedules} s ON s.id = j.schedule_id AND j.origin = 'schedule'"
             . ' WHERE r.entity_id = %d AND j.dry_run = 0 AND j.entity = %s'
+            . ' AND (j.stats IS NULL OR j.stats NOT LIKE %s)'
             . ' ORDER BY r.updated_at DESC, r.job_id DESC, r.seq DESC LIMIT 1)';
+        // A job retention has started deleting (`Retention::prune` marks its stats first) is going: EmDash skips it.
+        $purging = '%' . $this->wpdb->esc_like('"purging":true') . '%';
         $args = [];
         foreach ($ids as $id) {
             $args[] = $id;
             $args[] = $entity;
+            $args[] = $purging;
         }
         $union = implode(' UNION ALL ', array_fill(0, count($ids), $one));
-        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders -- two placeholders a part, one part an id
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders -- three placeholders a part, one part an id
         $sql = $this->wpdb->prepare($union, ...$args); // @phpstan-ignore argument.type
         $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
         $found = [];

@@ -25,9 +25,15 @@ final class LatestForEntitiesTest extends TestCase
 
     /**
      * A job of a template of `$entity`; a dry run when `$dryRun`.
+     *
+     * @param array<string, mixed> $stats
      */
-    private static function job(string $entity, bool $dryRun = false, string $templateId = 'latest-template'): int
-    {
+    private static function job(
+        string $entity,
+        bool $dryRun = false,
+        string $templateId = 'latest-template',
+        array $stats = [],
+    ): int {
         $id = Plugin::getInstance()->container()->get(JobRepository::class)->insert([
             'kind' => 'import',
             'template_id' => $templateId,
@@ -40,7 +46,7 @@ final class LatestForEntitiesTest extends TestCase
             'status' => 'completed',
             'counters' => JobCounters::of([]),
             'warnings' => [],
-            'stats' => [],
+            'stats' => $stats,
         ]);
         self::assertGreaterThan(0, $id);
 
@@ -97,5 +103,24 @@ final class LatestForEntitiesTest extends TestCase
         self::assertSame([$second, 'failed'], [$found[900003]['jobId'], $found[900003]['status']]);
         self::assertSame([], self::records()->latestForEntities('post', []));
         self::assertSame([900002], array_keys(self::records()->latestForEntities('term', [900002, 900001])));
+    }
+
+    public function test_a_job_being_purged_does_not_count(): void
+    {
+        // EmDash `entries/info` (entry-info.ts, `found.purging === true`): retention has started deleting the newer
+        // import, so the post's latest import is the one before it, and its log link never points at a going job.
+        $kept = self::job('post');
+        $going = self::job('post', false, 'latest-template', ['purging' => true, 'announced' => 'x']);
+        self::row($kept, 1, 900011, 'created', 'P', '2026-12-01 08:00:00');
+        self::row($going, 1, 900011, 'updated', 'P', '2026-12-02 08:00:00');
+        self::row($going, 2, 900012, 'created', 'Q', '2026-12-02 08:00:00');
+        // A stats value that only mentions the word is no mark.
+        $named = self::job('post', false, 'latest-template', ['note' => '"purging":true']);
+        self::row($named, 1, 900013, 'created', 'R', '2026-12-02 08:00:00');
+
+        $found = self::records()->latestForEntities('post', [900011, 900012, 900013]);
+        self::assertSame([900011, 900013], array_keys($found), 'an entity only the purging job names has none');
+        self::assertSame([$kept, 'created'], [$found[900011]['jobId'], $found[900011]['status']]);
+        self::assertSame($named, $found[900013]['jobId']);
     }
 }

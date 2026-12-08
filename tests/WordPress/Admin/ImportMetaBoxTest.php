@@ -219,6 +219,20 @@ final class ImportMetaBoxTest extends TestCase
         self::assertFalse(self::added($post), 'an editor without manage_options sees no box');
     }
 
+    public function test_says_why_when_retention_removed_the_logs(): void
+    {
+        $post = wp_insert_post(['post_title' => 'Logs gone', 'post_status' => 'publish']);
+        self::assertIsInt($post);
+        // Flux's post, whose import retention has deleted with its rows.
+        add_post_meta($post, '_flux_importer_id', 'logs-gone');
+        $html = self::printed(static fn () => self::box()->render(get_post($post)));
+        self::assertStringContainsString(
+            'No import of this post is on record. Import logs are deleted after 30 days.',
+            $html,
+        );
+        self::assertStringNotContainsString('Re-import this post', $html);
+    }
+
     public function test_reimport_starts_dry_run_with_only_key(): void
     {
         $templateId = $this->saveTemplate('Re-import box', self::ownedTemplate('reimport-box'));

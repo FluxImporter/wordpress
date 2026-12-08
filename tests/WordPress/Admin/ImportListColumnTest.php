@@ -188,6 +188,90 @@ final class ImportListColumnTest extends TestCase
         self::assertMatchesRegularExpression('/Today \d\d:\d\d UTC · Created/u', self::cells('post', [$imported[4]])[$imported[4]]);
     }
 
+    public function test_one_query_per_list_page_of_pages(): void
+    {
+        $this->enable(['page']);
+        $template = ['target' => ['entity' => 'post', 'postType' => 'page'], 'rules' => ['owner' => 'column-pages']]
+            + self::postsTemplate();
+        $this->import($this->saveTemplate('Column pages', $template), $this->upload(self::csv('LP', 1, 2, 3, 4)));
+        $pages = array_map(static fn (int $n): int => self::postFor('LP' . $n)->ID, [1, 2, 3, 4]);
+        // "Item 1" under "Item 4": the list shows it last, after its parent, while its query reads it first.
+        self::assertSame($pages[0], wp_update_post(['ID' => $pages[0], 'post_parent' => $pages[3]]));
+        $plain = wp_insert_post(['post_type' => 'page', 'post_title' => 'Plain page', 'post_status' => 'publish']);
+        self::assertIsInt($plain);
+        $ids = [...$pages, $plain];
+
+        // The Pages list, as edit.php renders it: a query of ids and parents, then rows in the tree's order.
+        $html = $this->pagesList($ids, $queries);
+        self::assertSame(1, $queries, 'one query for the page');
+        self::assertSame(4, substr_count($html, ' · Created</span>'), $html);
+        self::assertSame(1, substr_count($html, 'Not imported'));
+
+        // Rows rendered where nothing loaded their meta: the column reads it once, then asks once.
+        $html = $this->pagesList($ids, $queries, false);
+        self::assertSame(2, $queries, 'one query for the meta and one for the imports');
+        self::assertSame(4, substr_count($html, ' · Created</span>'), $html);
+    }
+
+    /**
+     * The rows of a page of the Pages list, with the queries the column made for them: rendered by core's list table
+     * when `$table`, or one cell after another in the tree's order with no meta loaded.
+     *
+     * @param list<int> $ids
+     */
+    private function pagesList(array $ids, ?int &$queries, bool $table = true): string
+    {
+        $GLOBALS['wp_query'] = new WP_Query([
+            'post_type' => 'page',
+            'post_status' => 'any',
+            'post__in' => $ids,
+            'orderby' => 'menu_order title',
+            'order' => 'asc',
+            'posts_per_page' => -1,
+            'fields' => 'id=>parent',
+        ]);
+        foreach ($ids as $id) {
+            clean_post_cache($id);
+        }
+        $this->hooked();
+        $queries = 0;
+        $counting = false;
+        $count = static function (string $sql) use (&$queries, &$counting): string {
+            $queries += $counting ? 1 : 0;
+            return $sql;
+        };
+        $on = static function () use (&$counting): void {
+            $counting = true;
+        };
+        $off = static function () use (&$counting): void {
+            $counting = false;
+        };
+        $screen = $GLOBALS['current_screen'] ?? null;
+        add_filter('query', $count);
+        add_action('manage_page_posts_custom_column', $on, 9);
+        add_action('manage_page_posts_custom_column', $off, 11);
+        try {
+            if ($table) {
+                set_current_screen('edit-page');
+                $list = _get_list_table('WP_Posts_List_Table', ['screen' => 'edit-page']);
+                self::assertInstanceOf(\WP_Posts_List_Table::class, $list);
+                (new \ReflectionProperty($list, 'hierarchical_display'))->setValue($list, true);
+                // What the list's `prepare_items()` sets: the rows a page shows.
+                $GLOBALS['per_page'] = 20;
+                return self::printed(static fn () => $list->display_rows());
+            }
+            $order = [$ids[1], $ids[2], $ids[3], $ids[0], $ids[4]];
+
+            return implode('', self::cells('page', $order));
+        } finally {
+            remove_filter('query', $count);
+            remove_action('manage_page_posts_custom_column', $on, 9);
+            remove_action('manage_page_posts_custom_column', $off, 11);
+            $GLOBALS['current_screen'] = $screen;
+            unset($GLOBALS['per_page']);
+        }
+    }
+
     public function test_output_escaped(): void
     {
         $this->enable(['post']);
