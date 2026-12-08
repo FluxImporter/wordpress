@@ -38,7 +38,7 @@ final class ImportMetaBox
     public const FAILED_ARG = 'flux_importer_reimport_failed';
 
     /** Why the user's last re-import was refused, for the box to say once: `{post, message}`. */
-    private const FAILURE_TRANSIENT = 'flux_importer_reimport_';
+    public const FAILURE_TRANSIENT = 'flux_importer_reimport_';
 
     public function __construct(
         private readonly RecordRepository $records,

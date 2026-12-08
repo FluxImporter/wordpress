@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Multisite;
 
+use FluxImporter\Admin\ImportMetaBox;
 use FluxImporter\Importer\StepBudget;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Plugin;
@@ -31,7 +32,9 @@ use wpdb;
  * - a site added while the plugin is network-active is installed on `wp_initialize_site`;
  * - a deleted site loses everything on `wp_uninitialize_site`, which `wp_delete_site()` fires while the site's options
  *   table and uploads still exist, and its tables again on `wp_delete_site`, in case that cleanup did not run;
- * - uninstall removes every site's data (`uninstall.php`).
+ * - uninstall removes every site's data (`uninstall.php`), in passes that go on where the last one stopped on a
+ *   network too large for one request (`uninstallNetwork()`), and the tables of sites deleted while the plugin wasn't
+ *   loaded on them.
  *
  * Network admin screens are a non-goal (two-platforms spec).
  */
@@ -43,8 +46,11 @@ final class SiteLifecycle
     /** Sites read per query while walking a network. */
     private const PAGE = 100;
 
-    /** The options rows of the plugin's transients, deleted by prefix with the locks' (`removeSiteData()`). */
-    private const PREFIXES = ['_transient_flux_importer_', '_transient_timeout_flux_importer_'];
+    /**
+     * The network option that holds the last site network uninstall cleaned (`uninstallNetwork()`), so a pass that
+     * runs out of time goes on from there.
+     */
+    public const UNINSTALL_CURSOR = 'flux_importer_uninstall_cursor';
 
     public function __construct(private readonly Migrator $migrator, private readonly string $basename)
     {
@@ -123,6 +129,92 @@ final class SiteLifecycle
     }
 
     /**
+     * Uninstall on a network (`uninstall.php`): cleans every site of every network that has the plugin's data, by
+     * site id, until `$budget` seconds have passed (at least one site; null: no limit), then drops the tables left by
+     * sites that no longer exist. True when it got through; false when it stopped, and the next run goes on after the
+     * last site it cleaned (`UNINSTALL_CURSOR`). A site whose cleanup dies is cleaned again from the start: its
+     * database version goes last (`removeSiteData()`), so it still shows as one with data.
+     */
+    public static function uninstallNetwork(?float $budget): bool
+    {
+        /** @var wpdb $wpdb */
+        global $wpdb;
+        $start = microtime(true);
+        $after = (int) get_site_option(self::UNINSTALL_CURSOR, 0);
+        $visited = 0;
+        $page = "SELECT blog_id FROM {$wpdb->blogs} WHERE blog_id > %d ORDER BY blog_id ASC LIMIT %d";
+        do {
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- core's table
+            $sql = (string) $wpdb->prepare($page, $after, self::PAGE); // @phpstan-ignore argument.type
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+            $ids = array_map('intval', $wpdb->get_col($sql));
+            $read = count($ids);
+            foreach ($ids as $id) {
+                if (null !== $budget && $visited > 0 && microtime(true) - $start >= $budget) {
+                    update_site_option(self::UNINSTALL_CURSOR, $after);
+                    return false;
+                }
+                if (self::siteHasData($wpdb, $id)) {
+                    self::inSite($id, static fn () => self::removeSiteData());
+                    update_site_option(self::UNINSTALL_CURSOR, $id);
+                }
+                $after = $id;
+                ++$visited;
+            }
+            self::flushRuntimeCache();
+        } while (self::PAGE === $read);
+
+        self::dropOrphanTables($wpdb);
+        delete_site_option(self::UNINSTALL_CURSOR);
+
+        return true;
+    }
+
+    /**
+     * Network deactivation: removes every tick from each site of network `$networkId` that has one. No time budget:
+     * a request that runs out of time leaves the plugin network-active (WordPress saves the deactivation after this
+     * runs), and deactivating it again goes through the sites still holding a tick, as the others are skipped by a
+     * look at their `cron` option, without switching to them. Returns how many sites it unscheduled.
+     */
+    public static function unscheduleNetwork(int $networkId): int
+    {
+        /** @var wpdb $wpdb */
+        global $wpdb;
+        $done = 0;
+        $offset = 0;
+        do {
+            $ids = get_sites([
+                'fields'                 => 'ids',
+                'number'                 => self::PAGE,
+                'offset'                 => $offset,
+                'orderby'                => 'id',
+                'order'                  => 'ASC',
+                'network_id'             => $networkId,
+                'update_site_meta_cache' => false,
+            ]);
+            $ids = is_array($ids) ? $ids : [];
+            $read = count($ids);
+            $hook = '%' . $wpdb->esc_like(Scheduler::HOOK) . '%';
+            foreach ($ids as $id) {
+                $table = $wpdb->get_blog_prefix((int) $id) . 'options';
+                $ticks = "SELECT 1 FROM {$table} WHERE option_name = 'cron' AND option_value LIKE %s";
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- core's table
+                $sql = (string) $wpdb->prepare($ticks, $hook); // @phpstan-ignore argument.type
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+                if (null === $wpdb->get_var($sql)) {
+                    continue;
+                }
+                self::inSite((int) $id, static fn (): int|false => wp_unschedule_hook(Scheduler::HOOK));
+                ++$done;
+            }
+            $offset += $read;
+            self::flushRuntimeCache();
+        } while (self::PAGE === $read);
+
+        return $done;
+    }
+
+    /**
      * The time a pass over a network's sites may take in a request: `NETWORK_BUDGET_SECONDS`, or less when PHP's
      * `max_execution_time` leaves less (`StepBudget`).
      */
@@ -166,9 +258,21 @@ final class SiteLifecycle
                 ++$done;
             }
             $offset += $read;
+            self::flushRuntimeCache();
         } while (self::PAGE === $read);
 
         return $done;
+    }
+
+    /**
+     * Empties the in-memory object cache between pages of sites, so a pass over a large network doesn't grow with it.
+     * A persistent cache keeps its data.
+     */
+    private static function flushRuntimeCache(): void
+    {
+        if (function_exists('wp_cache_supports') && wp_cache_supports('flush_runtime')) {
+            wp_cache_flush_runtime();
+        }
     }
 
     /**
@@ -207,10 +311,60 @@ final class SiteLifecycle
     }
 
     /**
+     * Whether site `$id` has the plugin's database version, a failed migration or a table, read without switching to
+     * it (which would load its options).
+     */
+    private static function siteHasData(wpdb $wpdb, int $id): bool
+    {
+        $prefix = $wpdb->get_blog_prefix($id);
+        $sql = (string) $wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($prefix . 'fluximporter_') . '%');
+        if (null !== $wpdb->get_var($sql)) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+            return true;
+        }
+        $sql = (string) $wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($prefix . 'options'));
+        if (null === $wpdb->get_var($sql)) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+            return false;
+        }
+        $marks = "SELECT option_name FROM {$prefix}options WHERE option_name IN (%s, %s) LIMIT 1";
+        $names = [Migrator::OPTION_NAME, Migrator::FAILURE_OPTION];
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- core's table
+        $sql = (string) $wpdb->prepare($marks, ...$names); // @phpstan-ignore argument.type
+
+        return null !== $wpdb->get_var($sql); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+    }
+
+    /**
+     * Drops the plugin's tables of sites that no longer exist: one deleted while the plugin was active on it alone,
+     * whose delete request did not load the plugin, keeps them.
+     */
+    private static function dropOrphanTables(wpdb $wpdb): void
+    {
+        $base = $wpdb->base_prefix;
+        $like = $wpdb->esc_like($base) . '%' . $wpdb->esc_like('fluximporter_') . '%';
+        $sql = (string) $wpdb->prepare('SHOW TABLES LIKE %s', $like);
+        $names = $wpdb->get_col($sql); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+        $ours = [...Migrator::TABLES, ...Migrator::LEGACY_TABLES];
+        $pattern = '/^' . preg_quote($base, '/') . '(?:(\d+)_)?(fluximporter_[a-z_]+)$/';
+        foreach ($names as $name) {
+            if (1 !== preg_match($pattern, (string) $name, $m) || ! in_array($m[2], $ours, true)) {
+                continue;
+            }
+            $id = '' === $m[1] ? 1 : (int) $m[1];
+            if (null === get_site($id)) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- one of the plugin's tables, matched above
+                $wpdb->query("DROP TABLE IF EXISTS `{$name}`");
+            }
+        }
+    }
+
+    /**
      * Removes everything the plugin keeps for the current site: the source files uploaded to it, its tables, its
      * options (credentials, the cron token, the database version), its locks and transients, its WP-Cron events, its
      * `uploads/…/flux-importer/` directory, and the keys it declares in the settings option it shares with its
      * predecessor. Imported content and its meta stay.
+     *
+     * The database version goes last: a cleanup that dies part way leaves the site showing as one with data
+     * (`hasData()`), so the next uninstall pass cleans it again.
      */
     public static function removeSiteData(): void
     {
@@ -221,13 +375,16 @@ final class SiteLifecycle
         self::deleteUploadedSources($wpdb, $uploads);
         Migrator::dropTables();
 
-        $options = [Migrator::OPTION_NAME, Migrator::FAILURE_OPTION, CredentialStore::OPTION, CronToken::OPTION];
-        foreach ($options as $name) {
+        foreach ([CredentialStore::OPTION, CronToken::OPTION, Migrator::LOCK] as $name) {
             delete_option($name);
         }
-        // Through the API too, for a site whose transients live in an object cache.
+        // Its own transients only, by name (through the API too, for a site whose transients live in an object cache)
+        // and by the prefix of the re-import failures, one per user; another plugin's `flux_importer_…` ones stay.
         delete_transient(RunnerJobs::PRUNED_TRANSIENT);
-        foreach ([Scheduler::lockName(''), JobRunner::LOCK_PREFIX, ...self::PREFIXES] as $prefix) {
+        $failures = ImportMetaBox::FAILURE_TRANSIENT;
+        $prefixes = [Scheduler::lockName(''), JobRunner::LOCK_PREFIX, '_transient_' . $failures];
+        $prefixes[] = '_transient_timeout_' . $failures;
+        foreach ($prefixes as $prefix) {
             $sql = $wpdb->prepare(
                 "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", // @phpstan-ignore argument.type
                 $wpdb->esc_like($prefix) . '%',
@@ -247,6 +404,9 @@ final class SiteLifecycle
         // declares is removed — the ai section included, whose key names it shares with the
         // predecessor — and anything else stored under the option is left for whoever owns it.
         (new SettingsStore(new SettingsSchema()))->reset();
+
+        delete_option(Migrator::FAILURE_OPTION);
+        delete_option(Migrator::OPTION_NAME);
     }
 
     /**

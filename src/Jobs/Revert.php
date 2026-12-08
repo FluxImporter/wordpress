@@ -35,6 +35,11 @@ final class Revert
      */
     public const SIGNED_IN = '_flux_importer_signed_in';
 
+    /**
+     * `record_removed`'s action for a created user a network site's rollback took off that site (Ruling 49).
+     */
+    public const REMOVE_FROM_SITE = 'remove_from_site';
+
     public function __construct(
         private readonly RecordWriter $writer,
         private readonly Journal $journal,
@@ -169,7 +174,12 @@ final class Revert
             return new RecordRow(RecordRow::PLANNED, $key, $id, 'delete');
         }
         $mark(new RecordRow(RecordRow::WRITING, $key, $id, 'delete'));
-        $warnings = $this->removed($id, self::deleteEntity($entity, $id), $row, $job, $t, []);
+        $done = self::deleteEntity($entity, $id);
+        $warnings = self::REMOVE_FROM_SITE === $done ? [[
+            'code' => 'removed_from_site',
+            'message' => 'The user was removed from this site; their account stays on the network',
+        ]] : [];
+        $warnings = $this->removed($id, $done, $row, $job, $t, $warnings);
 
         return new RecordRow(RecordRow::REVERTED, $key, $id, 'delete', [], [], $warnings);
     }
@@ -584,17 +594,21 @@ final class Revert
     /**
      * Deletes the created entity: what happened, for `record_removed`.
      *
-     * @return string `trash` for a post moved to the Trash; `delete` for one deleted for good, and a user or term.
+     * @return string `trash` for a post moved to the Trash; `delete` for one deleted for good, and a user or term;
+     *     `remove_from_site` for a user on a network, whose account is the network's: only this site's rollback
+     *     undoes the import, so the user leaves this site and the account stays (Ruling 49).
      * @throws RuntimeException When WordPress doesn't delete it.
      */
     private static function deleteEntity(string $entity, int $id): string
     {
         if ('user' === $entity) {
             require_once ABSPATH . 'wp-admin/includes/user.php';
+            // On a network `wp_delete_user()` takes the user off the current site only (`wpmu_delete_user()` would
+            // delete the account everywhere).
             if (! wp_delete_user($id)) {
                 throw new RuntimeException('user: it could not be deleted');
             }
-            return 'delete';
+            return is_multisite() ? self::REMOVE_FROM_SITE : 'delete';
         }
         if ('term' === $entity) {
             $term = get_term($id);

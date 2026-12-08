@@ -61,12 +61,27 @@ final class ActivatorTest extends TestCase
     public function test_network_deactivation_unschedules_each_sites_tick(): void
     {
         $GLOBALS['wp_test_multisite'] = true;
-        $GLOBALS['wp_test_sites'] = [['id' => 1, 'network_id' => 1], ['id' => 2, 'network_id' => 1]];
+        $GLOBALS['wp_test_sites'] = [
+            ['id' => 1, 'network_id' => 1],
+            ['id' => 2, 'network_id' => 1],
+            ['id' => 3, 'network_id' => 1],
+            ['id' => 4, 'network_id' => 2],
+        ];
         $GLOBALS['wp_test_cron'] = [['timestamp' => 1, 'hook' => 'flux_importer_tick', 'args' => []]];
+        // Site 2's `cron` option has no tick. (The stub's cron is shared by its sites, so it can't say it.)
+        $GLOBALS['wpdb'] = new class () extends \wpdb {
+            public function get_var(string $query): mixed
+            {
+                $GLOBALS['wp_test_calls']['cron_checks'][] = $query;
+                return str_contains($query, 'FROM wp_2_options') ? null : '1';
+            }
+        };
 
         Deactivator::deactivate(true);
 
-        self::assertSame([1, 2], $GLOBALS['wp_test_calls']['switch_to_blog']);
+        self::assertSame([1, 3], $GLOBALS['wp_test_calls']['switch_to_blog'], 'with no time limit; site 2 is skipped');
+        self::assertCount(3, $GLOBALS['wp_test_calls']['cron_checks'], 'the network\'s sites only');
+        self::assertStringContainsString("option_name = 'cron'", $GLOBALS['wp_test_calls']['cron_checks'][0]);
         self::assertSame([], $GLOBALS['wp_test_cron']);
     }
 }

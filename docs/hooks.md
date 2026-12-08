@@ -6,7 +6,7 @@ stable from 1.0.0: a context key may be added in a later version, and none is re
 | Hook | Fires |
 | --- | --- |
 | `flux_importer/record_written` | After a record creates or updates an entity, or a rollback restores one |
-| `flux_importer/record_removed` | After a rollback moves to the Trash a post an import created, or deletes a user or term it created, and after an import's missing-entries phase moves a post to the Trash or unpublishes it |
+| `flux_importer/record_removed` | After a rollback moves to the Trash a post an import created, or deletes a user or term it created (on a network, takes the user off the site), and after an import's missing-entries phase moves a post to the Trash or unpublishes it |
 | `flux_importer/job_finished` | Once each time a real import's or rollback's run ends |
 
 The constants are on `FluxImporter\Jobs\Hooks`: `Hooks::RECORD_WRITTEN`, `Hooks::RECORD_REMOVED` and
@@ -79,6 +79,11 @@ Runs after a rollback removes an entity the import created: a post goes to the T
 editor can still restore it, and a user or term is deleted (`delete`). With the Trash turned off (`EMPTY_TRASH_DAYS`
 0), WordPress deletes the post for good, comments included, and the action says so: `delete`. Its context is
 `record_written`'s, with `job_id` the rollback job and `rollback_of` the import, and `changes` empty.
+
+On a multisite network a user account belongs to the whole network, so a site's rollback takes the user it created off
+that site only and keeps the account (`action` `remove_from_site`); the rollback's row carries a `removed_from_site`
+warning. A later import on that site whose record has the same key and owner adds the user back to the site with the
+mapped role and updates them.
 
 An import whose template has `rules.missing` fires it from its missing-entries phase, once for each post of the
 template's owner that the feed no longer lists and that the phase moves to the Trash (`action` `trash`) or unpublishes

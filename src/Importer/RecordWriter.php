@@ -134,6 +134,16 @@ final class RecordWriter
         if (null !== $owner && null === $existing) {
             $keys[Migrator::META_OWNER] = $owner;
         }
+        if (null !== $existing && self::offSite($entity, $existing)) {
+            // A network user a rollback took off this site (Ruling 50): back on it, with the mapped role.
+            $role = is_scalar($core['role'] ?? null) && '' !== self::text($core['role'])
+                ? self::text($core['role'])
+                : (string) get_option('default_role', 'subscriber');
+            $added = add_user_to_blog(get_current_blog_id(), $existing, $role);
+            if ($added instanceof WP_Error) {
+                return ImportResult::failed('user: write_failed: ' . $added->get_error_message(), $warnings);
+            }
+        }
         $sendSlug = null !== $mapped->slug && $sends('slug');
         $sendDate = $mapped->hasPublishAt && $sends('publishAt');
         if (null !== $existing && null !== $only && [] === $core && ! $sendSlug && ! $sendDate) {
@@ -198,14 +208,31 @@ final class RecordWriter
 
     /**
      * The entity whose key is `$key` within the template's target, after the `find_existing_post` filter.
+     *
+     * With `$network`, on a multisite network a user who isn't a member of this site is found as well (Ruling 50):
+     * one with the key and the template's owner, as a rollback here leaves it (Ruling 49), which the import then adds
+     * back to the site (`write()`). A template without an owner, or another owner's user, is never taken: a user's
+     * account is the whole network's, and another site's import may use the same keys.
      */
-    public function find(Template $t, string $key): ?int
+    public function find(Template $t, string $key, bool $network = false): ?int
     {
         $entity = $t->entity() ?? 'post';
         $hint = self::hint($t);
         $keyField = is_string($t->key()['from'] ?? null) ? (string) $t->key()['from'] : 'key';
+        $found = $this->lookup($entity, $hint, $key);
+        if (null === $found && $network && 'user' === $entity && is_multisite() && null !== $t->owner()) {
+            $found = self::networkUser($key, $t->owner());
+        }
 
-        return FindExistingPostFilter::filter($this->lookup($entity, $hint, $key), $key, $keyField, $hint);
+        return FindExistingPostFilter::filter($found, $key, $keyField, $hint);
+    }
+
+    /**
+     * True for a user on a multisite network who isn't a member of this site: `write()` adds them to it.
+     */
+    public static function offSite(string $entity, int $id): bool
+    {
+        return 'user' === $entity && is_multisite() && ! is_user_member_of_blog($id);
     }
 
     /**
@@ -330,6 +357,27 @@ final class RecordWriter
             'term' => (string) ($target['taxonomy'] ?? ''),
             default => 'user',
         };
+    }
+
+    /**
+     * The network's user with the key and owner `$owner`, whichever sites they belong to, or null.
+     */
+    private static function networkUser(string $key, string $owner): ?int
+    {
+        // phpcs:disable WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- the key lookup
+        $ids = get_users([
+            'blog_id' => 0,
+            'meta_query' => [
+                'relation' => 'AND',
+                ['key' => Migrator::META_KEY, 'value' => $key],
+                ['key' => Migrator::META_OWNER, 'value' => $owner],
+            ],
+            'number' => 1,
+            'fields' => 'ID',
+        ]);
+        // phpcs:enable
+
+        return [] !== $ids ? (int) $ids[0] : null;
     }
 
     /**

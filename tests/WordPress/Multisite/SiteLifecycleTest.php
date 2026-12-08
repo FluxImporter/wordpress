@@ -71,6 +71,7 @@ final class SiteLifecycleTest extends TestCase
                 wpmu_delete_user($user);
             }
         }
+        delete_site_option('flux_importer_uninstall_cursor');
         if (is_plugin_active_for_network(FLUX_IMPORTER_PLUGIN_BASENAME)) {
             deactivate_plugins(FLUX_IMPORTER_PLUGIN_BASENAME, true, true);
         }
@@ -132,6 +133,8 @@ final class SiteLifecycleTest extends TestCase
         $this->install($other);
         $dir = $this->inSite($site, fn (): string => $this->fillSite());
         $kept = $this->inSite($other, fn (): string => $this->fillSite());
+        // Another plugin's transient whose name merely starts like the plugin's (a future Pro cache, say) stays.
+        $this->inSite($site, static fn () => set_transient('flux_importer_pro_status', 'ok', HOUR_IN_SECONDS));
 
         // What `wp_delete_site` runs while the site's options table and uploads still exist.
         $this->inSite($site, static fn () => SiteLifecycle::removeSiteData());
@@ -143,13 +146,13 @@ final class SiteLifecycleTest extends TestCase
             return [
                 'options' => $wpdb->get_col(
                     "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE '%flux\\_importer\\_%'"
-                    . " AND option_name <> 'flux_importer_settings'",
+                    . " AND option_name <> 'flux_importer_settings' ORDER BY option_name",
                 ),
                 'tick'    => wp_next_scheduled(Scheduler::HOOK),
                 'now'     => wp_next_scheduled(Scheduler::HOOK, ['now']),
             ];
         });
-        self::assertSame([], $left['options'], 'its options, locks and transients are deleted');
+        self::assertSame(['_transient_flux_importer_pro_status', '_transient_timeout_flux_importer_pro_status'], $left['options'], 'its options, locks and transients are deleted; no one else\'s');
         self::assertFalse($left['tick'], 'its recurring tick is unscheduled');
         self::assertFalse($left['now'], 'its single ticks are unscheduled');
         self::assertSame([], $this->tables($site));
@@ -278,6 +281,74 @@ final class SiteLifecycleTest extends TestCase
 
         self::assertFalse($this->inSite($a, static fn () => wp_next_scheduled(Scheduler::HOOK)));
         self::assertNotSame([], $this->tables($a), 'deactivation keeps the data');
+    }
+
+    public function test_network_uninstall_resumes_where_it_stopped(): void
+    {
+        $a = $this->newSite('a');
+        $b = $this->newSite('b');
+        foreach ([$a, $b] as $site) {
+            $this->install($site);
+            $this->inSite($site, fn (): string => $this->fillSite());
+        }
+
+        // Out of time after the first site with data (the main site): it says so, and remembers where it stopped.
+        self::assertFalse(SiteLifecycle::uninstallNetwork(0.0));
+        self::assertSame([], $this->tables(1));
+        self::assertNotSame([], $this->tables($a), 'not reached yet');
+        self::assertSame(1, (int) get_site_option(SiteLifecycle::UNINSTALL_CURSOR));
+
+        self::assertTrue(SiteLifecycle::uninstallNetwork(null));
+        foreach ([$a, $b] as $site) {
+            self::assertSame([], $this->tables($site));
+            self::assertFalse($this->inSite($site, static fn () => get_option(Migrator::OPTION_NAME)));
+        }
+        self::assertFalse(get_site_option(SiteLifecycle::UNINSTALL_CURSOR), 'done: the cursor goes');
+    }
+
+    public function test_a_site_whose_cleanup_dies_is_cleaned_on_the_next_pass(): void
+    {
+        $site = $this->newSite('dies');
+        $this->install($site);
+        $dir = $this->inSite($site, fn (): string => $this->fillSite());
+        $die = static function () use ($site): void {
+            if ($site === get_current_blog_id()) {
+                throw new RuntimeException('killed');
+            }
+        };
+        add_filter('pre_unschedule_hook', $die);
+        try {
+            SiteLifecycle::uninstallNetwork(null);
+            self::fail('The pass was not killed.');
+        } catch (RuntimeException $e) {
+            self::assertSame('killed', $e->getMessage());
+        } finally {
+            remove_filter('pre_unschedule_hook', $die);
+        }
+        self::assertSame(1, get_current_blog_id());
+        // Killed half-way: the site keeps its database version, the marker the next pass looks for.
+        self::assertNotFalse($this->inSite($site, static function () {
+            wp_cache_flush();
+            return get_option(Migrator::OPTION_NAME);
+        }));
+
+        self::assertTrue(SiteLifecycle::uninstallNetwork(null));
+        self::assertDirectoryDoesNotExist($dir);
+        self::assertFalse($this->inSite($site, static fn () => wp_next_scheduled(Scheduler::HOOK)));
+        self::assertFalse($this->inSite($site, static fn () => get_option(Migrator::OPTION_NAME)));
+    }
+
+    public function test_uninstall_drops_the_tables_of_sites_that_no_longer_exist(): void
+    {
+        global $wpdb;
+        $gone = 90000 + random_int(0, 9999);
+        $table = $wpdb->base_prefix . $gone . '_fluximporter_templates';
+        $wpdb->query("CREATE TABLE `{$table}` (id int)");
+        self::assertNull(get_site($gone));
+
+        self::assertTrue(SiteLifecycle::uninstallNetwork(null));
+
+        self::assertSame([], $this->tables($gone), 'a deleted site\'s leftover tables go too');
     }
 
     public function test_switching_back_even_when_the_work_throws(): void

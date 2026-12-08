@@ -1,0 +1,171 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\WordPress\Multisite;
+
+use FluxImporter\Jobs\Hooks;
+use FluxImporter\Jobs\Rollback;
+use FluxImporter\Plugin;
+use FluxImporter\Storage\Database\Migrator;
+use FluxImporter\Tests\WordPress\Jobs\JobFixtures;
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+
+/**
+ * Users on a network (WordPress Task 32 fix round 1). A user account belongs to the whole network, and a site's import
+ * only makes it a member of that site:
+ *
+ * - Ruling 49: a site's rollback removes a user it created from that site only, never the network account, and says so;
+ * - Ruling 50: importing that record again adds the user back to the site with the mapped role and updates it,
+ *   rather than failing on the taken login or making a second account. Only a user the same template owner wrote is
+ *   taken: another site's user with the same key is never touched.
+ *
+ * Each test runs on a new site of its own, switched in. Making a site commits, so there is no transaction.
+ */
+final class NetworkUsersTest extends TestCase
+{
+    use JobFixtures;
+
+    private int $site = 0;
+
+    private string $run = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        if (! is_multisite()) {
+            self::markTestSkipped('Needs a multisite install: run `npm run test:wp:multisite`.');
+        }
+        $this->run = 'nu' . bin2hex(random_bytes(3));
+        $network = get_network();
+        self::assertInstanceOf(\WP_Network::class, $network);
+        $id = wp_insert_site([
+            'domain'  => $network->domain,
+            'path'    => $network->path . $this->run . '/',
+            'title'   => $this->run,
+            'user_id' => 1,
+        ]);
+        if (! is_int($id)) {
+            throw new RuntimeException('The site was not created: ' . $id->get_error_message());
+        }
+        $this->site = $id;
+        switch_to_blog($this->site);
+        (new Migrator(FLUX_IMPORTER_DB_VERSION))->run();
+        wp_set_current_user(1);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->removeTempFiles();
+        remove_all_actions(Hooks::RECORD_REMOVED);
+        while (ms_is_switched()) {
+            restore_current_blog();
+        }
+        wp_set_current_user(0);
+        if ($this->site > 0) {
+            wp_delete_site($this->site);
+        }
+        require_once ABSPATH . 'wp-admin/includes/ms.php';
+        foreach (get_users(['blog_id' => 0, 'search' => $this->run . '-*', 'fields' => 'ID']) as $user) {
+            wpmu_delete_user((int) $user);
+        }
+        parent::tearDown();
+    }
+
+    public function test_rollback_removes_a_created_user_from_this_site_only(): void
+    {
+        $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
+        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,editor\n"));
+        self::assertSame(1, $job['counters']['created']);
+        $user = get_user_by('login', $this->run . '-1');
+        self::assertInstanceOf(\WP_User::class, $user);
+        self::assertTrue(is_user_member_of_blog($user->ID, $this->site));
+        $actions = [];
+        add_action(Hooks::RECORD_REMOVED, static function (int $id, array $context) use (&$actions): void {
+            $actions[$id] = $context['action'];
+        }, 10, 2);
+
+        $done = self::runner()->runToEnd(self::rollback()->start((int) $job['id']));
+
+        self::assertSame('completed', $done['status'], (string) wp_json_encode($done));
+        clean_user_cache($user->ID);
+        self::assertNotFalse(get_userdata($user->ID), 'the network account stays');
+        self::assertFalse(is_user_member_of_blog($user->ID, $this->site), 'but it is no longer a member of this site');
+        self::assertSame([$user->ID => 'remove_from_site'], $actions, 'the hook says what happened');
+        $rows = self::rows((int) $done['id']);
+        self::assertCount(1, $rows);
+        self::assertSame('reverted', $rows[0]->status);
+        self::assertSame(
+            ['removed_from_site'],
+            array_column($rows[0]->warnings, 'code'),
+            'the job view says the account stays on the network',
+        );
+    }
+
+    public function test_reimport_adds_a_removed_network_user_back_to_the_site(): void
+    {
+        $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
+        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,author\n"));
+        $user = get_user_by('login', $this->run . '-1');
+        self::assertInstanceOf(\WP_User::class, $user);
+        self::runner()->runToEnd(self::rollback()->start((int) $job['id']));
+        self::assertFalse(is_user_member_of_blog($user->ID, $this->site));
+
+        $again = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Anna,editor\n"));
+
+        self::assertSame('completed', $again['status'], (string) wp_json_encode($again));
+        self::assertSame(1, $again['counters']['updated'] ?? 0, (string) wp_json_encode($again['counters']));
+        self::assertSame(0, $again['counters']['created'] ?? 0);
+        self::assertSame(0, $again['counters']['failed'] ?? 0);
+        clean_user_cache($user->ID);
+        self::assertTrue(is_user_member_of_blog($user->ID, $this->site), 'the user is back on the site');
+        $back = new \WP_User($user->ID, '', $this->site);
+        self::assertSame(['editor'], $back->roles, 'with the mapped role');
+        self::assertSame('Anna', get_user_meta($user->ID, 'first_name', true), 'and updated');
+        self::assertCount(1, get_users(['blog_id' => 0, 'login' => $this->run . '-1', 'fields' => 'ID']));
+    }
+
+    public function test_a_network_user_another_owner_wrote_is_never_taken(): void
+    {
+        // Another site's import wrote a user with the same key under its own owner.
+        $other = (int) wpmu_create_user($this->run . '-1', wp_generate_password(), $this->run . '-1@example.com');
+        self::assertGreaterThan(0, $other);
+        update_user_meta($other, Migrator::META_KEY, $this->run . '-1');
+        update_user_meta($other, Migrator::META_OWNER, 'someone-else');
+        $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
+
+        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,editor\n"));
+
+        self::assertSame(1, $job['counters']['failed'] ?? 0, (string) wp_json_encode($job['counters']));
+        self::assertFalse(is_user_member_of_blog($other, $this->site), 'the other owner\'s user is not added');
+        self::assertSame('', get_user_meta($other, 'first_name', true), 'nor changed');
+    }
+
+    /**
+     * A template of users keyed by `sku`, with its owner.
+     *
+     * @return array<string, mixed>
+     */
+    private function members(string $owner): array
+    {
+        return [
+            'version' => 1,
+            'source'  => ['format' => 'csv'],
+            'target'  => ['entity' => 'user'],
+            'key'     => ['from' => 'sku'],
+            'rules'   => ['owner' => $owner],
+            'fields'  => [
+                'user_login' => ['type' => 'text', 'from' => 'sku'],
+                'user_email' => ['type' => 'text', 'expr' => 'sku & "@example.com"'],
+                'first_name' => ['type' => 'text', 'from' => 'name'],
+                'role'       => ['type' => 'text', 'from' => 'role'],
+            ],
+        ];
+    }
+
+    private static function rollback(): Rollback
+    {
+        return Plugin::getInstance()->container()->get(Rollback::class);
+    }
+}

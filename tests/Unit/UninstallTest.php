@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit;
 
+use FluxImporter\Multisite\SiteLifecycle;
 use PHPUnit\Framework\TestCase;
 
 final class UninstallTest extends TestCase
@@ -76,8 +77,9 @@ final class UninstallTest extends TestCase
             'DROP TABLE IF EXISTS `wp_fluximporter_logs`',
             "DELETE FROM wp_options WHERE option_name LIKE 'flux\\\\_importer\\\\_schedule\\\\_lock\\\\_%'",
             "DELETE FROM wp_options WHERE option_name LIKE 'flux\\\\_importer\\\\_job\\\\_lock\\\\_%'",
-            "DELETE FROM wp_options WHERE option_name LIKE '\\\\_transient\\\\_flux\\\\_importer\\\\_%'",
-            "DELETE FROM wp_options WHERE option_name LIKE '\\\\_transient\\\\_timeout\\\\_flux\\\\_importer\\\\_%'",
+            // Its own transients only: the re-import failures, one per user, by their prefix.
+            "DELETE FROM wp_options WHERE option_name LIKE '\\\\_transient\\\\_flux\\\\_importer\\\\_reimport\\\\_%'",
+            "DELETE FROM wp_options WHERE option_name LIKE '\\\\_transient\\\\_timeout\\\\_flux\\\\_importer\\\\_reimport\\\\_%'",
         ], $GLOBALS['wp_test_calls']['wpdb_query']);
         self::assertArrayNotHasKey('switch_to_blog', $GLOBALS['wp_test_calls'], 'a single site switches nowhere');
         // Users are shared by a network's sites: the rollback's sign-in mark goes once, for every user.
@@ -95,13 +97,7 @@ final class UninstallTest extends TestCase
             ['id' => 2, 'network_id' => 1],
             ['id' => 7, 'network_id' => 2],
         ];
-        // Every site has the plugin's tables. (The stub's options are shared by its sites, so they can't say it.)
-        $GLOBALS['wpdb'] = new class () extends \wpdb {
-            public function get_var(string $query): mixed
-            {
-                return str_starts_with($query, 'SHOW TABLES') ? $this->prefix . 'fluximporter_templates' : null;
-            }
-        };
+        self::everySiteHasTables();
 
         require dirname(__DIR__, 2) . '/uninstall.php';
 
@@ -109,16 +105,15 @@ final class UninstallTest extends TestCase
         self::assertCount(3, $GLOBALS['wp_test_calls']['restore_current_blog']);
         self::assertSame(1, get_current_blog_id(), 'back on the site it started on');
         self::assertSame('wp_', $GLOBALS['wpdb']->prefix);
-        $drops = array_values(array_filter(
-            $GLOBALS['wp_test_calls']['wpdb_query'],
-            static fn (string $q): bool => str_contains($q, 'fluximporter_templates`'),
-        ));
         self::assertSame([
             'DROP TABLE IF EXISTS `wp_fluximporter_templates`',
             'DROP TABLE IF EXISTS `wp_2_fluximporter_templates`',
             'DROP TABLE IF EXISTS `wp_7_fluximporter_templates`',
-        ], $drops);
-        self::assertArrayNotHasKey('network_id', $GLOBALS['wp_test_calls']['get_sites'][0], 'every network');
+        ], self::drops('fluximporter_templates`'));
+        self::assertSame(['admin'], $GLOBALS['wp_test_calls']['wp_raise_memory_limit']);
+        self::assertSame(['flux_importer_uninstall_cursor'], $GLOBALS['wp_test_calls']['delete_site_option']);
+        self::assertArrayNotHasKey('wp_die', $GLOBALS['wp_test_calls']);
+        self::assertCount(1, $GLOBALS['wp_test_calls']['delete_metadata'], 'the users\' sign-in mark goes once');
     }
 
     public function test_on_a_network_it_skips_the_sites_the_plugin_never_ran_on(): void
@@ -128,7 +123,86 @@ final class UninstallTest extends TestCase
 
         require dirname(__DIR__, 2) . '/uninstall.php';
 
-        self::assertSame([1, 2], $GLOBALS['wp_test_calls']['switch_to_blog']);
+        self::assertArrayNotHasKey('switch_to_blog', $GLOBALS['wp_test_calls'], 'read without switching to them');
         self::assertArrayNotHasKey('wpdb_query', $GLOBALS['wp_test_calls'], 'no version, no failure, no table');
+    }
+
+    public function test_a_network_pass_out_of_time_goes_on_where_it_stopped(): void
+    {
+        $GLOBALS['wp_test_multisite'] = true;
+        $GLOBALS['wp_test_sites'] = [
+            ['id' => 1, 'network_id' => 1],
+            ['id' => 2, 'network_id' => 1],
+            ['id' => 7, 'network_id' => 2],
+        ];
+        self::everySiteHasTables();
+
+        // No time left: one site a pass, and the cursor says where the next goes on.
+        self::assertFalse(SiteLifecycle::uninstallNetwork(0.0));
+        self::assertSame([1], $GLOBALS['wp_test_calls']['switch_to_blog']);
+        self::assertSame(1, get_site_option(SiteLifecycle::UNINSTALL_CURSOR));
+        self::assertFalse(SiteLifecycle::uninstallNetwork(0.0));
+        self::assertSame([1, 2], $GLOBALS['wp_test_calls']['switch_to_blog']);
+        self::assertSame(2, get_site_option(SiteLifecycle::UNINSTALL_CURSOR));
+
+        self::assertTrue(SiteLifecycle::uninstallNetwork(null));
+        self::assertSame([1, 2, 7], $GLOBALS['wp_test_calls']['switch_to_blog'], 'each site once');
+        self::assertFalse(get_site_option(SiteLifecycle::UNINSTALL_CURSOR));
+    }
+
+    public function test_a_network_uninstall_drops_the_tables_of_sites_that_no_longer_exist(): void
+    {
+        $GLOBALS['wp_test_multisite'] = true;
+        $GLOBALS['wp_test_sites'] = [['id' => 1, 'network_id' => 1], ['id' => 2, 'network_id' => 1]];
+        $GLOBALS['wpdb'] = new class () extends \wpdb {
+            /** @return list<string> */
+            public function get_col(string $query): array
+            {
+                if (! str_starts_with($query, 'SHOW TABLES')) {
+                    return parent::get_col($query);
+                }
+                return [
+                    'wp_fluximporter_templates',
+                    'wp_2_fluximporter_records',
+                    'wp_9_fluximporter_jobs',
+                    'wp_9_fluximporter_journal',
+                    'wp_9_fluximporter_someone_elses',
+                    'wp_9x_fluximporter_jobs',
+                ];
+            }
+        };
+
+        self::assertTrue(SiteLifecycle::uninstallNetwork(null));
+
+        self::assertSame([
+            'DROP TABLE IF EXISTS `wp_9_fluximporter_jobs`',
+            'DROP TABLE IF EXISTS `wp_9_fluximporter_journal`',
+        ], $GLOBALS['wp_test_calls']['wpdb_query']);
+    }
+
+    /**
+     * Every site has the plugin's tables. (The stub's options are shared by its sites, so they can't say it.)
+     */
+    private static function everySiteHasTables(): void
+    {
+        $GLOBALS['wpdb'] = new class () extends \wpdb {
+            public function get_var(string $query): mixed
+            {
+                return str_starts_with($query, 'SHOW TABLES') ? 'a_table' : null;
+            }
+        };
+    }
+
+    /**
+     * The `DROP TABLE` queries of the table `$suffix` ends.
+     *
+     * @return list<string>
+     */
+    private static function drops(string $suffix): array
+    {
+        return array_values(array_filter(
+            $GLOBALS['wp_test_calls']['wpdb_query'],
+            static fn (string $q): bool => str_contains($q, $suffix),
+        ));
     }
 }

@@ -130,6 +130,10 @@ jobs:
 
       - run: npm run test:wp:multisite
 
+      # The whole single-site suite on a network site too: users, uploads and rollbacks behave differently there.
+      - name: Real-WordPress suite on the network's main site
+        run: npm run wp-env:multisite -- run tests-cli --env-cwd=wp-content/plugins/$(basename "$PWD") vendor/bin/phpunit -c phpunit-wp.xml
+
   shared-fixtures:
     name: Shared fixtures match their emdash commit
     runs-on: ubuntu-latest

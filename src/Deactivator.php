@@ -15,13 +15,9 @@ final class Deactivator
     {
         flush_rewrite_rules();
         // Every tick, the recurring one and the single ones that continue work (slice 4, spec C19). On network
-        // deactivation, every site's, as time allows: a tick left behind has no callback and does nothing.
+        // deactivation, every site's that has one, with no time budget (`SiteLifecycle::unscheduleNetwork()`).
         if ($networkWide && is_multisite()) {
-            SiteLifecycle::eachSite(
-                static fn (): int|false => wp_unschedule_hook(Schedules\Scheduler::HOOK),
-                get_current_network_id(),
-                SiteLifecycle::budget(),
-            );
+            SiteLifecycle::unscheduleNetwork(get_current_network_id());
             return;
         }
         wp_unschedule_hook(Schedules\Scheduler::HOOK);
