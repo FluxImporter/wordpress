@@ -27,8 +27,20 @@ final class LinkResolver
     /** How a dry run shows a key an earlier record of the same dry run would create (spec D6). */
     public const NEW_POST = '%s (new post)';
 
-    /** A role with one of these can manage the site or its users, so a feed can't give it (spec D10). */
-    public const REFUSED_CAPABILITIES = ['manage_options', 'promote_users'];
+    /**
+     * A role with one of these, or with any `manage_network*` capability, can manage the site, the network or its
+     * users, so a feed can't give it (spec D10, widened by Ruling 59).
+     */
+    public const REFUSED_CAPABILITIES = [
+        'manage_options',
+        'promote_users',
+        'edit_users',
+        'create_users',
+        'delete_users',
+    ];
+
+    /** Any capability that starts with this manages the network (`manage_network`, `manage_network_users`, …). */
+    public const REFUSED_PREFIX = 'manage_network';
 
     /** The statuses a reference never finds, as `post_status: "any"` leaves them out. */
     private const HIDDEN = ['trash', 'auto-draft'];
@@ -354,13 +366,16 @@ final class LinkResolver
         if (! $role instanceof WP_Role) {
             return ['code' => 'role_not_found', 'message' => sprintf('"%s" is not a role on this site', $text)];
         }
-        foreach (self::REFUSED_CAPABILITIES as $capability) {
-            if ($role->has_cap($capability)) {
+        $granted = array_map('strval', array_keys(array_filter($role->capabilities)));
+        $network = array_filter($granted, static fn (string $c): bool => str_starts_with($c, self::REFUSED_PREFIX));
+        foreach ([...self::REFUSED_CAPABILITIES, ...$network] as $capability) {
+            if (in_array($capability, $granted, true)) {
                 return [
                     'code' => 'role_not_allowed',
                     'message' => sprintf(
-                        'The role "%s" can manage the site or its users, so an import can\'t give it',
+                        'The role "%s" can manage the site or its users (%s), so an import can\'t give it',
                         $text,
+                        $capability,
                     ),
                 ];
             }

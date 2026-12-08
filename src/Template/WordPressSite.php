@@ -85,4 +85,40 @@ final class WordPressSite implements SiteInterface
 
         return 0 === $minutes ? 'UTC' : Zone::formatOffset($minutes, 'short');
     }
+
+    public function isCapabilityMeta(string $key): bool
+    {
+        return self::capabilityMeta($key);
+    }
+
+    /**
+     * `isCapabilityMeta()` for callers without a site (the writer's own check, Ruling 59): the key folded as the meta
+     * column compares it, then asked of the database itself, whose collation decides which stored key it would write.
+     */
+    public static function capabilityMeta(string $key): bool
+    {
+        /** @var \wpdb $wpdb */
+        global $wpdb;
+        $prefix = (string) $wpdb->base_prefix;
+        if (FieldTarget::isCapabilityKey($key, $prefix)) {
+            return true;
+        }
+        $like = $wpdb->esc_like($prefix);
+        $key = rtrim($key, ' ');
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a comparison, no table
+        $hit = $wpdb->get_var($wpdb->prepare(
+            'SELECT %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s',
+            $key,
+            $like . 'capabilities',
+            $key,
+            $like . '%\\_capabilities',
+            $key,
+            $like . 'user\\_level',
+            $key,
+            $like . '%\\_user\\_level',
+        ));
+        // phpcs:enable
+
+        return '1' === (string) $hit;
+    }
 }

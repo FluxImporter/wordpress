@@ -81,4 +81,22 @@ final class FieldTargetTest extends TestCase
             }
         };
     }
+
+    public function test_capability_keys_under_every_site_prefix_and_as_the_database_compares_them(): void
+    {
+        foreach (
+            [
+                'wp_capabilities', 'wp_user_level', 'wp_2_capabilities', 'wp_15_user_level', 'WP_Capabilities',
+                "wp_capabilities  ", "wp_capabiliti\u{00E9}s", "wp_capa\u{00AD}bilities",
+            ] as $key
+        ) {
+            self::assertTrue(FieldTarget::isCapabilityKey($key, 'wp_'), $key);
+        }
+        foreach (['capabilities', 'user_level', 'wp_capabilities_backup', 'other_capabilities', 'wp_x_capabilities'] as $key) {
+            self::assertFalse(FieldTarget::isCapabilityKey($key, 'wp_'), $key);
+        }
+        self::assertTrue(FieldTarget::isCapabilityKey('shop7_3_capabilities', 'shop7_'), 'the site\'s own prefix');
+        self::assertFalse(FieldTarget::isCapabilityKey('wp_capabilities', 'shop7_'));
+        self::assertTrue(FieldTarget::isCapabilityKey('capabilities', ''), 'an empty table prefix leaves the key unprefixed');
+    }
 }

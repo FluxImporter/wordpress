@@ -568,6 +568,11 @@ final class TemplateFilesTest extends TestCase
             {
                 return 'Europe/Bucharest';
             }
+
+            public function isCapabilityMeta(string $key): bool
+            {
+                return \FluxImporter\Template\FieldTarget::isCapabilityKey($key, 'wp_');
+            }
         };
     }
 }

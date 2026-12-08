@@ -107,3 +107,6 @@ drops the P6 refusal and checks where a reference may go. The wizard offers the 
 - [x] I3: the contract records WordPress's `reference` (emdash PR "Record how WordPress writes references").
 - [x] M1: key references compare exactly. M2 (part): lookups stop priming meta and term caches. M4: Parent's Match by
   starts at Import key.
+- [x] Ruling 59 (M3): `role_not_allowed` also for `edit_users`, `create_users`, `delete_users` and any `manage_network*`;
+  `capability_meta` for `<prefix>[<site>_]capabilities|user_level` at job creation (`SiteInterface::isCapabilityMeta`)
+  and in `RecordWriter::write()` (spec D10a).

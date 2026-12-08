@@ -186,6 +186,54 @@ final class NetworkUsersTest extends TestCase
      *
      * @return array<string, mixed>
      */
+    public function test_capability_meta_of_any_site_is_refused(): void
+    {
+        global $wpdb;
+        // This site's own key (wp_<id>_), the main site's (the base prefix) and another site's.
+        $keys = [
+            $wpdb->get_blog_prefix($this->site) . 'capabilities',
+            $wpdb->base_prefix . 'capabilities',
+            $wpdb->get_blog_prefix($this->site + 1000) . 'user_level',
+        ];
+        self::assertSame($wpdb->base_prefix . $this->site . '_capabilities', $keys[0]);
+        foreach ($keys as $i => $key) {
+            $template = $this->members('caps-' . $this->run . '-' . $i);
+            $template['fields']['meta:' . $key] = ['type' => 'json', 'expr' => '{"administrator": true}'];
+            $created = $this->call('POST', '/templates', ['name' => 'Caps ' . $this->run . ' ' . $i, 'template' => $template]);
+            self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+            self::assertSame(
+                ['fields.meta:' . $key],
+                array_map(static fn (string $p): string => strstr($p, ': ', true), $created->get_data()['check']['problems']),
+            );
+            $job = $this->call('POST', '/jobs', [
+                'templateId' => $created->get_data()['template']['id'],
+                'fileId' => $this->upload("sku,name,role\n{$this->run}-c{$i},Cap,editor\n"),
+                'dryRun' => true,
+            ]);
+            self::assertSame([422, 'template_not_runnable'], [$job->get_status(), $job->get_data()['code'] ?? null]);
+        }
+
+        // A stored template that predates the check still writes nothing.
+        $template = $this->members('caps-' . $this->run);
+        $template['fields']['meta:' . $keys[0]] = ['type' => 'json', 'expr' => '{"administrator": true}'];
+        $mapped = new \FluxImporter\Template\MappedRecord();
+        $mapped->key = $this->run . '-w';
+        $mapped->fields = [
+            'user_login' => $this->run . '-w',
+            'user_email' => $this->run . '-w@example.com',
+            'meta:' . $keys[0] => ['administrator' => true],
+        ];
+        $result = (new \FluxImporter\Importer\RecordWriter(new \FluxImporter\Importer\TermResolver(), []))->write(
+            \FluxImporter\Template\Template::fromValidated(\FluxImporter\Expressions\JsonValue::decode((string) wp_json_encode($template))),
+            $mapped,
+            null,
+            new \FluxImporter\Template\MapContext(),
+        );
+        self::assertSame('failed', $result->status);
+        self::assertStringContainsString(': capability_meta: ', (string) $result->error);
+        self::assertFalse(get_user_by('login', $this->run . '-w'), 'no user is created');
+    }
+
     private function members(string $owner): array
     {
         return [
