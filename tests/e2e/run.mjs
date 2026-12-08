@@ -1231,7 +1231,10 @@ try {
 				if ( await guide.isVisible().catch( () => false ) ) {
 					await page.keyboard.press( 'Escape' );
 				}
-				const panel = page.locator( '.editor-post-featured-image img' );
+				// WordPress 7.2 draws the featured image with its media-edit control.
+				const panel = page
+					.locator( '.editor-post-featured-image img, .editor-sidebar .media-edit__thumbnail' )
+					.first();
 				if ( ! ( await panel.isVisible().catch( () => false ) ) ) {
 					const settings = page
 						.getByRole( 'button', {
@@ -1920,7 +1923,8 @@ try {
 			await page.reload( { waitUntil: 'networkidle' } );
 			await importsApp().waitFor( { timeout: 20000 } );
 			const selected = importsApp().getByRole( 'tab', { selected: true } );
-			if ( ( await selected.innerText() ).split( '\n' )[ 0 ] !== 'Sources' ) {
+			// The tab's name, then its count: on a new line before WordPress 7.2's components, on the same one after.
+			if ( ! /^Sources(\s|\d|$)/.test( await selected.innerText() ) ) {
 				throw new Error( 'a reload did not reopen the Sources tab' );
 			}
 			return `${ seen.join( '; ' ) }; no sideways scroll; reload keeps the tab`;

@@ -131,7 +131,7 @@ The admin screens' JavaScript ships minified in `build/`. Its unminified sources
 3. A dry run's plan: what the import would create, update or leave alone, before anything is written.
 4. Schedules run a saved template on a URL source, and email a summary.
 5. Rolling back an import, after a dry rollback counts what it will undo.
-6. Settings: AI field mapping with your own key, and Agent access.
+6. Settings: Agent access for AI agents, off until an administrator turns it on, with the tools it allows.
 
 == Changelog ==
 
