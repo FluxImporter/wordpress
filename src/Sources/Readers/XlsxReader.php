@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+// Files that can be larger than memory are streamed in chunks with PHP's stream functions: WP_Filesystem only
+// reads and writes whole files (Plugin Check).
+// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_fclose, WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+// Exception messages leave as JSON (REST), plain text (WP-CLI, logs, plain-text mail) or React text, never as
+// HTML, so they are not HTML-escaped (Plugin Check).
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+
 namespace FluxImporter\Sources\Readers;
 
 use FluxImporter\Expressions\JsonValue;

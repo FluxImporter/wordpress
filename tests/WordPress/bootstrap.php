@@ -33,3 +33,14 @@ if (! isset($_SERVER['HTTP_HOST'])) {
 global $wpdb, $current_site, $current_blog, $wp_rewrite, $shortcode_tags, $wp, $phpmailer, $wp_theme_directories;
 
 require_once $wpLoad;
+
+// WordPress 6.6 stores autoload as 'on', 'off', 'auto' and so on; 6.5 knows only 'yes' and 'no'. When wp-env switches an
+// install a newer WordPress wrote down to 6.5, no row says 'yes', and 6.5's wp_load_alloptions() then falls back to
+// caching every option: a lock held at that moment, or an option deleted later, stays in the request's cache. That was
+// the "first run after switching to 6.5" MigrationTest failure (Task 24). Give 6.5 the values it reads, as a
+// downgrade would need; a fresh 6.5 install (CI) already has them.
+if (! function_exists('wp_autoload_values_to_autoload')) {
+    $wpdb->query("UPDATE {$wpdb->options} SET autoload = 'yes' WHERE autoload IN ('on', 'auto', 'auto-on')");
+    $wpdb->query("UPDATE {$wpdb->options} SET autoload = 'no' WHERE autoload IN ('off', 'auto-off')");
+    wp_cache_flush();
+}

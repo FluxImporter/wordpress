@@ -416,7 +416,10 @@ final class PlaceholderFiller
         if (null === $image) {
             unset($attrs[$key]);
             if ('core/media-text' === $name) {
-                // Without a URL, media-text's `save()` writes no image.
+                // Without a media type, media-text's `save()` writes no image on every version. With `mediaType`
+                // still `image`, WordPress before 6.6 writes an empty `<img alt="">`, and the editor would call
+                // the block invalid (Task 24, the browser walk on 6.5).
+                unset($attrs['mediaType']);
                 return $tags->removeTag();
             }
             $tags->remove_attribute('src');

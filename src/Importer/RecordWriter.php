@@ -283,6 +283,8 @@ final class RecordWriter
             'posts_per_page' => 1,
             'fields' => 'ids',
             'no_found_rows' => true,
+            // Looked up by the entry's own key, so other plugins' query filters must not hide or add rows.
+            // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters
             'suppress_filters' => true,
         ]);
         // phpcs:enable
@@ -456,6 +458,8 @@ final class RecordWriter
                 'posts_per_page' => 1,
                 'fields' => 'ids',
                 'no_found_rows' => true,
+                // Looked up by the entry's own key, so other plugins' query filters must not hide or add rows.
+                // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters
                 'suppress_filters' => true,
             ]),
         };

@@ -40,4 +40,46 @@ abstract class TestCase extends PHPUnitTestCase
 
         parent::tearDown();
     }
+
+    /**
+     * HTML that went through kses, compared in a form every supported WordPress writes alike. From 7.2, kses
+     * serialises through the HTML API: attributes in name order, void tags without a `/`, and `'` as `&#39;`. Earlier
+     * versions keep the source's order and form. Both sides are brought to one form; nothing else is forgiven.
+     */
+    protected static function assertSameHtml(string $expected, string $actual, string $message = ''): void
+    {
+        self::assertSame(self::canonicalHtml($expected), self::canonicalHtml($actual), $message);
+    }
+
+    protected static function assertStringContainsHtml(string $needle, string $haystack, string $message = ''): void
+    {
+        self::assertStringContainsString(self::canonicalHtml($needle), self::canonicalHtml($haystack), $message);
+    }
+
+    /**
+     * Every start tag with its attributes sorted by name, double-quoted, and no self-closing `/`; `&#039;` as `&#39;`.
+     */
+    protected static function canonicalHtml(string $html): string
+    {
+        $attribute = '([^\s=/>]+)(?:\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+))?';
+
+        return (string) preg_replace_callback(
+            '#<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+' . $attribute . ')*)\s*/?>#',
+            static function (array $tag) use ($attribute): string {
+                preg_match_all('#' . $attribute . '#', $tag[2], $found, PREG_SET_ORDER);
+                $attributes = [];
+                foreach ($found as $one) {
+                    $attributes[strtolower($one[1])] = isset($one[2]) ? trim($one[2], '"\'') : null;
+                }
+                ksort($attributes);
+                $out = '<' . strtolower($tag[1]);
+                foreach ($attributes as $name => $value) {
+                    $out .= ' ' . $name . (null === $value ? '' : '="' . $value . '"');
+                }
+
+                return $out . '>';
+            },
+            str_replace('&#039;', '&#39;', $html),
+        );
+    }
 }

@@ -2,10 +2,15 @@
 
 declare(strict_types=1);
 
+// Exception messages leave as JSON (REST), plain text (WP-CLI, logs, plain-text mail) or React text, never as
+// HTML, so they are not HTML-escaped (Plugin Check).
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+
 namespace FluxImporter\Sources\Readers\Xlsx;
 
 use FluxImporter\Sources\Readers\ByteSource;
 use FluxImporter\Template\ValueConverters;
+use FluxImporter\Utils\Utf8;
 
 /**
  * A workbook's worksheets, date system, shared strings and date styles, as EmDash reads them
@@ -277,7 +282,7 @@ final class Workbook
                 $high = (int) hexdec($m[1]);
                 $low = (int) hexdec($m[2]);
 
-                return (string) mb_chr(0x10000 + (($high - 0xd800) << 10) + ($low - 0xdc00), 'UTF-8');
+                return Utf8::chr(0x10000 + (($high - 0xd800) << 10) + ($low - 0xdc00));
             },
             $text,
         );
@@ -389,7 +394,7 @@ final class Workbook
             return "\u{FFFD}";
         }
 
-        return (string) mb_chr($unit, 'UTF-8');
+        return Utf8::chr($unit);
     }
 
     /** A relationship target as a part name, or null for one outside the archive. */

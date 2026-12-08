@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+// Files that can be larger than memory are streamed in chunks with PHP's stream functions: WP_Filesystem only
+// reads and writes whole files (Plugin Check).
+// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+
 namespace FluxImporter\Jobs;
 
 use Closure;

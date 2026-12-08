@@ -3,14 +3,18 @@
 declare(strict_types=1);
 
 /**
- * Plugin Name: Flux Importer
- * Description: Import data from APIs, files and more into WordPress posts, users and terms.
- * Version:     0.1.0
- * Requires PHP: 8.1
+ * Plugin Name:       Flux Importer
+ * Plugin URI:        https://www.fluximporter.com/wordpress/
+ * Description:       Import data from APIs, files and more into WordPress posts, users and terms.
+ * Version:           0.1.0
  * Requires at least: 6.5
- * Text Domain: flux-importer
- * Domain Path: /languages
- * License:     GPL-2.0-or-later
+ * Requires PHP:      8.1
+ * Author:            Flux Importer
+ * Author URI:        https://www.fluximporter.com/
+ * License:           GPL-2.0-or-later
+ * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain:       flux-importer
+ * Domain Path:       /languages
  */
 
 if (! defined('ABSPATH')) {
