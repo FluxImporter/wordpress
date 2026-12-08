@@ -1,4 +1,4 @@
-import { CORE, namesFor, normalise } from '../fields.js';
+import { CORE, namesFor, normalise, suggestable } from '../fields.js';
 import { mappingFor, rowOf } from '../state.js';
 
 /**
@@ -119,7 +119,10 @@ export function fromAi( answer, template ) {
 			row = `taxonomy:${ dest.slice( 4 ) }`;
 		} else if ( OLD_NAMES[ dest ] ) {
 			row = OLD_NAMES[ dest ];
-		} else if ( ( CORE[ entity ] ?? [] ).includes( dest ) ) {
+		} else if (
+			( CORE[ entity ] ?? [] ).includes( dest ) &&
+			suggestable( entity, dest )
+		) {
 			row = `field:${ dest }`;
 		}
 		add( row, m.source );

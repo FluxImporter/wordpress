@@ -194,6 +194,13 @@ final class RecordPlanner
             is_array($listed) ? array_values(array_map('strval', $listed)) : null,
         );
         $decision['names'] = $names;
+        $loop = self::parentLoop($t, $entity, $existing, $values, $names);
+        if (null !== $loop) {
+            // WordPress would store 0 in its place and say nothing (parity slice 11 fix round 1, I2).
+            $decision['action'] = 'failed';
+            $decision['errors'][] = $loop;
+            return $decision;
+        }
         // An unlisted mapping keeps the fingerprint it has (EmDash's `narrowRecord`).
         foreach (array_diff(array_keys($values), $names) as $name) {
             if (is_string($stored[$name] ?? null)) {
@@ -339,6 +346,59 @@ final class RecordPlanner
         }
 
         return $out;
+    }
+
+    /** How far up a parent's ancestors a loop is looked for (EmDash's `pathOf` walks at most as far). */
+    public const MAX_ANCESTORS = 100;
+
+    /**
+     * The `parent_loop` error when the update would make the entity its own parent or ancestor (parity slice 11 fix
+     * round 1, I2): a post's `post_parent` or a term's `parent` that is the entity, or whose ancestors include it.
+     * WordPress's `wp_check_post_hierarchy_for_loops` and `wp_check_term_hierarchy_for_loops` would store 0 instead,
+     * so the record would say one parent and the site hold another. Only a mapping the update writes is checked.
+     *
+     * @param  array<string, mixed> $values
+     * @param  list<string>         $names
+     * @return array{field: string, code: string, message: string}|null
+     */
+    private static function parentLoop(Template $t, string $entity, int $existing, array $values, array $names): ?array
+    {
+        $field = match ($entity) {
+            'post' => 'post_parent',
+            'term' => 'parent',
+            default => null,
+        };
+        if (null === $field || ! in_array($field, $names, true) || ! is_int($values[$field] ?? null)) {
+            return null;
+        }
+        $parent = $values[$field];
+        $taxonomy = RecordWriter::hint($t);
+        $kind = 'post' === $entity ? 'post' : $taxonomy . ' term';
+        $at = $parent;
+        for ($i = 0; $at > 0 && $i <= self::MAX_ANCESTORS; ++$i) {
+            if ($at === $existing) {
+                return [
+                    'field' => $field,
+                    'code' => 'parent_loop',
+                    'message' => $parent === $existing
+                        ? sprintf('The %s %d can\'t be its own parent', $kind, $existing)
+                        : sprintf(
+                            'The parent %d is below the %s %d, so it would make a loop',
+                            $parent,
+                            $kind,
+                            $existing,
+                        ),
+                ];
+            }
+            if ('post' === $entity) {
+                $at = (int) wp_get_post_parent_id($at);
+            } else {
+                $term = get_term($at, $taxonomy);
+                $at = $term instanceof WP_Term ? $term->parent : 0;
+            }
+        }
+
+        return null;
     }
 
     /**

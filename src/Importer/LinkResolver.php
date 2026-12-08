@@ -177,6 +177,8 @@ final class LinkResolver
             'orderby' => 'ID',
             'order' => 'ASC',
             'no_found_rows' => true,
+            'update_post_meta_cache' => false,
+            'update_post_term_cache' => false,
             'suppress_filters' => true,
         ]);
         // WordPress cleans the slug it is asked for, and the column compares without case: the slug must be as written.
@@ -209,12 +211,18 @@ final class LinkResolver
             'post_status' => 'any',
             'meta_key' => Migrator::META_KEY,
             'meta_value' => $item,
-            'posts_per_page' => 2,
+            'posts_per_page' => 10,
             'fields' => 'ids',
             'no_found_rows' => true,
+            'update_post_term_cache' => false,
             'suppress_filters' => true,
         ]);
         // phpcs:enable
+        // The meta column compares without case or accents; a key is matched as written, as EmDash's link is.
+        $ids = array_values(array_filter(
+            array_map('intval', $ids),
+            static fn (int $id): bool => $item === get_post_meta($id, Migrator::META_KEY, true),
+        ));
         if (count($ids) > 1) {
             return [
                 'code' => 'ambiguous_source_id',
@@ -296,7 +304,12 @@ final class LinkResolver
         if ($term instanceof WP_Term) {
             return ['value' => $term->term_id];
         }
-        $named = get_terms(['taxonomy' => $taxonomy, 'hide_empty' => false, 'name' => $text]);
+        $named = get_terms([
+            'taxonomy' => $taxonomy,
+            'hide_empty' => false,
+            'name' => $text,
+            'update_term_meta_cache' => false,
+        ]);
         $named = is_array($named) ? $named : [];
         $name = static fn (WP_Term $t): string => html_entity_decode($t->name, ENT_QUOTES);
         $exact = array_values(array_filter($named, static fn (WP_Term $t): bool => $name($t) === $text));

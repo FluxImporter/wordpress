@@ -5,7 +5,7 @@ import { formatNumber } from '../../ui/format.js';
 import { StepHeader } from '../StepHeader.jsx';
 import { detectSetup, pageData, suggestMappings } from '../api.js';
 import { useWizard } from '../context.js';
-import { CORE, coreLabel } from '../fields.js';
+import { CORE, coreLabel, lookupNote } from '../fields.js';
 import { mapBlocker, rowOf } from '../state.js';
 import { xmlRecordsPath } from '../source/formats.js';
 import { failure, Problem } from '../source/tabs.jsx';
@@ -124,6 +124,14 @@ function Remap( { targets, onTarget } ) {
 									field.key,
 									field.type
 								) }
+								help={
+									'reference' === field.type
+										? __(
+												'On WordPress it links posts of this template’s own post type, not the collection it linked before.',
+												'flux-importer'
+										  )
+										: undefined
+								}
 								value={ value }
 								options={ [
 									{
@@ -638,6 +646,11 @@ export function MapStep() {
 					</span>
 				) : null }
 			</div>
+			{ lookupNote( template.target?.entity ) ? (
+				<p className="description">
+					{ lookupNote( template.target?.entity ) }
+				</p>
+			) : null }
 			<Fields
 				rows={ rows }
 				names={ names }

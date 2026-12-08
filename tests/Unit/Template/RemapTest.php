@@ -38,6 +38,26 @@ final class RemapTest extends TestCase
         );
     }
 
+    public function test_a_reference_is_told_it_links_the_template_post_type(): void
+    {
+        $body = TemplateFilesTest::emdashFile()['template'];
+        $body['fields']['author'] = ['type' => 'reference', 'from' => 'author_id', 'match' => 'key'];
+
+        $needs = Remap::needs($body, true, self::validator());
+
+        self::assertIsArray($needs);
+        $messages = [];
+        foreach (Remap::problems($needs) as $problem) {
+            $messages[$problem->path] = $problem->message;
+        }
+        self::assertSame(
+            'Choose where this field is written on WordPress. A reference there links posts of the template\'s own '
+            . 'post type, not the collection it linked before',
+            $messages['fields.author'],
+        );
+        self::assertSame('Choose where this field is written on WordPress', $messages['fields.title']);
+    }
+
     public function test_apply_keeps_bylines_and_translation_of(): void
     {
         $body = TemplateFilesTest::emdashFile()['template'];

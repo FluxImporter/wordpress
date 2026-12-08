@@ -95,9 +95,13 @@ final class Remap
             );
         }
         foreach ($needs['fields'] as $field) {
+            // A reference links the template's own post type on WordPress (template-format.md §6; parity slice 11).
             $problems[] = new Problem(
                 'fields.' . $field['key'],
-                'Choose where this field is written on WordPress',
+                'reference' === $field['type']
+                    ? 'Choose where this field is written on WordPress. A reference there links posts of the '
+                        . 'template\'s own post type, not the collection it linked before'
+                    : 'Choose where this field is written on WordPress',
                 'remap',
             );
         }
