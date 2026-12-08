@@ -174,7 +174,8 @@ final class Missing
     /**
      * Why the phase is skipped before it starts, or null: a schedule saved without a setting (Ruling 38,
      * `stats.missingSkip`), or a feed this job read that may not be whole (spec M9, `stats.partialFeed`, which nothing
-     * sets yet: paging's `partial_feed`, `minRecords` and `onlyKey` answer here when they arrive).
+     * sets yet: `onlyKey` answers here when it arrives). Part of a paged feed never gets here: job creation refuses
+     * it (`partial_feed`, WordPress Task 28).
      *
      * @param array<string, mixed> $job
      */

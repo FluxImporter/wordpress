@@ -14,6 +14,7 @@ const VALUES_SHOWN = 5;
 
 /**
  * A text input that commits on blur or Enter, so the sample is read once per change, not per key.
+ * While its text is refused, it commits even text equal to the value, which clears the error.
  *
  * @param {Object}   props
  * @param {string}   props.label    The label.
@@ -21,9 +22,21 @@ const VALUES_SHOWN = 5;
  * @param {string}   props.value    The committed value.
  * @param {Function} props.onCommit Called with the typed text.
  * @param {?string}  props.error    Why the text is refused.
+ * @param {string=}  props.type     The input's type: `text`, or `number`.
+ * @param {number=}  props.min      A number's least value.
+ * @param {number=}  props.max      A number's greatest value.
  * @return {JSX.Element} The input.
  */
-function CommitField( { label, help, value, onCommit, error = null } ) {
+export function CommitField( {
+	label,
+	help,
+	value,
+	onCommit,
+	error = null,
+	type = 'text',
+	min,
+	max,
+} ) {
 	const [ text, setText ] = useState( value );
 	useEffect( () => setText( value ), [ value ] );
 	const id = `flux-wizard-field-${ useId() }`;
@@ -34,13 +47,17 @@ function CommitField( { label, help, value, onCommit, error = null } ) {
 				__next40pxDefaultSize
 				label={ label }
 				help={ help }
+				type={ type }
+				min={ min }
+				max={ max }
 				value={ text }
 				aria-invalid={ error ? true : undefined }
 				aria-describedby={ error ? `${ id }-error` : undefined }
 				onChange={ setText }
-				onBlur={ () => text !== value && onCommit( text ) }
+				onBlur={ () => ( text !== value || error ) && onCommit( text ) }
 				onKeyDown={ ( e ) => {
-					if ( 'Enter' === e.key && text !== value ) {
+					// Refused text is committed again, even when it is back to the value.
+					if ( 'Enter' === e.key && ( text !== value || error ) ) {
 						onCommit( text );
 					}
 				} }

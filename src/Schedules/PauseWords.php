@@ -28,6 +28,9 @@ final class PauseWords
             'credential_missing' => __('its source\'s credential no longer exists', 'flux-importer'),
             'url_blocked' => __('its source\'s address cannot be fetched from the site', 'flux-importer'),
             'too_large' => __('the feed was larger than the site accepts', 'flux-importer'),
+            // WordPress Task 28 (EmDash Task 32).
+            'too_many_pages' => __('the feed had more pages than its template\'s Most pages', 'flux-importer'),
+            'paging_other_host' => __('the feed\'s next page was on another host than its source', 'flux-importer'),
             'fetch_failed' => __('the feed could not be fetched several times in a row', 'flux-importer'),
             // Fix round 1 (M3): a streak that ended on a source the reader could not parse.
             'source_unreadable' => __('the source could not be read several times in a row', 'flux-importer'),

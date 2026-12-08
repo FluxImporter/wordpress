@@ -2679,6 +2679,163 @@ try {
 		}
 	} );
 
+	// ------------------------------------------------------------ paging (Task 28)
+	// A JSON API that returns two records a page (`/flux-e2e-pages/<prefix>.json?page=N`): the
+	// wizard's Source step offers Pages for the saved source (at 1280 and 390 px), the sample stays
+	// page 1, and the dry run and the import read every page. A schedule of the saved template on
+	// the source then fetches every page again, the new record included.
+	await step( page, 'paging', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-pages-${ stamp }`;
+		const sourceName = `E2E Paged Feed ${ stamp }`;
+		const tplName = `E2E Paged ${ stamp }`;
+		const schedName = `E2E Paged Nightly ${ stamp }`;
+		const made = new Set();
+		const keep = async ( jobIdOf ) => {
+			const records = await rest( 'GET', `jobs/${ jobIdOf }/records?limit=50` );
+			( records.body.items ?? [] ).forEach( ( r ) => r.entityId && made.add( r.entityId ) );
+		};
+		try {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=1,2,3,4,5` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await wizard();
+			const source = await rest( 'POST', 'sources', {
+				name: sourceName,
+				url: `${ FEED_BASE }/flux-e2e-pages/${ prefix }.json`,
+			} );
+			if ( 201 !== source.status ) {
+				throw new Error( `the source answered ${ source.status }` );
+			}
+			// Again, so the Saved source tab lists it.
+			await wizard();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'tab', { name: 'Saved source' } ).click();
+			await importsApp().getByRole( 'button', { name: `Use ${ sourceName }` } ).click();
+			const records = importsApp().getByLabel( 'Records path' );
+			await records.waitFor( { timeout: 30000 } );
+			await records.fill( 'items' );
+			await records.press( 'Enter' );
+			await importsApp().getByRole( 'cell', { name: 'sku', exact: true } ).waitFor( { timeout: 20000 } );
+			await importsApp().getByText( '2 records · 2 keys' ).waitFor( { timeout: 10000 } );
+
+			const pages = importsApp().getByRole( 'group', { name: 'Pages' } );
+			await pages.getByLabel( 'Next page' ).selectOption( 'page' );
+			if ( 'page' !== ( await pages.getByLabel( 'Page parameter' ).inputValue() ) ) {
+				throw new Error( 'A page number does not start with the parameter "page"' );
+			}
+			await pages.getByLabel( 'Most pages' ).fill( '0' );
+			await pages.getByLabel( 'Most pages' ).press( 'Enter' );
+			await pages.getByText( 'Enter a whole number from 1 to 1,000.' ).waitFor( { timeout: 5000 } );
+			await pages.getByLabel( 'Most pages' ).fill( '' );
+			await pages.getByLabel( 'Most pages' ).press( 'Enter' );
+			await pages.getByText( 'Enter a whole number from 1 to 1,000.' ).waitFor( { state: 'detached', timeout: 5000 } );
+			await pages.scrollIntoViewIfNeeded();
+			await bothWidths( 'wizard-pages' );
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			// The sample is page 1 whatever the paging.
+			await importsApp().getByText( '2 records · 2 keys' ).waitFor( { timeout: 10000 } );
+
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+			await importsApp().getByLabel( 'Save as template' ).check();
+			await importsApp().getByLabel( 'Template name' ).fill( tplName );
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			await importsApp().getByText( 'Dry run of 5 records. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+			await bothWidths( 'wizard-pages-preview' );
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await importsApp().getByRole( 'button', { name: 'Run import' } ).click();
+			await importsApp().getByText( 'Import complete.' ).waitFor( { timeout: 60000 } );
+			await shot( page, `wizard-pages-run-${ SCHEME }-1280` );
+			const tpl = ( await rest( 'GET', 'templates' ) ).body.items.find( ( t ) => t.name === tplName );
+			const dry = ( await rest( 'GET', 'jobs?dryRun=1' ) ).body.items.find( ( j ) => j.templateId === tpl?.id && j.startedAs );
+			if ( ! dry ) {
+				throw new Error( 'the wizard\'s import of the paged template is not listed' );
+			}
+			await keep( dry.startedAs );
+			const real = ( await rest( 'GET', `jobs/${ dry.startedAs }` ) ).body;
+			if ( 'completed' !== real.status || 5 !== real.counters?.created ) {
+				throw new Error( `the import ended as ${ JSON.stringify( { status: real.status, counters: real.counters } ) }` );
+			}
+			const fetched = ( await rest( 'GET', `sources/${ source.body.id }` ) ).body.lastFetch;
+			if ( 4 !== fetched?.pages || ! fetched?.paged ) {
+				throw new Error( `the source's last fetch read ${ fetched?.pages } pages (paged ${ fetched?.paged })` );
+			}
+
+			// A schedule on the paged source: a sixth record arrives on page 3.
+			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=1,2,3,4,5,6` );
+			const created = await rest( 'POST', 'schedules', {
+				name: schedName,
+				templateId: tpl.id,
+				templateRevision: tpl.revision,
+				sourceId: source.body.id,
+				cron: '0 6 * * *',
+			} );
+			if ( 201 !== created.status ) {
+				throw new Error( `the schedule answered ${ created.status }: ${ JSON.stringify( created.body ).slice( 0, 200 ) }` );
+			}
+			const scheduleId = created.body.schedule.id;
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=schedules`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			const row = importsApp().locator( 'tbody tr' ).filter( { hasText: schedName } );
+			await row.getByRole( 'button', { name: `Run now ${ schedName }` } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Queued a run of ${ schedName }.` } ).waitFor( { timeout: 10000 } );
+			let job = null;
+			for ( let i = 0; i < 40 && ! job; i++ ) {
+				await page.request.get( `${ BASE }/?flux_e2e_tick=1` );
+				const s = ( await rest( 'GET', `schedules/${ scheduleId }` ) ).body.schedule;
+				if ( s.lastLaunch?.jobId && null === s.current ) {
+					const j = ( await rest( 'GET', `jobs/${ s.lastLaunch.jobId }` ) ).body;
+					if ( ! [ 'created', 'running' ].includes( j.status ) ) {
+						job = j;
+					}
+				}
+				if ( ! job ) {
+					await page.waitForTimeout( 500 );
+				}
+			}
+			if ( ! job ) {
+				throw new Error( 'the scheduled run never ended' );
+			}
+			await keep( job.id );
+			if ( 'completed' !== job.status || 1 !== job.counters?.created || 5 !== job.counters?.unchanged ) {
+				throw new Error( `the scheduled run ended as ${ JSON.stringify( { status: job.status, counters: job.counters } ) }` );
+			}
+			await page.reload( { waitUntil: 'networkidle' } );
+			await importsApp().locator( 'tbody tr' ).filter( { hasText: schedName } ).waitFor( { timeout: 20000 } );
+			await bothWidths( 'schedules-paged' );
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			const after = ( await rest( 'GET', `sources/${ source.body.id }` ) ).body.lastFetch;
+			return `Pages offered for the saved JSON source (0 Most pages refused), the sample stayed page 1 (2 records); `
+				+ `the dry run and import read all 5 over ${ fetched.pages } requests; the schedule's run fetched `
+				+ `${ after?.pages } pages and created the new record (1 created, 5 unchanged)`;
+		} finally {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=&delete=1` );
+			const left = await rest( 'GET', 'schedules' );
+			for ( const item of ( left.body?.items ?? [] ).filter( ( i ) => i.name === schedName ) ) {
+				await rest( 'DELETE', `schedules/${ item.id }?revision=${ item.revision }` );
+			}
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.__fluxRest();
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const id of ids ) {
+					await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, [ ...made ] );
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === sourceName ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => t.name === tplName ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
 	// ------------------------------------------------------------ templates as files
 	// The walk's template is exported through its menu (the download is read back), then the
 	// shared EmDash file is imported through the dialog: it waits to be re-mapped (parity slice 5,

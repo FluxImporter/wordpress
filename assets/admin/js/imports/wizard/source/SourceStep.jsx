@@ -4,6 +4,7 @@ import { __ } from '@wordpress/i18n';
 import { useWizard } from '../context.js';
 import { StepHeader } from '../StepHeader.jsx';
 import { HowToRead, Sample } from './HowToRead.jsx';
+import { offersPaging, PagingSettings } from './PagingSettings.jsx';
 import { SavedTab, UploadTab, UrlTab } from './tabs.jsx';
 import { TemplatePicker } from './TemplatePicker.jsx';
 
@@ -90,6 +91,7 @@ export function SourceStep() {
 			{ null !== state.source ? (
 				<>
 					<HowToRead />
+					{ offersPaging( state ) ? <PagingSettings /> : null }
 					<Sample />
 				</>
 			) : null }

@@ -23,7 +23,11 @@ export const initialState = {
 		target: { entity: 'post', postType: 'post' },
 		fields: {},
 	},
-	/** `{ kind: 'upload' | 'saved', id, label }`, or null. */
+	/**
+	 * `{ kind: 'upload' | 'saved', id, label, bytes, paged? }`, or null. A saved source's `paged` is
+	 * the format, records path and paging its last fetch here was made with (`pagedBlockOf`), or
+	 * absent for page 1 only.
+	 */
 	source: null,
 	/** The CSV delimiter: a source setting, never a template key (plan P13). */
 	delimiter: '',
@@ -410,8 +414,47 @@ export function reachable( state ) {
 	};
 }
 
+/**
+ * The draft's paged fetch: its format, records path and paging, or null without paging.
+ *
+ * @param {Object} block The draft's `source` block.
+ * @return {?Object} `{ format, records?, paging }`.
+ */
+export function pagedBlockOf( block ) {
+	if ( ! block?.paging ) {
+		return null;
+	}
+	return {
+		format: block.format,
+		...( undefined === block.records ? {} : { records: block.records } ),
+		paging: block.paging,
+	};
+}
+
+/**
+ * The fetch a dry run needs first (WordPress Task 28, EmDash `pagedFetchFor`): the saved source
+ * again, with the draft's `source` block, when it was last fetched here with another format,
+ * records path or paging (the Source step fetches page 1 only). Null when its file already fits,
+ * and for an upload.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {?{id: string, sourceBlock: Object}} The fetch.
+ */
+export function pagedFetchFor( state ) {
+	const { source } = state;
+	if (
+		'saved' !== source?.kind ||
+		JSON.stringify( pagedBlockOf( state.template.source ) ) ===
+			JSON.stringify( source.paged ?? null )
+	) {
+		return null;
+	}
+	return { id: source.id, sourceBlock: state.template.source };
+}
+
 /** Actions that leave the draft as it is; every other one discards the dry run. */
 const KEEPS_DRAFT = new Set( [
+	'sourceFetched',
 	'stepChanged',
 	'advanced',
 	'sampleRead',
@@ -626,6 +669,33 @@ function apply( state, action ) {
 				sample: null,
 				sampleAsk: state.sampleAsk + 1,
 			};
+		case 'pagingChanged': {
+			// Paging changes what the import fetches, not page 1, which is what was sampled.
+			const { paging, ...rest } = state.template.source;
+			return {
+				...state,
+				template: {
+					...state.template,
+					source: action.paging
+						? { ...rest, paging: action.paging }
+						: rest,
+				},
+			};
+		}
+		case 'sourceFetched': {
+			if ( 'saved' !== state.source?.kind ) {
+				return state;
+			}
+			const { paged, ...source } = state.source;
+			return {
+				...state,
+				source: {
+					...source,
+					bytes: action.bytes,
+					...( action.paged ? { paged: action.paged } : {} ),
+				},
+			};
+		}
 		case 'sampleRead':
 			return { ...state, sample: action.sample };
 		case 'templateLoaded': {

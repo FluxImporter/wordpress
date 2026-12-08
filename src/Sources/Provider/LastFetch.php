@@ -8,6 +8,10 @@ namespace FluxImporter\Sources\Provider;
  * What a successful fetch saves on the source (EmDash `LastFetch`, `sources/fetcher.ts:37-57`). `stagedId` names the
  * staged file (EmDash's `uploadId`); `records` is how many records a job read from it; `state` is a provider's
  * change-detection state, a flat object of strings and finite numbers that no route shows.
+ *
+ * A URL source's fetch also has `pages`, the page requests it made (1 without the template's `source.paging`), and,
+ * when it paged, `paged`: the `Paging::key` of the format, records path and paging it was fetched with (WordPress
+ * Task 28), so a job can tell a whole feed from page 1.
  */
 final class LastFetch
 {
@@ -23,7 +27,9 @@ final class LastFetch
         public readonly int $bytes,
         public readonly string $stagedId,
         public readonly ?int $records = null,
-        public readonly ?array $state = null
+        public readonly ?array $state = null,
+        public readonly ?int $pages = null,
+        public readonly ?string $paged = null
     ) {
     }
 
@@ -56,6 +62,8 @@ final class LastFetch
             (string) $values['stagedId'],
             null === $values['records'] ? null : (int) $values['records'],
             is_array($values['state']) ? $values['state'] : null,
+            null === $values['pages'] ? null : (int) $values['pages'],
+            null === $values['paged'] ? null : (string) $values['paged'],
         );
     }
 
@@ -99,6 +107,8 @@ final class LastFetch
             $data['stagedId'],
             is_int($data['records'] ?? null) ? $data['records'] : null,
             self::validState($state) && is_array($state) ? $state : null,
+            is_int($data['pages'] ?? null) ? $data['pages'] : null,
+            $optional('paged'),
         );
     }
 
@@ -138,6 +148,8 @@ final class LastFetch
             'stagedId'     => $this->stagedId,
             'records'      => $this->records,
             'state'        => $this->state,
+            'pages'        => $this->pages,
+            'paged'        => $this->paged,
         ];
     }
 }

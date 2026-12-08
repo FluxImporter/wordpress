@@ -18,6 +18,8 @@ declare(strict_types=1);
 // (http://localhost on wp-env) serves it.
 // `/flux-e2e-images/<name>-<colour>.png` (red, blue or green) answers a 480 x 320 PNG in that colour, for the
 // walk's media import (parity slice 9); it too answers before WordPress routes the request.
+// `/flux-e2e-pages/<prefix>.json?page=N` (WordPress Task 28) answers page N of the same keys as JSON, two records a
+// page: `{"items": [{"sku": "<prefix>-<n>", "name": "Paged walk <n>"}, ...], "page": N}`, and no items past the last.
 // `/?flux_e2e_tick=1`, from a signed-in administrator, runs the scheduler's tick in that request, so
 // the walk need not wait for WP-Cron (whose loopback a container cannot always make).
 
@@ -50,6 +52,28 @@ add_action(
         header( 'Content-Type: image/png' );
         header( 'Content-Length: ' . strlen( $png ) );
         echo $png; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+        exit;
+    },
+    0
+);
+
+add_action(
+    'muplugins_loaded',
+    static function (): void {
+        $uri = (string) wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+        if ( 1 !== preg_match( '#^/flux-e2e-pages/([A-Za-z0-9-]+)\.json(?:\?|$)#', $uri, $m ) ) {
+            return;
+        }
+        $page  = max( 1, (int) ( $_GET['page'] ?? 1 ) ); // phpcs:ignore WordPress.Security
+        $keys  = array_values( array_filter( explode( ',', (string) get_option( 'flux_e2e_feed_' . $m[1], '' ) ), 'ctype_digit' ) );
+        $items = array_map(
+            static fn ( string $n ): array => [ 'sku' => $m[1] . '-' . $n, 'name' => 'Paged walk ' . $n ],
+            array_slice( $keys, ( $page - 1 ) * 2, 2 )
+        );
+        $json = (string) wp_json_encode( [ 'items' => $items, 'page' => $page ] );
+        header( 'Content-Type: application/json' );
+        header( 'Content-Length: ' . strlen( $json ) );
+        echo $json; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
         exit;
     },
     0

@@ -13,6 +13,7 @@ use FluxImporter\Notifications\Notifier;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
@@ -60,6 +61,11 @@ final class Scheduler
         'CREDENTIAL_MISSING'    => 'credential_missing',
         'URL_BLOCKED'           => 'url_blocked',
         'TOO_LARGE'             => 'too_large',
+        // WordPress Task 28 (EmDash Task 32, Ruling 34): a feed with more pages than the template's maxPages, or one
+        // that pages to another host, stays that way until someone changes the template or the feed.
+        'TOO_MANY_PAGES'        => 'too_many_pages',
+        'PAGING_OTHER_HOST'     => 'paging_other_host',
+        'INVALID_SOURCE'        => 'invalid_template',
         'INVALID_TEMPLATE'      => 'invalid_template',
         'TEMPLATE_NOT_RUNNABLE' => 'invalid_template',
         'FILTER_REWRITE_NEEDED' => 'invalid_template',
@@ -566,11 +572,15 @@ final class Scheduler
     private function fetchStep(array $row, float $seconds): bool
     {
         $force = true === ($row['current']['force'] ?? null);
+        // The template's paging (WordPress Task 28): a paged feed is fetched whole, every page in one file.
+        $template = $this->templates->find((string) $row['templateId']);
+        $paged = is_array($template['template'] ?? null) ? Paging::of($template['template']['source'] ?? null) : null;
         try {
             $outcome = $this->fetches->step(
                 (string) $row['sourceId'],
                 $force,
                 min(FetchRunner::WEB_YIELD_SECONDS, $seconds),
+                $paged,
             );
         } catch (ProviderError $e) {
             if ('FETCH_IN_PROGRESS' === $e->errorCode) {

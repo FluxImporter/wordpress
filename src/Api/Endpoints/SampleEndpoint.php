@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
-use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\Readers\ReaderError;
 use FluxImporter\Sources\Readers\ReaderFactory;
@@ -13,7 +12,6 @@ use FluxImporter\Sources\Readers\SourcePaths;
 use FluxImporter\Sources\StagedFiles;
 use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Storage\Repositories\SourceRepository;
-use FluxImporter\Template\Problem;
 use FluxImporter\Template\TemplateValidator;
 use InvalidArgumentException;
 use stdClass;
@@ -52,7 +50,7 @@ final class SampleEndpoint extends BaseEndpoint
     public function handle(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $source = $this->sourceBlock($request);
-        $problems = $this->sourceProblems($source);
+        $problems = $this->validator->sourceProblems($source);
         if ([] !== $problems) {
             return $this->error('invalid_source', 'The source block is invalid', 400, ['problems' => $problems]);
         }
@@ -109,23 +107,6 @@ final class SampleEndpoint extends BaseEndpoint
         $source = $request->get_param('source');
 
         return is_array($source) && ! array_is_list($source) ? $source : ['format' => 'csv'];
-    }
-
-    /**
-     * The problems of the `source` block, as a template holding it would have them.
-     *
-     * @param  array<string, mixed> $source
-     * @return list<string>
-     */
-    private function sourceProblems(array $source): array
-    {
-        $template = ['version' => 1, 'source' => $source, 'key' => ['from' => 'id'], 'fields' => new stdClass()];
-        $problems = $this->validator->validate(JsonValue::decodeTemplate(JsonValue::encode($template)));
-
-        return array_values(array_map(
-            'strval',
-            array_filter($problems, static fn (Problem $p): bool => str_starts_with($p->path, 'source')),
-        ));
     }
 
     /**

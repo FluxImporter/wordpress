@@ -90,13 +90,20 @@ final class FetchRunner
 
     /**
      * Runs the next step of the source's fetch, starting one when none is under way. `$yieldSeconds` (a web request's
-     * `WEB_YIELD_SECONDS`) ends a step whose download can resume that much after it starts.
+     * `WEB_YIELD_SECONDS`) ends a step whose download can resume that much after it starts. `$paged` (`Paging::of()`
+     * of a template's source block) fetches a URL source's pages as one feed; a fetch under way with other paging is
+     * dropped and started again with this one.
      *
+     * @param  array{format: string, records: ?string, paging: array<string, mixed>}|null $paged
      * @throws ProviderError When the fetch fails (saved as `lastError`), the source is missing (`NOT_FOUND`), or
      *                       another request holds the lease (`FETCH_IN_PROGRESS`).
      */
-    public function step(string $sourceId, bool $force = false, ?float $yieldSeconds = null): FetchOutcome
-    {
+    public function step(
+        string $sourceId,
+        bool $force = false,
+        ?float $yieldSeconds = null,
+        ?array $paged = null
+    ): FetchOutcome {
         $now = $this->clock();
         $row = $this->sources->find($sourceId);
         if (null === $row) {
@@ -107,6 +114,10 @@ final class FetchRunner
             throw self::busy();
         }
         $stepSeconds = (float) ($this->stepSeconds)();
+        if (is_array($state) && ($state['paged'] ?? null) !== $paged) {
+            $this->discard($state);
+            $state = null;
+        }
         if (! is_array($state)) {
             $state = [
                 'step'        => 0,
@@ -115,6 +126,7 @@ final class FetchRunner
                 'usedSeconds' => 0.0,
                 'cursor'      => null,
                 'part'        => $this->staged->newPartName(),
+                'paged'       => $paged,
             ];
         } elseif (isset($state['stepStartedAt'])) {
             // The last step was killed: its time counts, up to a whole step.
@@ -143,13 +155,20 @@ final class FetchRunner
     /**
      * Runs steps until the fetch ends (WP-CLI, tests).
      *
-     * @param  (Closure(FetchOutcome): void)|null $progress Called after each step that leaves work.
+     * @param  (Closure(FetchOutcome): void)|null                                         $progress Called after each
+     *                                                                                               step that leaves
+     *                                                                                               work.
+     * @param  array{format: string, records: ?string, paging: array<string, mixed>}|null $paged    As step() takes.
      * @throws ProviderError As step() does.
      */
-    public function run(string $sourceId, bool $force = false, ?Closure $progress = null): FetchOutcome
-    {
+    public function run(
+        string $sourceId,
+        bool $force = false,
+        ?Closure $progress = null,
+        ?array $paged = null
+    ): FetchOutcome {
         do {
-            $outcome = $this->step($sourceId, $force);
+            $outcome = $this->step($sourceId, $force, null, $paged);
             if (! $outcome->done && null !== $progress) {
                 $progress($outcome);
             }
@@ -197,6 +216,9 @@ final class FetchRunner
             );
         }
         [$config, $secrets] = $this->inputs($row, $provider);
+        if (UrlProvider::KIND === $kind && is_array($state['paged'] ?? null)) {
+            $config['paged'] = $state['paged'];
+        }
         $force = true === $state['force'];
         $last = $row['lastFetch'];
         $previous = $last instanceof LastFetch && ! $force && $this->staged->exists($last->stagedId) ? $last : null;

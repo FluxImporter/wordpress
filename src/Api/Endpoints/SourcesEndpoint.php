@@ -14,8 +14,10 @@ use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\Provider\ProviderRegistry;
 use FluxImporter\Sources\Provider\SourceProviderInterface;
 use FluxImporter\Sources\Readers\CsvReader;
+use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Template\TemplateValidator;
 use Throwable;
 use WP_Error;
 use WP_REST_Request;
@@ -40,7 +42,8 @@ final class SourcesEndpoint extends BaseEndpoint
         private readonly ProviderRegistry $providers,
         private readonly CredentialStore $credentials,
         private readonly FetchRunner $runner,
-        private readonly ScheduleRepository $schedules
+        private readonly ScheduleRepository $schedules,
+        private readonly TemplateValidator $validator
     ) {
     }
 
@@ -203,17 +206,31 @@ final class SourcesEndpoint extends BaseEndpoint
 
     /**
      * One step of the source's fetch (`sources/fetch`): `{done: false, step, bytes}` while there is more, then
-     * EmDash's `FetchOutcome` with `done: true`. Call again while `done` is false.
+     * EmDash's `FetchOutcome` with `done: true`. Call again while `done` is false. A `source` block with
+     * `paging` (a template's) fetches a URL source's every page; `pagesRead` says how many a fetch read.
      */
     public function fetch(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $force = $request->get_param('force');
+        // A template's `source` block: its paging fetches every page as one feed (`template-format.md` §10).
+        $block = $request->get_param('source');
+        $paged = null;
+        if (null !== $block) {
+            $problems = is_array($block) && ! array_is_list($block)
+                ? $this->validator->sourceProblems($block)
+                : ['source: Invalid input: expected object'];
+            if ([] !== $problems) {
+                return $this->error('invalid_source', 'The source block is invalid', 400, ['problems' => $problems]);
+            }
+            $paged = Paging::of($block);
+        }
         try {
             $outcome = $this->runner->step(
                 $this->routeParam($request, 'id'),
                 true === $force || (is_string($force) && rest_sanitize_boolean($force)),
                 // A web request: a resumable download yields under a proxy's timeout (slice 4, spec C15).
                 FetchRunner::WEB_YIELD_SECONDS,
+                $paged,
             );
         } catch (ProviderError $e) {
             return $this->fromProvider($e);

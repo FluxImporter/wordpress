@@ -86,6 +86,35 @@ final class LocalHttpServer
     }
 
     /**
+     * A paged feed: the request with `?<param>=N` gets `$pages[N]`, any other page `$empty` (WordPress Task 28).
+     *
+     * @param array<int, string>    $pages
+     * @param array<string, string> $headers
+     */
+    public static function pages(
+        array $pages,
+        string $empty,
+        array $headers = ['Content-Type' => 'application/json'],
+        string $param = 'page'
+    ): self {
+        $server = self::start('', $headers);
+        foreach ($pages as $n => $body) {
+            file_put_contents($server->dir . '/page-' . $n, $body);
+        }
+        file_put_contents($server->dir . '/router.php', '<?php ' . sprintf(
+            'foreach (%s as $n => $v) { header($n . ": " . $v); } '
+            . '$f = %s . "/page-" . (int) ($_GET[%s] ?? 0); echo is_file($f) ? file_get_contents($f) : %s; '
+            . 'return true;',
+            var_export($headers, true),
+            var_export($server->dir, true),
+            var_export($param, true),
+            var_export($empty, true),
+        ));
+
+        return $server;
+    }
+
+    /**
      * Serves `$body` from the next request on.
      */
     public function serve(string $body): void
