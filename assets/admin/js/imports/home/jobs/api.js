@@ -1,4 +1,5 @@
 import apiFetch from '@wordpress/api-fetch';
+import { __ } from '@wordpress/i18n';
 import { listOrNone, NAMESPACE, saveBlob } from '../../api.js';
 
 /**
@@ -160,9 +161,42 @@ function dispositionName( header ) {
 }
 
 /**
+ * The records in a log CSV's text: its lines ended by CRLF outside quotes, less the header. A line
+ * the server never finished (no CRLF) isn't counted.
+ *
+ * @param {string} text The CSV.
+ * @return {number} The records.
+ */
+export function logRows( text ) {
+	let lines = 0;
+	let quoted = false;
+	for ( let i = 0; i < text.length; i++ ) {
+		const c = text[ i ];
+		if ( '"' === c ) {
+			quoted = ! quoted;
+		} else if ( ! quoted && '\r' === c && '\n' === text[ i + 1 ] ) {
+			lines += 1;
+			i += 1;
+		}
+	}
+	return Math.max( 0, lines - 1 );
+}
+
+/** The refusal of a log that came up short of the rows the server counted. */
+const CUT_OFF = () => ( {
+	code: 'log_cut_off',
+	message: __(
+		'The log was cut off. Try again, or download one status at a time.',
+		'flux-importer'
+	),
+} );
+
+/**
  * Downloads a job's log (parity slice 12; EmDash's `downloadLog`): `GET flux-importer/v1/jobs/{id}/log.csv`, all its
  * records or those of `status`, read with the REST nonce and saved as the file the server names
- * (`fluximporter-<id>.csv`). A refusal rejects with the route's error, `{ code, message }`.
+ * (`fluximporter-<id>.csv`). The server counts the rows before it streams them (`X-Flux-Log-Rows`); a file with fewer
+ * was cut off on the way (a host's time limit, say), so it is refused, not saved. More is fine: a running job adds
+ * rows. A refusal rejects with `{ code, message }`.
  *
  * @param {number}  id       The job.
  * @param {?string} [status] Only the records of this status, such as "failed".
@@ -183,8 +217,17 @@ export async function downloadLog( id, status ) {
 		}
 		throw error;
 	}
+	const text = await response.text();
+	const counted = response.headers.get( 'x-flux-log-rows' );
+	if (
+		null !== counted &&
+		/^\d+$/.test( counted ) &&
+		logRows( text ) < Number( counted )
+	) {
+		throw CUT_OFF();
+	}
 	const name =
 		dispositionName( response.headers.get( 'content-disposition' ) ) ??
 		`fluximporter-${ id }.csv`;
-	saveBlob( await response.blob(), name );
+	saveBlob( new Blob( [ text ], { type: 'text/csv;charset=utf-8' } ), name );
 }

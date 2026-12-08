@@ -171,6 +171,9 @@ export function refusal( name, e ) {
 				'The file from the last fetch is no longer stored. Fetch the source again, then run the import.',
 				'flux-importer'
 			);
+		case 'log_cut_off':
+			// Parity slice 12, fix round 1: the words say it whole; the name would only crowd them.
+			return e.message;
 		case 'template_changed':
 			return __(
 				'The template changed after this dry run. Run a new dry run to see what the import would do now.',
