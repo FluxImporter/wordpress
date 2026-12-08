@@ -791,6 +791,44 @@ export function JobsTab( { list } ) {
 		target?.focus();
 	} );
 
+	// WordPress Task 31: "Re-import this post" (the post's import meta box) starts a dry run and
+	// links here with `&plan=`, which opens its plan once. The parameter goes from the address, so
+	// a reload doesn't open it again.
+	useEffect( () => {
+		const url = new URL( window.location.href );
+		if ( ! url.searchParams.has( 'plan' ) ) {
+			return;
+		}
+		const id = Number( url.searchParams.get( 'plan' ) );
+		url.searchParams.delete( 'plan' );
+		window.history.replaceState( window.history.state, '', url.toString() );
+		const notFound = __(
+			'The dry run to open was not found. The Jobs tab lists the dry runs still kept.',
+			'flux-importer'
+		);
+		if ( ! id ) {
+			setFailure( notFound );
+			return;
+		}
+		let live = true;
+		getJob( id ).then(
+			( job ) => {
+				if ( ! live ) {
+					return;
+				}
+				if ( job?.dryRun ) {
+					setPlan( job );
+				} else {
+					setFailure( notFound );
+				}
+			},
+			() => live && setFailure( notFound )
+		);
+		return () => {
+			live = false;
+		};
+	}, [] );
+
 	const run = async ( job, before = null ) => {
 		setStatus( '' );
 		setFailure( null );

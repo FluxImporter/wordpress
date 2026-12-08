@@ -42,6 +42,8 @@ final class Plugin
         add_action('admin_menu', [$this, 'registerAdminMenu']);
         add_action('admin_enqueue_scripts', [$this, 'enqueueAdminAssets']);
         add_action('admin_notices', [$this, 'migrationNotice']);
+        // WordPress Task 31: the import meta box and the Last import column, built only on admin requests.
+        add_action('admin_init', [$this, 'registerPostImportInfo'], 0);
         if (defined('WP_CLI') && WP_CLI && class_exists(\WP_CLI::class)) {
             \WP_CLI::add_command('flux-importer import', $this->container->get(\FluxImporter\Cli\ImportCommand::class));
             \WP_CLI::add_command('flux-importer fetch', $this->container->get(\FluxImporter\Cli\FetchCommand::class));
@@ -151,6 +153,15 @@ final class Plugin
                 (string) ($failure['message'] ?? ''),
             )),
         );
+    }
+
+    /**
+     * `admin_init`, first: the import meta box and its re-import action, and the Last import column.
+     */
+    public function registerPostImportInfo(): void
+    {
+        $this->container->get(\FluxImporter\Admin\ImportMetaBox::class)->register();
+        $this->container->get(\FluxImporter\Admin\ImportListColumn::class)->hook();
     }
 
     public function registerRestRoutes(): void
@@ -634,6 +645,22 @@ final class Plugin
                 buildDir: defined('FLUX_IMPORTER_BUILD_DIR') ? FLUX_IMPORTER_BUILD_DIR : __DIR__ . '/../build/',
                 buildUrl: defined('FLUX_IMPORTER_BUILD_URL') ? FLUX_IMPORTER_BUILD_URL : '',
                 settings: $c->get(\FluxImporter\Settings\SettingsStore::class),
+            ),
+        );
+        // WordPress Task 31: import info on posts.
+        $this->container->set(
+            \FluxImporter\Admin\ImportMetaBox::class,
+            static fn (Container $c): \FluxImporter\Admin\ImportMetaBox => new \FluxImporter\Admin\ImportMetaBox(
+                $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                $c->get(\FluxImporter\Jobs\JobRepository::class),
+                $c->get(\FluxImporter\Jobs\JobRunner::class),
+            ),
+        );
+        $this->container->set(
+            \FluxImporter\Admin\ImportListColumn::class,
+            static fn (Container $c): \FluxImporter\Admin\ImportListColumn => new \FluxImporter\Admin\ImportListColumn(
+                $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                $c->get(\FluxImporter\Settings\SettingsStore::class),
             ),
         );
     }

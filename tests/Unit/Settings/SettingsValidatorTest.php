@@ -33,6 +33,36 @@ final class SettingsValidatorTest extends TestCase
         ]));
     }
 
+    public function test_a_list_of_post_types(): void
+    {
+        $validator = $this->validator();
+        self::assertSame([], $validator->validate(['general' => ['last_import_columns' => []]]));
+        self::assertSame([], $validator->validate(['general' => ['last_import_columns' => ['post', 'my-type_2']]]));
+        foreach ([
+            'post',
+            [7],
+            ['Post'],
+            ['has space'],
+            [str_repeat('a', 21)],
+            [''],
+            ['post' => 'post'],
+        ] as $invalid) {
+            self::assertSame(
+                ['general.last_import_columns' => 'invalid'],
+                $validator->validate(['general' => ['last_import_columns' => $invalid]]),
+                var_export($invalid, true),
+            );
+        }
+        self::assertSame(
+            ['general.last_import_columns' => 'range'],
+            $validator->validate(['general' => ['last_import_columns' => array_fill(0, 101, 'post')]]),
+        );
+        self::assertSame(
+            ['general' => ['last_import_columns' => ['post', 'page']]],
+            $validator->coerce(['general' => ['last_import_columns' => ['post', 'page', 'post']]]),
+        );
+    }
+
     public function test_an_empty_patch_is_valid(): void
     {
         self::assertSame([], $this->validator()->validate([]));

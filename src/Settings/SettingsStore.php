@@ -60,7 +60,16 @@ final class SettingsStore
      */
     public function update(array $values): void
     {
-        update_option(SettingsSchema::OPTION_NAME, array_replace_recursive($this->raw(), $values));
+        $merged = array_replace_recursive($this->raw(), $values);
+        // A list replaces the stored one whole: merged by index, a shorter list would keep the old tail.
+        foreach ($values as $section => $fields) {
+            foreach ($fields as $name => $value) {
+                if ('list' === ($this->schema->field($section . '.' . $name)['type'] ?? null)) {
+                    $merged[$section][$name] = $value;
+                }
+            }
+        }
+        update_option(SettingsSchema::OPTION_NAME, $merged);
     }
 
     /**
@@ -134,6 +143,27 @@ final class SettingsStore
     }
 
     /**
+     * The post types whose lists show the "Last import" column (WordPress Task 31): what is stored, keeping only post
+     * type names, each once.
+     *
+     * @return list<string>
+     */
+    public function lastImportColumns(): array
+    {
+        $types = $this->all()['general']['last_import_columns'] ?? [];
+        if (! is_array($types)) {
+            return [];
+        }
+        $out = [];
+        foreach ($types as $type) {
+            if (is_string($type) && 1 === preg_match(SettingsSchema::POST_TYPE_PATTERN, $type)) {
+                $out[] = $type;
+            }
+        }
+        return array_values(array_unique($out));
+    }
+
+    /**
      * @return array{host: string, port: int, password: string}
      */
     public function redis(): array
@@ -189,6 +219,7 @@ final class SettingsStore
         return match ($field['type'] ?? 'string') {
             'int'   => (int) $value,
             'bool'  => (bool) $value,
+            'list'  => array_values((array) $value),
             default => (string) $value,
         };
     }

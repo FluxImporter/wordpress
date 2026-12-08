@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\WordPress\Jobs;
+
+use FluxImporter\Jobs\JobCounters;
+use FluxImporter\Jobs\JobRepository;
+use FluxImporter\Jobs\RecordRepository;
+use FluxImporter\Jobs\RecordRow;
+use FluxImporter\Plugin;
+use FluxImporter\Tests\WordPress\TestCase;
+
+/**
+ * `RecordRepository::latestForEntities()` (WordPress Task 31; EmDash's `entries/info`): each entity's newest record row
+ * of a real job of that entity, in one query. Dry runs write nothing, so they never count; a term's row never answers
+ * for a post with the same id.
+ */
+final class LatestForEntitiesTest extends TestCase
+{
+    private static function records(): RecordRepository
+    {
+        return Plugin::getInstance()->container()->get(RecordRepository::class);
+    }
+
+    /**
+     * A job of a template of `$entity`; a dry run when `$dryRun`.
+     */
+    private static function job(string $entity, bool $dryRun = false, string $templateId = 'latest-template'): int
+    {
+        $id = Plugin::getInstance()->container()->get(JobRepository::class)->insert([
+            'kind' => 'import',
+            'template_id' => $templateId,
+            'template' => ['version' => 1, 'source' => ['format' => 'csv'], 'target' => ['entity' => $entity], 'key' => ['from' => 'k']],
+            'origin' => 'api',
+            'dry_run' => $dryRun,
+            'source_kind' => 'upload',
+            'source_ref' => '1',
+            'format' => 'csv',
+            'status' => 'completed',
+            'counters' => JobCounters::of([]),
+            'warnings' => [],
+            'stats' => [],
+        ]);
+        self::assertGreaterThan(0, $id);
+
+        return $id;
+    }
+
+    /**
+     * A row of the job for the entity, handled at `$at` (UTC).
+     */
+    private static function row(int $jobId, int $seq, int $entityId, string $status, string $key, string $at): void
+    {
+        self::assertTrue(self::records()->put($jobId, $seq, new RecordRow($status, $key, $entityId, null)));
+        global $wpdb;
+        $wpdb->update(
+            $wpdb->prefix . 'fluximporter_records',
+            ['updated_at' => $at],
+            ['job_id' => $jobId, 'seq' => $seq],
+        );
+    }
+
+    public function test_latest_real_run_of_each_entity_in_one_query(): void
+    {
+        $first = self::job('post');
+        $second = self::job('post');
+        $dry = self::job('post', true);
+        $term = self::job('term');
+        $other = self::job('post', false, '');
+        self::row($first, 1, 900001, 'created', 'A', '2026-12-01 08:00:00');
+        self::row($second, 1, 900001, 'updated', 'A', '2026-12-02 08:00:00');
+        // A newer dry run of the post, and a newer term with the post's id: neither is the post's latest import.
+        self::row($dry, 1, 900001, 'planned', 'A', '2026-12-03 08:00:00');
+        self::row($term, 1, 900002, 'created', 'T', '2026-12-03 08:00:00');
+        self::row($other, 1, 900002, 'unchanged', 'B', '2026-12-01 09:30:00');
+        // Two rows in the same second: the later job's wins.
+        self::row($first, 2, 900003, 'created', 'C', '2026-12-01 08:00:00');
+        self::row($second, 2, 900003, 'failed', 'C', '2026-12-01 08:00:00');
+
+        $queries = 0;
+        $count = static function (string $sql) use (&$queries): string {
+            ++$queries;
+            return $sql;
+        };
+        add_filter('query', $count);
+        $found = self::records()->latestForEntities('post', [900001, 900002, 900003, 900004, 900001]);
+        remove_filter('query', $count);
+        self::assertSame(1, $queries);
+
+        self::assertSame([900001, 900002, 900003], array_keys($found), 'an entity without a row is left out');
+        self::assertSame(
+            ['jobId' => $second, 'kind' => 'import', 'status' => 'updated', 'at' => '2026-12-02T08:00:00.000Z', 'key' => 'A'],
+            array_intersect_key($found[900001], array_flip(['jobId', 'kind', 'status', 'at', 'key'])),
+        );
+        self::assertSame([$other, 'unchanged', ''], [$found[900002]['jobId'], $found[900002]['status'], $found[900002]['templateId']]);
+        self::assertSame([$second, 'failed'], [$found[900003]['jobId'], $found[900003]['status']]);
+        self::assertSame([], self::records()->latestForEntities('post', []));
+        self::assertSame([900002], array_keys(self::records()->latestForEntities('term', [900002, 900001])));
+    }
+}

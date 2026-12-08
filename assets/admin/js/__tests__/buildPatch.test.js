@@ -89,4 +89,18 @@ describe( 'buildPatch', () => {
 			{}
 		);
 	} );
+
+	it( 'compares a list by its items', () => {
+		const values = { general: { last_import_columns: [ 'post' ] } };
+		expect(
+			buildPatch( values, {
+				general: { last_import_columns: [ 'post' ] },
+			} )
+		).toEqual( {} );
+		expect(
+			buildPatch( values, {
+				general: { last_import_columns: [ 'post', 'page' ] },
+			} )
+		).toEqual( { general: { last_import_columns: [ 'post', 'page' ] } } );
+	} );
 } );

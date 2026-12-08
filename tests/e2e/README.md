@@ -89,7 +89,14 @@ source's fetch of 3 records, gives the feed a fourth, and on the Jobs tab (at 12
 file again" on the import's row: the dry run reads the staged 3 records, opens in its plan ("No changes"), and Run import
 imports it. A new fetch removes the button. Over REST, `onlyKey` re-imports the fourth record alone (1 created), a key
 no record has fails `KEY_NOT_FOUND`, which the plan says in words with Run import held, and `reuseStaged` on a real run
-is refused 400. It then fetches the feed with semicolons
+is refused 400. It then imports two posts from a saved source with a template named with markup (`info <b>`, which
+must show as text) and checks the posts list has no Last import column until Settings ticks Posts under "Show a Last
+import column". The list then reads "Today HH:MM UTC · Created" with the template in the tooltip, at 1280 and 782 px
+(under the row's toggle). The post's Import box reads the same line, its record key and a link to the run log, in the
+block editor at 1280 and 782 px and in the classic editor (`tests/e2e/mu-plugins/flux-e2e-classic.php` turns the block
+editor off for a request with `flux_e2e_classic`). "Re-import this post" opens the Jobs tab on a dry run of that record
+alone (`onlyKey`, "No changes", Run import enabled, `plan=` gone from the address); Run import imports it and the box
+then says "Unchanged". It then fetches the feed with semicolons
 (`&sep=semicolon`) From a URL in the wizard, chooses Delimiter `;`, checks the
 saved source keeps it, saves and runs the template, then schedules it on that
 source and runs the schedule: its run reads the same 2 records (2 unchanged,
@@ -135,8 +142,8 @@ wp plugin activate flux-importer-dev
 wp user create e2ebot e2ebot@example.test --role=administrator \
    --user_pass='E2eBot!Pass123'
 
-# 3. The AI stub, so Test connection makes no outbound call; the feed; and the mail
-#    catcher, so the run emails are kept, never sent.
+# 3. The AI stub, so Test connection makes no outbound call; the feed; the mail
+#    catcher, so the run emails are kept, never sent; and the classic-editor switch.
 cp tests/e2e/mu-plugins/flux-e2e-*.php /path/to/wordpress/wp-content/mu-plugins/
 
 # 4. Build the assets — the walk exercises the built bundles, not the sources.

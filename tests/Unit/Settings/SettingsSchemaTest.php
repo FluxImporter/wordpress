@@ -12,7 +12,7 @@ final class SettingsSchemaTest extends TestCase
     public function test_defaults_match_the_design(): void
     {
         self::assertSame([
-            'general'        => ['chunk_size' => 50],
+            'general'        => ['chunk_size' => 50, 'last_import_columns' => []],
             'queue'          => ['redis_host' => '', 'redis_port' => 6379, 'redis_password' => ''],
             'ai'             => ['provider' => '', 'api_key' => '', 'model' => '', 'instructions' => ''],
         ], (new SettingsSchema())->defaults());

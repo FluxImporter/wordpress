@@ -90,7 +90,32 @@ final class AssetEnqueuer
             'restNonce' => wp_create_nonce('wp_rest'),
             'isDev'     => defined('WP_DEBUG') && WP_DEBUG,
             'aiConfigured' => $this->settings->aiConfigured(),
+            // WordPress Task 31: the post types whose lists can show a Last import column.
+            'postTypes' => self::listedPostTypes(),
         ]);
+    }
+
+    /**
+     * The post types with a list screen, by name and plural label: not media, and none of core's own `wp_` types
+     * (patterns, templates, navigation menus).
+     *
+     * @return list<array{name: string, label: string}>
+     */
+    private static function listedPostTypes(): array
+    {
+        $out = [];
+        foreach (get_post_types([], 'objects') as $name => $type) {
+            $name = (string) $name;
+            $vars = is_object($type) ? get_object_vars($type) : [];
+            if (true !== ($vars['show_ui'] ?? false) || 'attachment' === $name || str_starts_with($name, 'wp_')) {
+                continue;
+            }
+            $labels = $vars['labels'] ?? null;
+            $label = is_object($labels) ? (get_object_vars($labels)['name'] ?? null) : null;
+            $out[] = ['name' => $name, 'label' => is_string($label) && '' !== $label ? $label : $name];
+        }
+
+        return $out;
     }
 
     /**

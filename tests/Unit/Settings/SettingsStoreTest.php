@@ -63,6 +63,34 @@ final class SettingsStoreTest extends TestCase
         self::assertSame(['general' => ['chunk_size' => 20]], $GLOBALS['wp_test_options']['flux_importer_settings']);
     }
 
+    public function test_update_replaces_a_list_whole(): void
+    {
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = [
+            'general' => ['chunk_size' => 10, 'last_import_columns' => ['post', 'page']],
+        ];
+
+        $this->store()->update(['general' => ['last_import_columns' => ['book']]]);
+
+        self::assertSame(
+            ['general' => ['chunk_size' => 10, 'last_import_columns' => ['book']]],
+            $GLOBALS['wp_test_options']['flux_importer_settings'],
+        );
+        self::assertSame(['book'], $this->store()->lastImportColumns());
+        $this->store()->update(['general' => ['last_import_columns' => []]]);
+        self::assertSame([], $this->store()->lastImportColumns());
+    }
+
+    public function test_last_import_columns_reads_only_post_type_names(): void
+    {
+        self::assertSame([], $this->store()->lastImportColumns(), 'none by default');
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = [
+            'general' => ['last_import_columns' => ['post', 7, ['page'], 'Bad Type', 'post', 'page']],
+        ];
+        self::assertSame(['post', 'page'], $this->store()->lastImportColumns());
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['general' => ['last_import_columns' => 'post']];
+        self::assertSame([], $this->store()->lastImportColumns());
+    }
+
     public function test_update_keeps_a_non_array_sibling(): void
     {
         // The predecessor plugin keeps a scalar version marker beside its sections.
@@ -185,7 +213,7 @@ final class SettingsStoreTest extends TestCase
             'general' => ['chunk_size' => 10, 'legacy' => 'x'],
         ];
 
-        self::assertSame(['chunk_size' => 10], $this->store()->all()['general']);
+        self::assertSame(['chunk_size' => 10, 'last_import_columns' => []], $this->store()->all()['general']);
     }
 
     public function test_reset_keeps_sections_the_schema_does_not_declare(): void

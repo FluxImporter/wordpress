@@ -231,4 +231,30 @@ final class AssetEnqueuerTest extends TestCase
         unlink($buildDir . 'imports.asset.php');
         rmdir($buildDir);
     }
+
+    public function test_settings_screen_lists_the_post_types_a_list_can_show_the_column_for(): void
+    {
+        $buildDir = sys_get_temp_dir() . '/flux-' . uniqid('', true) . '/';
+        mkdir($buildDir);
+        file_put_contents($buildDir . 'settings.asset.php', "<?php return ['dependencies' => [], 'version' => '1'];");
+        $GLOBALS['wp_test_post_types'] = [
+            ['name' => 'post', 'show_ui' => true, 'labels' => (object) ['name' => 'Posts']],
+            ['name' => 'page', 'show_ui' => true, 'labels' => (object) ['name' => 'Pages']],
+            ['name' => 'attachment', 'show_ui' => true, 'labels' => (object) ['name' => 'Media']],
+            ['name' => 'wp_block', 'show_ui' => true, 'labels' => (object) ['name' => 'Patterns']],
+            ['name' => 'revision', 'show_ui' => false, 'labels' => (object) ['name' => 'Revisions']],
+            ['name' => 'book', 'show_ui' => true],
+        ];
+
+        $enqueuer = new AssetEnqueuer(buildDir: $buildDir, buildUrl: 'https://example.test/build/', settings: $this->store());
+        $enqueuer->enqueue('flux-importer_page_flux-importer-settings');
+
+        self::assertSame(
+            [['name' => 'post', 'label' => 'Posts'], ['name' => 'page', 'label' => 'Pages'], ['name' => 'book', 'label' => 'book']],
+            $GLOBALS['wp_test_calls']['wp_localize_script'][0]['data']['postTypes'],
+        );
+
+        unlink($buildDir . 'settings.asset.php');
+        rmdir($buildDir);
+    }
 }

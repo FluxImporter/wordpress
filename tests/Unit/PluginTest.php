@@ -219,6 +219,28 @@ final class PluginTest extends TestCase
         self::assertContains('admin_enqueue_scripts', $actions);
     }
 
+    public function test_boot_wires_the_import_info_on_posts(): void
+    {
+        $GLOBALS['wp_test_calls'] = [];
+
+        Plugin::getInstance()->boot();
+
+        $wired = array_filter(
+            $GLOBALS['wp_test_calls']['add_action'] ?? [],
+            static fn (array $call): bool => 'admin_init' === $call['hook'],
+        );
+        self::assertNotEmpty($wired);
+        $container = Plugin::getInstance()->container();
+        self::assertInstanceOf(
+            \FluxImporter\Admin\ImportMetaBox::class,
+            $container->get(\FluxImporter\Admin\ImportMetaBox::class),
+        );
+        self::assertInstanceOf(
+            \FluxImporter\Admin\ImportListColumn::class,
+            $container->get(\FluxImporter\Admin\ImportListColumn::class),
+        );
+    }
+
     public function test_boot_upgrades_the_schema_on_plugins_loaded(): void
     {
         // Activation hooks do not fire on an in-place plugin update, so a site left at

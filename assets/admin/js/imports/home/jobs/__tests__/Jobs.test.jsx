@@ -1376,3 +1376,76 @@ describe( 'Run again on the same file (WordPress Task 30)', () => {
 		await act( async () => {} );
 	} );
 } );
+
+describe( 'A link to a dry run (WordPress Task 31)', () => {
+	afterEach( () => window.history.replaceState( null, '', '/' ) );
+
+	const at = ( query ) =>
+		window.history.replaceState(
+			null,
+			'',
+			`/wp-admin/admin.php?page=flux-importer&tab=jobs&${ query }`
+		);
+
+	it( 'opens the plan of the dry run "Re-import this post" started', async () => {
+		const calls = answer( {
+			'GET jobs?dryRun=1': { items: [], total: 0 },
+			'GET jobs/12': job( {
+				id: 12,
+				dryRun: true,
+				status: 'created',
+				onlyKey: 'RB2',
+				read: 0,
+				counters: {},
+			} ),
+			'POST jobs/12/run': job( {
+				id: 12,
+				dryRun: true,
+				status: 'completed',
+				more: false,
+				onlyKey: 'RB2',
+				counters: { created: 0, updated: 0, unchanged: 1 },
+			} ),
+			'GET jobs/12/records?after=-1&limit=50': {
+				items: [],
+				hasMore: false,
+				total: 0,
+			},
+		} );
+		at( 'plan=12' );
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Dry run of Products',
+		} );
+		await waitFor( () => expect( calls ).toContain( 'POST jobs/12/run' ) );
+		await waitFor( () =>
+			expect(
+				within( dialog ).getByRole( 'button', { name: 'Run import' } )
+			).toBeEnabled()
+		);
+		// A reload doesn't open it again.
+		expect( window.location.search ).not.toContain( 'plan=' );
+	} );
+
+	it( 'says so when the linked job is not a dry run, or is gone', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], total: 0 },
+			'GET jobs/3': job( { id: 3 } ),
+		} );
+		at( 'plan=3' );
+		const { unmount } = render( <JobsTab list={ ready( [ job() ] ) } /> );
+		expect(
+			await screen.findByText( /The dry run to open was not found/ )
+		).toBeInTheDocument();
+		expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument();
+		unmount();
+
+		answer( { 'GET jobs?dryRun=1': { items: [], total: 0 } } );
+		at( 'plan=99' );
+		render( <JobsTab list={ ready( [ job() ] ) } /> );
+		expect(
+			await screen.findByText( /The dry run to open was not found/ )
+		).toBeInTheDocument();
+	} );
+} );
