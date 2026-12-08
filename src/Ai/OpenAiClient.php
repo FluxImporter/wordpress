@@ -8,8 +8,9 @@ use FluxImporter\Ai\Exceptions\AiRequestException;
 
 final class OpenAiClient extends AbstractHttpClient
 {
-    public function complete(string $system, string $user): string
+    public function complete(string $system, string $user, ?int $timeout = null): string
     {
+        $wait = null === $timeout ? self::TIMEOUT : max(1, min(self::TIMEOUT, $timeout));
         $data = $this->request('POST', '/chat/completions', [
             'model'       => $this->model,
             'temperature' => 0.2,
@@ -18,7 +19,7 @@ final class OpenAiClient extends AbstractHttpClient
                 ['role' => 'system', 'content' => $system],
                 ['role' => 'user', 'content' => $user],
             ],
-        ]);
+        ], $wait);
         $text = $data['choices'][0]['message']['content'] ?? null;
         if (! is_string($text)) {
             throw new AiRequestException('The AI provider returned no message content.');

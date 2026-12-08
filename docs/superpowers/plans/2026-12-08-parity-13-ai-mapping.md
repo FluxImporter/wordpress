@@ -94,3 +94,12 @@ EmDash's order. The browser's `suggest.js` builds the request (`aiRequest`) and 
 - [x] Detect with AI: no sampling parameters, first text block, refusal and no text as clear failures, 16,000 tokens.
 - [x] Settings help text for the instructions.
 - [x] Custom rows screened by the meta key rules; NUL-leading keys left out.
+
+## Fix round 2 (re-review N1)
+
+**Files:** `src/Ai/StructuredCompletion.php`, `AiClientInterface.php`, `AnthropicClient.php`, `OpenAiClient.php`,
+`SetupDetector.php`, `src/Api/Endpoints/AiEndpoint.php`, `assets/admin/js/settings/components/AiTab.jsx`; tests
+`StructuredCompletionTest`, `AnthropicClientTest`, `SetupDetectorTest`, `AiTab.test.jsx`, `tests/Support/FakeAiClient`.
+
+- [x] The route's deadline reaches each attempt; no retry with under 30 s left; the limit set at the route's start.
+- [x] Help text on slow hosts.

@@ -33,6 +33,9 @@ final class AiEndpoint extends BaseEndpoint
     /** A provider call can outlast a shared host's default 30 seconds. */
     public const TIME_LIMIT = 120;
 
+    /** Seconds Detect with AI keeps back from `TIME_LIMIT` to answer before the host stops the request. */
+    public const DEADLINE_MARGIN = 15;
+
     /** EmDash `PATHS_MAX_COUNT`: more keys than this are not matched or sent. */
     private const MAX_SOURCE_FIELDS = 1000;
 
@@ -161,6 +164,12 @@ final class AiEndpoint extends BaseEndpoint
      */
     public function detectSetup(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
+        // The limit first, and the deadline from it: reading the source counts against both.
+        if (function_exists('set_time_limit')) {
+            // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions -- a provider call can outlast the host's default
+            set_time_limit(self::TIME_LIMIT);
+        }
+        $deadline = microtime(true) + self::TIME_LIMIT - self::DEADLINE_MARGIN;
         $body = $this->jsonBody($request);
         // The New import wizard (Task 15) sends the records it sampled with the template's own readers, as it does
         // for suggest-mappings; nothing else of the source travels. `record_path_set` says its records path already
@@ -170,6 +179,7 @@ final class AiEndpoint extends BaseEndpoint
             return $this->detectFrom(
                 array_slice($sampled, 0, SetupDetector::MAX_RECORDS),
                 true === ($body['record_path_set'] ?? false),
+                $deadline,
             );
         }
         $type = is_string($body['type'] ?? null) ? $body['type'] : '';
@@ -206,17 +216,21 @@ final class AiEndpoint extends BaseEndpoint
             return $this->error('invalid_request', 'That source returned no records to read.', 400);
         }
 
-        return $this->detectFrom($records, $this->hasRecordPath($config), $client);
+        return $this->detectFrom($records, $this->hasRecordPath($config), $deadline, $client);
     }
 
     /**
      * Asks the provider what the records are and how to import them.
      *
-     * @param list<array<string, mixed>> $records
+     * @param list<array<string, mixed>> $records         The records.
+     * @param bool                       $recordPathIsSet Whether a records path already picked them out.
+     * @param float                      $deadline        When the route must answer (StructuredCompletion).
+     * @param AiClientInterface|null     $client          The provider, when already made.
      */
     private function detectFrom(
         array $records,
         bool $recordPathIsSet,
+        float $deadline,
         ?AiClientInterface $client = null
     ): WP_REST_Response|WP_Error {
         if (null === $client) {
@@ -227,11 +241,6 @@ final class AiEndpoint extends BaseEndpoint
             }
         }
 
-        if (function_exists('set_time_limit')) {
-            // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions -- a provider call can outlast the host's default
-            set_time_limit(self::TIME_LIMIT);
-        }
-
         try {
             $result = $this->detector->detect(
                 $client,
@@ -240,6 +249,7 @@ final class AiEndpoint extends BaseEndpoint
                 $this->paths->scalarPaths($records),
                 $recordPathIsSet,
                 $this->settings->ai()['instructions'],
+                $deadline,
             );
         } catch (AiSampleException $e) {
             // The sample could not be encoded, so no prompt was built and no request left the site.
