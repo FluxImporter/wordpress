@@ -15,6 +15,7 @@ use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MapContext;
 use FluxImporter\Template\MappedRecord;
 use FluxImporter\Template\Template;
+use FluxImporter\Template\WordPressSite;
 use FluxImporter\Vendor\Jsonata\JsNumber;
 use stdClass;
 use WP_Error;
@@ -120,6 +121,18 @@ final class RecordWriter
             }
             if (! $parsed instanceof FieldTarget) {
                 return ImportResult::failed(sprintf('%s: invalid_target: %s', $field, $parsed), $warnings);
+            }
+            if (
+                'user' === $entity && ('meta' === $parsed->kind || 'acf' === $parsed->kind)
+                && WordPressSite::capabilityMeta($parsed->name)
+            ) {
+                // Ruling 59: never, even for a stored template that predates the check; nothing is written.
+                return ImportResult::failed(sprintf(
+                    '%s: %s: "%s" holds a user\'s roles and capabilities, so an import can\'t write it',
+                    $field,
+                    FieldTarget::CAPABILITY_META,
+                    $parsed->name,
+                ), $warnings);
             }
             if ('core' === $parsed->kind) {
                 $core[$parsed->name] = $value;

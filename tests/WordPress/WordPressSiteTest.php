@@ -56,4 +56,18 @@ final class WordPressSiteTest extends TestCase
             'fields.acf:hero: Advanced Custom Fields is not active',
         ], $problems);
     }
+
+    public function test_capability_meta_under_this_database_prefix(): void
+    {
+        global $wpdb;
+        $site = new WordPressSite();
+        $base = $wpdb->base_prefix;
+
+        foreach ([$base . 'capabilities', $base . 'user_level', $base . '2_capabilities', strtoupper($base) . 'USER_LEVEL'] as $key) {
+            self::assertTrue($site->isCapabilityMeta($key), $key);
+        }
+        foreach (['capabilities', 'nickname', $base . 'capabilities_old', 'session_tokens'] as $key) {
+            self::assertFalse($site->isCapabilityMeta($key), $key);
+        }
+    }
 }

@@ -259,6 +259,11 @@ final class RemapTest extends TestCase
             {
                 return 'UTC';
             }
+
+            public function isCapabilityMeta(string $key): bool
+            {
+                return \FluxImporter\Template\FieldTarget::isCapabilityKey($key, 'wp_');
+            }
         };
 
         return new TemplateValidator($site, []);

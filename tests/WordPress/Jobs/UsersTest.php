@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Jobs;
 
+use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Importer\RecordWriter;
+use FluxImporter\Importer\TermResolver;
+use FluxImporter\Template\MapContext;
+use FluxImporter\Template\MappedRecord;
+use FluxImporter\Template\Template;
 use FluxImporter\Tests\WordPress\TestCase;
 use WP_User;
 
@@ -20,11 +26,16 @@ final class UsersTest extends TestCase
         parent::setUp();
         wp_set_current_user(1);
         add_role('flux_manager', 'Flux manager', ['read' => true, 'promote_users' => true]);
+        add_role('flux_user_editor', 'Flux user editor', ['read' => true, 'edit_users' => true]);
+        add_role('flux_networker', 'Flux networker', ['read' => true, 'manage_network_plugins' => true]);
+        add_role('flux_reader', 'Flux reader', ['read' => true, 'edit_users' => false]);
     }
 
     protected function tearDown(): void
     {
-        remove_role('flux_manager');
+        foreach (['flux_manager', 'flux_user_editor', 'flux_networker', 'flux_reader'] as $role) {
+            remove_role($role);
+        }
         $this->removeTempFiles();
         parent::tearDown();
     }
@@ -51,7 +62,7 @@ final class UsersTest extends TestCase
             ],
         );
         self::assertSame(
-            'The role "administrator" can manage the site or its users, so an import can\'t give it',
+            'The role "administrator" can manage the site or its users (manage_options), so an import can\'t give it',
             $rows[0]->errors[0]['message'],
         );
         self::assertSame('"overlord" is not a role on this site', $rows[3]->errors[0]['message']);
@@ -62,6 +73,71 @@ final class UsersTest extends TestCase
         $author = get_user_by('login', 'flux-u5');
         self::assertInstanceOf(WP_User::class, $author);
         self::assertSame(['author'], $author->roles, 'the role is trimmed');
+    }
+
+    public function test_roles_that_manage_users_or_the_network_are_refused(): void
+    {
+        $csv = "sku,role\nflux-w1,flux_user_editor\nflux-w2,flux_networker\nflux-w3,flux_reader\nflux-w4,editor\n";
+
+        $job = $this->import($this->saveTemplate('Members', self::template()), $this->upload($csv));
+
+        self::assertSame([2, 2], [$job['counters']['created'], $job['counters']['failed']]);
+        $rows = self::rows((int) $job['id']);
+        self::assertSame(['role_not_allowed', 'role_not_allowed'], [$rows[0]->errors[0]['code'] ?? null, $rows[1]->errors[0]['code'] ?? null]);
+        self::assertSame(
+            'The role "flux_user_editor" can manage the site or its users (edit_users), so an import can\'t give it',
+            $rows[0]->errors[0]['message'],
+        );
+        self::assertStringContainsString('(manage_network_plugins)', $rows[1]->errors[0]['message']);
+        self::assertFalse(get_user_by('login', 'flux-w1'));
+        self::assertInstanceOf(WP_User::class, get_user_by('login', 'flux-w3'), 'a capability set to false grants nothing');
+    }
+
+    public function test_capability_meta_is_refused_when_a_job_is_created(): void
+    {
+        global $wpdb;
+        foreach (['capabilities', 'user_level'] as $name) {
+            $template = self::template();
+            $template['fields']['meta:' . $wpdb->base_prefix . $name] = ['type' => 'text', 'from' => 'role'];
+            $created = $this->call('POST', '/templates', ['name' => 'Caps ' . $name, 'template' => $template]);
+            self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+            self::assertSame(
+                ['fields.meta:' . $wpdb->base_prefix . $name . ': "' . $wpdb->base_prefix . $name . '" holds a user\'s '
+                    . 'roles and capabilities, so an import can\'t write it; map the role to role'],
+                $created->get_data()['check']['problems'],
+            );
+            $job = $this->call('POST', '/jobs', [
+                'templateId' => $created->get_data()['template']['id'],
+                'fileId' => $this->upload("sku,role\nflux-c1,administrator\n"),
+                'dryRun' => true,
+            ]);
+            self::assertSame([422, 'template_not_runnable'], [$job->get_status(), $job->get_data()['code'] ?? null]);
+        }
+        // An unprefixed key is no capability meta: WordPress reads only the prefixed ones.
+        $plain = self::template();
+        $plain['fields']['meta:capabilities'] = ['type' => 'text', 'from' => 'role'];
+        $created = $this->call('POST', '/templates', ['name' => 'Caps plain', 'template' => $plain]);
+        self::assertSame([], $created->get_data()['check']['problems']);
+    }
+
+    public function test_capability_meta_is_refused_at_write_time_too(): void
+    {
+        global $wpdb;
+        $template = self::template();
+        unset($template['fields']['role']);
+        $key = strtoupper($wpdb->base_prefix) . 'Capabilities ';
+        $template['fields']['meta:' . $key] = ['type' => 'json', 'expr' => '{"administrator": true}'];
+        $t = Template::fromValidated(JsonValue::decode((string) wp_json_encode($template)));
+        $mapped = new MappedRecord();
+        $mapped->key = 'flux-x1';
+        $mapped->fields = ['user_login' => 'flux-x1', 'user_email' => 'flux-x1@example.test', 'meta:' . $key => ['administrator' => true]];
+        $users = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}");
+
+        $result = (new RecordWriter(new TermResolver(), []))->write($t, $mapped, null, new MapContext());
+
+        self::assertSame('failed', $result->status);
+        self::assertStringStartsWith('meta:' . $key . ': capability_meta: ', (string) $result->error);
+        self::assertSame($users, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}"), 'nothing is written');
     }
 
     public function test_an_existing_user_is_never_promoted(): void

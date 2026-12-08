@@ -71,6 +71,29 @@ final class TemplateValidatorSiteTest extends TestCase
         self::assertSame([], self::validator()->checkSite($t), 'image and file (slice 9), blocks (slice 10) and reference (slice 11)');
     }
 
+    public function test_a_user_template_never_writes_capability_meta(): void
+    {
+        $t = self::template([
+            'target' => ['entity' => 'user'],
+            'fields' => [
+                'user_login' => ['type' => 'text', 'from' => 'login'],
+                'meta:wp_capabilities' => ['type' => 'json', 'from' => 'caps'],
+                'meta:wp_3_user_level' => ['type' => 'number', 'from' => 'level'],
+                'meta:nickname' => ['type' => 'text', 'from' => 'nick'],
+            ],
+        ]);
+        $posts = self::template([
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'title'], 'meta:wp_capabilities' => ['type' => 'text', 'from' => 'c']],
+        ]);
+
+        $problems = self::validator()->checkSite($t);
+
+        self::assertSame(['fields.meta:wp_capabilities', 'fields.meta:wp_3_user_level'], array_map(static fn ($p) => $p->path, $problems));
+        self::assertSame(['capability_meta', 'capability_meta'], array_map(static fn ($p) => $p->code, $problems));
+        self::assertSame([], self::validator()->checkSite($posts), 'post meta grants nothing');
+    }
+
     public function test_a_reference_needs_a_post_target_and_a_field_that_holds_ids(): void
     {
         $user = self::template([
@@ -263,6 +286,11 @@ final class TemplateValidatorSiteTest extends TestCase
             public function timezone(): string
             {
                 return $this->tz;
+            }
+
+            public function isCapabilityMeta(string $key): bool
+            {
+                return \FluxImporter\Template\FieldTarget::isCapabilityKey($key, 'wp_');
             }
         };
 

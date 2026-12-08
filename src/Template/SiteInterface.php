@@ -42,4 +42,10 @@ interface SiteInterface
 
     /** The site's timezone setting as an IANA name or offset, for `tz: "site"`. */
     public function timezone(): string;
+
+    /**
+     * Whether writing the user meta key would grant roles or capabilities (`FieldTarget::isCapabilityKey()` with the
+     * site's table prefix, and as the database compares keys; Ruling 59).
+     */
+    public function isCapabilityMeta(string $key): bool;
 }

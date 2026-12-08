@@ -31,6 +31,9 @@ final class FieldTarget
 
     public const MAX_KEY_LENGTH = 200;
 
+    /** The problem and record error for a meta key that would grant roles or capabilities (Ruling 59). */
+    public const CAPABILITY_META = 'capability_meta';
+
     private const ENTITY_NAMES = ['post' => 'a post', 'user' => 'a user', 'term' => 'a term'];
 
     private function __construct(
@@ -87,6 +90,28 @@ final class FieldTarget
         }
 
         return new self('prefix', $name, $prefix);
+    }
+
+    /**
+     * Whether a user meta key holds a user's roles or level on a site (Ruling 59): `<prefix>capabilities` or
+     * `<prefix>user_level`, where `<prefix>` is the database's base prefix, alone (a single site, or a network's main
+     * site) or followed by a site ID and `_` (every other site of a network). The key is folded as the meta column's
+     * collation compares it (case, accents, ignorable characters and trailing spaces), so a look-alike key that the
+     * database would store under the same name is caught too. An import never writes these.
+     */
+    public static function isCapabilityKey(string $key, string $tablePrefix): bool
+    {
+        $folded = static function (string $text): string {
+            $text = strtr($text, SlugFolding::MAP);
+            $text = (string) preg_replace('/[\p{Mn}\p{Cf}]/u', '', $text);
+
+            return rtrim(mb_strtolower($text), ' ');
+        };
+
+        return 1 === preg_match(
+            '/^' . preg_quote($folded($tablePrefix), '/') . '(?:[0-9]+_)?(?:capabilities|user_level)$/D',
+            $folded($key),
+        );
     }
 
     /**

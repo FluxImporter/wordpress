@@ -311,6 +311,11 @@ final class JobsApiTest extends TestCase
             {
                 return 'UTC';
             }
+
+            public function isCapabilityMeta(string $key): bool
+            {
+                return \FluxImporter\Template\FieldTarget::isCapabilityKey($key, 'wp_');
+            }
         };
         $repository = Plugin::getInstance()->container()->get(TemplateRepository::class);
         $validator = new TemplateValidator($site);
