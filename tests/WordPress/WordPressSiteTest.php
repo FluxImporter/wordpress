@@ -66,7 +66,8 @@ final class WordPressSiteTest extends TestCase
         foreach ([$base . 'capabilities', $base . 'user_level', $base . '2_capabilities', strtoupper($base) . 'USER_LEVEL'] as $key) {
             self::assertTrue($site->isCapabilityMeta($key), $key);
         }
-        foreach (['capabilities', 'nickname', $base . 'capabilities_old', 'session_tokens'] as $key) {
+        self::assertTrue($site->isCapabilityMeta($base . '\\capabilities'), 'as WordPress stores it');
+        foreach (['capabilities', 'nickname', $base . 'capabilities_old', 'session_tokens', $base . 'myplugin_capabilities', $base . 'x_user_level'] as $key) {
             self::assertFalse($site->isCapabilityMeta($key), $key);
         }
     }

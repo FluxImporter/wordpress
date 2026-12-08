@@ -145,7 +145,11 @@ The filters the importer applies while it maps and writes a record stay as they 
 and `flux_importer/destinations` among them. A prefixed destination can implement
 `FluxImporter\Destination\JournaledFieldInterface` (its `metaKeys( $entity, $name )` names the meta keys its `write()`
 stores), so the run journal keeps those keys and a rollback puts them back. One that doesn't is left as the import
-wrote it, and the rollback's row warns `rollback_partial`. The actions `flux_importer/before_import`, `flux_importer/after_import`
+wrote it, and the rollback's row warns `rollback_partial`. On a user target the importer never lets a prefixed
+destination write the user meta that holds roles (`<prefix>capabilities`, `<prefix>user_level`, any site's): the key
+after the prefix, and each meta key `metaKeys()` names, is refused as `capability_meta`, and a key WordPress would
+store without its backslashes as `meta_key_backslash`. A destination that writes such meta under another name must
+refuse it itself. The actions `flux_importer/before_import`, `flux_importer/after_import`
 and `flux_importer/import/*` of the development versions were removed, with the engine that fired them, before 1.0.0;
 use the hooks above instead.
 

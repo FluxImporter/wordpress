@@ -34,6 +34,9 @@ final class FieldTarget
     /** The problem and record error for a meta key that would grant roles or capabilities (Ruling 59). */
     public const CAPABILITY_META = 'capability_meta';
 
+    /** The problem and record error for a meta key WordPress would store without its backslashes (Ruling 60). */
+    public const BACKSLASH_KEY = 'meta_key_backslash';
+
     private const ENTITY_NAMES = ['post' => 'a post', 'user' => 'a user', 'term' => 'a term'];
 
     private function __construct(
@@ -93,25 +96,105 @@ final class FieldTarget
     }
 
     /**
-     * Whether a user meta key holds a user's roles or level on a site (Ruling 59): `<prefix>capabilities` or
+     * The meta key WordPress stores for `$name` (Ruling 60): `update_metadata()` and `delete_metadata()` run the key
+     * through `wp_unslash()`, which on a string is `stripslashes()`, so `wp_\\capabilities` is stored as
+     * `wp_capabilities`.
+     */
+    public static function storedKey(string $name): string
+    {
+        return stripslashes($name);
+    }
+
+    /**
+     * Whether a user meta key holds a user's roles or level on a site (Rulings 59, 60): `<prefix>capabilities` or
      * `<prefix>user_level`, where `<prefix>` is the database's base prefix, alone (a single site, or a network's main
-     * site) or followed by a site ID and `_` (every other site of a network). The key is folded as the meta column's
-     * collation compares it (case, accents, ignorable characters and trailing spaces), so a look-alike key that the
-     * database would store under the same name is caught too. An import never writes these.
+     * site) or followed by a site ID and `_` (every other site of a network). The key is taken as WordPress stores it
+     * (`storedKey()`), then folded as the meta column's collation compares it (case, accents, ignorable characters and
+     * trailing spaces), so a look-alike key that the database would store under the same name is caught too.
      */
     public static function isCapabilityKey(string $key, string $tablePrefix): bool
     {
-        $folded = static function (string $text): string {
-            $text = strtr($text, SlugFolding::MAP);
-            $text = (string) preg_replace('/[\p{Mn}\p{Cf}]/u', '', $text);
-
-            return rtrim(mb_strtolower($text), ' ');
-        };
-
         return 1 === preg_match(
-            '/^' . preg_quote($folded($tablePrefix), '/') . '(?:[0-9]+_)?(?:capabilities|user_level)$/D',
-            $folded($key),
+            '/^' . preg_quote(self::folded($tablePrefix), '/') . '(?:[0-9]+_)?(?:capabilities|user_level)$/D',
+            self::folded(self::storedKey($key)),
         );
+    }
+
+    /**
+     * The site ID a capability-looking key names after the base prefix (`wp_12_…` gives 12), or null; the folded key
+     * as `isCapabilityKey()` reads it. `WordPressSite::capabilityMeta()` asks the database about that site's keys.
+     */
+    public static function siteOfKey(string $key, string $tablePrefix): ?int
+    {
+        $found = preg_match(
+            '/^' . preg_quote(self::folded($tablePrefix), '/') . '([0-9]+)_/',
+            self::folded(self::storedKey($key)),
+            $m,
+        );
+
+        return 1 === $found ? (int) $m[1] : null;
+    }
+
+    /**
+     * The problem with a key a meta-writing target would store (Rulings 59, 60), or null:
+     * - `meta:` and `acf:` keys, and a registered destination's on a user target, must be stored as written: a key
+     *   `wp_unslash()` changes is `meta_key_backslash`;
+     * - on a user target, a key that holds roles and capabilities (`$isCapability`, given the stored key) is
+     *   `capability_meta`.
+     *
+     * @param  callable(string): bool $isCapability
+     * @return array{code: string, message: string}|null
+     */
+    public static function metaKeyProblem(string $entity, self $target, callable $isCapability): ?array
+    {
+        $user = 'user' === $entity;
+        if ('meta' !== $target->kind && 'acf' !== $target->kind && ! ($user && 'prefix' === $target->kind)) {
+            return null;
+        }
+        $stored = self::storedKey($target->name);
+        if ($stored !== $target->name) {
+            return [
+                'code' => self::BACKSLASH_KEY,
+                'message' => sprintf(
+                    '"%s" would be stored as "%s": WordPress removes backslashes from meta keys; write it '
+                        . 'without them',
+                    $target->name,
+                    $stored,
+                ),
+            ];
+        }
+        if ($user && $isCapability($stored)) {
+            return [
+                'code' => self::CAPABILITY_META,
+                'message' => sprintf(
+                    '"%s" holds a user\'s roles and capabilities, so an import can\'t write it; map the role to role',
+                    $target->name,
+                ),
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * A key as the meta column's collation compares it, near enough: NFKD-folded (SlugFolding), marks and format
+     * characters removed, lower case, trailing spaces dropped.
+     */
+    private static function folded(string $text): string
+    {
+        $text = strtr($text, SlugFolding::MAP);
+        $text = (string) preg_replace('/[\p{Mn}\p{Cf}]/u', '', $text);
+
+        return rtrim(mb_strtolower($text), ' ');
+    }
+
+    /**
+     * A `meta:` target for the key, as a registered destination names the meta keys it stores
+     * (`JournaledFieldInterface::metaKeys()`), so they are judged as `meta:` keys are.
+     */
+    public static function meta(string $key): self
+    {
+        return new self('meta', $key);
     }
 
     /**

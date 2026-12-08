@@ -29,7 +29,7 @@ final class LinkResolver
 
     /**
      * A role with one of these, or with any `manage_network*` capability, can manage the site, the network or its
-     * users, so a feed can't give it (spec D10, widened by Ruling 59).
+     * users, or run code, so a feed can't give it (spec D10, widened by Rulings 59 and 60).
      */
     public const REFUSED_CAPABILITIES = [
         'manage_options',
@@ -37,6 +37,13 @@ final class LinkResolver
         'edit_users',
         'create_users',
         'delete_users',
+        // Each of these lets the user run code on the site (Ruling 60).
+        'install_plugins',
+        'activate_plugins',
+        'edit_plugins',
+        'edit_themes',
+        'update_core',
+        'edit_files',
     ];
 
     /** Any capability that starts with this manages the network (`manage_network`, `manage_network_users`, …). */
