@@ -234,6 +234,37 @@ final class RecordRepository
     }
 
     /**
+     * The templates (as the import jobs stored them) under which this site created user `$userId` with key `$key`,
+     * in an import a rollback on this site then undid by taking the user away (Ruling 51): this site's own proof that
+     * the network user was its import's, before an import adds them back. Newest first; empty when there is none.
+     *
+     * @return list<string> Each import job's `template` JSON.
+     */
+    public function removedUserTemplates(int $userId, string $key): array
+    {
+        $t = $this->table();
+        $jobs = $this->wpdb->prefix . JobRepository::TABLE_SUFFIX;
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT i.template FROM {$t} back JOIN {$jobs} rb ON rb.id = back.job_id"
+            . " JOIN {$jobs} i ON i.id = CAST(rb.source_ref AS UNSIGNED)"
+            . " JOIN {$t} made ON made.job_id = i.id AND made.entity_id = back.entity_id"
+            . " WHERE back.entity_id = %d AND back.status = %s AND back.action = 'delete'"
+            . " AND rb.kind = 'rollback' AND rb.dry_run = 0"
+            . " AND i.kind = 'import' AND i.dry_run = 0 AND i.entity = 'user'"
+            . ' AND made.status = %s AND made.source_key = %s'
+            . ' ORDER BY back.job_id DESC LIMIT 10',
+            $userId,
+            RecordRow::REVERTED,
+            RecordRow::CREATED,
+            $key,
+        );
+        $templates = $this->wpdb->get_col((string) $sql);
+
+        return array_values(array_map('strval', is_array($templates) ? $templates : []));
+    }
+
+    /**
      * The entities of the job's rows with the action that are planned or done (a rollback's deletes, spec R8).
      *
      * @phpstan-impure
@@ -257,13 +288,13 @@ final class RecordRepository
     /**
      * Each entity's latest import (WordPress Task 31; EmDash's `entries/info`): its newest row of a real job whose
      * template writes `$entity`, in one query. Dry runs write nothing, so they never count; a job deleted by retention
-     * takes its rows with it, and one it has started deleting no longer counts. The latest is the row of the newest
-     * job (the highest id), then its latest record: `updated_at` has whole seconds, so two runs that finish in the same
-     * second, or a clock that steps back, can't make an older run the latest. An entity without such a row is left
-     * out.
+     * takes its rows with it, and one it has started deleting no longer counts. The latest is the last row written, as
+     * EmDash's `entry-info.ts` orders them (`updatedAt desc`), so of two runs that overlap the one that wrote the
+     * entity last is named; rows of one second are told apart by the later job, then the later record. An entity
+     * without such a row is left out.
      *
-     * Each id is its own `ORDER BY ... LIMIT 1` part of a `UNION ALL`, which reads the entity's rows by the
-     * `(entity_id, updated_at)` key: MySQL 5.5 has no window functions.
+     * Each id is its own `ORDER BY ... LIMIT 1` part of a `UNION ALL`, which reads the `(entity_id, updated_at)` key
+     * from its newest end and stops at the first row of a real job: MySQL 5.5 has no window functions.
      *
      * @param  list<int> $ids
      * @return array<int, array{jobId: int, kind: string, status: string, at: string, key: ?string,
@@ -290,7 +321,7 @@ final class RecordRepository
             . " LEFT JOIN {$schedules} s ON s.id = j.schedule_id AND j.origin = 'schedule'"
             . ' WHERE r.entity_id = %d AND j.dry_run = 0 AND j.entity = %s'
             . ' AND (j.stats IS NULL OR j.stats NOT LIKE %s)'
-            . ' ORDER BY r.job_id DESC, r.updated_at DESC, r.seq DESC LIMIT 1)';
+            . ' ORDER BY r.updated_at DESC, r.job_id DESC, r.seq DESC LIMIT 1)';
         // A job retention has started deleting (`Retention::prune` marks its stats first) is going: EmDash skips it.
         $purging = '%' . $this->wpdb->esc_like('"purging":true') . '%';
         $args = [];

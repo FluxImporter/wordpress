@@ -18,8 +18,9 @@ use RuntimeException;
  *
  * - Ruling 49: a site's rollback removes a user it created from that site only, never the network account, and says so;
  * - Ruling 50: importing that record again adds the user back to the site with the mapped role and updates it,
- *   rather than failing on the taken login or making a second account. Only a user the same template owner wrote is
- *   taken: another site's user with the same key is never touched.
+ *   rather than failing on the taken login or making a second account;
+ * - Ruling 51: only with the site's own proof (its import created the user, its rollback took them away). Another
+ *   site's user is never touched, even one a template with the same owner string wrote.
  *
  * Each test runs on a new site of its own, switched in. Making a site commits, so there is no transaction.
  */
@@ -28,6 +29,8 @@ final class NetworkUsersTest extends TestCase
     use JobFixtures;
 
     private int $site = 0;
+
+    private int $other = 0;
 
     private string $run = '';
 
@@ -38,18 +41,7 @@ final class NetworkUsersTest extends TestCase
             self::markTestSkipped('Needs a multisite install: run `npm run test:wp:multisite`.');
         }
         $this->run = 'nu' . bin2hex(random_bytes(3));
-        $network = get_network();
-        self::assertInstanceOf(\WP_Network::class, $network);
-        $id = wp_insert_site([
-            'domain'  => $network->domain,
-            'path'    => $network->path . $this->run . '/',
-            'title'   => $this->run,
-            'user_id' => 1,
-        ]);
-        if (! is_int($id)) {
-            throw new RuntimeException('The site was not created: ' . $id->get_error_message());
-        }
-        $this->site = $id;
+        $this->site = $this->newSite($this->run);
         switch_to_blog($this->site);
         (new Migrator(FLUX_IMPORTER_DB_VERSION))->run();
         wp_set_current_user(1);
@@ -63,8 +55,10 @@ final class NetworkUsersTest extends TestCase
             restore_current_blog();
         }
         wp_set_current_user(0);
-        if ($this->site > 0) {
-            wp_delete_site($this->site);
+        foreach ([$this->site, $this->other] as $site) {
+            if ($site > 0) {
+                wp_delete_site($site);
+            }
         }
         require_once ABSPATH . 'wp-admin/includes/ms.php';
         foreach (get_users(['blog_id' => 0, 'search' => $this->run . '-*', 'fields' => 'ID']) as $user) {
@@ -126,6 +120,51 @@ final class NetworkUsersTest extends TestCase
         self::assertCount(1, get_users(['blog_id' => 0, 'login' => $this->run . '-1', 'fields' => 'ID']));
     }
 
+    public function test_a_failed_update_leaves_the_user_off_the_site(): void
+    {
+        $template = $this->members('members-' . $this->run);
+        $template['fields']['user_email'] = ['type' => 'text', 'from' => 'email'];
+        $templateId = $this->saveTemplate('Members', $template);
+        $job = $this->import($templateId, $this->upload("sku,name,role,email\n{$this->run}-1,Ann,author,{$this->run}-1@example.com\n"));
+        $user = get_user_by('login', $this->run . '-1');
+        self::assertInstanceOf(\WP_User::class, $user);
+        self::runner()->runToEnd(self::rollback()->start((int) $job['id']));
+        // Another account has the address the record now gives: WordPress refuses the update.
+        $taken = (int) wpmu_create_user($this->run . '-2', wp_generate_password(), $this->run . '-taken@example.com');
+        self::assertGreaterThan(0, $taken);
+
+        $again = $this->import($templateId, $this->upload("sku,name,role,email\n{$this->run}-1,Anna,editor,{$this->run}-taken@example.com\n"));
+
+        self::assertSame(1, $again['counters']['failed'] ?? 0, (string) wp_json_encode($again['counters']));
+        clean_user_cache($user->ID);
+        self::assertFalse(is_user_member_of_blog($user->ID, $this->site), 'not left on the site half written');
+    }
+
+    public function test_another_site_with_the_same_owner_string_never_takes_over_the_user(): void
+    {
+        // Site A (this test's site) imports a member under the owner `members-<run>`.
+        $owner = 'members-' . $this->run;
+        $templateId = $this->saveTemplate('Members', $this->members($owner));
+        $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,editor\n"));
+        $user = get_user_by('login', $this->run . '-1');
+        self::assertInstanceOf(\WP_User::class, $user);
+
+        // Site B has a clone of the template (the same owner string) and the same record.
+        $this->other = $this->newSite($this->run . 'b');
+        switch_to_blog($this->other);
+        (new Migrator(FLUX_IMPORTER_DB_VERSION))->run();
+        $cloneId = $this->saveTemplate('Members', $this->members($owner));
+        $job = $this->import($cloneId, $this->upload("sku,name,role\n{$this->run}-1,Mallory,administrator\n"));
+        restore_current_blog();
+
+        self::assertSame(1, $job['counters']['failed'] ?? 0, (string) wp_json_encode($job['counters']));
+        self::assertSame(0, $job['counters']['updated'] ?? 0);
+        clean_user_cache($user->ID);
+        self::assertFalse(is_user_member_of_blog($user->ID, $this->other), 'site A\'s user is not added to site B');
+        self::assertSame('Ann', get_user_meta($user->ID, 'first_name', true), 'nor changed');
+        self::assertTrue(is_user_member_of_blog($user->ID, $this->site), 'and stays on site A');
+    }
+
     public function test_a_network_user_another_owner_wrote_is_never_taken(): void
     {
         // Another site's import wrote a user with the same key under its own owner.
@@ -162,6 +201,26 @@ final class NetworkUsersTest extends TestCase
                 'role'       => ['type' => 'text', 'from' => 'role'],
             ],
         ];
+    }
+
+    /**
+     * A new site of the network at the path `$name`.
+     */
+    private function newSite(string $name): int
+    {
+        $network = get_network();
+        self::assertInstanceOf(\WP_Network::class, $network);
+        $id = wp_insert_site([
+            'domain'  => $network->domain,
+            'path'    => $network->path . $name . '/',
+            'title'   => $name,
+            'user_id' => 1,
+        ]);
+        if (! is_int($id)) {
+            throw new RuntimeException('The site was not created: ' . $id->get_error_message());
+        }
+
+        return $id;
     }
 
     private static function rollback(): Rollback

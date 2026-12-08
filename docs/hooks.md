@@ -82,8 +82,10 @@ editor can still restore it, and a user or term is deleted (`delete`). With the 
 
 On a multisite network a user account belongs to the whole network, so a site's rollback takes the user it created off
 that site only and keeps the account (`action` `remove_from_site`); the rollback's row carries a `removed_from_site`
-warning. A later import on that site whose record has the same key and owner adds the user back to the site with the
-mapped role and updates them.
+warning. A later import on that site whose record has the same key, under a template with the same owner, adds the
+user back to the site with the mapped role and updates them, but only when that site's own import log shows it created
+the user and its rollback took them away. Another site's user is never taken, even under the same owner string; the
+import fails on the existing login.
 
 An import whose template has `rules.missing` fires it from its missing-entries phase, once for each post of the
 template's owner that the feed no longer lists and that the phase moves to the Trash (`action` `trash`) or unpublishes

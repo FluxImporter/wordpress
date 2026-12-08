@@ -17,6 +17,11 @@ final class Activator
      */
     public static function activate(Migrator $migrator, bool $networkWide = false): void
     {
+        if (is_multisite()) {
+            // An uninstall that stopped part way left its cursor; the next uninstall walks every site again, as sites
+            // below the cursor may have data once more.
+            delete_site_option(SiteLifecycle::UNINSTALL_CURSOR);
+        }
         if ($networkWide && is_multisite()) {
             SiteLifecycle::forPlugin($migrator)->installNetwork();
             return;

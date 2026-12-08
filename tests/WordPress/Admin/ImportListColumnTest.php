@@ -22,13 +22,29 @@ use WP_Query;
 final class ImportListColumnTest extends TestCase
 {
     use AdminFixtures;
-    use JobFixtures;
+    use JobFixtures {
+        drive as private driveJob;
+    }
 
     /** @var list<ImportListColumn> */
     private array $hooked = [];
 
     /** The main query before the test put a list's query in its place. */
     private mixed $mainQuery = null;
+
+    /**
+     * Runs the job to its end and pins its rows after the last run's (`pinRun()`): the column names the run that wrote
+     * the post last.
+     *
+     * @return array<string, mixed>
+     */
+    private function drive(int $id): array
+    {
+        $job = $this->driveJob($id);
+        self::pinRun($id);
+
+        return $job;
+    }
 
     protected function setUp(): void
     {

@@ -103,7 +103,11 @@ final class Migrator
     /** The options row a running migration holds (`OptionLock`), so another request skips it rather than run it too. */
     public const LOCK = 'flux_importer_migration_lock';
 
-    /** How long a migration whose request died keeps the lock. */
+    /**
+     * How long a migration whose request died (a fatal error, or the time limit) keeps the lock. Until then the other
+     * requests skip the migration and run on the tables as they are, as on a request that lost the race; the first
+     * request after it tries again.
+     */
     private const LOCK_SECONDS = 300;
 
     /** How long a failure already logged and recorded stays quiet while every request tries again. */
