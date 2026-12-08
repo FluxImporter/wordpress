@@ -49,7 +49,8 @@ synced pattern with the editor's own block API (`wp.blocks.createBlock` and
 placeholders in a heading, an image (with a link and a caption), a paragraph
 with a link, a button, a media-text, a cover, a quote, a pullquote, a details
 and a table, and checks `GET layouts` counts its 3 image placeholders. The
-import goes through the wizard: Value for Content set to A block layout, the
+import goes through the wizard: Author left unmapped (the feed's `author` column is a
+byline for the citation, not a user), Value for Content set to A block layout, the
 pattern picked in Block layout (its placeholders listed), saved as a template.
 Preview shows the content as readable text, not block markup, and Run creates
 2. One record has every value; the
