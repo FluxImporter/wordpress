@@ -705,6 +705,8 @@ describe( 'Source setups', () => {
 				.getAttribute( 'aria-describedby' )
 		);
 
+		const scrolled = jest.fn();
+		window.HTMLFormElement.prototype.scrollIntoView = scrolled;
 		refusal = {
 			code: 'LICENCE_INACTIVE',
 			message: "Flux Relay's licence is inactive; its log says why",
@@ -717,6 +719,9 @@ describe( 'Source setups', () => {
 				"Flux Relay's licence is inactive; its log says why (LICENCE_INACTIVE)"
 			)
 		).toBeInTheDocument();
+		// A refusal above the fields brings the form's top into view.
+		expect( scrolled ).toHaveBeenCalledWith( { block: 'start' } );
+		delete window.HTMLFormElement.prototype.scrollIntoView;
 		expect( writes.map( ( w ) => w.key ) ).toEqual( [
 			SETUP_KEY,
 			SETUP_KEY,

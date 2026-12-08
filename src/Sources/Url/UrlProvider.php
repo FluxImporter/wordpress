@@ -603,6 +603,7 @@ final class UrlProvider implements SourceProviderInterface
             self::appendText($in->partPath, (string) $c['tail'], (int) $c['written']);
         }
 
+        // No content type: a paged source's template already names its format, so nothing proposes one from it.
         return $this->finished($in, (int) $c['status'], null, null, (int) $c['index'], Paging::key($paged));
     }
 

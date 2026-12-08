@@ -149,12 +149,11 @@ export function SourceDialog( {
 	const sending = useRef( false );
 	const formRef = useRef( null );
 
-	// A refusal shows above the fields: bring it into view in a dialog scrolled down to Save.
+	// A refusal shows at the top of the form: bring the form's top into view in a dialog scrolled
+	// down to Save. Only the form's own ref, so it holds whatever markup the notice has.
 	useEffect( () => {
 		if ( error ) {
-			formRef.current
-				?.querySelector( '.components-notice.is-error' )
-				?.scrollIntoView?.( { block: 'nearest' } );
+			formRef.current?.scrollIntoView?.( { block: 'start' } );
 		}
 	}, [ error ] );
 
