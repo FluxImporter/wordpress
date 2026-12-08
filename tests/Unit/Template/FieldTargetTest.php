@@ -82,9 +82,15 @@ final class FieldTargetTest extends TestCase
         self::assertSame('capability_meta', $problem('crm:wp_user_level', 'user'));
         self::assertNull($problem('meta:wp_myplugin_capabilities', 'user'), 'a plugin\'s own key holds no roles');
         self::assertNull($problem('crm:wp_capabilities', 'post'), 'a post grants nothing');
-        self::assertNull($problem('crm:notes\x', 'post'), 'a destination on a post keeps its own rules');
-        self::assertSame(12, FieldTarget::siteOfKey('WP_12_whatever', 'wp_'));
-        self::assertNull(FieldTarget::siteOfKey('wp_x_capabilities', 'wp_'));
+        self::assertSame('meta_key_backslash', $problem('crm:notes\x', 'post'), 'every destination stores as written');
+        // Ruling 62: a key written to a user is plain ASCII, so no look-alike reaches the database.
+        self::assertSame('meta_key_invalid', $problem("meta:wp_\u{0662}_capabilities", 'user'), 'an Arabic-Indic digit');
+        self::assertSame('meta_key_invalid', $problem("meta:wp_2\u{FF3F}capabilities", 'user'), 'a fullwidth low line');
+        self::assertSame('meta_key_invalid', $problem("acf:caf\u{00E9}_notes", 'user'), 'any non-ASCII key');
+        self::assertSame('meta_key_invalid', $problem('meta:wp_capabilities ', 'user'), 'a trailing space');
+        self::assertSame('meta_key_invalid', $problem('crm:has space', 'user'));
+        self::assertNull($problem('meta:billing_phone-2', 'user'), 'an ordinary plugin key');
+        self::assertNull($problem("meta:caf\u{00E9}_notes", 'post'), 'post meta keeps its own rules');
     }
 
     /**

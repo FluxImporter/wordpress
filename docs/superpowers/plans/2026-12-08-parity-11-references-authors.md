@@ -118,3 +118,10 @@ drops the P6 refusal and checks where a reference may go. The wizard offers the 
 - [x] Roles that can run code are refused too (spec D10).
 - [x] `parent_loop` in a dry run reads its earlier records' planned parents (`RecordRepository::parentChanges`,
   `JobRunner::plannedParents`, `RecordPlanner::decide(..., $parents)`; spec D14).
+
+## Fix round 3 (re-review 2; Ruling 62)
+
+- [x] User meta keys are plain ASCII (`FieldTarget::USER_KEY`, `meta_key_invalid`); the database backstop compares
+  every site's keys under the column's collation (spec D10b).
+- [x] Minors: `parentChanges()` pages two columns (m-a); declared destination keys judged at job creation (m-b); the
+  backslash rule for every destination (m-c); `install_themes` refused (m-e); m-d and m-f documented.

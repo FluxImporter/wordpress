@@ -32,11 +32,12 @@ final class UsersTest extends TestCase
         add_role('flux_networker', 'Flux networker', ['read' => true, 'manage_network_plugins' => true]);
         add_role('flux_reader', 'Flux reader', ['read' => true, 'edit_users' => false]);
         add_role('flux_installer', 'Flux installer', ['read' => true, 'install_plugins' => true]);
+        add_role('flux_themer', 'Flux themer', ['read' => true, 'install_themes' => true]);
     }
 
     protected function tearDown(): void
     {
-        foreach (['flux_manager', 'flux_user_editor', 'flux_networker', 'flux_reader', 'flux_installer'] as $role) {
+        foreach (['flux_manager', 'flux_user_editor', 'flux_networker', 'flux_reader', 'flux_installer', 'flux_themer'] as $role) {
             remove_role($role);
         }
         $this->removeTempFiles();
@@ -81,11 +82,11 @@ final class UsersTest extends TestCase
     public function test_roles_that_manage_users_or_the_network_are_refused(): void
     {
         $csv = "sku,role\nflux-w1,flux_user_editor\nflux-w2,flux_networker\nflux-w3,flux_reader\nflux-w4,editor\n"
-            . "flux-w5,flux_installer\n";
+            . "flux-w5,flux_installer\nflux-w6,flux_themer\n";
 
         $job = $this->import($this->saveTemplate('Members', self::template()), $this->upload($csv));
 
-        self::assertSame([2, 3], [$job['counters']['created'], $job['counters']['failed']]);
+        self::assertSame([2, 4], [$job['counters']['created'], $job['counters']['failed']]);
         $rows = self::rows((int) $job['id']);
         self::assertSame(['role_not_allowed', 'role_not_allowed'], [$rows[0]->errors[0]['code'] ?? null, $rows[1]->errors[0]['code'] ?? null]);
         self::assertSame(
@@ -94,6 +95,7 @@ final class UsersTest extends TestCase
         );
         self::assertStringContainsString('(manage_network_plugins)', $rows[1]->errors[0]['message']);
         self::assertStringContainsString('(install_plugins)', $rows[4]->errors[0]['message'] ?? '', 'a role that runs code');
+        self::assertStringContainsString('(install_themes)', $rows[5]->errors[0]['message'] ?? '');
         self::assertFalse(get_user_by('login', 'flux-w1'));
         self::assertInstanceOf(WP_User::class, get_user_by('login', 'flux-w3'), 'a capability set to false grants nothing');
     }
@@ -130,7 +132,7 @@ final class UsersTest extends TestCase
         global $wpdb;
         $template = self::template();
         unset($template['fields']['role']);
-        $key = strtoupper($wpdb->base_prefix) . 'Capabilities ';
+        $key = strtoupper($wpdb->base_prefix) . 'Capabilities';
         $template['fields']['meta:' . $key] = ['type' => 'json', 'expr' => '{"administrator": true}'];
         $t = Template::fromValidated(JsonValue::decode((string) wp_json_encode($template)));
         $mapped = new MappedRecord();
@@ -239,6 +241,29 @@ final class UsersTest extends TestCase
             null,
             new MapContext(),
         );
+    }
+
+    public function test_a_user_meta_key_must_be_plain_ascii(): void
+    {
+        global $wpdb;
+        $template = self::template();
+        $template['fields']["meta:caf\u{00E9}_notes"] = ['type' => 'text', 'from' => 'role'];
+        $template['fields']['meta:billing_phone-2'] = ['type' => 'text', 'from' => 'role'];
+        $created = $this->call('POST', '/templates', ['name' => 'Ascii keys', 'template' => $template]);
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+        self::assertSame(
+            ["fields.meta:caf\u{00E9}_notes: \"caf\u{00E9}_notes\" isn't a key an import writes to a user: use letters a-z "
+                . 'and A-Z, digits, "_" and "-" only'],
+            $created->get_data()['check']['problems'],
+            'the ordinary plugin key is fine',
+        );
+
+        $users = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}");
+        $result = $this->writeUser("meta:caf\u{00E9}_notes", []);
+        self::assertStringStartsWith("meta:caf\u{00E9}_notes: meta_key_invalid: ", (string) $result->error);
+        self::assertSame($users, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}"));
+        $plain = $this->writeUser('meta:billing_phone-2', []);
+        self::assertSame('created', $plain->status, (string) $plain->error);
     }
 
     public function test_an_existing_user_is_never_promoted(): void

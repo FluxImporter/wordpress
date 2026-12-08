@@ -91,31 +91,74 @@ final class WordPressSite implements SiteInterface
         return self::capabilityMeta($key);
     }
 
+    /** @var array<string, bool> `capabilityMeta()`'s answers for this request, by key: a template's keys repeat. */
+    private static array $answers = [];
+
     /**
-     * `isCapabilityMeta()` for callers without a site (the writer's own check, Rulings 59, 60): the key as WordPress
-     * stores it, folded (`FieldTarget::isCapabilityKey()`), then compared by the database itself, whose collation
-     * decides which stored key it would write, with exactly the keys that hold roles: the base prefix's and, for a key
-     * that names a site ID, that site's. A plugin's own `wp_myplugin_capabilities` is no such key.
+     * `isCapabilityMeta()` for callers without a site (the writer's own check, Rulings 59, 60, 62): the key as
+     * WordPress stores it, matched as text (`FieldTarget::isCapabilityKey()`, exact for the plain ASCII keys Ruling 62
+     * lets a user have), then, as a backstop, compared by the database under the user meta column's own collation with
+     * the keys that hold roles: the base prefix's two and, on a network, every site's two, in one `IN`. A plugin's own
+     * `wp_myplugin_capabilities` is no such key.
      */
     public static function capabilityMeta(string $key): bool
     {
         /** @var \wpdb $wpdb */
         global $wpdb;
+        $stored = FieldTarget::storedKey($key);
         $prefix = (string) $wpdb->base_prefix;
-        if (FieldTarget::isCapabilityKey($key, $prefix)) {
+        if (FieldTarget::isCapabilityKey($stored, $prefix)) {
             return true;
         }
-        $exact = [$prefix . 'capabilities', $prefix . 'user_level'];
-        $site = FieldTarget::siteOfKey($key, $prefix);
-        if (null !== $site) {
-            $exact[] = $prefix . $site . '_capabilities';
-            $exact[] = $prefix . $site . '_user_level';
+        $memo = $prefix . "\0" . get_current_network_id() . "\0" . $stored;
+        if (isset(self::$answers[$memo])) {
+            return self::$answers[$memo];
+        }
+        $prefixes = [$prefix];
+        if (is_multisite()) {
+            foreach (get_sites(['fields' => 'ids', 'number' => 0]) as $site) {
+                $prefixes[] = $wpdb->get_blog_prefix((int) $site);
+            }
+        }
+        $exact = [];
+        foreach (array_unique($prefixes) as $one) {
+            $exact[] = $one . 'capabilities';
+            $exact[] = $one . 'user_level';
         }
         $in = implode(', ', array_fill(0, count($exact), '%s'));
-        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- a comparison, no table; one %s a key
-        $hit = $wpdb->get_var($wpdb->prepare("SELECT %s IN ({$in})", FieldTarget::storedKey($key), ...$exact));
+        $value = self::collated();
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- a comparison, no table; one %s a key; the collation is checked
+        // @phpstan-ignore argument.type
+        $hit = $wpdb->get_var($wpdb->prepare("SELECT {$value} IN ({$in})", $stored, ...$exact));
         // phpcs:enable
+        self::$answers[$memo] = '1' === (string) $hit;
 
-        return '1' === (string) $hit;
+        return self::$answers[$memo];
+    }
+
+    /**
+     * How the key is written in the comparison: under the user meta `meta_key` column's character set and collation
+     * when the database says them (names checked against `[A-Za-z0-9_]+`), else under the connection's.
+     */
+    private static function collated(): string
+    {
+        /** @var \wpdb $wpdb */
+        global $wpdb;
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the column's collation
+        $column = $wpdb->get_row($wpdb->prepare(
+            'SELECT CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation FROM information_schema.COLUMNS'
+            . ' WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s',
+            $wpdb->usermeta,
+            'meta_key',
+        ));
+        // phpcs:enable
+        $charset = is_object($column) ? (string) ($column->charset ?? '') : '';
+        $collation = is_object($column) ? (string) ($column->collation ?? '') : '';
+        $name = '/^[A-Za-z0-9_]+$/D';
+        if (1 !== preg_match($name, $charset) || 1 !== preg_match($name, $collation)) {
+            return '%s';
+        }
+
+        return "CONVERT(%s USING {$charset}) COLLATE {$collation}";
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Template;
 
 use FluxImporter\Destination\DestinationRegistry;
+use FluxImporter\Destination\JournaledFieldInterface;
 use FluxImporter\Expressions\CompiledExpression;
 use FluxImporter\Expressions\ExpressionCompiler;
 use FluxImporter\Expressions\JsonValue;
@@ -162,8 +163,19 @@ final class TemplateValidator
             if ('acf' === $parsed->kind && ! $this->site->acfActive()) {
                 $problems[] = new Problem($path, 'Advanced Custom Fields is not active');
             }
-            // Rulings 59, 60: a key is stored as written, and a feed never grants roles or capabilities through it.
+            // Rulings 59, 60, 62: a key is stored as written, and a feed never grants roles or capabilities through it.
             $keyProblem = FieldTarget::metaKeyProblem($entity, $parsed, [$this->site, 'isCapabilityMeta']);
+            $destination = 'prefix' === $parsed->kind ? ($this->prefixes()[(string) $parsed->prefix] ?? null) : null;
+            if (null === $keyProblem && 'user' === $entity && $destination instanceof JournaledFieldInterface) {
+                // The meta keys a destination says it stores are judged too, as the writer judges them.
+                foreach ($destination->metaKeys($entity, $parsed->name) as $metaKey) {
+                    $keyProblem ??= FieldTarget::metaKeyProblem(
+                        $entity,
+                        FieldTarget::meta((string) $metaKey),
+                        [$this->site, 'isCapabilityMeta'],
+                    );
+                }
+            }
             if (null !== $keyProblem) {
                 $problems[] = new Problem($path, $keyProblem['message'], $keyProblem['code']);
             }

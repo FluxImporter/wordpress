@@ -37,6 +37,12 @@ final class FieldTarget
     /** The problem and record error for a meta key WordPress would store without its backslashes (Ruling 60). */
     public const BACKSLASH_KEY = 'meta_key_backslash';
 
+    /** The problem and record error for a user meta key that isn't plain ASCII (Ruling 62). */
+    public const INVALID_USER_KEY = 'meta_key_invalid';
+
+    /** What a key written to a user may be (Ruling 62): plain ASCII, so the database compares it exactly as PHP. */
+    public const USER_KEY = '/^[A-Za-z0-9_-]+$/D';
+
     private const ENTITY_NAMES = ['post' => 'a post', 'user' => 'a user', 'term' => 'a term'];
 
     private function __construct(
@@ -121,24 +127,11 @@ final class FieldTarget
     }
 
     /**
-     * The site ID a capability-looking key names after the base prefix (`wp_12_…` gives 12), or null; the folded key
-     * as `isCapabilityKey()` reads it. `WordPressSite::capabilityMeta()` asks the database about that site's keys.
-     */
-    public static function siteOfKey(string $key, string $tablePrefix): ?int
-    {
-        $found = preg_match(
-            '/^' . preg_quote(self::folded($tablePrefix), '/') . '([0-9]+)_/',
-            self::folded(self::storedKey($key)),
-            $m,
-        );
-
-        return 1 === $found ? (int) $m[1] : null;
-    }
-
-    /**
-     * The problem with a key a meta-writing target would store (Rulings 59, 60), or null:
-     * - `meta:` and `acf:` keys, and a registered destination's on a user target, must be stored as written: a key
-     *   `wp_unslash()` changes is `meta_key_backslash`;
+     * The problem with a key a meta-writing target would store (Rulings 59, 60, 62), or null:
+     * - every `meta:`, `acf:` and registered destination's key must be stored as written: a key `wp_unslash()` changes
+     *   is `meta_key_backslash`;
+     * - a key written to a user must be plain ASCII (`USER_KEY`), so no look-alike can collate with a key that holds
+     *   roles: anything else is `meta_key_invalid`;
      * - on a user target, a key that holds roles and capabilities (`$isCapability`, given the stored key) is
      *   `capability_meta`.
      *
@@ -147,8 +140,7 @@ final class FieldTarget
      */
     public static function metaKeyProblem(string $entity, self $target, callable $isCapability): ?array
     {
-        $user = 'user' === $entity;
-        if ('meta' !== $target->kind && 'acf' !== $target->kind && ! ($user && 'prefix' === $target->kind)) {
+        if ('meta' !== $target->kind && 'acf' !== $target->kind && 'prefix' !== $target->kind) {
             return null;
         }
         $stored = self::storedKey($target->name);
@@ -163,7 +155,19 @@ final class FieldTarget
                 ),
             ];
         }
-        if ($user && $isCapability($stored)) {
+        if ('user' !== $entity) {
+            return null;
+        }
+        if (1 !== preg_match(self::USER_KEY, $stored)) {
+            return [
+                'code' => self::INVALID_USER_KEY,
+                'message' => sprintf(
+                    '"%s" isn\'t a key an import writes to a user: use letters a-z and A-Z, digits, "_" and "-" only',
+                    $target->name,
+                ),
+            ];
+        }
+        if ($isCapability($stored)) {
             return [
                 'code' => self::CAPABILITY_META,
                 'message' => sprintf(
