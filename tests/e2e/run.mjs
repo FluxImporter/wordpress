@@ -68,7 +68,13 @@ async function shot( page, name ) {
 	return file;
 }
 
+// FLUX_E2E_ONLY=connector-kinds,sources-add-a-source runs only those steps, after signing in.
+const ONLY = ( process.env.FLUX_E2E_ONLY || '' ).split( ',' ).filter( Boolean );
+
 async function step( page, name, fn ) {
+	if ( ONLY.length > 0 && ! [ 'login', 'rest-root', ...ONLY ].includes( name ) ) {
+		return null;
+	}
 	log( `\n== ${ name }` );
 	try {
 		const detail = await fn();
@@ -1785,7 +1791,7 @@ try {
 			}
 			const summary = importsApp().locator( '.flux-imports-summary' );
 			await summary.waitFor( { timeout: 10000 } );
-			if ( ! ( await summary.innerText() ).startsWith( `${ listed.body.total } URL source` ) ) {
+			if ( ! ( await summary.innerText() ).startsWith( `${ listed.body.total } source` ) ) {
 				throw new Error( `the summary reads "${ await summary.innerText() }", the route says ${ listed.body.total }` );
 			}
 			await shot( page, 'sources-saved' );
@@ -1805,6 +1811,127 @@ try {
 				const removed = await rest( 'DELETE', `sources/${ item.id }` );
 				if ( 200 !== removed.status ) {
 					throw new Error( `the source could not be deleted: ${ removed.status }` );
+				}
+			}
+		}
+	} );
+
+	// ---------------------------------------------------------- a connector kind (Task 21b)
+	// `tests/e2e/mu-plugins/flux-e2e-provider.php` adds the kind `e2e-files` with a form, as Pro adds its
+	// connectors. The walk adds a source of that kind in the Sources dialog (its password stored as a credential,
+	// never shown again), sees it in the table, then picks it in the wizard's Saved tab: the format proposed from
+	// the path's extension waits for a yes, and Next reaches Map. Pictures at 1280 and 782 px, with no sideways
+	// scroll. The source and its credential are deleted however it ends.
+	await step( page, 'connector-kinds', async () => {
+		const name = `E2E Files ${ Date.now() }`;
+		const widths = [ 1280, 782 ];
+		try {
+			const kinds = await rest( 'GET', 'sources/kinds' );
+			const kind = ( kinds.body.kinds ?? [] ).find( ( k ) => 'e2e-files' === k.kind );
+			if ( ! kind?.form ) {
+				throw new Error( 'no e2e-files kind: copy tests/e2e/mu-plugins/flux-e2e-provider.php to wp-content/mu-plugins/' );
+			}
+			if ( ( kinds.body.kinds ?? [] ).some( ( k ) => 'url' === k.kind ) ) {
+				throw new Error( 'sources/kinds lists url' );
+			}
+
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=sources`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: 'Add a source' } );
+			await dialog.waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'Kind' ).selectOption( 'e2e-files' );
+			await dialog.getByText( 'E2E files are a test connector: nothing is sent anywhere.' ).waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'Name' ).fill( name );
+			await dialog.getByLabel( 'Host (required)' ).fill( 'files.e2e.test' );
+			await dialog.getByLabel( 'Port' ).fill( '22.5' );
+			await dialog.getByText( 'Enter a whole number.' ).waitFor( { timeout: 5000 } );
+			await dialog.getByLabel( 'Port' ).fill( '2121' );
+			await dialog.getByLabel( 'User (required)' ).fill( 'feeds' );
+			await dialog.getByLabel( 'Path (required)' ).fill( '/exports/products-*.csv' );
+			const save = dialog.getByRole( 'button', { name: 'Save' } );
+			if ( await save.isEnabled() ) {
+				throw new Error( 'Save is offered before the password' );
+			}
+			await dialog.getByLabel( 'Password (required)' ).fill( 'e2e-pa55' );
+			await noSideways( 'the connector dialog at 1280 px' );
+			await dialog.getByLabel( 'Kind' ).scrollIntoViewIfNeeded();
+			await shot( page, 'connector-dialog-1280' );
+			await save.click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Saved ${ name }.` } ).waitFor( { timeout: 10000 } );
+
+			const row = ( await rest( 'GET', 'sources' ) ).body.items.find( ( item ) => item.name === name );
+			const secret = row?.config?.credentials?.password;
+			if ( 'e2e-files' !== row?.kind || 'string' !== typeof secret || 2121 !== row.config.port ) {
+				throw new Error( `the route keeps ${ JSON.stringify( row ) }` );
+			}
+			if ( JSON.stringify( row ).includes( 'e2e-pa55' ) ) {
+				throw new Error( 'the source row holds the password' );
+			}
+			const credential = ( await rest( 'GET', 'credentials' ) ).body.items.find( ( c ) => c.name === secret );
+			if ( 'secret' !== credential?.kind ) {
+				throw new Error( `the password is not a secret credential: ${ JSON.stringify( credential ) }` );
+			}
+
+			for ( const width of widths ) {
+				await page.setViewportSize( { width, height: 900 } );
+				const listed = importsApp().getByRole( 'row' ).filter( { hasText: name } );
+				await listed.getByText( 'E2E files · files.e2e.test · /exports/products-*.csv' ).waitFor( { timeout: 10000 } );
+				await noSideways( `the Sources table at ${ width } px` );
+				await shot( page, `connector-sources-${ width }` );
+			}
+			// An edit shows the stored password as Saved, with Replace, never its value.
+			await importsApp().getByRole( 'button', { name: `Edit ${ name }` } ).click();
+			const edit = page.getByRole( 'dialog', { name: `Edit ${ name }` } );
+			await edit.getByRole( 'button', { name: 'Replace the saved Password' } ).waitFor( { timeout: 5000 } );
+			const typed = await edit.locator( 'input' ).evaluateAll( ( inputs ) => inputs.map( ( i ) => i.value ) );
+			if ( typed.includes( 'e2e-pa55' ) || ( await edit.innerText() ).includes( 'e2e-pa55' ) ) {
+				throw new Error( 'the edit dialog shows the password' );
+			}
+			await edit.getByText( 'None yet.' ).waitFor( { timeout: 5000 } );
+			await noSideways( 'the edit dialog at 782 px' );
+			// The modal fades in.
+			await page.waitForTimeout( 400 );
+			await shot( page, 'connector-edit-782' );
+			await page.keyboard.press( 'Escape' );
+			await edit.waitFor( { state: 'detached', timeout: 5000 } );
+
+			for ( const width of widths ) {
+				await page.setViewportSize( { width, height: 900 } );
+				await wizard();
+				await importsApp().getByRole( 'tab', { name: 'Saved source' } ).click();
+				const saved = importsApp().getByRole( 'row' ).filter( { hasText: name } );
+				await saved.getByText( 'E2E files · files.e2e.test · /exports/products-*.csv' ).waitFor( { timeout: 10000 } );
+				await noSideways( `the Saved tab at ${ width } px` );
+				await shot( page, `connector-saved-tab-${ width }` );
+				await saved.getByRole( 'button', { name: `Use ${ name }` } ).click();
+				await importsApp().getByText( /The file is read as CSV, from its extension\. Is that its format\?/ )
+					.waitFor( { timeout: 30000 } );
+				await importsApp().getByRole( 'cell', { name: 'sku', exact: true } ).waitFor( { timeout: 20000 } );
+				const next = importsApp().getByRole( 'button', { name: 'Next: Map' } );
+				if ( await next.isEnabled() ) {
+					throw new Error( 'Next: Map is offered before the format is confirmed' );
+				}
+				await importsApp().getByText( 'Confirm the format' ).waitFor( { timeout: 5000 } );
+				await noSideways( `the format question at ${ width } px` );
+				await shot( page, `connector-confirm-format-${ width }` );
+				await importsApp().getByRole( 'button', { name: 'Yes, it is CSV' } ).click();
+				await next.click();
+				await importsApp().getByRole( 'heading', { level: 2, name: 'Map' } ).waitFor( { timeout: 20000 } );
+				await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+				await noSideways( `Map at ${ width } px` );
+				await shot( page, `connector-map-${ width }` );
+			}
+			return `added "${ name }" of kind e2e-files (password stored as ${ secret }), listed it, picked it in the wizard, confirmed CSV and reached Map at ${ widths.join( ' and ' ) } px`;
+		} finally {
+			await page.setViewportSize( { width: 1500, height: 1100 } );
+			const saved = await rest( 'GET', 'sources' );
+			for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === name ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+				const secret = item.config?.credentials?.password;
+				if ( secret ) {
+					await rest( 'DELETE', `credentials/${ secret }` );
 				}
 			}
 		}

@@ -24,9 +24,11 @@ export const initialState = {
 		fields: {},
 	},
 	/**
-	 * `{ kind: 'upload' | 'saved', id, label, bytes, paged? }`, or null. A saved source's `paged` is
-	 * the format, records path and paging its last fetch here was made with (`pagedBlockOf`), or
-	 * absent for page 1 only.
+	 * `{ kind: 'upload' | 'saved', id, label, bytes, paged?, formatToConfirm? }`, or null. A saved
+	 * source's `paged` is the format, records path and paging its last fetch here was made with
+	 * (`pagedBlockOf`), or absent for page 1 only. A file connector's source has
+	 * `formatToConfirm: { proposed, named }` until the admin confirms or changes the format
+	 * proposed from its path (`connectors.md` §1); `named` says whether the extension named one.
 	 */
 	source: null,
 	/** The CSV delimiter: a source setting, never a template key (plan P13). */
@@ -483,6 +485,7 @@ export function pagedFetchFor( state ) {
 /** Actions that leave the draft as it is; every other one discards the dry run. */
 const KEEPS_DRAFT = new Set( [
 	'sourceFetched',
+	'formatConfirmed',
 	'pagingRefused',
 	'stepChanged',
 	'advanced',
@@ -496,6 +499,17 @@ const KEEPS_DRAFT = new Set( [
 	'runStepped',
 	'templatesRead',
 ] );
+
+/**
+ * A source without its format to confirm.
+ *
+ * @param {Object} source The wizard's source.
+ * @return {Object} The source.
+ */
+function withoutConfirm( source ) {
+	const { formatToConfirm, ...rest } = source; // eslint-disable-line no-unused-vars
+	return rest;
+}
 
 function changed( state, next ) {
 	return {
@@ -694,6 +708,12 @@ function apply( state, action ) {
 		case 'sourceBlockChanged':
 			return {
 				...state,
+				// Choosing another format confirms it as much as Confirm does.
+				source:
+					state.source?.formatToConfirm &&
+					action.sourceBlock.format !== state.template.source.format
+						? withoutConfirm( state.source )
+						: state.source,
 				template: { ...state.template, source: action.sourceBlock },
 				delimiter: action.delimiter ?? state.delimiter,
 				sample: null,
@@ -719,6 +739,10 @@ function apply( state, action ) {
 				pagingProblems: action.problems,
 				step: 'source',
 			};
+		case 'formatConfirmed':
+			return state.source?.formatToConfirm
+				? { ...state, source: withoutConfirm( state.source ) }
+				: state;
 		case 'sourceFetched': {
 			if ( 'saved' !== state.source?.kind ) {
 				return state;
@@ -748,6 +772,10 @@ function apply( state, action ) {
 			);
 			return {
 				...state,
+				// The template says its format, so there is nothing left to confirm.
+				source: state.source?.formatToConfirm
+					? withoutConfirm( state.source )
+					: state.source,
 				base: action.base,
 				template: {
 					...template,

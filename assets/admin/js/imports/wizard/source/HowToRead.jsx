@@ -1,4 +1,9 @@
-import { SelectControl, Spinner, TextControl } from '@wordpress/components';
+import {
+	Button,
+	SelectControl,
+	Spinner,
+	TextControl,
+} from '@wordpress/components';
 import { useEffect, useId, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
@@ -72,6 +77,52 @@ export function CommitField( {
 }
 
 /**
+ * Asks the admin to confirm a file connector's format (`connectors.md` §1): the wizard proposed
+ * it from the file's extension, with the same choices as an upload. Confirm, or choosing another
+ * format, takes the question away; until then Next waits.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.ask    `{ proposed, named }`.
+ * @param {Function} props.onSure Confirms it.
+ * @return {JSX.Element} The question.
+ */
+function ConfirmFormat( { ask, onSure } ) {
+	const label =
+		formatOptions().find( ( o ) => o.value === ask.proposed )?.label ??
+		ask.proposed;
+	return (
+		<div className="notice notice-warning inline flux-imports-notice flux-wizard-confirm">
+			<p>
+				{ ask.named
+					? sprintf(
+							/* translators: %s: a format such as CSV. */
+							__(
+								'The file is read as %s, from its extension. Is that its format? Choose another one under Format if not.',
+								'flux-importer'
+							),
+							label
+					  )
+					: sprintf(
+							/* translators: %s: a format such as CSV. */
+							__(
+								"The file's name doesn't say its format, so it is read as %s. Is that its format? Choose another one under Format if not.",
+								'flux-importer'
+							),
+							label
+					  ) }{ ' ' }
+				<Button variant="secondary" onClick={ onSure }>
+					{ sprintf(
+						/* translators: %s: a format such as CSV. */
+						__( 'Yes, it is %s', 'flux-importer' ),
+						label
+					) }
+				</Button>
+			</p>
+		</div>
+	);
+}
+
+/**
  * How to read it (spec §3): the format, and the settings of that format, then the Row filter.
  * Each change reads the sample again.
  *
@@ -119,6 +170,12 @@ export function HowToRead() {
 					{ __( 'How to read it', 'flux-importer' ) }
 				</h3>
 			</legend>
+			{ state.source?.formatToConfirm ? (
+				<ConfirmFormat
+					ask={ state.source.formatToConfirm }
+					onSure={ () => dispatch( { type: 'formatConfirmed' } ) }
+				/>
+			) : null }
 			<div className="flux-wizard-read__grid">
 				<SelectControl
 					__nextHasNoMarginBottom

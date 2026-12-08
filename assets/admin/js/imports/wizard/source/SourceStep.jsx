@@ -19,6 +19,9 @@ function blocker( state, sampling ) {
 	if ( null === state.source ) {
 		return __( 'Choose the data to import', 'flux-importer' );
 	}
+	if ( state.source.formatToConfirm ) {
+		return __( 'Confirm the format', 'flux-importer' );
+	}
 	if ( sampling.waiting ) {
 		return __( 'Enter the records path', 'flux-importer' );
 	}

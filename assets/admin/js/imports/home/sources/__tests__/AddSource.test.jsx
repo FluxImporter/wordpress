@@ -263,7 +263,8 @@ describe( 'Add a source', () => {
 		expect( posts ).toHaveLength( 1 );
 	} );
 
-	it( 'is not offered while the list loads', () => {
+	it( 'is not offered while the list loads', async () => {
+		answer( () => Promise.reject( {} ) );
 		render(
 			<SourcesTab
 				list={ {
@@ -279,5 +280,7 @@ describe( 'Add a source', () => {
 		expect(
 			screen.queryByRole( 'button', { name: 'Add a source' } )
 		).toBeNull();
+		// The kinds' answer arrives after the assertion.
+		await act( async () => {} );
 	} );
 } );

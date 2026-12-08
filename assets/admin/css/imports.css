@@ -373,6 +373,74 @@
 	display: inline-block;
 }
 
+.flux-imports-sources td {
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+
+/*
+ * Where a source reads from, under its name: a URL's host and path, or a
+ * kind, host and path.
+ */
+.flux-imports-sources .flux-imports-note {
+	display: block;
+	margin-top: 4px;
+}
+
+.flux-imports-sources .flux-imports-where.is-address {
+	font-family: Consolas, Monaco, monospace;
+}
+
+.flux-imports-sources .is-error,
+.flux-imports-toolbar__status.is-error {
+	color: #b32d2e;
+}
+
+.flux-imports-sources__actions {
+	white-space: nowrap;
+}
+
+.flux-imports-sources__actions .components-button + .components-button {
+	margin-left: 8px;
+}
+
+/*
+ * A provider's field in the source dialog that isn't one control: a saved
+ * secret, a read-only value.
+ */
+.flux-imports-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.flux-imports-field__label {
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.4;
+	text-transform: uppercase;
+}
+
+.flux-imports-field__row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.flux-imports-field__pin {
+	overflow-wrap: anywhere;
+}
+
+.flux-imports-field__mono textarea {
+	font-family: Consolas, Monaco, monospace;
+}
+
+.flux-imports-dialog .flux-imports-field.has-error .flux-imports-field__help {
+	color: #b32d2e;
+}
+
 /* The Import a template dialog's file row: the button, then the chosen file's name. */
 .flux-imports-dialog__file {
 	display: flex;
@@ -887,6 +955,19 @@
 .flux-wizard-sample__table td,
 .flux-wizard-saved td {
 	overflow-wrap: anywhere;
+}
+
+/*
+ * A saved source's state under its name: never fetched, the last fetch
+ * failed, or unavailable.
+ */
+.flux-wizard-saved .flux-imports-note {
+	display: block;
+	margin-top: 4px;
+}
+
+.flux-wizard-saved .flux-imports-note.is-error {
+	color: #b32d2e;
 }
 
 .flux-wizard-sample__values {

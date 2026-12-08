@@ -1,0 +1,140 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\WordPress\Sources;
+
+use FluxImporter\Api\Endpoints\SourcesEndpoint;
+use FluxImporter\Plugin;
+use FluxImporter\Schedules\ScheduleRepository;
+use FluxImporter\Security\CredentialStore;
+use FluxImporter\Security\UrlGuard;
+use FluxImporter\Sources\Provider\DescribesForm;
+use FluxImporter\Sources\Provider\FetchRunner;
+use FluxImporter\Sources\Provider\FetchStepInput;
+use FluxImporter\Sources\Provider\FetchStepResult;
+use FluxImporter\Sources\Provider\ProviderRegistry;
+use FluxImporter\Sources\Provider\SourceProviderInterface;
+use FluxImporter\Sources\Url\CurlTransport;
+use FluxImporter\Sources\Url\UrlProvider;
+use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Tests\WordPress\TestCase;
+use WP_REST_Request;
+use WP_REST_Response;
+
+/**
+ * `GET flux-importer/v1/sources/kinds` on a real WordPress: the route is matched before `sources/{id}`, whose pattern
+ * also takes "kinds", it checks the capability the other source routes check, and a provider a plugin adds through
+ * `flux_importer/source_providers` is listed with its form.
+ */
+final class SourceKindsTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        remove_all_filters(ProviderRegistry::FILTER);
+        parent::tearDown();
+    }
+
+    public function test_the_kinds_route_answers_and_is_not_taken_for_a_source(): void
+    {
+        wp_set_current_user(1);
+
+        $answer = $this->call('GET', '/sources/kinds');
+
+        self::assertSame(200, $answer->get_status(), (string) wp_json_encode($answer->get_data()));
+        self::assertIsArray($answer->get_data()['kinds'] ?? null);
+        self::assertNotContains('url', array_column($answer->get_data()['kinds'], 'kind'));
+    }
+
+    public function test_the_kinds_route_refuses_anonymous_users_and_subscribers(): void
+    {
+        $subscriber = wp_insert_user([
+            'user_login' => 'flux-kinds-' . wp_generate_password(6, false),
+            'user_pass'  => wp_generate_password(),
+            'role'       => 'subscriber',
+        ]);
+        self::assertIsInt($subscriber);
+
+        foreach ([0 => 401, $subscriber => 403] as $user => $status) {
+            wp_set_current_user($user);
+            $answer = $this->call('GET', '/sources/kinds');
+            self::assertSame($status, $answer->get_status());
+            self::assertSame('rest_forbidden', $answer->get_data()['code'] ?? null);
+        }
+    }
+
+    public function test_a_provider_added_through_the_filter_is_listed_with_its_form(): void
+    {
+        $form = [
+            'label'  => 'Test files',
+            'fields' => [
+                ['name' => 'host', 'label' => 'Host', 'type' => 'text', 'required' => true],
+                ['name' => 'password', 'label' => 'Password', 'type' => 'secret', 'required' => true],
+            ],
+        ];
+        add_filter(ProviderRegistry::FILTER, static fn (array $providers): array => array_merge($providers, [
+            new class ($form) implements SourceProviderInterface, DescribesForm {
+                /**
+                 * @param array<string, mixed> $form
+                 */
+                public function __construct(private readonly array $form)
+                {
+                }
+
+                public function kind(): string
+                {
+                    return 'test-files';
+                }
+
+                public function form(): array
+                {
+                    return $this->form;
+                }
+
+                public function parseConfig(array $config): array
+                {
+                    return $config;
+                }
+
+                public function fetchStep(FetchStepInput $in): FetchStepResult
+                {
+                    return FetchStepResult::more([]);
+                }
+            },
+        ]));
+        $c = Plugin::getInstance()->container();
+        $endpoint = new SourcesEndpoint(
+            $c->get(SourceRepository::class),
+            ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new CurlTransport())),
+            $c->get(CredentialStore::class),
+            $c->get(FetchRunner::class),
+            $c->get(ScheduleRepository::class),
+            new TemplateValidator(),
+        );
+
+        $kinds = $endpoint->kinds()->get_data()['kinds'];
+
+        self::assertContains(['kind' => 'test-files', 'label' => 'Test files', 'form' => $form], $kinds);
+        self::assertSame(
+            '{"kind":"test-files","label":"Test files","form":{"label":"Test files","fields":[{"name":"host",'
+            . '"label":"Host","type":"text","required":true},{"name":"password","label":"Password","type":"secret",'
+            . '"required":true}]}}',
+            wp_json_encode($kinds[array_search('test-files', array_column($kinds, 'kind'), true)]),
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function call(string $method, string $route, array $body = []): WP_REST_Response
+    {
+        $request = new WP_REST_Request($method, '/flux-importer/v1' . $route);
+        if ([] !== $body) {
+            $request->set_header('Content-Type', 'application/json');
+            $request->set_body((string) wp_json_encode($body));
+        }
+
+        return rest_ensure_response(rest_do_request($request));
+    }
+}

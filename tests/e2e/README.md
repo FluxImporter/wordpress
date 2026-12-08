@@ -67,7 +67,15 @@ into the wizard, and no sideways scroll. Jobs and Templates show what the run
 made; Sources and Schedules show their empty states. It then adds a URL source
 through the Sources tab's dialog, checks the route lists it and the summary
 counts it, checks a second source by the same name is refused, and deletes it
-through the route. It then schedules the walk's template on a new source
+through the route. It then adds a source of a connector kind: `tests/e2e/mu-plugins/flux-e2e-provider.php`
+adds the kind `e2e-files` with a form, as Flux Importer Pro adds its connectors (`GET sources/kinds`
+lists it, never `url`). In the Sources dialog it picks the kind, sees the form's notice, has `22.5`
+refused as a port, and saves the source; the route keeps the password only as the name of a `secret`
+credential. The table shows "E2E files · host · path" (1280 and 782 px), and Edit shows the stored
+password as Saved with Replace, never its value (782 px). In the wizard's Saved tab it uses the source:
+the format proposed from the path's extension waits for "Yes, it is CSV" (Next: Map is held by "Confirm
+the format"), then Next reaches Map, at 1280 and 782 px with no sideways scroll. The source and its
+credential are deleted at the end. It then schedules the walk's template on a new source
 through the Schedules tab's New schedule dialog (daily at 06:00 UTC, as drafts),
 checks the route and the table show it, pauses it with its Active switch and
 deletes it through its menu. It then schedules the walk's feed with two addresses under Notifications and
@@ -143,7 +151,8 @@ wp user create e2ebot e2ebot@example.test --role=administrator \
    --user_pass='E2eBot!Pass123'
 
 # 3. The AI stub, so Test connection makes no outbound call; the feed; the mail
-#    catcher, so the run emails are kept, never sent; and the classic-editor switch.
+#    catcher, so the run emails are kept, never sent; the classic-editor switch;
+#    and the fake connector kind.
 cp tests/e2e/mu-plugins/flux-e2e-*.php /path/to/wordpress/wp-content/mu-plugins/
 
 # 4. Build the assets — the walk exercises the built bundles, not the sources.
@@ -173,6 +182,7 @@ page errors or failing `wp-json` requests.
 | `WP_USER` / `WP_PASS` | `e2ebot` / `E2eBot!Pass123` | A different login |
 | `CHROME_PATH` | Playwright's own | The installed browser build does not match the installed `playwright` version |
 | `FLUX_E2E_SCHEME` | `default` | Names the screenshots after the admin colour scheme (`midnight`) |
+| `FLUX_E2E_ONLY` | every step | Runs only the named steps, comma-separated (`connector-kinds`), after signing in |
 
 The hostname in `WP_BASE` is mapped to `127.0.0.1` with Chromium's
 `--host-resolver-rules`, so a `.test` domain works without touching

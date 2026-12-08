@@ -1,0 +1,385 @@
+jest.mock( '@wordpress/api-fetch', () => ( {
+	__esModule: true,
+	default: jest.fn(),
+} ) );
+
+import apiFetch from '@wordpress/api-fetch';
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from '@testing-library/react';
+import { SourcesTab } from '../SourcesTab.jsx';
+
+const FORM = {
+	label: 'Test files',
+	notice: 'Test files are sent in clear text.',
+	fields: [
+		{ name: 'host', label: 'Host', type: 'text', required: true },
+		{ name: 'port', label: 'Port', type: 'number', default: 2121 },
+		{ name: 'password', label: 'Password', type: 'secret', required: true },
+		{ name: 'path', label: 'Path', type: 'text', required: true },
+	],
+};
+
+const KINDS = {
+	kinds: [
+		{ kind: 'bare', label: 'bare', form: null },
+		{ kind: 'test-files', label: 'Test files', form: FORM },
+	],
+};
+
+const FILES = {
+	id: 's2',
+	name: 'Nightly files',
+	kind: 'test-files',
+	config: {
+		host: 'files.example.com',
+		port: 2121,
+		path: '/exports/products.csv',
+		credentials: { password: 'nightly-files-password' },
+	},
+	lastFetch: { at: '2026-12-01T06:00:00Z', bytes: 10 },
+};
+
+const GONE = {
+	id: 's3',
+	name: 'Old SFTP',
+	kind: 'sftp',
+	config: { host: 'sftp.example.com', path: 'out/a.csv' },
+};
+
+const URL_ROW = {
+	id: 's1',
+	name: 'Feed',
+	url: 'https://user:secret@feeds.example.com/a.csv?key=k',
+};
+
+function ready( items = [] ) {
+	return {
+		status: 'ready',
+		items,
+		total: items.length,
+		error: null,
+		retry: jest.fn(),
+		refresh: jest.fn(),
+	};
+}
+
+/**
+ * Answers the routes the tab and its dialog read, and records the writes.
+ *
+ * @param {Object} over Answers by `METHOD path-end`, each a function of the data.
+ * @return {Object[]} The writes, in order.
+ */
+function answer( over = {} ) {
+	const writes = [];
+	apiFetch.mockImplementation( ( { path, method = 'GET', data } ) => {
+		const key = `${ method } ${ path.replace( '/flux-importer/v1/', '' ) }`;
+		if ( 'GET' !== method ) {
+			writes.push( { key, data } );
+		}
+		if ( over[ key ] ) {
+			return over[ key ]( data );
+		}
+		if ( 'GET sources/kinds' === key ) {
+			return Promise.resolve( KINDS );
+		}
+		if ( 'GET credentials' === key ) {
+			return Promise.resolve( {
+				items: [ { name: 'nightly-files-password', kind: 'secret' } ],
+				total: 1,
+			} );
+		}
+		if ( 'GET sources' === key ) {
+			return Promise.resolve( { items: [ FILES ], total: 1 } );
+		}
+		if ( key.startsWith( 'PUT credentials/' ) ) {
+			return Promise.resolve( { name: key.slice( 16 ), kind: 'secret' } );
+		}
+		if ( 'POST sources' === key ) {
+			return Promise.resolve( { id: 'new', ...data } );
+		}
+		if ( key.startsWith( 'PATCH sources/' ) ) {
+			return Promise.resolve( { ...FILES, ...data } );
+		}
+		return Promise.reject( { code: 'rest_no_route' } );
+	} );
+	return writes;
+}
+
+beforeEach( () => {
+	apiFetch.mockReset();
+} );
+
+describe( 'Sources tab', () => {
+	it( 'lists every kind with where it reads from, and a kind whose provider is gone', async () => {
+		answer();
+		render( <SourcesTab list={ ready( [ URL_ROW, FILES, GONE ] ) } /> );
+
+		expect( screen.getByText( '3 sources' ) ).toBeInTheDocument();
+		const rows = screen.getAllByRole( 'row' ).slice( 1 );
+		// A URL's host and path only: never its userinfo or query.
+		expect( rows[ 0 ] ).toHaveTextContent( 'feeds.example.com/a.csv' );
+		expect( rows[ 0 ] ).not.toHaveTextContent( 'secret' );
+		expect(
+			await within( rows[ 1 ] ).findByText(
+				'Test files · files.example.com · /exports/products.csv'
+			)
+		).toBeInTheDocument();
+		expect(
+			within( rows[ 2 ] ).getByText(
+				'Unavailable: no active plugin reads “sftp” sources. Activate the plugin that added it to use this source.'
+			)
+		).toBeInTheDocument();
+		expect(
+			within( rows[ 2 ] ).getByRole( 'button', {
+				name: 'Fetch Old SFTP now',
+			} )
+		).toBeDisabled();
+		expect(
+			within( rows[ 2 ] ).queryByRole( 'button', { name: /Edit/ } )
+		).toBeNull();
+		expect(
+			within( rows[ 1 ] ).getByRole( 'button', {
+				name: 'Edit Nightly files',
+			} )
+		).toBeInTheDocument();
+	} );
+
+	it( 'adds a source of a provider kind: the secret first, then the source naming it', async () => {
+		const writes = answer( {
+			'GET sources': () => Promise.resolve( { items: [], total: 0 } ),
+			'GET credentials': () => Promise.resolve( { items: [], total: 0 } ),
+		} );
+		const list = ready();
+		render( <SourcesTab list={ list } /> );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Add a source' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Add a source',
+		} );
+		const kind = await within( dialog ).findByLabelText( 'Kind' );
+		// URL, then the kinds with a form: a provider without one can't be added.
+		expect(
+			[ ...kind.querySelectorAll( 'option' ) ].map(
+				( o ) => o.textContent
+			)
+		).toEqual( [ 'URL', 'Test files' ] );
+		expect(
+			within( dialog ).getByLabelText( 'Address' )
+		).toBeInTheDocument();
+
+		fireEvent.change( kind, { target: { value: 'test-files' } } );
+		expect(
+			within( dialog ).getByText( 'Test files are sent in clear text.' )
+		).toBeInTheDocument();
+		expect( within( dialog ).queryByLabelText( 'Address' ) ).toBeNull();
+		const save = within( dialog ).getByRole( 'button', { name: 'Save' } );
+		fireEvent.change( within( dialog ).getByLabelText( 'Name' ), {
+			target: { value: 'Shop files' },
+		} );
+		fireEvent.change(
+			within( dialog ).getByLabelText( 'Host (required)' ),
+			{
+				target: { value: 'files.example.com' },
+			}
+		);
+		fireEvent.change(
+			within( dialog ).getByLabelText( 'Path (required)' ),
+			{
+				target: { value: '/exports/*.csv' },
+			}
+		);
+		expect( save ).toBeDisabled();
+		fireEvent.change(
+			within( dialog ).getByLabelText( 'Password (required)' ),
+			{ target: { value: 'pa55' } }
+		);
+		expect( save ).toBeEnabled();
+		fireEvent.click( save );
+
+		await waitFor( () => expect( list.retry ).toHaveBeenCalledTimes( 1 ) );
+		expect( writes ).toEqual( [
+			{
+				key: 'PUT credentials/shop-files-password',
+				data: { kind: 'secret', value: 'pa55' },
+			},
+			{
+				key: 'POST sources',
+				data: {
+					name: 'Shop files',
+					kind: 'test-files',
+					config: {
+						host: 'files.example.com',
+						port: 2121,
+						path: '/exports/*.csv',
+						credentials: { password: 'shop-files-password' },
+					},
+				},
+			},
+		] );
+		expect( screen.getByRole( 'status' ) ).toHaveTextContent(
+			'Saved Shop files.'
+		);
+	} );
+
+	it( 'shows a refusal next to the field it names and deletes the secret it saved', async () => {
+		const writes = answer( {
+			'GET sources': () => Promise.resolve( { items: [], total: 0 } ),
+			'GET credentials': () => Promise.resolve( { items: [], total: 0 } ),
+			'POST sources': () =>
+				Promise.reject( {
+					code: 'BAD_CONFIG',
+					message: 'The Test files "port" must be from 1 to 65535',
+					data: { status: 400 },
+				} ),
+			'DELETE credentials/shop-files-password': () =>
+				Promise.resolve( { deleted: true } ),
+		} );
+		render( <SourcesTab list={ ready() } /> );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Add a source' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		fireEvent.change( await within( dialog ).findByLabelText( 'Kind' ), {
+			target: { value: 'test-files' },
+		} );
+		for ( const [ label, value ] of [
+			[ 'Name', 'Shop files' ],
+			[ 'Host (required)', 'h' ],
+			[ 'Port', '70000' ],
+			[ 'Password (required)', 'pa55' ],
+			[ 'Path (required)', 'a.csv' ],
+		] ) {
+			fireEvent.change( within( dialog ).getByLabelText( label ), {
+				target: { value },
+			} );
+		}
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save' } )
+		);
+
+		await waitFor( () =>
+			expect( within( dialog ).getByLabelText( 'Port' ) ).toHaveAttribute(
+				'aria-invalid',
+				'true'
+			)
+		);
+		expect(
+			within( dialog ).getByText(
+				'The Test files "port" must be from 1 to 65535'
+			)
+		).toBeInTheDocument();
+		expect( writes.map( ( w ) => w.key ) ).toEqual( [
+			'PUT credentials/shop-files-password',
+			'POST sources',
+			'DELETE credentials/shop-files-password',
+		] );
+	} );
+
+	it( 'edits a provider source: its secret saved, only the changed config sent', async () => {
+		const writes = answer();
+		const list = ready( [ FILES ] );
+		render( <SourcesTab list={ list } /> );
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Edit Nightly files' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Edit Nightly files',
+		} );
+		expect( within( dialog ).queryByLabelText( 'Kind' ) ).toBeNull();
+		expect( within( dialog ).getByText( 'Saved' ) ).toBeInTheDocument();
+		expect( dialog ).not.toHaveTextContent( 'nightly-files-password' );
+		const save = within( dialog ).getByRole( 'button', { name: 'Save' } );
+		expect( save ).toBeDisabled();
+
+		fireEvent.change( within( dialog ).getByLabelText( 'Port' ), {
+			target: { value: '21' },
+		} );
+		fireEvent.click( save );
+
+		await waitFor( () => expect( list.retry ).toHaveBeenCalledTimes( 1 ) );
+		expect( writes ).toEqual( [
+			{
+				key: 'PATCH sources/s2',
+				data: {
+					config: {
+						host: 'files.example.com',
+						port: 21,
+						path: '/exports/products.csv',
+						credentials: { password: 'nightly-files-password' },
+					},
+				},
+			},
+		] );
+	} );
+
+	it( 'names the schedules a changed source pauses', async () => {
+		answer();
+		render(
+			<SourcesTab
+				list={ ready( [ FILES ] ) }
+				schedules={ ready( [
+					{
+						id: 'h1',
+						name: 'Nightly',
+						sourceId: 's2',
+						enabled: true,
+					},
+					{ id: 'h2', name: 'Off', sourceId: 's2', enabled: false },
+				] ) }
+			/>
+		);
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Edit Nightly files' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		fireEvent.change( within( dialog ).getByLabelText( 'Name' ), {
+			target: { value: 'Renamed' },
+		} );
+		expect( within( dialog ).queryByText( /pauses/ ) ).toBeNull();
+		fireEvent.change( within( dialog ).getByLabelText( 'Port' ), {
+			target: { value: '21' },
+		} );
+
+		expect(
+			within( dialog ).getByText(
+				'1 schedule reads this source: Nightly. Saving this change pauses it until you resume it on the Schedules tab.'
+			)
+		).toBeInTheDocument();
+	} );
+
+	it( 'fetches a source now, step by step, and says what came', async () => {
+		let steps = 0;
+		answer( {
+			'POST sources/s2/fetch': () => {
+				steps++;
+				return Promise.resolve(
+					steps < 3
+						? { done: false, step: steps, bytes: steps * 10 }
+						: { done: true, changed: true, bytes: 30 }
+				);
+			},
+		} );
+		const list = ready( [ FILES ] );
+		render( <SourcesTab list={ list } /> );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Fetch Nightly files now' } )
+		);
+
+		expect(
+			await screen.findByText( 'Fetched Nightly files: new content.' )
+		).toBeInTheDocument();
+		expect( steps ).toBe( 3 );
+		expect( list.refresh ).toHaveBeenCalledTimes( 1 );
+	} );
+} );
