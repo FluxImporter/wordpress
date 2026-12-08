@@ -226,6 +226,14 @@ if (! class_exists('wpdb')) {
             return '';
         }
 
+        /** Site 1's prefix is `wp_`, any other site's `wp_<id>_`, as in a multisite install. */
+        public function get_blog_prefix(?int $blogId = null): string
+        {
+            $id = $blogId ?? (int) ($GLOBALS['wp_test_blog_id'] ?? 1);
+
+            return 1 === $id ? 'wp_' : 'wp_' . $id . '_';
+        }
+
         /**
          * Records the SQL and claims success. The stub parses nothing here, so a caller
          * asserts on what was asked for rather than on any effect it had.
@@ -599,6 +607,27 @@ if (! class_exists('WP_Term_Query')) {
             }
             $limit = (int) ($this->args['number'] ?? 0);
             return $limit > 0 ? array_slice($matchingIds, 0, $limit) : $matchingIds;
+        }
+    }
+}
+
+if (! class_exists('WP_Site')) {
+    /**
+     * Minimal WP_Site stub: the ids a multisite hook hands over.
+     */
+    final class WP_Site
+    {
+        public string $blog_id;
+
+        public string $site_id;
+
+        public int $network_id;
+
+        public function __construct(int $id, int $network = 1)
+        {
+            $this->blog_id = (string) $id;
+            $this->site_id = (string) $network;
+            $this->network_id = $network;
         }
     }
 }

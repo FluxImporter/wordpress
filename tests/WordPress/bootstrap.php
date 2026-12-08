@@ -17,6 +17,18 @@ if (! is_file($wpLoad)) {
     exit(1);
 }
 
+// A multisite install picks its site from the request's host and path, and dies when no site matches. The suite has no
+// request, so it is the main site's: the network's domain from wp-config.php (`npm run test:wp:multisite`).
+if (! isset($_SERVER['HTTP_HOST'])) {
+    $config = (string) file_get_contents(dirname($wpLoad) . '/wp-config.php');
+    if (1 === preg_match('/define\(\s*[\'"]DOMAIN_CURRENT_SITE[\'"]\s*,\s*[\'"]([^\'"]+)[\'"]/', $config, $m)) {
+        $_SERVER['HTTP_HOST'] = $m[1];
+        $_SERVER['REQUEST_URI'] = '/';
+        // Read by core when it logs a new site (`wpmu_log_new_registrations`).
+        $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+    }
+}
+
 // PHPUnit includes this file inside a method, so the globals WordPress sets at file scope must be declared here.
 global $wpdb, $current_site, $current_blog, $wp_rewrite, $shortcode_tags, $wp, $phpmailer, $wp_theme_directories;
 

@@ -14,6 +14,8 @@
     <testsuites>
         <testsuite name="wordpress">
             <directory>tests/WordPress</directory>
+            <!-- Multisite only: phpunit-wp-multisite.xml, `npm run test:wp:multisite`. -->
+            <exclude>tests/WordPress/Multisite</exclude>
         </testsuite>
     </testsuites>
     <source>

@@ -103,6 +103,9 @@ final class JobRunner
      */
     public const LOCK_TTL_SECONDS = 60;
 
+    /** A template's job lock is the options row of this name plus the template id's MD5. */
+    public const LOCK_PREFIX = 'flux_importer_job_lock_';
+
     /** @var Closure(): float */
     private Closure $clock;
 
@@ -716,7 +719,7 @@ final class JobRunner
      */
     private function exclusive(string $templateId, Closure $fn): mixed
     {
-        $name = 'flux_importer_job_lock_' . md5($templateId);
+        $name = self::LOCK_PREFIX . md5($templateId);
         $deadline = microtime(true) + self::LOCK_WAIT_SECONDS;
         $token = $this->lock->acquire($name);
         while (null === $token) {

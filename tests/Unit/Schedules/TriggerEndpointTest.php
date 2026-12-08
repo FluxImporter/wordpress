@@ -91,7 +91,7 @@ final class TriggerEndpointTest extends TestCase
         $pausedToken = $this->token($paused);
 
         $refusals = [
-            'wrong token'          => $this->post($this->id, 'x' . substr($token, 1)),
+            'wrong token'          => $this->post($this->id, self::wrong($token)),
             'no header'            => $this->post($this->id, null),
             'empty token'          => $this->post($this->id, ''),
             'token in upper case'  => $this->post($this->id, strtoupper($token)),
@@ -107,7 +107,7 @@ final class TriggerEndpointTest extends TestCase
             'id in the body only'  => $this->post(null, $token, (string) wp_json_encode(['id' => $this->id])),
             'schedule without one' => $this->post($bare, $token),
             'another\'s token'     => $this->post($paused, $token),
-            'wrong one, paused'    => $this->post($paused, 'x' . substr($pausedToken, 1)),
+            'wrong one, paused'    => $this->post($paused, self::wrong($pausedToken)),
         ];
 
         $first = null;
@@ -181,7 +181,7 @@ final class TriggerEndpointTest extends TestCase
             self::assertMatchesRegularExpression('/^[0-9]+$/', $refused->get_headers()['Retry-After']);
 
             // Without the token, the interval is never told.
-            self::assertSame(401, $this->post($this->id, 'x' . substr($token, 1))->get_status());
+            self::assertSame(401, $this->post($this->id, self::wrong($token))->get_status());
             self::assertSame(401, $this->post($this->id, null)->get_status());
         }
         self::assertNull($this->h->row($this->id)['due'], 'a refused trigger marks nothing');
@@ -223,7 +223,7 @@ final class TriggerEndpointTest extends TestCase
         self::assertSame('The schedule is paused', $refused->get_data()['message'] ?? null);
         self::assertSame(['status' => 409], $refused->get_data()['data'] ?? null);
         self::assertArrayNotHasKey('lastTriggerAt', array_filter($this->h->row($this->id)));
-        self::assertSame(401, $this->post($this->id, 'x' . substr($token, 1))->get_status(), 'token first');
+        self::assertSame(401, $this->post($this->id, self::wrong($token))->get_status(), 'token first');
     }
 
     public function test_busy_schedule_is_409_and_nothing_is_queued(): void
@@ -332,5 +332,13 @@ final class TriggerEndpointTest extends TestCase
     private function write(string $id, array $patch): void
     {
         self::assertNotNull($this->h->schedules->write($id, (int) $this->h->row($id)['version'], $patch));
+    }
+
+    /**
+     * `$token` with its first character changed. A base64url token can start with `x`, so `x` alone would not do.
+     */
+    private static function wrong(string $token): string
+    {
+        return ('x' === $token[0] ? 'y' : 'x') . substr($token, 1);
     }
 }

@@ -63,7 +63,9 @@ final class SchedulerTest extends TestCase
 
         $at = microtime(true) + 2.0;
         $code = sprintf(
-            '$_SERVER["HTTP_HOST"] = "localhost"; require %s; time_sleep_until(%F); do_action(%s); echo "ticked";',
+            '$_SERVER["HTTP_HOST"] = %s; require %s; time_sleep_until(%F); do_action(%s); echo "ticked";',
+            // The suite's host: on a multisite install, the network's, without which WordPress can't pick the site.
+            var_export($_SERVER['HTTP_HOST'] ?? 'localhost', true),
             var_export(self::wpLoad(), true),
             $at,
             var_export(Scheduler::HOOK, true),

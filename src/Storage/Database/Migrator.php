@@ -15,6 +15,24 @@ final class Migrator
 {
     public const OPTION_NAME = 'flux_importer_db_version';
 
+    /**
+     * Every table `run()` creates, without the site's prefix. A migration that adds a table adds it here, so uninstall
+     * and a deleted site of a network drop it (WordPress Task 32); a real-WordPress test checks the list.
+     */
+    public const TABLES = [
+        'fluximporter_templates',
+        'fluximporter_files',
+        'fluximporter_sources',
+        'fluximporter_schedules',
+        'fluximporter_jobs',
+        'fluximporter_records',
+        'fluximporter_journal',
+        'fluximporter_notifications',
+    ];
+
+    /** Tables of older versions that `run()` converts and drops, left on a site that never upgraded. */
+    public const LEGACY_TABLES = ['fluximporter_importers', 'fluximporter_logs'];
+
     /** The version that turns importers into templates (spec S14). */
     public const TEMPLATES_VERSION = 6;
 
@@ -316,6 +334,21 @@ final class Migrator
 
         delete_option(self::FAILURE_OPTION);
         update_option(self::OPTION_NAME, $this->currentVersion);
+    }
+
+    /**
+     * Drops every table of the site whose table prefix is `$prefix`, the legacy ones included. The current site's by
+     * default.
+     */
+    public static function dropTables(?string $prefix = null): void
+    {
+        /** @var wpdb $wpdb */
+        global $wpdb;
+        $prefix ??= $wpdb->prefix;
+        foreach ([...self::TABLES, ...self::LEGACY_TABLES] as $table) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the plugin's own tables
+            $wpdb->query("DROP TABLE IF EXISTS `{$prefix}{$table}`");
+        }
     }
 
     /**
