@@ -85,7 +85,8 @@ deletes it through its menu. It then schedules the walk's feed with two addresse
 "After every run" (a bad address is refused in words; screenshots at 1280 px, and Edit reading the setting back at
 390 px). `tests/e2e/mu-plugins/flux-e2e-mail.php` keeps every `wp_mail()` in an option instead of sending it: Run
 now emails each address its summary (the source by name and host only, a link to the job), and the Run log says who
-was emailed. The feed then answers 404: the first failed launch alerts each address once, the second alerts no one,
+was emailed and that it shows 1 run. Its Open link reaches the run's row on the Jobs tab, whose Download log saves
+`fluximporter-<id>.csv`: the log's header and the 2 created records, with no Download failed records. The feed then answers 404: the first failed launch alerts each address once, the second alerts no one,
 and the Run log lists the one alert (at 390 px). It then schedules a 3-record feed with "Fail the run when the source has fewer
 than this many records" set to 50 (0 is refused), runs it and checks the job failed with `TOO_FEW_RECORDS`
 having written nothing; the Jobs tab shows why and offers no Resume. It edits the schedule at 390 px, clears

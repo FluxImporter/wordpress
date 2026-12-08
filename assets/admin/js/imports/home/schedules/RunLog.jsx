@@ -1,7 +1,7 @@
 import { Button, Modal, Notice, Spinner } from '@wordpress/components';
 import { useEffect, useState } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
-import { adminLocale } from '../../ui/format.js';
+import { __, _n, sprintf } from '@wordpress/i18n';
+import { adminLocale, formatNumber } from '../../ui/format.js';
 import { RecordCounts } from '../../ui/RecordCounts.jsx';
 import { When, whenLabel } from '../../ui/When.jsx';
 import { jobUrl } from '../links.js';
@@ -231,8 +231,10 @@ function RunsTable( { runs } ) {
 }
 
 /**
- * A schedule's run log (EmDash `home/schedules/RunLog.tsx`): its last runs, newest first, with
- * who each run's email went to, and its alerts about launches that made no job.
+ * A schedule's run log (EmDash `home/schedules/RunLog.tsx`): its last runs (at most 10, the
+ * route's `RUNS_SHOWN`), newest first, with who each run's email went to, and its alerts about
+ * launches that made no job. Its sentence says when the schedule runs and, once runs are read,
+ * how many it shows (EmDash `runLogSentence`).
  *
  * @param {Object}   props
  * @param {Object}   props.schedule The schedule.
@@ -300,6 +302,23 @@ export function RunLog( { schedule, onClose } ) {
 		);
 	}
 
+	const timing = describeTiming( fromCron( schedule.cron ) );
+	const shown = 'ready' === state.status ? state.runs.length : 0;
+	const sentence =
+		0 === shown
+			? timing
+			: sprintf(
+					/* translators: 1: when the schedule runs, such as "Daily at 06:00 UTC", 2: a number of runs. */
+					_n(
+						'%1$s · %2$s run',
+						'%1$s · last %2$s runs, newest first',
+						shown,
+						'flux-importer'
+					),
+					timing,
+					formatNumber( shown )
+			  );
+
 	return (
 		<Modal
 			title={ sprintf(
@@ -310,9 +329,7 @@ export function RunLog( { schedule, onClose } ) {
 			onRequestClose={ onClose }
 			className="flux-admin flux-imports-dialog flux-imports-dialog--log"
 		>
-			<p className="flux-imports-dialog__sentence">
-				{ describeTiming( fromCron( schedule.cron ) ) }
-			</p>
+			<p className="flux-imports-dialog__sentence">{ sentence }</p>
 			<div className="flux-imports-dialog__form">
 				{ body }
 				<div className="flux-imports-dialog__actions">

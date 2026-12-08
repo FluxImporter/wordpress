@@ -78,6 +78,113 @@ beforeEach( () => {
 	apiFetch.mockReset();
 } );
 
+describe( 'Log downloads (parity slice 12)', () => {
+	function saving() {
+		const created = URL.createObjectURL;
+		const revoked = URL.revokeObjectURL;
+		URL.createObjectURL = jest.fn( () => 'blob:log' );
+		URL.revokeObjectURL = jest.fn();
+		const clicked = [];
+		const click = jest
+			.spyOn( window.HTMLAnchorElement.prototype, 'click' )
+			.mockImplementation( function () {
+				clicked.push( this.download );
+			} );
+		return {
+			clicked,
+			restore() {
+				click.mockRestore();
+				URL.createObjectURL = created;
+				URL.revokeObjectURL = revoked;
+			},
+		};
+	}
+
+	const csv = ( name ) => ( {
+		headers: { get: () => `attachment; filename="${ name }"` },
+		blob: () => Promise.resolve( new Blob( [ 'record\r\n' ] ) ),
+	} );
+
+	it( "downloads an import's log, and its failed records when some failed", async () => {
+		const calls = answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'GET jobs/4/log.csv': csv( 'fluximporter-4.csv' ),
+			'GET jobs/4/log.csv?status=failed': csv( 'fluximporter-4.csv' ),
+		} );
+		const save = saving();
+		try {
+			render(
+				<JobsTab
+					list={ ready( [
+						job( {
+							id: 4,
+							counters: { created: 1, failed: 2 },
+						} ),
+						job( { id: 3, templateName: 'Clean' } ),
+					] ) }
+				/>
+			);
+			fireEvent.click(
+				screen.getByRole( 'button', {
+					name: 'Download the log of Products',
+				} )
+			);
+			await waitFor( () =>
+				expect( save.clicked ).toEqual( [ 'fluximporter-4.csv' ] )
+			);
+			fireEvent.click(
+				screen.getByRole( 'button', {
+					name: 'Download the failed records of Products',
+				} )
+			);
+			await waitFor( () => expect( save.clicked ).toHaveLength( 2 ) );
+			expect( calls ).toEqual(
+				expect.arrayContaining( [
+					'GET jobs/4/log.csv',
+					'GET jobs/4/log.csv?status=failed',
+				] )
+			);
+			// An import without failed records offers its log only.
+			expect(
+				screen.getByRole( 'button', {
+					name: 'Download the log of Clean',
+				} )
+			).toBeInTheDocument();
+			expect(
+				screen.queryByRole( 'button', {
+					name: 'Download the failed records of Clean',
+				} )
+			).not.toBeInTheDocument();
+		} finally {
+			save.restore();
+		}
+	} );
+
+	it( 'says why a log could not be downloaded', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			// Unparsed, apiFetch rejects with the response.
+			'GET jobs/4/log.csv': () =>
+				Promise.reject( {
+					json: () =>
+						Promise.resolve( {
+							code: 'job_not_found',
+							message: 'Job not found',
+						} ),
+				} ),
+		} );
+		render( <JobsTab list={ ready( [ job( { id: 4 } ) ] ) } /> );
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Download the log of Products',
+			} )
+		);
+		expect(
+			await screen.findByText( 'Products was deleted elsewhere.' )
+		).toBeInTheDocument();
+	} );
+} );
+
 describe( 'JobsTab', () => {
 	it( 'lists imports with their status, counts and origin, counted from the total', async () => {
 		const calls = answer( {

@@ -602,6 +602,11 @@ final class Plugin
                     $c->get(\FluxImporter\Jobs\RecordRepository::class),
                     $c->get(\FluxImporter\Jobs\Rollback::class),
                     $c->get(\FluxImporter\Notifications\NotificationRepository::class),
+                    new \FluxImporter\Jobs\LogCsv(
+                        $c->get(\FluxImporter\Jobs\JobRepository::class),
+                        $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                        $c->get(\FluxImporter\Jobs\Journal::class),
+                    ),
                 ),
         );
         $this->registerSourceServices();

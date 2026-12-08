@@ -1,7 +1,7 @@
 import { Button, Modal } from '@wordpress/components';
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { changeJob } from '../../home/jobs/api.js';
+import { changeJob, downloadLog } from '../../home/jobs/api.js';
 import { stepToEnd } from '../../home/jobs/steps.js';
 import { refusal } from '../../home/jobs/words.js';
 import { formatNumber } from '../../ui/format.js';
@@ -77,7 +77,8 @@ function ConfirmCancel( { busy, onKeep, onConfirm } ) {
 
 /**
  * Run (spec §1, the brief): the real run, stepped from this page with its live counts, Pause and
- * Resume, and Cancel (asked first); then the result, with View the entries and New import.
+ * Resume, and Cancel (asked first); then the result, with View the entries and New import. Its log
+ * downloads as CSV throughout, and the failed records' log once records failed (parity slice 12).
  *
  * @return {JSX.Element} The step.
  */
@@ -157,6 +158,15 @@ export function RunStep() {
 		} finally {
 			setWorking( false );
 			setConfirming( false );
+		}
+	};
+
+	const download = async ( only ) => {
+		setProblem( null );
+		try {
+			await downloadLog( job.id, only );
+		} catch ( e ) {
+			setProblem( refusal( NAME(), e ) );
 		}
 	};
 
@@ -314,6 +324,17 @@ export function RunStep() {
 						>
 							{ __( 'View the entries', 'flux-importer' ) }
 						</a>
+					) : null }
+					<Button variant="secondary" onClick={ () => download() }>
+						{ __( 'Download log', 'flux-importer' ) }
+					</Button>
+					{ job.counters?.failed > 0 ? (
+						<Button
+							variant="secondary"
+							onClick={ () => download( 'failed' ) }
+						>
+							{ __( 'Download failed records', 'flux-importer' ) }
+						</Button>
 					) : null }
 					{ ended ? (
 						<Button variant="secondary" onClick={ restart }>

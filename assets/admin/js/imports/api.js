@@ -52,3 +52,21 @@ export async function listOrNone( route ) {
 		: answer.items.length;
 	return { items: answer.items, total };
 }
+
+/**
+ * Hands the browser a file to save, through a temporary link (EmDash's `saveBlob`).
+ *
+ * @param {Blob}   blob     The file's content.
+ * @param {string} filename Its name.
+ */
+export function saveBlob( blob, filename ) {
+	const url = URL.createObjectURL( blob );
+	const link = document.createElement( 'a' );
+	link.href = url;
+	link.download = filename;
+	document.body.appendChild( link );
+	link.click();
+	link.remove();
+	// Later, as EmDash's `saveBlob`: some browsers lose a download revoked at once.
+	setTimeout( () => URL.revokeObjectURL( url ), 0 );
+}

@@ -320,6 +320,38 @@ final class Journal
     }
 
     /**
+     * The import record number (`seq`) of each journal row id given, by id; an id without a row is left out. A
+     * rollback's record rows are keyed by journal row id, so its log names the import's records (parity slice 12).
+     *
+     * @phpstan-impure
+     * @param  list<int> $ids
+     * @return array<int, int>
+     */
+    public function seqs(array $ids): array
+    {
+        $ids = array_values(array_unique($ids));
+        if ([] === $ids) {
+            return [];
+        }
+        $in = implode(', ', array_fill(0, count($ids), '%d'));
+        // One %d an id, in $in.
+        // phpcs:disable WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT id, seq FROM {$this->table()} WHERE id IN ({$in})",
+            ...$ids,
+        );
+        // phpcs:enable WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+        $seqs = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $seqs[(int) $row['id']] = (int) $row['seq'];
+        }
+
+        return $seqs;
+    }
+
+    /**
      * How many rows the job has.
      *
      * @phpstan-impure

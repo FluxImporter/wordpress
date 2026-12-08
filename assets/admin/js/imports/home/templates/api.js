@@ -1,5 +1,5 @@
 import apiFetch from '@wordpress/api-fetch';
-import { listOrNone, NAMESPACE } from '../../api.js';
+import { listOrNone, NAMESPACE, saveBlob } from '../../api.js';
 
 /**
  * The Templates tab's list: `GET flux-importer/v1/templates`, EmDash's `templates/list`.
@@ -58,13 +58,5 @@ export function saveJson( value, filename ) {
 	const blob = new Blob( [ JSON.stringify( value, null, 2 ) ], {
 		type: 'application/json',
 	} );
-	const url = URL.createObjectURL( blob );
-	const link = document.createElement( 'a' );
-	link.href = url;
-	link.download = filename;
-	document.body.appendChild( link );
-	link.click();
-	link.remove();
-	// Later, as EmDash's `saveJson`: some browsers lose a download revoked at once.
-	setTimeout( () => URL.revokeObjectURL( url ), 0 );
+	saveBlob( blob, filename );
 }

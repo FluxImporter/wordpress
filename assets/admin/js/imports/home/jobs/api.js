@@ -1,5 +1,5 @@
 import apiFetch from '@wordpress/api-fetch';
-import { listOrNone, NAMESPACE } from '../../api.js';
+import { listOrNone, NAMESPACE, saveBlob } from '../../api.js';
 
 /**
  * The Jobs tab's list: `GET flux-importer/v1/jobs`, real imports newest first (EmDash's
@@ -143,4 +143,48 @@ export function listRecords( id, { after = -1, show = 'all', limit = 50 } ) {
 	return apiFetch( {
 		path: `${ NAMESPACE }/jobs/${ id }/records?${ params.toString() }`,
 	} );
+}
+
+/**
+ * The file name a `Content-Disposition` header gives, if it gives one.
+ *
+ * @param {?string} header The header.
+ * @return {?string} The name.
+ */
+function dispositionName( header ) {
+	const match =
+		null === header
+			? null
+			: /filename="([^"]+)"|filename=([^;\s]+)/i.exec( header );
+	return match?.[ 1 ] ?? match?.[ 2 ] ?? null;
+}
+
+/**
+ * Downloads a job's log (parity slice 12; EmDash's `downloadLog`): `GET flux-importer/v1/jobs/{id}/log.csv`, all its
+ * records or those of `status`, read with the REST nonce and saved as the file the server names
+ * (`fluximporter-<id>.csv`). A refusal rejects with the route's error, `{ code, message }`.
+ *
+ * @param {number}  id       The job.
+ * @param {?string} [status] Only the records of this status, such as "failed".
+ * @return {Promise<void>} Settles once the file is handed to the browser.
+ */
+export async function downloadLog( id, status ) {
+	const query = status ? `?status=${ encodeURIComponent( status ) }` : '';
+	let response;
+	try {
+		response = await apiFetch( {
+			path: `${ NAMESPACE }/jobs/${ id }/log.csv${ query }`,
+			parse: false,
+		} );
+	} catch ( error ) {
+		// Unparsed, apiFetch rejects with the response itself.
+		if ( 'function' === typeof error?.json ) {
+			throw await error.json().catch( () => ( {} ) );
+		}
+		throw error;
+	}
+	const name =
+		dispositionName( response.headers.get( 'content-disposition' ) ) ??
+		`fluximporter-${ id }.csv`;
+	saveBlob( await response.blob(), name );
 }

@@ -11,6 +11,7 @@ import { TabContent, TabSummary } from '../TabContent.jsx';
 import {
 	changeJob,
 	createDryRun,
+	downloadLog,
 	getJob,
 	listDryRuns,
 	moreJobs,
@@ -245,7 +246,8 @@ function ConfirmCancel( { job, busy, error, onKeep, onConfirm } ) {
  * the import reads (`sourceStored`). An import that ended and kept a journal offers Roll back; a
  * rolled-back one says so, and offers Continue when its rollback failed. A rollback's row ("Rollback of …") offers Continue the rollback while
  * it has not finished. An import that ended and whose file is still its saved source's latest fetch (`staged`) offers Dry
- * run the whole file again (WordPress Task 30). Each row's name takes focus when an action removes the button that had it.
+ * run the whole file again (WordPress Task 30). Every row offers its log as CSV, and the failed records' log when records
+ * failed (parity slice 12). Each row's name takes focus when an action removes the button that had it.
  *
  * @param {Object}   props
  * @param {Object[]} props.items      The imports and rollbacks.
@@ -257,6 +259,7 @@ function ConfirmCancel( { job, busy, error, onKeep, onConfirm } ) {
  * @param {Function} props.onRollback Opens the rollback dialog on an import.
  * @param {Function} props.onContinue Opens the rollback dialog on an unfinished rollback.
  * @param {Function} props.onRerun    Dry runs an import's whole file again.
+ * @param {Function} props.onDownload Downloads a job's log: all records, or one status.
  * @return {JSX.Element} The table.
  */
 function JobsTable( {
@@ -269,6 +272,7 @@ function JobsTable( {
 	onRollback,
 	onContinue,
 	onRerun,
+	onDownload,
 } ) {
 	const col = {
 		name: __( 'Import', 'flux-importer' ),
@@ -508,6 +512,50 @@ function JobsTable( {
 									>
 										{ __(
 											'Dry run the whole file again',
+											'flux-importer'
+										) }
+									</Button>
+								) : null }
+								<Button
+									variant="tertiary"
+									aria-disabled={
+										working === job.id || undefined
+									}
+									aria-label={ sprintf(
+										/* translators: %s: the import's name. */
+										__(
+											'Download the log of %s',
+											'flux-importer'
+										),
+										name
+									) }
+									onClick={ () =>
+										working !== job.id && onDownload( job )
+									}
+								>
+									{ __( 'Download log', 'flux-importer' ) }
+								</Button>
+								{ job.counters?.failed > 0 ? (
+									<Button
+										variant="tertiary"
+										aria-disabled={
+											working === job.id || undefined
+										}
+										aria-label={ sprintf(
+											/* translators: %s: the import's name. */
+											__(
+												'Download the failed records of %s',
+												'flux-importer'
+											),
+											name
+										) }
+										onClick={ () =>
+											working !== job.id &&
+											onDownload( job, 'failed' )
+										}
+									>
+										{ __(
+											'Download failed records',
 											'flux-importer'
 										) }
 									</Button>
@@ -900,6 +948,23 @@ export function JobsTab( { list } ) {
 		}
 	};
 
+	// Parity slice 12: the job's log as CSV, saved as the file the server names.
+	const download = async ( job, only ) => {
+		if ( working === job.id ) {
+			return;
+		}
+		setStatus( '' );
+		setFailure( null );
+		setWorking( job.id );
+		try {
+			await downloadLog( job.id, only );
+		} catch ( e ) {
+			setFailure( refusal( jobName( job ), e ) );
+		} finally {
+			setWorking( ( w ) => ( w === job.id ? null : w ) );
+		}
+	};
+
 	const loadMore = async () => {
 		if ( undefined === firstLast ) {
 			return;
@@ -1048,6 +1113,7 @@ export function JobsTab( { list } ) {
 						setRollingBack( { kind: 'start', job } );
 					} }
 					onRerun={ rerun }
+					onDownload={ download }
 					onContinue={ ( job, button ) => {
 						setStatus( '' );
 						setFailure( null );

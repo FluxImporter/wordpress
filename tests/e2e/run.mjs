@@ -2475,9 +2475,37 @@ try {
 			await log.waitFor( { timeout: 5000 } );
 			await log.getByText( `Emailed ${ to.join( ', ' ) }` ).waitFor( { timeout: 10000 } );
 			await log.getByText( 'Completed' ).waitFor( { timeout: 5000 } );
+			// Parity slice 12: the sentence counts the runs shown (at most the last 10).
+			await log.getByText( / · 1 run$/ ).waitFor( { timeout: 5000 } );
 			await page.waitForTimeout( 300 );
 			await shot( page, `notify-run-log-1280-${ SCHEME }` );
-			await log.getByRole( 'button', { name: 'Close' } ).first().click();
+
+			// Open goes to the run's row on the Jobs tab, whose log downloads as CSV.
+			await log.getByRole( 'link', { name: /^Open the import that finished/ } ).click();
+			await page.waitForURL( new RegExp( `tab=jobs&job=${ first.job.id }` ), { timeout: 10000 } );
+			const jobRow = importsApp().locator( 'tr' ).filter( { has: page.locator( `[data-job="${ first.job.id }"]` ) } );
+			await jobRow.waitFor( { timeout: 20000 } );
+			const [ csv ] = await Promise.all( [
+				page.waitForEvent( 'download' ),
+				jobRow.getByRole( 'button', { name: /^Download the log of / } ).click(),
+			] );
+			const csvText = readFileSync( await csv.path(), 'utf8' );
+			const csvLines = csvText.split( '\r\n' );
+			if (
+				`fluximporter-${ first.job.id }.csv` !== csv.suggestedFilename() ||
+				'record,status,source_key,entry_id,action,error_code,error_field,message,warnings' !== csvLines[ 0 ] ||
+				3 !== csvLines.length - 1 ||
+				! csvLines.slice( 1, 3 ).every( ( l, i ) => l.startsWith( `${ i + 1 },created,` ) ) ||
+				'' !== csvLines[ 3 ]
+			) {
+				throw new Error( `the log CSV ${ csv.suggestedFilename() } reads ${ JSON.stringify( csvText ).slice( 0, 400 ) }` );
+			}
+			if ( await jobRow.getByRole( 'button', { name: /^Download the failed records of / } ).count() ) {
+				throw new Error( 'a run with no failed records offers their log' );
+			}
+			await page.waitForTimeout( 300 );
+			await shot( page, `run-log-csv-jobs-1280-${ SCHEME }` );
+			await reload();
 
 			// The feed can't be fetched: one alert to each address, then none for the same failure.
 			await setFeed( 'fail=1' );
@@ -2519,7 +2547,8 @@ try {
 			await page.setViewportSize( { width: 1280, height: 900 } );
 			await log2.getByRole( 'button', { name: 'Close' } ).first().click();
 			return `notify { 2 addresses, always } saved and read back at 390 px; the run emailed each its summary `
-				+ `(host only, job link); the run log says "Emailed ${ to.join( ', ' ) }"; the feed failing: `
+				+ `(host only, job link); the run log says "Emailed ${ to.join( ', ' ) }" and "1 run", its Open row `
+				+ 'downloads the log as fluximporter-<id>.csv (2 created); the feed failing: '
 				+ 'one alert to each address, none on the second failure (4 emails in all)';
 		} finally {
 			await page.setViewportSize( { width: 1280, height: 900 } );

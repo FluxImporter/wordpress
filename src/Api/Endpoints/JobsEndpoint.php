@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Api\CsvResponse;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\JobException;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\JobSource;
+use FluxImporter\Jobs\LogCsv;
 use FluxImporter\Jobs\RecordRepository;
 use FluxImporter\Jobs\RecordRow;
 use FluxImporter\Jobs\Rollback;
@@ -23,7 +25,8 @@ use WP_REST_Response;
 /**
  * `flux-importer/v1/jobs` (parity slice 6, spec J16): the paged lists of imports and dry runs, creating a dry run, one
  * step of a job, the real run of a dry run, pause, resume and cancel, a job's record rows, and an import's rollback
- * (parity slice 7). A real run starts only from a dry run here (spec J11): `POST jobs` makes dry runs.
+ * (parity slice 7), and a job's log as CSV (parity slice 12). A real run starts only from a dry run here (spec J11):
+ * `POST jobs` makes dry runs.
  */
 final class JobsEndpoint extends BaseEndpoint
 {
@@ -36,7 +39,8 @@ final class JobsEndpoint extends BaseEndpoint
         private readonly JobRunner $jobs,
         private readonly RecordRepository $records,
         private readonly Rollback $rollback,
-        private readonly ?NotificationRepository $notifications = null
+        private readonly ?NotificationRepository $notifications = null,
+        private readonly ?LogCsv $log = null
     ) {
     }
 
@@ -54,6 +58,41 @@ final class JobsEndpoint extends BaseEndpoint
         );
         $this->registerRoute('jobs/(?P<id>\d+)/records', ['methods' => 'GET', 'callback' => [$this, 'listRecords']]);
         $this->registerRoute('jobs/(?P<id>\d+)/rollback', ['methods' => 'POST', 'callback' => [$this, 'rollback']]);
+        $this->registerRoute('jobs/(?P<id>\d+)/log\.csv', [
+            'methods'  => 'GET',
+            'callback' => [$this, 'logCsv'],
+            'args'     => [
+                'status' => ['type' => 'string', 'enum' => [RecordRow::WRITING, ...RecordRow::FINAL]],
+            ],
+        ]);
+        if (! has_filter('rest_pre_serve_request', [CsvResponse::class, 'serve'])) {
+            add_filter('rest_pre_serve_request', [CsvResponse::class, 'serve'], 10, 3);
+        }
+    }
+
+    /**
+     * `GET jobs/<id>/log.csv` (parity slice 12; EmDash `jobs/log.csv`): the job's records in `LogCsv::COLUMNS` order,
+     * all of them or those of `status`, as the file `fluximporter-<id>.csv`. It is streamed a page of rows at a time,
+     * so it has no size limit (EmDash, which builds it in memory, refuses one over 8 MiB with `LOG_TOO_LARGE`).
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function logCsv(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $log = $this->log;
+        $job = $log?->job((int) $request->get_param('id'));
+        if (null === $log || null === $job) {
+            return $this->error('job_not_found', 'Job not found', 404);
+        }
+        $status = $request->get_param('status');
+        $status = is_string($status) && '' !== $status ? $status : null;
+
+        return new CsvResponse(
+            sprintf('fluximporter-%d.csv', (int) $job['id']),
+            static function ($out) use ($log, $job, $status): void {
+                $log->write($job, $status, $out);
+            },
+        );
     }
 
     public function list(WP_REST_Request $request): WP_REST_Response
