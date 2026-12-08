@@ -134,6 +134,8 @@ const CUSTOM = [
 /**
  * The mapping types a field accepts: the featured image takes only `image`; the content can be
  * text, Portable Text (sanitised HTML, plan P8) or a block layout; core fields hold no attachment.
+ * A post's parent and custom fields can also link posts of the same type (`reference`, parity
+ * slice 11).
  *
  * @param {string} entity The target's entity.
  * @param {string} name   The field (`post_title`, `meta:price`).
@@ -149,10 +151,13 @@ export function typesFor( entity, name ) {
 	if ( 'post_date' === name ) {
 		return [ 'date', 'text' ];
 	}
+	if ( 'post' === entity && 'post_parent' === name ) {
+		return [ ...GENERAL, 'reference' ];
+	}
 	if ( ( CORE[ entity ] ?? [] ).includes( name ) ) {
 		return GENERAL;
 	}
-	return CUSTOM;
+	return 'post' === entity ? [ ...CUSTOM, 'reference' ] : CUSTOM;
 }
 
 /**
@@ -174,6 +179,7 @@ export function typeLabel( type ) {
 		image: __( 'Image', 'flux-importer' ),
 		file: __( 'File', 'flux-importer' ),
 		blocks: __( 'Block layout', 'flux-importer' ),
+		reference: __( 'Linked posts', 'flux-importer' ),
 	};
 	return labels[ type ] ?? type;
 }
