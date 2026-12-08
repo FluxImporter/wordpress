@@ -247,15 +247,14 @@ final class PlaceholderFillerTest extends TestCase
         self::assertSame(['image_dropped', 'image_dropped'], array_column($result->warnings, 'code'));
         self::assertStringStartsWith('invalid_media_url: ftp://files.test/x.png: ', $result->warnings[0]['message']);
         self::assertMatchesRegularExpression('#<figure class="wp-block-image"><img\s+alt="x"/></figure>#', $html);
+        // With no media, every version's save() writes the figure empty: the link goes with the image (with
+        // `mediaType` left as `image`, 6.5 would write `<img alt="">`, and 6.6 and later `<a href>` around nothing).
         self::assertStringContainsString(
-            '<figure class="wp-block-media-text__media"><a href="https://shop.test/lamp"></a></figure><div '
+            '<figure class="wp-block-media-text__media"></figure><div '
             . 'class="wp-block-media-text__content"></div></div><!-- /wp:media-text -->',
             $html,
-            'media-text\'s save() keeps the link, with no image in it',
         );
         self::assertArrayNotHasKey('mediaId', $result->blocks[1]['attrs']);
-        // With `mediaType` left as `image`, save() before WordPress 6.6 writes `<img alt="">` and the editor calls
-        // the block invalid; without it, every version writes the empty figure above.
         self::assertArrayNotHasKey('mediaType', $result->blocks[1]['attrs']);
         self::assertSame($result->blocks, parse_blocks($html));
     }

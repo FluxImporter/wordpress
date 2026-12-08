@@ -299,7 +299,8 @@ try {
 		await page.waitForTimeout( 800 );
 		await shot( page, 'settings-advanced' );
 		const t = await settingsApp().innerText();
-		if ( ! /Redis host/i.test( t ) || ! /No password saved/i.test( t ) ) {
+		// Nothing queues imports in Redis, so the tab offers no Redis settings (Task 24 fix round 1).
+		if ( ! /Let AI agents use the import tools/.test( t ) || ! /Reset to defaults/.test( t ) || /Redis/i.test( t ) ) {
 			throw new Error( 'advanced tab incomplete: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
 		}
 		return 'chunk size 2 persisted; Advanced tab renders';
@@ -1491,7 +1492,9 @@ try {
 							mediaUrl: '{{ detail }}',
 							mediaType: 'image',
 							mediaAlt: 'Detail of {{ name }}',
-							href: '{{ link }}',
+							// The maker's page: an absolute URL in both records, so the bare record's media-text
+							// keeps a link while its image is dropped (Task 24 fix round 1).
+							href: '{{ maker }}',
 						},
 						[
 							createBlock( 'core/paragraph', {
@@ -1577,8 +1580,9 @@ try {
 				'Photo: Ana',
 				'Ion Creangă',
 				'What size?',
+				'https://maker.example/cluj',
 			];
-			// No images, caption, citation, summary or origin; links that are not absolute URLs.
+			// No images, caption, citation, summary or origin; links that are not absolute URLs, except the maker's.
 			const bare = [
 				`walk-layout-bare-${ stamp }`,
 				'Layout walk bare lamp',
@@ -1592,9 +1596,10 @@ try {
 				'',
 				'',
 				'',
+				'https://maker.example/plain',
 			];
 			const csv =
-				'sku,name,description,photo,detail,banner,shop_url,origin,link,credit,author,question\n' +
+				'sku,name,description,photo,detail,banner,shop_url,origin,link,credit,author,question,maker\n' +
 				[ full, bare ]
 					.map( ( row ) => row.map( quote ).join( ',' ) )
 					.join( '\n' ) +
@@ -1696,6 +1701,7 @@ try {
 				'<cite>Ion Creangă</cite>',
 				'<summary>What size?</summary>',
 				'<a href="https://shop.example/lamp">More</a>',
+				'<a href="https://maker.example/cluj"><img',
 			];
 			const missing = expected.filter( ( s ) => ! filled.raw.includes( s ) );
 			if (
@@ -1720,9 +1726,14 @@ try {
 				/<img[^>]*src=/,
 				/href="\/relative"/,
 			].filter( ( re ) => re.test( empty.raw ) );
+			// Its media-text image is dropped, so the maker's link goes with it: every version saves an empty figure.
+			if ( empty.raw.includes( 'maker.example' ) ) {
+				left.push( 'the media-text link' );
+			}
 			if (
 				left.length ||
-				! empty.raw.includes( '<summary>Details</summary>' )
+				! empty.raw.includes( '<summary>Details</summary>' ) ||
+				! empty.raw.includes( '<figure class="wp-block-media-text__media"></figure>' )
 			) {
 				throw new Error(
 					`the bare post keeps ${ left.join( ', ' ) }: ${ empty.raw.slice(

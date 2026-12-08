@@ -416,9 +416,9 @@ final class PlaceholderFiller
         if (null === $image) {
             unset($attrs[$key]);
             if ('core/media-text' === $name) {
-                // Without a media type, media-text's `save()` writes no image on every version. With `mediaType`
-                // still `image`, WordPress before 6.6 writes an empty `<img alt="">`, and the editor would call
-                // the block invalid (Task 24, the browser walk on 6.5).
+                // Without a media type, media-text's `save()` writes an empty figure on every version: before 6.6
+                // `mediaType` `image` alone writes `<img alt="">`, and from 6.6 a link writes `<a href>` around
+                // nothing. So the type goes, and `tidy()` drops the link left empty (Task 24 and its fix round 1).
                 unset($attrs['mediaType']);
                 return $tags->removeTag();
             }
@@ -736,7 +736,8 @@ final class PlaceholderFiller
     /**
      * A block's own HTML as its `save()` writes it once filled (fix round 1, I1): an optional caption or citation left
      * empty is left out, an empty `core/details` summary reads "Details", and an image link without an `href`
-     * leaves the image unwrapped.
+     * leaves the image unwrapped. A media-text link left with nothing in it (its image was dropped) goes too: with no
+     * media, every version's `save()` writes the figure empty (Task 24 fix round 1).
      */
     private function tidy(string $html, string $name): string
     {
@@ -752,6 +753,7 @@ final class PlaceholderFiller
         $empty = [];
         $seen = [];
         $open = null;
+        $emptyLinks = 'core/media-text' === $name ? ['A'] : [];
         $tags = new HtmlTags($html);
         while ($tags->next_token()) {
             $tag = '#tag' === $tags->get_token_type() ? (string) $tags->get_tag() : '';
@@ -759,7 +761,7 @@ final class PlaceholderFiller
                 $empty[$open[1]] = true;
             }
             $open = null;
-            if ('' !== $tag && ! $tags->is_tag_closer() && in_array($tag, $optional, true)) {
+            if ('' !== $tag && ! $tags->is_tag_closer() && in_array($tag, [...$optional, ...$emptyLinks], true)) {
                 $seen[$tag] = ($seen[$tag] ?? 0) + 1;
                 $open = [$tag, $tag . $seen[$tag]];
             }
@@ -780,7 +782,8 @@ final class PlaceholderFiller
                     continue;
                 }
                 $href = $tags->get_attribute('href');
-                $links[] = ! is_string($href) || '' === trim($href);
+                $seen['A'] = ($seen['A'] ?? 0) + 1;
+                $links[] = ! is_string($href) || '' === trim($href) || isset($empty['A' . $seen['A']]);
                 if (true === $links[count($links) - 1]) {
                     $tags->removeTag();
                 }
