@@ -43,6 +43,17 @@ final class AnthropicClientTest extends TestCase
         self::assertSame([['role' => 'user', 'content' => 'usr']], $body['messages']);
     }
 
+    public function test_a_shorter_deadline_caps_the_wait_and_never_lengthens_it(): void
+    {
+        $text = (string) json_encode(['content' => [['type' => 'text', 'text' => 'answer']]]);
+        $GLOBALS['wp_test_http_queue'] = [['body' => $text, 'status' => 200], ['body' => $text, 'status' => 200]];
+
+        $this->client()->complete('sys', 'usr', 40);
+        $this->client()->complete('sys', 'usr', 500);
+
+        self::assertSame([40, 90], array_column(array_column($GLOBALS['wp_test_http_calls'], 'args'), 'timeout'));
+    }
+
     public function test_no_sampling_parameter_is_sent(): void
     {
         $GLOBALS['wp_test_http_queue'] = [

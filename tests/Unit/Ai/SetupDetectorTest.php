@@ -77,6 +77,26 @@ final class SetupDetectorTest extends TestCase
         self::assertSame([], $out['dropped']);
     }
 
+    public function test_the_route_s_deadline_bounds_the_provider_wait(): void
+    {
+        $this->answer(['entity_type' => 'post', 'post_type' => 'product', 'unique_fields' => ['sku']]);
+
+        $this->detector->detect(
+            $this->client,
+            [['sku' => 'A1', 'name' => 'Lamp']],
+            ['name', 'sku'],
+            ['name', 'sku'],
+            false,
+            '',
+            microtime(true) + 50,
+        );
+
+        $timeout = $this->client->calls[0]['timeout'];
+        self::assertIsInt($timeout);
+        self::assertGreaterThanOrEqual(48, $timeout);
+        self::assertLessThanOrEqual(50, $timeout);
+    }
+
     public function test_the_prompt_names_every_public_post_type_and_taxonomy(): void
     {
         $this->answer(['entity_type' => 'post']);

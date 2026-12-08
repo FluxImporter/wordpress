@@ -181,7 +181,7 @@ describe( 'AiTab', () => {
 		} );
 		expect(
 			screen.getByText(
-				'Used by Detect with AI only — for example which fields identify a record. Mapping suggestions don’t use them.'
+				'Used by Detect with AI only — for example which fields identify a record. Mapping suggestions don’t use them. Detect waits up to 90 seconds for an answer; on a host that stops requests sooner, choose a faster model.'
 			)
 		).toBeInTheDocument();
 	} );

@@ -19,14 +19,15 @@ final class AnthropicClient extends AbstractHttpClient
     /** A call that may think for a while: EmDash's longest suggestion timeout. */
     public const COMPLETE_TIMEOUT = 90;
 
-    public function complete(string $system, string $user): string
+    public function complete(string $system, string $user, ?int $timeout = null): string
     {
+        $wait = null === $timeout ? self::COMPLETE_TIMEOUT : max(1, min(self::COMPLETE_TIMEOUT, $timeout));
         $data = $this->request('POST', '/messages', [
             'model'      => $this->model,
             'max_tokens' => self::MAX_TOKENS,
             'system'     => $system,
             'messages'   => [['role' => 'user', 'content' => $user]],
-        ], self::COMPLETE_TIMEOUT);
+        ], $wait);
         if ('refusal' === ($data['stop_reason'] ?? null)) {
             throw new AiRequestException('The AI provider declined to answer.');
         }

@@ -48,6 +48,8 @@ final class SetupDetector
      *         record path, in which case the sample below is already unwrapped and no record path may be
      *         asked for or accepted.
      * @param  string                        $instructions    Free-text guidance from the site owner, or "".
+     * @param  float|null                    $deadline        When the request must be done, in seconds since the
+     *         epoch (the route's time limit less a margin); null for none. See StructuredCompletion.
      * @return array{
      *     entity_type: string,
      *     post_type: string,
@@ -69,12 +71,13 @@ final class SetupDetector
         array $sourceFields,
         array $identityFields,
         bool $recordPathIsSet,
-        string $instructions
+        string $instructions,
+        ?float $deadline = null
     ): array {
         $postTypes  = $this->destinations->postTypes();
         $taxonomies = $this->destinations->taxonomies();
 
-        $answer = (new StructuredCompletion($client))->ask(
+        $answer = (new StructuredCompletion($client, $deadline))->ask(
             $this->systemPrompt($postTypes, $taxonomies, [] !== $sourceFields, $recordPathIsSet, $instructions),
             $this->userPrompt($records, $sourceFields),
         );
