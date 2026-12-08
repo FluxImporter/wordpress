@@ -36,6 +36,7 @@ use FluxImporter\Template\Problem;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateEngine;
 use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Template\ValueConverters;
 use FluxImporter\Template\WordPressSite;
 use InvalidArgumentException;
 use RuntimeException;
@@ -62,6 +63,8 @@ use Throwable;
  *     missing?: mixed,
  *     missingUnset?: bool,
  *     minRecords?: mixed,
+ *     onlyKey?: mixed,
+ *     reuseStaged?: bool,
  *     template?: mixed
  * }
  */
@@ -81,6 +84,12 @@ final class JobRunner
     ];
 
     private const ORIGINS = ['wizard', 'schedule', 'cli', 'api'];
+
+    /** The longest `onlyKey`: any key a template reads (EmDash's `ONLY_KEY_MAX`, Ruling 39). */
+    public const ONLY_KEY_MAX = TemplateEngine::MAX_KEY_LENGTH;
+
+    /** The job error of an `onlyKey` job whose file has no record with the key (EmDash's, in capitals on both). */
+    public const KEY_NOT_FOUND = 'KEY_NOT_FOUND';
 
     /** How often a resume reads the job again when it changed under it. */
     private const TRANSITION_ATTEMPTS = 5;
@@ -138,6 +147,10 @@ final class JobRunner
      * `$options['template']`, a template the caller holds (a one-off run, Task 15; EmDash's `CreateJobInput.template`):
      * it is checked as a saved one is, and no one-unfinished-job-per-template rule applies to it.
      *
+     * WordPress Task 30 (EmDash Task 34): `reuseStaged` names a saved source's latest staged file, as every job of a
+     * source does here (no job fetches), and refuses `no_staged_file` when there is none. `onlyKey` limits the job to
+     * the records with that key: it runs no missing phase and takes no `minRecords`.
+     *
      * @param CreateOptions $options
      * @throws JobException When the template, the options or the source can't be used.
      */
@@ -164,12 +177,21 @@ final class JobRunner
         if (null !== $minRecords && null !== MinRecords::problem($minRecords)) {
             throw new JobException('invalid_options', MinRecords::RULE, 400);
         }
+        $onlyKey = self::onlyKey($options['onlyKey'] ?? null);
+        if (null !== $onlyKey) {
+            // One key is never the whole feed, so its job runs no missing phase, and a count of the feed doesn't apply.
+            $missingLimit = null === $missingLimit ? null : false;
+            $minRecords = null;
+        }
         $delimiter = $options['delimiter'] ?? null;
         $problem = null === $delimiter ? null : CsvReader::delimiterProblem($delimiter);
         if (null !== $problem) {
             throw new JobException('invalid_options', 'The options are invalid', 400, ['problems' => [$problem]]);
         }
-        [$path, $stagedId, $sha256, $sourceDelimiter, $sourceRow] = $this->resolve($source);
+        [$path, $stagedId, $sha256, $sourceDelimiter, $sourceRow] = $this->resolve(
+            $source,
+            true === ($options['reuseStaged'] ?? false),
+        );
         $skipsMissing = is_array($missingLimit) && true === ($options['missingUnset'] ?? false)
             && ! array_key_exists('missing', $options);
         if (is_array($missingLimit) && ! $skipsMissing) {
@@ -243,6 +265,8 @@ final class JobRunner
                 'missingSkip' => $skipsMissing ? Missing::UNCHOSEN_WARNING : null,
                 // EmDash Task 30: below this many records the job fails before any write (`count()`).
                 'minRecords' => MinRecords::of($minRecords),
+                // WordPress Task 30: only the records with this key (`run()`); none is `KEY_NOT_FOUND`.
+                'onlyKey' => $onlyKey,
             ], static fn (mixed $v): bool => null !== $v),
             'created_by' => get_current_user_id(),
         ]);
@@ -298,6 +322,14 @@ final class JobRunner
             throw new JobException(
                 'dry_run_empty',
                 sprintf('Dry run %d read no record; there is nothing to import', $dryRunId),
+                409,
+            );
+        }
+        if (null === $this->path($dry)) {
+            // EmDash Ruling 38: the real run imports the file its dry run read, or nothing; only a new dry run can be.
+            throw new JobException(
+                'no_staged_file',
+                sprintf('The file dry run %d read is no longer stored; run the dry run again', $dryRunId),
                 409,
             );
         }
@@ -566,6 +598,16 @@ final class JobRunner
     }
 
     /**
+     * The template the job runs, as its snapshot holds it (empty objects kept), or null without the job.
+     */
+    public function template(int $jobId): mixed
+    {
+        $job = $this->jobs->find($jobId);
+
+        return null === $job ? null : JsonValue::decodeTemplate((string) $job['template']);
+    }
+
+    /**
      * Real jobs or dry runs, newest first.
      *
      * @return array{items: list<array<string, mixed>>, hasMore: bool, total: int}
@@ -573,9 +615,42 @@ final class JobRunner
     public function page(bool $dryRun, int $before, int $limit): array
     {
         $page = $this->jobs->page($dryRun, $before, $limit);
-        $page['items'] = array_map([$this, 'view'], $page['items']);
+        $latest = [];
+        $page['items'] = array_map(function (array $job) use ($dryRun, &$latest): array {
+            $view = $this->view($job);
+            if (! $dryRun) {
+                // WordPress Task 30 (EmDash's `stagedFileOf`): Run again on the same file reads the very file it read.
+                $view['staged'] = $this->staged($job, $latest);
+            }
+            return $view;
+        }, $page['items']);
 
         return $page;
+    }
+
+    /**
+     * Whether an import's file is still its saved source's latest staged file, so a re-run (`reuseStaged`) reads the
+     * file it read. A converted workbook's job is matched by the workbook it was converted from. Each source is read
+     * once per list, through `$latest`.
+     *
+     * @param array<string, mixed>        $job
+     * @param array<string, string|false> $latest The latest staged id of each source read, or false for none.
+     */
+    private function staged(array $job, array &$latest): bool
+    {
+        if ('import' !== $job['kind'] || JobSource::SOURCE !== $job['sourceKind']) {
+            return false;
+        }
+        $sourceId = (string) $job['sourceRef'];
+        if (! array_key_exists($sourceId, $latest)) {
+            $fetch = $this->sources->find($sourceId)['lastFetch'] ?? null;
+            $latest[$sourceId] = $fetch instanceof LastFetch && $this->staged->exists($fetch->stagedId)
+                ? $fetch->stagedId
+                : false;
+        }
+        $file = $job['converted'] ? ($job['stats']['fetched'] ?? null) : $job['stagedId'];
+
+        return is_string($file) && $file === $latest[$sourceId];
     }
 
     /**
@@ -748,12 +823,30 @@ final class JobRunner
         if (null !== $media && is_array($carried) && is_array($carried['failed'] ?? null)) {
             $media->carry((int) ($carried['seq'] ?? -1), self::failures($carried['failed']));
         }
+        $onlyKey = is_string($job['stats']['onlyKey'] ?? null) ? $job['stats']['onlyKey'] : null;
+        // Where the records an `onlyKey` job read past end: kept with the next row, or when the step ends.
+        $passed = null;
 
         foreach ($reader->records($path, $template->source(), $options) as $seq => $value) {
             if ($value instanceof ReaderError && $value->fatal) {
                 $job['counters'] = $counters;
+                $this->keepCursor($id, $holder, $passed);
                 return $this->fail($job, $holder, $value->code, $value->message);
             }
+            if (null !== $onlyKey && $this->otherKey($template, $value, $onlyKey)) {
+                // EmDash's `otherKey`: a record without the key is read past, with no row and no counter.
+                $passed = $reader->position();
+                $read = (int) $passed['seq'];
+                if ($budget->exhausted()) {
+                    if (! $this->keepCursor($id, $holder, $passed)) {
+                        return self::progress((array) $this->jobs->find($id), false);
+                    }
+                    $job = (array) $this->jobs->find($id);
+                    return self::progress($job, 'running' === $job['status']);
+                }
+                continue;
+            }
+            $passed = null;
             try {
                 $counter = $this->record($job, $template, $ctx, (int) $seq, $value, $media);
             } catch (MediaDeferred $e) {
@@ -795,6 +888,17 @@ final class JobRunner
             }
         }
 
+        if (! $this->keepCursor($id, $holder, $passed)) {
+            return self::progress((array) $this->jobs->find($id), false);
+        }
+        if (null !== $onlyKey && 0 === self::rowsOf($counters)) {
+            $job['counters'] = $counters;
+            return $this->fail($job, $holder, self::KEY_NOT_FOUND, sprintf(
+                'No record in the file has the key "%s"',
+                $onlyKey,
+            ));
+        }
+
         // Parity slice 8 (spec M8, M9): a completed first pass enters the missing phase, or completes.
         $limit = $job['stats']['missingLimit'] ?? null;
         if (is_array($limit)) {
@@ -816,6 +920,72 @@ final class JobRunner
         }
 
         return $this->complete($job, $holder, $counters, null);
+    }
+
+    /**
+     * Whether an `onlyKey` job reads past the record (EmDash's `otherKey`): the reader couldn't read it, or its key
+     * can't be read or is another. A record with the key goes through `record()`, its filter included.
+     */
+    private function otherKey(Template $template, mixed $value, string $onlyKey): bool
+    {
+        return $value instanceof ReaderError || $this->engine->keyOf($template, $value) !== $onlyKey;
+    }
+
+    /**
+     * Keeps the cursor where the records an `onlyKey` job read past end; true when there is none to keep.
+     *
+     * @param array{offset: int, seq: int}|null $at
+     */
+    private function keepCursor(int $id, string $holder, ?array $at): bool
+    {
+        if (null === $at) {
+            return true;
+        }
+
+        return $this->jobs->update(
+            $id,
+            ['cursor_offset' => $at['offset'], 'cursor_seq' => $at['seq']],
+            $holder,
+            ['running'],
+        );
+    }
+
+    /**
+     * The records a pass gave a row (EmDash's `rowsOf`).
+     *
+     * @param array<string, int> $counters
+     */
+    private static function rowsOf(array $counters): int
+    {
+        $rows = 0;
+        foreach (['created', 'updated', 'unchanged', 'locked', 'conflict', 'failed', 'filtered'] as $counter) {
+            $rows += (int) ($counters[$counter] ?? 0);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The job option `onlyKey` (EmDash's `checkOnlyKey`, as its route reads it: trimmed), or null without one.
+     *
+     * @throws JobException `invalid_options` when it is not text of 1 to `ONLY_KEY_MAX` characters.
+     */
+    private static function onlyKey(mixed $value): ?string
+    {
+        if (null === $value) {
+            return null;
+        }
+        $key = is_string($value) ? ValueConverters::jsTrim($value) : '';
+        $length = ValueConverters::utf16Length($key);
+        if ($length < 1 || $length > self::ONLY_KEY_MAX) {
+            throw new JobException(
+                'invalid_options',
+                sprintf('onlyKey must be 1-%d characters', self::ONLY_KEY_MAX),
+                400,
+            );
+        }
+
+        return $key;
     }
 
     /**
@@ -1624,10 +1794,12 @@ final class JobRunner
      * The file a source names, its staged id and hash, its CSV delimiter, and the saved source's row (null for an
      * upload or a file).
      *
+     * With `$reuseStaged` (WordPress Task 30), a source without a staged file is refused as EmDash refuses a re-run.
+     *
      * @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string, 4: array<string, mixed>|null}
      * @throws JobException When it names nothing readable.
      */
-    private function resolve(JobSource $source): array
+    private function resolve(JobSource $source, bool $reuseStaged = false): array
     {
         switch ($source->kind) {
             case JobSource::SOURCE:
@@ -1637,6 +1809,12 @@ final class JobRunner
                 }
                 $fetch = $row['lastFetch'];
                 $path = $fetch instanceof LastFetch ? $this->staged->path($fetch->stagedId) : null;
+                if ((! $fetch instanceof LastFetch || null === $path) && $reuseStaged) {
+                    throw new JobException('no_staged_file', sprintf(
+                        'The source "%s" has no staged file to run again; fetch it first',
+                        (string) $row['name'],
+                    ), 409);
+                }
                 if (! $fetch instanceof LastFetch || null === $path) {
                     throw new JobException('not_fetched', 'The source has no fetched file; fetch it first', 409);
                 }
@@ -1931,6 +2109,8 @@ final class JobRunner
             'missing' => self::missingView($job),
             // EmDash Task 30: below this many records the job fails `TOO_FEW_RECORDS`; null without one.
             'minRecords' => MinRecords::of($job['stats']['minRecords'] ?? null),
+            // WordPress Task 30: only the records with this key; null for the whole file.
+            'onlyKey' => is_string($job['stats']['onlyKey'] ?? null) ? $job['stats']['onlyKey'] : null,
             'createdAt' => $job['createdAt'],
             'updatedAt' => $job['updatedAt'],
             'startedAt' => $job['startedAt'],

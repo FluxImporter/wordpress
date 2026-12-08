@@ -96,7 +96,22 @@ final class JobsEndpoint extends BaseEndpoint
         if (null === $sourceId && ! is_numeric($fileId)) {
             return $this->error('invalid_options', 'fileId or sourceId names what to read', 400);
         }
-        if (true !== rest_sanitize_boolean((string) ($request->get_param('dryRun') ?? ''))) {
+        $dryRun = rest_sanitize_boolean((string) ($request->get_param('dryRun') ?? ''));
+        // WordPress Task 30 (EmDash Task 34): dry run a saved source's latest staged file again, without a fetch. Its
+        // real run is the dry run's own (`jobs/{id}/start`, which imports the file the dry run read).
+        $reuseStaged = self::flag($request->get_param('reuseStaged'));
+        if ($reuseStaged) {
+            $refused = match (true) {
+                null === $sourceId => 'reuseStaged needs sourceId',
+                self::flag($request->get_param('force')) => 'reuseStaged takes no force: it makes no fetch',
+                ! $dryRun => 'reuseStaged makes a dry run; import it with jobs/{id}/start',
+                default => null,
+            };
+            if (null !== $refused) {
+                return $this->error('invalid_options', $refused, 400);
+            }
+        }
+        if (true !== $dryRun) {
             return $this->error(
                 'dry_run_required',
                 'A real run starts from a finished dry run: create a dry run, then POST jobs/{id}/start',
@@ -107,6 +122,14 @@ final class JobsEndpoint extends BaseEndpoint
             ? new JobSource(JobSource::SOURCE, $sourceId)
             : new JobSource(JobSource::UPLOAD, (string) (int) $fileId);
         $options = ['dryRun' => true, 'origin' => 'wizard' === $request->get_param('origin') ? 'wizard' : 'api'];
+        if ($reuseStaged) {
+            $options['reuseStaged'] = true;
+        }
+        // WordPress Task 30: 1 to 256 characters once trimmed; the runner checks it (`invalid_options`).
+        $onlyKey = $request->get_param('onlyKey');
+        if (null !== $onlyKey) {
+            $options['onlyKey'] = $onlyKey;
+        }
         if (null !== $inline) {
             // A one-off run (Task 15): the template the wizard holds, run without saving it.
             $options['template'] = $inline['template'];
@@ -150,6 +173,8 @@ final class JobsEndpoint extends BaseEndpoint
         }
         // WordPress Task 27 (EmDash `Job.notifications`): each email sent about the run, `{kind, to, at, ok, error?}`.
         $job['notifications'] = $this->notifications?->forJob($id) ?? [];
+        // WordPress Task 30: the template the job ran, which "Dry run the whole file again" runs for a one-off import.
+        $job['template'] = $this->jobs->template($id);
 
         return new WP_REST_Response($job);
     }
@@ -276,6 +301,14 @@ final class JobsEndpoint extends BaseEndpoint
         return ['template' => is_array($body) && array_key_exists('template', $body)
             ? $body['template']
             : $request->get_param('template')];
+    }
+
+    /**
+     * A boolean option as JSON or a query string sends it.
+     */
+    private static function flag(mixed $value): bool
+    {
+        return is_bool($value) ? $value : is_scalar($value) && rest_sanitize_boolean((string) $value);
     }
 
     private static function bounded(mixed $value, int $default, int $max): int

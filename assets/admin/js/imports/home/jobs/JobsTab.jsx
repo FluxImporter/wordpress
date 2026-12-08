@@ -8,7 +8,14 @@ import { EmptyState } from '../../ui/states.jsx';
 import { isFinal } from '../../ui/Plan.jsx';
 import { When } from '../../ui/When.jsx';
 import { TabContent, TabSummary } from '../TabContent.jsx';
-import { changeJob, listDryRuns, moreJobs } from './api.js';
+import {
+	changeJob,
+	createDryRun,
+	getJob,
+	listDryRuns,
+	moreJobs,
+	rerunInput,
+} from './api.js';
 import { PlanDialog } from './PlanDialog.jsx';
 import { RollbackDialog } from './RollbackDialog.jsx';
 import { useDriver } from './useDriver.js';
@@ -237,7 +244,8 @@ function ConfirmCancel( { job, busy, error, onKeep, onConfirm } ) {
  * from this page, and Cancel; a paused or failed one offers Resume. Run and Resume need the file
  * the import reads (`sourceStored`). An import that ended and kept a journal offers Roll back; a
  * rolled-back one says so, and offers Continue when its rollback failed. A rollback's row ("Rollback of …") offers Continue the rollback while
- * it has not finished. Each row's name takes focus when an action removes the button that had it.
+ * it has not finished. An import that ended and whose file is still its saved source's latest fetch (`staged`) offers Dry
+ * run the whole file again (WordPress Task 30). Each row's name takes focus when an action removes the button that had it.
  *
  * @param {Object}   props
  * @param {Object[]} props.items      The imports and rollbacks.
@@ -248,6 +256,7 @@ function ConfirmCancel( { job, busy, error, onKeep, onConfirm } ) {
  * @param {Function} props.onCancel   Asks to cancel an import.
  * @param {Function} props.onRollback Opens the rollback dialog on an import.
  * @param {Function} props.onContinue Opens the rollback dialog on an unfinished rollback.
+ * @param {Function} props.onRerun    Dry runs an import's whole file again.
  * @return {JSX.Element} The table.
  */
 function JobsTable( {
@@ -259,6 +268,7 @@ function JobsTable( {
 	onCancel,
 	onRollback,
 	onContinue,
+	onRerun,
 } ) {
 	const col = {
 		name: __( 'Import', 'flux-importer' ),
@@ -321,6 +331,11 @@ function JobsTable( {
 							badge = 'failed';
 						}
 					}
+					// Its file is still its source's latest fetch (EmDash's `staged`).
+					const canRerun =
+						! rollback &&
+						true === job.staged &&
+						ENDED.includes( job.status );
 					const canRollBack =
 						! rollback &&
 						! rolledBack &&
@@ -470,6 +485,29 @@ function JobsTable( {
 									>
 										{ __(
 											'Continue the rollback',
+											'flux-importer'
+										) }
+									</Button>
+								) : null }
+								{ canRerun ? (
+									<Button
+										variant="secondary"
+										isBusy={ working === job.id }
+										aria-disabled={ busy || undefined }
+										aria-label={ sprintf(
+											/* translators: %s: the import's name. */
+											__(
+												'Dry run the whole file of %s again',
+												'flux-importer'
+											),
+											name
+										) }
+										onClick={ () =>
+											! busy && onRerun( job )
+										}
+									>
+										{ __(
+											'Dry run the whole file again',
 											'flux-importer'
 										) }
 									</Button>
@@ -798,6 +836,32 @@ export function JobsTab( { list } ) {
 		}
 	};
 
+	// WordPress Task 30: a dry run of the file the import read, opened in its plan, which runs it
+	// to its end and offers Run import (EmDash: the Run screen).
+	const rerun = async ( job ) => {
+		if ( working === job.id ) {
+			return;
+		}
+		setStatus( '' );
+		setFailure( null );
+		setWorking( job.id );
+		try {
+			const input = rerunInput( await getJob( job.id ) );
+			if ( null === input ) {
+				// The list said the import has a source; one without is a stale row.
+				throw { code: 'no_staged_file' };
+			}
+			const dry = await createDryRun( input );
+			refreshDryRuns();
+			setPlan( dry );
+		} catch ( e ) {
+			setFailure( refusal( jobName( job ), e ) );
+			refreshJobs();
+		} finally {
+			setWorking( ( w ) => ( w === job.id ? null : w ) );
+		}
+	};
+
 	const loadMore = async () => {
 		if ( undefined === firstLast ) {
 			return;
@@ -945,6 +1009,7 @@ export function JobsTab( { list } ) {
 						opener.current = button;
 						setRollingBack( { kind: 'start', job } );
 					} }
+					onRerun={ rerun }
 					onContinue={ ( job, button ) => {
 						setStatus( '' );
 						setFailure( null );

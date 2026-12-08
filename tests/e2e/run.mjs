@@ -2824,6 +2824,217 @@ try {
 		}
 	} );
 
+	// ------------------------------------------- run again on the same file, one record (Task 30)
+	// An import of a saved source's fetch offers "Dry run the whole file again" on the Jobs tab (at 1280
+	// and 390 px) while that fetch is the source's latest: the dry run reads the staged file, not the
+	// feed (which has a fourth record meanwhile), opens in its plan, and Run import imports it. Once the
+	// source is fetched again the button goes. Over REST, onlyKey re-imports one record of the new
+	// fetch (1 created, nothing else written) and a key no record has fails KEY_NOT_FOUND, which the
+	// plan says in words with Run import held.
+	await step( page, 'jobs-rerun-and-one-record', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-rerun-${ stamp }`;
+		const tpl = `${ NAME } rerun`;
+		const feed = `E2E Rerun Feed ${ stamp }`;
+		const button = `Dry run the whole file of ${ tpl } again`;
+		const made = new Set();
+		const drive = async ( id ) => {
+			for ( let i = 0; i < 50; i++ ) {
+				const ran = await rest( 'POST', `jobs/${ id }/run` );
+				if ( ! ran.body.more ) {
+					return ran.body;
+				}
+			}
+			throw new Error( `job ${ id } never ended` );
+		};
+		const fetchSource = async ( id ) => {
+			for ( let i = 0; i < 20; i++ ) {
+				const f = await rest( 'POST', `sources/${ id }/fetch` );
+				if ( 200 !== f.status ) {
+					throw new Error( `the fetch answered ${ f.status } ${ JSON.stringify( f.body ).slice( 0, 200 ) }` );
+				}
+				if ( f.body.done ) {
+					return f.body;
+				}
+			}
+			throw new Error( 'the fetch never ended' );
+		};
+		const setFeed = async ( keys ) => {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=${ keys }` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+		};
+		const keep = async ( id ) => {
+			const rows = await rest( 'GET', `jobs/${ id }/records?limit=200` );
+			for ( const r of rows.body.items ?? [] ) {
+				if ( 'created' === r.status && r.entityId ) {
+					made.add( r.entityId );
+				}
+			}
+		};
+		const noSideways = async ( where ) => {
+			const over = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( over > 0 ) {
+				throw new Error( `${ where } scrolls sideways by ${ over }px` );
+			}
+		};
+		const openJobs = async ( width ) => {
+			await page.setViewportSize( { width, height: 900 } );
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+			await importsApp().waitFor( { timeout: 20000 } );
+		};
+		try {
+			await setFeed( '1,2,3' );
+			const saved = await rest( 'POST', 'templates', {
+				name: tpl,
+				template: {
+					version: 1,
+					source: { format: 'csv' },
+					target: { entity: 'post', postType: 'post' },
+					key: { from: 'sku' },
+					fields: { post_title: { type: 'text', from: 'name' } },
+				},
+			} );
+			const source = await rest( 'POST', 'sources', { name: feed, url: `${ FEED_BASE }/?flux_e2e_feed=${ prefix }` } );
+			if ( 201 !== saved.status || 201 !== source.status ) {
+				throw new Error( `the template answered ${ saved.status }, the source ${ source.status }` );
+			}
+			const sourceId = source.body.source?.id ?? source.body.id;
+			const templateId = saved.body.template?.id ?? saved.body.id;
+			await fetchSource( sourceId );
+			const first = await rest( 'POST', 'jobs', { templateId, sourceId, dryRun: true, origin: 'wizard' } );
+			if ( 201 !== first.status ) {
+				throw new Error( `the first dry run answered ${ first.status } ${ JSON.stringify( first.body ).slice( 0, 200 ) }` );
+			}
+			const firstDry = await drive( first.body.id );
+			const firstStart = await rest( 'POST', `jobs/${ firstDry.id }/start` );
+			const firstReal = await drive( firstStart.body.id );
+			await keep( firstReal.id );
+			if ( 'completed' !== firstReal.status || 3 !== firstReal.counters.created ) {
+				throw new Error( `the first import ended as ${ JSON.stringify( firstReal ).slice( 0, 300 ) }` );
+			}
+			// The feed has a fourth record now; the staged file still has three.
+			await setFeed( '1,2,3,4' );
+
+			await openJobs( 1280 );
+			const row = importsApp().locator( 'tbody tr' ).filter( { has: page.locator( `[data-job="${ firstReal.id }"]` ) } );
+			const rerun = row.getByRole( 'button', { name: button } );
+			await rerun.waitFor( { timeout: 10000 } );
+			await noSideways( 'the Jobs tab at 1280px' );
+			await shot( page, `jobs-rerun-${ SCHEME }-1280` );
+			await rerun.click();
+			const plan = page.getByRole( 'dialog', { name: `Dry run of ${ tpl }` } );
+			await plan.waitFor( { timeout: 10000 } );
+			await plan.getByText( 'No changes' ).first().waitFor( { timeout: 30000 } );
+			const run = plan.getByRole( 'button', { name: 'Run import' } );
+			await run.waitFor( { timeout: 10000 } );
+			if ( ! ( await run.isEnabled() ) ) {
+				throw new Error( 'Run import is held after the re-run' );
+			}
+			await shot( page, `jobs-rerun-plan-${ SCHEME }-1280` );
+			const dryRuns = await rest( 'GET', 'jobs?dryRun=1' );
+			const rerunDry = ( dryRuns.body.items ?? [] ).find( ( j ) => j.templateId === templateId && j.id > firstDry.id );
+			if ( ! rerunDry || 3 !== rerunDry.read || 3 !== rerunDry.counters.unchanged ) {
+				throw new Error( `the re-run dry run is ${ JSON.stringify( rerunDry ).slice( 0, 300 ) }` );
+			}
+			await run.click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `${ tpl }: Completed.` } ).waitFor( { timeout: 30000 } );
+			const rerunReal = ( await rest( 'GET', `jobs/${ rerunDry.id }` ) ).body.startedAs;
+			const realJob = ( await rest( 'GET', `jobs/${ rerunReal }` ) ).body;
+			if ( rerunDry.id !== realJob.dryRunOf || 'completed' !== realJob.status || 3 !== realJob.counters.unchanged || 0 !== realJob.counters.created ) {
+				throw new Error( `the re-run's import is ${ JSON.stringify( realJob ).slice( 0, 300 ) }` );
+			}
+			await keep( realJob.id );
+
+			// At a phone's width the button shows on the new import's row, with no sideways scroll.
+			await openJobs( 390 );
+			const phoneRow = importsApp().locator( 'tbody tr' ).filter( { has: page.locator( `[data-job="${ realJob.id }"]` ) } );
+			const phoneButton = phoneRow.getByRole( 'button', { name: button } );
+			await phoneButton.scrollIntoViewIfNeeded();
+			if ( ! ( await phoneButton.isVisible() ) ) {
+				throw new Error( 'the button is hidden at 390 px' );
+			}
+			await noSideways( 'the Jobs tab at 390px' );
+			await page.waitForTimeout( 300 );
+			await shot( page, `jobs-rerun-${ SCHEME }-390` );
+
+			// A new fetch stages the four records: no import read that file, so none offers the re-run.
+			await fetchSource( sourceId );
+			await openJobs( 1280 );
+			await importsApp().locator( `[data-job="${ realJob.id }"]` ).waitFor( { timeout: 10000 } );
+			if ( ( await importsApp().getByRole( 'button', { name: button } ).count() ) > 0 ) {
+				throw new Error( 'the re-run is offered after a newer fetch' );
+			}
+
+			// One record of the new fetch: only its key is planned and imported.
+			const one = await rest( 'POST', 'jobs', { templateId, sourceId, dryRun: true, reuseStaged: true, onlyKey: `${ prefix }-4` } );
+			const oneDry = await drive( one.body.id );
+			if ( 'completed' !== oneDry.status || 1 !== oneDry.counters.created || 4 !== oneDry.read ) {
+				throw new Error( `the one-record dry run is ${ JSON.stringify( oneDry ).slice( 0, 300 ) }` );
+			}
+			const oneStart = await rest( 'POST', `jobs/${ oneDry.id }/start` );
+			const oneReal = await drive( oneStart.body.id );
+			await keep( oneReal.id );
+			const oneRows = await rest( 'GET', `jobs/${ oneReal.id }/records?limit=50` );
+			const keys = ( oneRows.body.items ?? [] ).map( ( r ) => r.sourceKey );
+			if ( 'completed' !== oneReal.status || 1 !== oneReal.counters.created || 0 !== oneReal.counters.unchanged || `${ prefix }-4` !== keys.join() ) {
+				throw new Error( `the one-record import is ${ JSON.stringify( oneReal ).slice( 0, 300 ) } with rows ${ keys.join() }` );
+			}
+
+			// A key no record has: KEY_NOT_FOUND, in words in the plan, with Run import held.
+			const none = await rest( 'POST', 'jobs', { templateId, sourceId, dryRun: true, onlyKey: `${ prefix }-99` } );
+			const noneDry = await drive( none.body.id );
+			if ( 'failed' !== noneDry.status || 'KEY_NOT_FOUND' !== noneDry.error?.code ) {
+				throw new Error( `the missing key's dry run is ${ JSON.stringify( noneDry ).slice( 0, 300 ) }` );
+			}
+			const refused = await rest( 'POST', `jobs/${ noneDry.id }/start` );
+			if ( 409 !== refused.status ) {
+				throw new Error( `its real run answered ${ refused.status }` );
+			}
+			const realRun = await rest( 'POST', 'jobs', { templateId, sourceId, dryRun: false, reuseStaged: true } );
+			if ( 400 !== realRun.status || 'invalid_options' !== realRun.body.code ) {
+				throw new Error( `a real run with reuseStaged answered ${ realRun.status } ${ realRun.body.code }` );
+			}
+			await openJobs( 1280 );
+			await importsApp().getByText( /^Dry runs: / ).click();
+			const item = importsApp().locator( '.flux-imports-dry-runs li' ).filter( { has: page.locator( `[data-dry-run="${ noneDry.id }"]` ) } );
+			await item.getByRole( 'button', { name: `View plan of ${ tpl }` } ).click();
+			const failedPlan = page.getByRole( 'dialog', { name: `Dry run of ${ tpl }` } );
+			await failedPlan
+				.getByText( 'No record in the file has this key, so nothing was imported. A file from a paged feed may hold only some of its pages.' )
+				.waitFor( { timeout: 10000 } );
+			if ( await failedPlan.getByRole( 'button', { name: 'Run import' } ).isEnabled() ) {
+				throw new Error( 'Run import is offered for KEY_NOT_FOUND' );
+			}
+			await shot( page, `jobs-key-not-found-${ SCHEME }-1280` );
+			await failedPlan.locator( '.flux-imports-dialog__actions' ).getByRole( 'button', { name: 'Close' } ).click();
+			return `the re-run read the staged 3 records (feed had 4), Run import imported them (3 unchanged, dryRunOf ${ rerunDry.id }); `
+				+ 'the button shows at 1280 and 390 px and goes after a newer fetch; onlyKey imported 1 record (1 created); '
+				+ 'KEY_NOT_FOUND shown in the plan with Run import held; reuseStaged on a real run 400';
+		} finally {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=&delete=1` );
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.__fluxRest();
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const postId of ids ) {
+					await fetch( `${ core }posts/${ postId }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, [ ...made ] );
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( i ) => i.name === tpl ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
 	// A semicolon feed fetched from a URL in the wizard: the Delimiter chosen there is kept on the
 	// saved source, so a schedule of the saved template on that source reads it the same way.
 	await step( page, 'wizard-url-semicolon-then-schedule', async () => {
