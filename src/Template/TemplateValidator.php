@@ -116,9 +116,9 @@ final class TemplateValidator
 
     /**
      * The problems that stop a job on this site (spec S1): `target` present and registered, taxonomies registered for
-     * the post type, ACF active for `acf:` keys, prefixes still registered, `tz: "site"` readable, the mapping
-     * types later slices bring (P6), and a `blocks` mapping's pattern, whose image placeholders count toward the image
-     * and file mappings (parity slice 10, spec B1).
+     * the post type, ACF active for `acf:` keys, prefixes still registered, `tz: "site"` readable, where a `reference`
+     * may go (parity slice 11, spec D2), and a `blocks` mapping's pattern, whose image placeholders count toward the
+     * image and file mappings (parity slice 10, spec B1).
      *
      * @return list<Problem>
      */
@@ -170,11 +170,18 @@ final class TemplateValidator
                 ), 'thumbnail_not_supported');
             }
             if ('reference' === $type) {
-                $problems[] = new Problem(
-                    $path,
-                    sprintf('"%s" mappings arrive in a later version of Flux Importer for WordPress', $type),
-                    'not_supported_yet',
-                );
+                // Parity slice 11 (spec D2): posts of the template's own post type, as one ID or a list of IDs.
+                if ('post' !== $entity) {
+                    $problems[] = new Problem(
+                        $path,
+                        'A reference links posts of the template\'s post type, so it needs a post target',
+                    );
+                } elseif ('core' === $parsed->kind && 'post_parent' !== $parsed->name) {
+                    $problems[] = new Problem($path, sprintf(
+                        '%s can\'t hold a reference; map it to post_parent, a meta: or acf: field',
+                        $key,
+                    ));
+                }
             }
             if ('blocks' === $type) {
                 $pattern = self::pattern($mapping);

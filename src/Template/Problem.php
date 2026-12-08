@@ -8,7 +8,7 @@ use Stringable;
 
 /**
  * One problem with a template: the path of the key, as EmDash writes it (`fields.price`, `''` for the template
- * itself), the message, and for the cases a caller acts on, a code (`unsupported_date_format`, `not_supported_yet`,
+ * itself), the message, and for the cases a caller acts on, a code (`unsupported_date_format`, `layout_not_found`,
  * `filter_rewrite_needed`).
  */
 final class Problem implements Stringable

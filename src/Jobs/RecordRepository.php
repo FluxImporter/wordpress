@@ -104,6 +104,30 @@ final class RecordRepository
     }
 
     /**
+     * Whether a row of the job before `$beforeSeq` plans to create the entity with the key (parity slice 11, spec D6):
+     * a dry run's reference by import key to a post an earlier record of it would create counts as found.
+     *
+     * @phpstan-impure
+     */
+    public function plannedCreate(int $jobId, int $beforeSeq, string $key): bool
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT source_key FROM {$t} WHERE job_id = %d AND seq < %d AND source_key = %s AND status = %s"
+            . ' AND action = %s LIMIT 20',
+            $jobId,
+            $beforeSeq,
+            $key,
+            RecordRow::PLANNED,
+            'create',
+        );
+
+        // The column compares without case; a key is matched as written.
+        return in_array($key, array_map('strval', (array) $this->wpdb->get_col((string) $sql)), true);
+    }
+
+    /**
      * The failed rows before `$beforeSeq` with no key (parity slice 8, spec M8): records whose key couldn't be read.
      * A row saved before fix round 1 kept an empty key in place of NULL, so both count.
      */

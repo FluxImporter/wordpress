@@ -36,6 +36,12 @@ final class ValueConverters
 
     public const MAX_ITEM_LENGTH = 200;
 
+    /** References per field (EmDash's `MAX_REFERENCES`, engine/links.ts). */
+    public const MAX_REFERENCES = 50;
+
+    /** A `match: "key"` reference item may be as long as a record key (EmDash's `MAX_KEY_ITEM_LENGTH`). */
+    public const MAX_KEY_ITEM_LENGTH = 256;
+
     private const NUMBER_RE = '/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/D';
 
     private const NUMERIC_TEXT = '/^\s*[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*$/D';
@@ -622,6 +628,80 @@ final class ValueConverters
 
             return self::ok([] === $terms ? null : $terms);
         };
+    }
+
+    /**
+     * EmDash's `referenceConverter` (engine/links.ts; parity slice 11, spec D1): an array item by item, anything else
+     * as text split on `separator`; items trimmed, empty and repeated ones dropped; at most 50 items, or 1 for a single
+     * field (`post_parent`); each at most 200 characters, 256 with `match: "key"`. The items as text, or null for none.
+     *
+     * @param  array<string, mixed> $o
+     * @return Closure(mixed): array{ok: bool, value?: mixed, code?: string, message?: string}
+     */
+    public static function reference(array $o, bool $single): Closure
+    {
+        $separator = self::separator($o['separator'] ?? null, ',');
+        $max = $single ? 1 : self::MAX_REFERENCES;
+        $longest = 'key' === ($o['match'] ?? null) ? self::MAX_KEY_ITEM_LENGTH : self::MAX_ITEM_LENGTH;
+
+        return static function (mixed $raw) use ($separator, $max, $longest): array {
+            $problem = null;
+            $items = self::linkItems($raw, $separator, $problem);
+            if (null === $items) {
+                return self::fail('not_scalar', (string) $problem);
+            }
+            if (count($items) > $max) {
+                return self::fail(
+                    'too_many_items',
+                    sprintf('%d items; at most %d %s allowed', count($items), $max, 1 === $max ? 'is' : 'are'),
+                );
+            }
+            foreach ($items as $item) {
+                if (self::utf16Length($item) > $longest) {
+                    return self::fail(
+                        'too_long',
+                        sprintf('"%s…" is longer than %d characters', mb_substr($item, 0, 40), $longest),
+                    );
+                }
+            }
+
+            return self::ok([] === $items ? null : $items);
+        };
+    }
+
+    /**
+     * EmDash's `linkItems`: the items of a link value, trimmed, without empty or repeated ones (the first is kept);
+     * null for an object, or an array holding one, with the `not_scalar` message in `$problem`.
+     *
+     * @param  non-empty-string $separator
+     * @return list<string>|null
+     */
+    private static function linkItems(mixed $raw, string $separator, ?string &$problem): ?array
+    {
+        if (is_array($raw) && array_is_list($raw)) {
+            $parts = $raw;
+        } else {
+            $text = self::scalarText($raw);
+            if (null === $text) {
+                $problem = self::NOT_SCALAR_MESSAGE;
+                return null;
+            }
+            $parts = explode($separator, $text);
+        }
+        $items = [];
+        foreach ($parts as $part) {
+            $text = self::scalarText($part);
+            if (null === $text) {
+                $problem = 'Expected a list of single values, found an object or array in it';
+                return null;
+            }
+            $trimmed = self::jsTrim($text);
+            if ('' !== $trimmed && ! in_array($trimmed, $items, true)) {
+                $items[] = $trimmed;
+            }
+        }
+
+        return $items;
     }
 
     /**

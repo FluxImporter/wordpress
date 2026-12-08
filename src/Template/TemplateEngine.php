@@ -26,10 +26,10 @@ final class TemplateEngine
     private const MISSING_KEY = 'The key column is empty';
 
     /**
-     * Mapping types the engine reads nothing for: `reference` arrives in a later slice (checkSite refuses it), and a
-     * `blocks` layout is filled by the job, which keeps the layout (parity slice 10, `PlaceholderFiller`).
+     * Mapping types the engine reads nothing for: a `blocks` layout is filled by the job, which keeps the layout
+     * (parity slice 10, `PlaceholderFiller`).
      */
-    private const LATER = ['reference', 'blocks'];
+    private const LATER = ['blocks'];
 
     /** Alt text is at most this many characters (EmDash's `MAX_ALT_LENGTH`). */
     public const MAX_ALT_LENGTH = 1000;
@@ -223,7 +223,10 @@ final class TemplateEngine
                 continue;
             }
             $target = 'date' === $type && isset($mapping['output']) ? ['type' => 'text'] : null;
-            $result = ValueConverters::forMapping($mapping, $target, $ctx->timezone)($raw);
+            // A reference's items (parity slice 11, spec D1): `LinkResolver` looks them up before the plan.
+            $result = 'reference' === $type
+                ? ValueConverters::reference($mapping, 'post' === $t->entity() && 'post_parent' === $field)($raw)
+                : ValueConverters::forMapping($mapping, $target, $ctx->timezone)($raw);
             if (! $result['ok']) {
                 $out->addError($field, (string) ($result['code'] ?? ''), (string) ($result['message'] ?? ''));
                 continue;
