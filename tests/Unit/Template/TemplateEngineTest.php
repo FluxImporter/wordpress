@@ -117,6 +117,33 @@ final class TemplateEngineTest extends TestCase
         self::assertSame('A1', $padded->key);
     }
 
+    public function test_key_of_reads_the_key_as_map_does_without_the_filter(): void
+    {
+        $from = self::template([
+            'source' => ['format' => 'json', 'filter' => 'n > 9'],
+            'key' => ['from' => 'sku'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'sku']],
+        ]);
+        self::assertSame('A1', $this->engine->keyOf($from, self::record(['sku' => ' A1 ', 'n' => 1])));
+        self::assertSame('7', $this->engine->keyOf($from, self::record(['sku' => 7])));
+        self::assertNull($this->engine->keyOf($from, self::record(['sku' => '  '])));
+        self::assertNull($this->engine->keyOf($from, self::record(['name' => 'no key'])));
+        self::assertNull($this->engine->keyOf($from, self::record(['sku' => ['A1']])));
+
+        $expr = self::template([
+            'source' => ['format' => 'json'],
+            'key' => ['expr' => '"K-" & id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'id']],
+        ]);
+        self::assertSame('K-5', $this->engine->keyOf($expr, self::record(['id' => '5'])));
+        $failing = self::template([
+            'source' => ['format' => 'json'],
+            'key' => ['expr' => '$number("x")'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'id']],
+        ]);
+        self::assertNull($this->engine->keyOf($failing, self::record(['id' => '5'])));
+    }
+
     public function test_collects_every_error_in_template_order(): void
     {
         $t = self::template([

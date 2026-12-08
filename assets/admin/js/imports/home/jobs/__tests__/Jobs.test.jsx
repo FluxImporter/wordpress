@@ -1132,3 +1132,247 @@ describe( 'A link to one import', () => {
 		);
 	} );
 } );
+
+describe( 'Run again on the same file (WordPress Task 30)', () => {
+	const sourced = ( fields = {} ) =>
+		job( {
+			id: 5,
+			staged: true,
+			source: { kind: 'source', id: 's1' },
+			publish: false,
+			...fields,
+		} );
+
+	it( 'Run again on the same file starts a dry run', async () => {
+		let body = null;
+		const calls = answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+			'GET jobs/5': sourced( { template: { version: 1 } } ),
+			'POST jobs': ( request ) => {
+				body = request.data;
+				return Promise.resolve(
+					job( {
+						id: 9,
+						dryRun: true,
+						status: 'created',
+						read: 0,
+						counters: {},
+					} )
+				);
+			},
+			'POST jobs/9/run': job( {
+				id: 9,
+				dryRun: true,
+				status: 'completed',
+				more: false,
+				counters: { created: 0, updated: 0, unchanged: 3 },
+			} ),
+			'GET jobs/9/records?after=-1&limit=50': {
+				items: [],
+				hasMore: false,
+				total: 0,
+			},
+			'POST jobs/9/start': job( {
+				id: 10,
+				status: 'created',
+				dryRunOf: 9,
+			} ),
+			'POST jobs/10/run': job( {
+				id: 10,
+				status: 'completed',
+				more: false,
+			} ),
+		} );
+		render( <JobsTab list={ ready( [ sourced() ] ) } /> );
+
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Dry run the whole file of Products again',
+			} )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Dry run of Products',
+		} );
+		expect( body ).toEqual( {
+			sourceId: 's1',
+			reuseStaged: true,
+			dryRun: true,
+			templateId: 't1',
+			publish: false,
+			origin: 'wizard',
+		} );
+		await waitFor( () => expect( calls ).toContain( 'POST jobs/9/run' ) );
+		const run = within( dialog ).getByRole( 'button', {
+			name: 'Run import',
+		} );
+		await waitFor( () => expect( run ).toBeEnabled() );
+		fireEvent.click( run );
+		await waitFor( () => expect( calls ).toContain( 'POST jobs/10/run' ) );
+		expect( calls ).toContain( 'POST jobs/9/start' );
+	} );
+
+	it( 'is offered only once an import ended and while its file is the latest fetch', async () => {
+		answer( { 'GET jobs?dryRun=1': { items: [], total: 0 } } );
+		render(
+			<JobsTab
+				list={ ready( [
+					sourced( { id: 1, templateName: 'Ended' } ),
+					sourced( {
+						id: 2,
+						templateName: 'Failed',
+						status: 'failed',
+					} ),
+					sourced( {
+						id: 3,
+						templateName: 'Fetched since',
+						staged: false,
+					} ),
+					sourced( {
+						id: 4,
+						templateName: 'Running',
+						status: 'running',
+					} ),
+					job( { id: 6, templateName: 'Uploaded' } ),
+				] ) }
+			/>
+		);
+		const offered = screen
+			.queryAllByRole( 'button', { name: /^Dry run the whole file of/ } )
+			.map( ( b ) => b.getAttribute( 'aria-label' ) );
+		expect( offered ).toEqual( [
+			'Dry run the whole file of Ended again',
+			'Dry run the whole file of Failed again',
+		] );
+		await act( async () => {} );
+	} );
+
+	it( "runs a one-off import's own template again", async () => {
+		let body = null;
+		const template = { version: 1, source: { format: 'csv' } };
+		answer( {
+			'GET jobs?dryRun=1': { items: [], total: 0 },
+			'GET jobs/5': sourced( {
+				templateId: '',
+				templateName: null,
+				template,
+			} ),
+			'POST jobs': ( request ) => {
+				body = request.data;
+				return Promise.resolve(
+					job( {
+						id: 9,
+						dryRun: true,
+						status: 'completed',
+						more: false,
+					} )
+				);
+			},
+			'GET jobs/9/records?after=-1&limit=50': {
+				items: [],
+				hasMore: false,
+				total: 0,
+			},
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					sourced( { templateId: '', templateName: null } ),
+				] ) }
+			/>
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Dry run the whole file of One-off import again',
+			} )
+		);
+		await screen.findByRole( 'dialog' );
+		expect( body ).toEqual( {
+			sourceId: 's1',
+			reuseStaged: true,
+			dryRun: true,
+			template,
+			publish: false,
+			origin: 'wizard',
+		} );
+	} );
+
+	it( 'says when the file is no longer stored, and reads the list again', async () => {
+		const list = ready( [ sourced() ] );
+		answer( {
+			'GET jobs?dryRun=1': { items: [], total: 0 },
+			'GET jobs/5': sourced(),
+			'POST jobs': () =>
+				Promise.reject( {
+					code: 'no_staged_file',
+					message:
+						'The source "Feed" has no staged file to run again; fetch it first',
+					data: { status: 409 },
+				} ),
+		} );
+		render( <JobsTab list={ list } /> );
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Dry run the whole file of Products again',
+			} )
+		);
+		expect(
+			await screen.findByText(
+				'The file from the last fetch is no longer stored. Fetch the source again, then run the import.'
+			)
+		).toBeInTheDocument();
+		expect( list.refresh ).toHaveBeenCalled();
+		expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument();
+	} );
+
+	it( 'says no record has the key, and offers no Resume', async () => {
+		const dry = job( {
+			id: 7,
+			dryRun: true,
+			status: 'failed',
+			read: 3,
+			counters: {},
+			onlyKey: 'KN9',
+			error: {
+				code: 'KEY_NOT_FOUND',
+				message: 'No record in the file has the key "KN9"',
+			},
+		} );
+		answer( {
+			'GET jobs?dryRun=1': { items: [ dry ], hasMore: false, total: 1 },
+			'GET jobs/7/records?after=-1&limit=50': {
+				items: [],
+				hasMore: false,
+				total: 0,
+			},
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( {
+						id: 5,
+						status: 'failed',
+						error: dry.error,
+						counters: {},
+					} ),
+				] ) }
+			/>
+		);
+		expect(
+			screen.queryByRole( 'button', { name: /^Resume/ } )
+		).not.toBeInTheDocument();
+		fireEvent.click( await screen.findByText( 'Dry runs: 1' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'View plan of Products' } )
+		);
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Dry run of Products',
+		} );
+		expect( dialog ).toHaveTextContent(
+			'No record in the file has this key, so nothing was imported. A file from a paged feed may hold only some of its pages.'
+		);
+		expect(
+			within( dialog ).getByRole( 'button', { name: 'Run import' } )
+		).toBeDisabled();
+		await act( async () => {} );
+	} );
+} );

@@ -28,6 +28,53 @@ export const moreJobs = ( cursor ) =>
 	} );
 
 /**
+ * One job as `GET flux-importer/v1/jobs/{id}` reads it, with the template it ran.
+ *
+ * @param {number} id The job.
+ * @return {Promise<Object>} The job.
+ */
+export const getJob = ( id ) =>
+	apiFetch( { path: `${ NAMESPACE }/jobs/${ id }` } );
+
+/**
+ * A dry run: `POST flux-importer/v1/jobs`.
+ *
+ * @param {Object} body What to run, such as `rerunInput`'s.
+ * @return {Promise<Object>} The dry run, not yet stepped.
+ */
+export const createDryRun = ( body ) =>
+	apiFetch( { path: `${ NAMESPACE }/jobs`, method: 'POST', data: body } );
+
+/**
+ * The `POST jobs` body that dry runs an import's whole file again: its saved source's latest
+ * staged file (`reuseStaged`, WordPress Task 30; EmDash's `rerunInput`), with the saved
+ * template's latest revision (a re-run is how a fixed template is tried) or a one-off import's
+ * own template, and the import's publish choice. Its real run is the dry run's (Run import).
+ * Null for an import without a saved source.
+ *
+ * @param {Object} job The import, as `getJob` reads it.
+ * @return {?Object} The body.
+ */
+export function rerunInput( job ) {
+	const sourceId = 'source' === job.source?.kind ? job.source.id : null;
+	if ( ! sourceId ) {
+		return null;
+	}
+	const template =
+		'' === job.templateId
+			? { template: job.template }
+			: { templateId: job.templateId };
+	return {
+		sourceId,
+		reuseStaged: true,
+		dryRun: true,
+		...template,
+		publish: job.publish,
+		origin: 'wizard',
+	};
+}
+
+/**
  * One step of a job: `POST flux-importer/v1/jobs/{id}/run`.
  *
  * @param {number} id The job.

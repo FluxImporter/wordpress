@@ -43,7 +43,10 @@ final class LocalHttpServer
             var_export($required[1], true),
             var_export('HTTP_' . strtoupper(str_replace('-', '_', $required[0])), true),
         );
-        file_put_contents($dir . '/router.php', '<?php ' . $check . sprintf(
+        file_put_contents($dir . '/router.php', '<?php ' . sprintf(
+            'file_put_contents(%s, ".", FILE_APPEND); ',
+            var_export($dir . '/hits', true),
+        ) . $check . sprintf(
             'usleep(%d); foreach (%s as $n => $v) { header($n . ": " . $v); } '
             . '$b = file_get_contents(%s); if (0 === %d) { echo $b; return true; } '
             . 'header("Content-Length: " . strlen($b)); while (ob_get_level() > 0) { ob_end_flush(); } '
@@ -120,6 +123,16 @@ final class LocalHttpServer
     public function serve(string $body): void
     {
         file_put_contents($this->dir . '/body', $body);
+    }
+
+    /**
+     * How many requests the server has answered (`start()`'s server only).
+     */
+    public function hits(): int
+    {
+        clearstatcache(true, $this->dir . '/hits');
+
+        return is_file($this->dir . '/hits') ? (int) filesize($this->dir . '/hits') : 0;
     }
 
     public function stop(): void

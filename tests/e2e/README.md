@@ -84,7 +84,12 @@ problem and Run import stays disabled. It then gives a schedule a webhook trigge
 the reopened dialog shows the URL without the token. With `curl` (no login), a wrong and a missing token get the same
 401, the token with a JSON body gets 202 and a second call 429 with `Retry-After`; the tick then runs one job (2
 created). The paused schedule answers 429 until the minute is over, then 409 `schedule_paused`; resumed, with a real
-import of its template unfinished, it answers 409 `schedule_busy` and nothing is queued. It then fetches the feed with semicolons
+import of its template unfinished, it answers 409 `schedule_busy` and nothing is queued. It then imports a saved
+source's fetch of 3 records, gives the feed a fourth, and on the Jobs tab (at 1280 and 390 px) uses "Dry run the whole
+file again" on the import's row: the dry run reads the staged 3 records, opens in its plan ("No changes"), and Run import
+imports it. A new fetch removes the button. Over REST, `onlyKey` re-imports the fourth record alone (1 created), a key
+no record has fails `KEY_NOT_FOUND`, which the plan says in words with Run import held, and `reuseStaged` on a real run
+is refused 400. It then fetches the feed with semicolons
 (`&sep=semicolon`) From a URL in the wizard, chooses Delimiter `;`, checks the
 saved source keeps it, saves and runs the template, then schedules it on that
 source and runs the schedule: its run reads the same 2 records (2 unchanged,

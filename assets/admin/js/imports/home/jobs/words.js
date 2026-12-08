@@ -166,6 +166,11 @@ export function refusal( name, e ) {
 				'Another import of this template is waiting, running or paused. Finish or cancel it first.',
 				'flux-importer'
 			);
+		case 'no_staged_file':
+			return __(
+				'The file from the last fetch is no longer stored. Fetch the source again, then run the import.',
+				'flux-importer'
+			);
 		case 'template_changed':
 			return __(
 				'The template changed after this dry run. Run a new dry run to see what the import would do now.',

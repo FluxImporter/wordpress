@@ -84,6 +84,28 @@ final class TemplateEngine
         return $result->ok && ! $result->undefined && true === $result->value;
     }
 
+    /**
+     * The record's key as `map()` reads it, trimmed, or null when it can't be read: its expression fails, or the value
+     * is not a scalar or is empty (EmDash's `recordKeyOf`, which a job's `onlyKey` compares). The filter is not asked.
+     */
+    public function keyOf(Template $t, mixed $record): ?string
+    {
+        $key = $t->key();
+        if (is_string($key['expr'] ?? null)) {
+            $result = $this->evaluate($t, 'key.expr', $key['expr'], $record);
+            if (! $result->ok) {
+                return null;
+            }
+            $raw = $result->undefined ? null : $result->value;
+        } else {
+            $raw = SourcePaths::resolve($record, (string) ($key['from'] ?? ''), $t->format());
+        }
+        $text = ValueConverters::scalarText($raw);
+        $trimmed = null === $text ? '' : ValueConverters::jsTrim($text);
+
+        return '' === $trimmed ? null : $trimmed;
+    }
+
     private function mapRecord(Template $t, mixed $record, MapContext $ctx): MappedRecord
     {
         $out = new MappedRecord();

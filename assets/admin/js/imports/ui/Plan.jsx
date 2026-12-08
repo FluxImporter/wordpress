@@ -150,12 +150,14 @@ export const isStopped = ( job ) =>
 
 /**
  * Whether the job stopped for a reason a resume can't cure: the source has too few records
- * (`minRecords`), so the same file fails the same way (EmDash's `FINAL_JOB_ERRORS`).
+ * (`minRecords`), or no record has the job's `onlyKey` (WordPress Task 30), so the same file
+ * fails the same way (EmDash's `FINAL_JOB_ERRORS`).
  *
  * @param {Object} job The job.
  * @return {boolean} Whether it did.
  */
-export const isFinal = ( job ) => 'TOO_FEW_RECORDS' === job?.error?.code;
+export const isFinal = ( job ) =>
+	[ 'TOO_FEW_RECORDS', 'KEY_NOT_FOUND' ].includes( job?.error?.code );
 
 /**
  * The lead of a dry run that stopped, by its status.
@@ -165,6 +167,12 @@ export const isFinal = ( job ) => 'TOO_FEW_RECORDS' === job?.error?.code;
  */
 function stoppedLead( job ) {
 	const n = job.read ?? 0;
+	if ( 'KEY_NOT_FOUND' === job.error?.code ) {
+		return __(
+			'No record in the file has this key, so nothing was imported. A file from a paged feed may hold only some of its pages.',
+			'flux-importer'
+		);
+	}
 	if ( isFinal( job ) ) {
 		return __(
 			'The source has fewer records than this import needs, so nothing was imported or removed.',
