@@ -96,3 +96,14 @@ drops the P6 refusal and checks where a reference may go. The wizard offers the 
 - [x] The Definition of done, the filtered runs, the multisite suite.
 - [x] PR "Parity slice 11: references and authors" with the acceptance list and the results; rebase on
   `origin/main` right before merging; merge with `--merge`.
+
+## Fix round 1 (review of #102)
+
+- [x] I1 (Ruling 58, spec D13): `post_author`, `post_parent` and `role` leave name matching and the AI answer; the Map
+  step's one-line note; the walk checks Author stays unmapped. `fields.js` `LOOKUPS`, `suggestable()`, `lookupNote()`;
+  `__tests__/suggest.test.js`.
+- [x] I2 (spec D14): `RecordPlanner::parentLoop()`; `ReferencesTest` and `TermsTest` loop tests (self and two-node, dry
+  run and real run).
+- [x] I3: the contract records WordPress's `reference` (emdash PR "Record how WordPress writes references").
+- [x] M1: key references compare exactly. M2 (part): lookups stop priming meta and term caches. M4: Parent's Match by
+  starts at Import key.
