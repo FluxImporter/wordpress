@@ -201,6 +201,52 @@ final class ReferencesTest extends TestCase
         self::assertSame('parent_loop', self::rows((int) $byId['id'])[0]->errors[0]['code'] ?? null, 'by ID too');
     }
 
+    public function test_the_dry_run_reads_the_parents_earlier_records_plan_as_the_real_run_writes_them(): void
+    {
+        $templateId = $this->saveTemplate('Pages', self::pages());
+        $this->import($templateId, $this->upload(self::HEADER . "IZ,Z,iz,,,\nIY,Y,iy,IZ,,\nIA,A,ia,,,\nIB,B,ib,,,\n"));
+        $z = self::postFor('IZ')->ID;
+        $y = self::postFor('IY')->ID;
+        self::assertSame($z, self::postFor('IY')->post_parent);
+
+        // Y moves to the top, then Z under Y: an inversion, not a loop. A goes under B, then B under A: a loop made by
+        // the feed itself, which only the second record closes. Each record is its own step of the dry run.
+        $feed = self::HEADER . "IY,Y,iy,,,\nIZ,Z,iz,IY,,\nIA,A,ia,IB,,\nIB,B,ib,IA,,\n";
+        [$dry, $real] = $this->stepByStep($templateId, $this->upload($feed));
+
+        $outcome = static fn (array $rows): array => array_map(
+            static fn (RecordRow $r): string => $r->errors[0]['code'] ?? (string) $r->action,
+            $rows,
+        );
+        self::assertSame(['update', 'update', 'update', 'parent_loop'], $outcome($dry), 'the dry run');
+        self::assertSame(['update', 'update', 'update', 'parent_loop'], $outcome($real), 'the real run agrees');
+        self::assertSame([0, $y], [self::postFor('IY')->post_parent, self::postFor('IZ')->post_parent]);
+        self::assertSame(self::postFor('IB')->ID, self::postFor('IA')->post_parent);
+        self::assertSame(0, self::postFor('IB')->post_parent);
+    }
+
+    /**
+     * A dry run taken one record per step, then its real run to the end: the rows of each.
+     *
+     * @return array{0: list<RecordRow>, 1: list<RecordRow>}
+     */
+    private function stepByStep(string $templateId, int $fileId): array
+    {
+        $dry = $this->call('POST', '/jobs', ['templateId' => $templateId, 'fileId' => $fileId, 'dryRun' => true]);
+        self::assertSame(201, $dry->get_status(), (string) wp_json_encode($dry->get_data()));
+        $id = (int) $dry->get_data()['id'];
+        $steps = 0;
+        do {
+            $step = self::runner()->step($id, 0.0);
+        } while ($step->more && ++$steps < 20);
+        self::assertSame('completed', $step->status);
+        $started = $this->call('POST', '/jobs/' . $id . '/start');
+        self::assertSame(201, $started->get_status(), (string) wp_json_encode($started->get_data()));
+        $real = $this->drive((int) $started->get_data()['id']);
+
+        return [self::rows($id), self::rows((int) $real['id'])];
+    }
+
     public function test_a_reference_needs_a_post_target_and_a_field_that_holds_ids(): void
     {
         $users = [

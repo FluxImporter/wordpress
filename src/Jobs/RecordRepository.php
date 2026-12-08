@@ -151,6 +151,47 @@ final class RecordRepository
     }
 
     /**
+     * The parents a dry run's rows from `$fromSeq` up to `$beforeSeq` plan to write (Ruling 60, I-N1): for each
+     * planned row of an existing entity with a change of `$field` to an ID or to none (0), `[entity ID, new parent]`,
+     * in record order.
+     * The real run has written them by then, so a dry run reads them over the site to answer as it will.
+     *
+     * @phpstan-impure
+     * @return list<array{0: int, 1: int}>
+     */
+    public function parentChanges(int $jobId, int $fromSeq, int $beforeSeq, string $field): array
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$t} WHERE job_id = %d AND seq >= %d AND seq < %d AND status = %s"
+            . ' AND entity_id IS NOT NULL AND changes LIKE %s ORDER BY seq ASC',
+            $jobId,
+            $fromSeq,
+            $beforeSeq,
+            RecordRow::PLANNED,
+            '%' . $this->wpdb->esc_like('"' . $field . '"') . '%',
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+        $out = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $decoded = self::decode($row);
+            foreach ($decoded->changes as $change) {
+                if (! is_array($change) || $field !== ($change['field'] ?? null) || null === $decoded->entityId) {
+                    continue;
+                }
+                // An empty parent is the top level; a post a dry run would create first has no ID yet.
+                $after = $change['after'] ?? null;
+                if (null === $after || is_int($after)) {
+                    $out[] = [$decoded->entityId, (int) $after];
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * The failed rows before `$beforeSeq` with no key (parity slice 8, spec M8): records whose key couldn't be read.
      * A row saved before fix round 1 kept an empty key in place of NULL, so both count.
      */

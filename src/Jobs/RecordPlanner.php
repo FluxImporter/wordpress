@@ -67,10 +67,18 @@ final class RecordPlanner
      * whose post the missing phase moved to the Trash is a `conflict`; and one the phase unpublished is published
      * again when `$publish`.
      *
+     * `$parents` is a dry run's planned parents by entity (`parentLoop()`).
+     *
+     * @param  array<int, int> $parents
      * @return Decision
      */
-    public function decide(Template $t, MappedRecord $mapped, ?RecordRow $prior = null, bool $publish = true): array
-    {
+    public function decide(
+        Template $t,
+        MappedRecord $mapped,
+        ?RecordRow $prior = null,
+        bool $publish = true,
+        array $parents = []
+    ): array {
         $entity = $t->entity() ?? 'post';
         $key = (string) $mapped->key;
         $existing = $this->writer->find($t, $key, true);
@@ -194,7 +202,7 @@ final class RecordPlanner
             is_array($listed) ? array_values(array_map('strval', $listed)) : null,
         );
         $decision['names'] = $names;
-        $loop = self::parentLoop($t, $entity, $existing, $values, $names);
+        $loop = self::parentLoop($t, $entity, $existing, $values, $names, $parents);
         if (null !== $loop) {
             // WordPress would store 0 in its place and say nothing (parity slice 11 fix round 1, I2).
             $decision['action'] = 'failed';
@@ -357,12 +365,22 @@ final class RecordPlanner
      * WordPress's `wp_check_post_hierarchy_for_loops` and `wp_check_term_hierarchy_for_loops` would store 0 instead,
      * so the record would say one parent and the site hold another. Only a mapping the update writes is checked.
      *
+     * `$parents` lays a dry run's planned parents over the site's (Ruling 60, I-N1), so the dry run reads the hierarchy
+     * as the real run, which writes record by record, will find it at this record.
+     *
      * @param  array<string, mixed> $values
      * @param  list<string>         $names
+     * @param  array<int, int>      $parents
      * @return array{field: string, code: string, message: string}|null
      */
-    private static function parentLoop(Template $t, string $entity, int $existing, array $values, array $names): ?array
-    {
+    private static function parentLoop(
+        Template $t,
+        string $entity,
+        int $existing,
+        array $values,
+        array $names,
+        array $parents = []
+    ): ?array {
         $field = match ($entity) {
             'post' => 'post_parent',
             'term' => 'parent',
@@ -390,7 +408,10 @@ final class RecordPlanner
                         ),
                 ];
             }
-            if ('post' === $entity) {
+            if (array_key_exists($at, $parents)) {
+                // A parent an earlier record of this dry run plans to write (Ruling 60, I-N1).
+                $at = $parents[$at];
+            } elseif ('post' === $entity) {
                 $at = (int) wp_get_post_parent_id($at);
             } else {
                 $term = get_term($at, $taxonomy);
