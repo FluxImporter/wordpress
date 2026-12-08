@@ -162,15 +162,10 @@ final class TemplateValidator
             if ('acf' === $parsed->kind && ! $this->site->acfActive()) {
                 $problems[] = new Problem($path, 'Advanced Custom Fields is not active');
             }
-            if (
-                'user' === $entity && in_array($parsed->kind, ['meta', 'acf'], true)
-                && $this->site->isCapabilityMeta($parsed->name)
-            ) {
-                // Ruling 59: a feed never grants roles or capabilities through a meta key.
-                $problems[] = new Problem($path, sprintf(
-                    '"%s" holds a user\'s roles and capabilities, so an import can\'t write it; map the role to role',
-                    $parsed->name,
-                ), FieldTarget::CAPABILITY_META);
+            // Rulings 59, 60: a key is stored as written, and a feed never grants roles or capabilities through it.
+            $keyProblem = FieldTarget::metaKeyProblem($entity, $parsed, [$this->site, 'isCapabilityMeta']);
+            if (null !== $keyProblem) {
+                $problems[] = new Problem($path, $keyProblem['message'], $keyProblem['code']);
             }
             $type = (string) ($mapping['type'] ?? '');
             if ('post_thumbnail' === $key && 'post' === $entity && ! $this->site->supportsThumbnails($postType)) {

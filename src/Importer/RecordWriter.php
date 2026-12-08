@@ -6,6 +6,7 @@ namespace FluxImporter\Importer;
 
 use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Destination\FindExistingPostFilter;
+use FluxImporter\Destination\JournaledFieldInterface;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Jobs\Fingerprints;
 use FluxImporter\Jobs\JobRunner;
@@ -122,17 +123,24 @@ final class RecordWriter
             if (! $parsed instanceof FieldTarget) {
                 return ImportResult::failed(sprintf('%s: invalid_target: %s', $field, $parsed), $warnings);
             }
-            if (
-                'user' === $entity && ('meta' === $parsed->kind || 'acf' === $parsed->kind)
-                && WordPressSite::capabilityMeta($parsed->name)
-            ) {
-                // Ruling 59: never, even for a stored template that predates the check; nothing is written.
-                return ImportResult::failed(sprintf(
-                    '%s: %s: "%s" holds a user\'s roles and capabilities, so an import can\'t write it',
-                    $field,
-                    FieldTarget::CAPABILITY_META,
-                    $parsed->name,
-                ), $warnings);
+            // Rulings 59, 60: never, even for a stored template that predates the check; nothing is written.
+            $keyProblem = FieldTarget::metaKeyProblem($entity, $parsed, [WordPressSite::class, 'capabilityMeta']);
+            $destination = 'prefix' === $parsed->kind ? ($prefixes[(string) $parsed->prefix] ?? null) : null;
+            if (null === $keyProblem && 'user' === $entity && $destination instanceof JournaledFieldInterface) {
+                // The meta keys a destination says it stores are judged too.
+                foreach ($destination->metaKeys($entity, $parsed->name) as $metaKey) {
+                    $keyProblem ??= FieldTarget::metaKeyProblem(
+                        $entity,
+                        FieldTarget::meta((string) $metaKey),
+                        [WordPressSite::class, 'capabilityMeta'],
+                    );
+                }
+            }
+            if (null !== $keyProblem) {
+                return ImportResult::failed(
+                    sprintf('%s: %s: %s', $field, $keyProblem['code'], $keyProblem['message']),
+                    $warnings,
+                );
             }
             if ('core' === $parsed->kind) {
                 $core[$parsed->name] = $value;

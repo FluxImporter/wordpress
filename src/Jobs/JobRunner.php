@@ -119,6 +119,14 @@ final class JobRunner
 
     private readonly LinkResolver $links;
 
+    /**
+     * A dry run's planned parents, gathered as its records are decided and read again from its rows at the start of
+     * each step (Ruling 60, I-N1): the job, the seq read up to, and each entity's planned parent.
+     *
+     * @var array{job: int, through: int, parents: array<int, int>}|null
+     */
+    private ?array $plannedParents = null;
+
     /** @var array<int, list<array<string, mixed>>> Each job's block layout, parsed once (parity slice 10, spec B3). */
     private array $layouts = [];
 
@@ -764,6 +772,7 @@ final class JobRunner
     private function run(array $job, string $holder, float $seconds, float $startedAt): JobProgress
     {
         $id = (int) $job['id'];
+        $this->plannedParents = null;
         if ('created' === $job['status']) {
             $started = ['status' => 'running', 'started_at' => gmdate('Y-m-d H:i:s')];
             if (! $this->jobs->update($id, $started, $holder, ['created'])) {
@@ -1310,7 +1319,8 @@ final class JobRunner
         if ($mapped->failed()) {
             return $unmapped();
         }
-        $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish']);
+        $parents = $this->plannedParents($job, $template, $seq);
+        $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish'], $parents);
         if (! $job['dryRun'] && null !== $media && in_array($plan['action'], ['create', 'update'], true)) {
             // The provisional plan writes: download what waits, then plan again with the attachments (EmDash's
             // order). A dry run never downloads.
@@ -1332,7 +1342,7 @@ final class JobRunner
                 $again = true;
             }
             if ($again) {
-                $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish']);
+                $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish'], $parents);
             }
         }
         $warnings = array_merge($mapped->warnings, $plan['warnings']);
@@ -1487,6 +1497,39 @@ final class JobRunner
             [],
             $warnings,
         ), $status);
+    }
+
+    /**
+     * The parents earlier records of a dry run plan to write, by entity (Ruling 60, I-N1), so its loop check reads the
+     * hierarchy the real run will have reached at this record. Empty for a real run, which has written them, and for a
+     * template that maps no parent. Kept for the step and topped up from the job's rows, so a dry run split over many
+     * steps (or requests) reads them all.
+     *
+     * @param  array<string, mixed> $job
+     * @return array<int, int>
+     */
+    private function plannedParents(array $job, Template $template, int $seq): array
+    {
+        $field = match ($template->entity()) {
+            'post' => 'post_parent',
+            'term' => 'parent',
+            default => null,
+        };
+        if (! $job['dryRun'] || null === $field || ! array_key_exists($field, $template->fields())) {
+            return [];
+        }
+        $id = (int) $job['id'];
+        $overlay = $this->plannedParents;
+        if (null === $overlay || $id !== $overlay['job'] || $overlay['through'] > $seq) {
+            $overlay = ['job' => $id, 'through' => 0, 'parents' => []];
+        }
+        foreach ($this->records->parentChanges($id, $overlay['through'], $seq, $field) as [$entity, $parent]) {
+            $overlay['parents'][$entity] = $parent;
+        }
+        $overlay['through'] = $seq;
+        $this->plannedParents = $overlay;
+
+        return $overlay['parents'];
     }
 
     /**

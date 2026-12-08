@@ -92,8 +92,10 @@ final class WordPressSite implements SiteInterface
     }
 
     /**
-     * `isCapabilityMeta()` for callers without a site (the writer's own check, Ruling 59): the key folded as the meta
-     * column compares it, then asked of the database itself, whose collation decides which stored key it would write.
+     * `isCapabilityMeta()` for callers without a site (the writer's own check, Rulings 59, 60): the key as WordPress
+     * stores it, folded (`FieldTarget::isCapabilityKey()`), then compared by the database itself, whose collation
+     * decides which stored key it would write, with exactly the keys that hold roles: the base prefix's and, for a key
+     * that names a site ID, that site's. A plugin's own `wp_myplugin_capabilities` is no such key.
      */
     public static function capabilityMeta(string $key): bool
     {
@@ -103,20 +105,15 @@ final class WordPressSite implements SiteInterface
         if (FieldTarget::isCapabilityKey($key, $prefix)) {
             return true;
         }
-        $like = $wpdb->esc_like($prefix);
-        $key = rtrim($key, ' ');
-        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a comparison, no table
-        $hit = $wpdb->get_var($wpdb->prepare(
-            'SELECT %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s',
-            $key,
-            $like . 'capabilities',
-            $key,
-            $like . '%\\_capabilities',
-            $key,
-            $like . 'user\\_level',
-            $key,
-            $like . '%\\_user\\_level',
-        ));
+        $exact = [$prefix . 'capabilities', $prefix . 'user_level'];
+        $site = FieldTarget::siteOfKey($key, $prefix);
+        if (null !== $site) {
+            $exact[] = $prefix . $site . '_capabilities';
+            $exact[] = $prefix . $site . '_user_level';
+        }
+        $in = implode(', ', array_fill(0, count($exact), '%s'));
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- a comparison, no table; one %s a key
+        $hit = $wpdb->get_var($wpdb->prepare("SELECT %s IN ({$in})", FieldTarget::storedKey($key), ...$exact));
         // phpcs:enable
 
         return '1' === (string) $hit;

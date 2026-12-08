@@ -194,6 +194,8 @@ final class NetworkUsersTest extends TestCase
             $wpdb->get_blog_prefix($this->site) . 'capabilities',
             $wpdb->base_prefix . 'capabilities',
             $wpdb->get_blog_prefix($this->site + 1000) . 'user_level',
+            // As WordPress stores it: the backslash goes (Ruling 60).
+            $wpdb->get_blog_prefix($this->site) . '\\capabilities',
         ];
         self::assertSame($wpdb->base_prefix . $this->site . '_capabilities', $keys[0]);
         foreach ($keys as $i => $key) {

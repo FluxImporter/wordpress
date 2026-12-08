@@ -104,6 +104,27 @@ final class TermsTest extends TestCase
         self::assertSame(['parent_loop', 'parent_loop'], array_map(static fn ($r): ?string => $r->errors[0]['code'] ?? null, $dry), 'the dry run agrees');
     }
 
+    public function test_the_dry_run_reads_the_parents_earlier_records_plan(): void
+    {
+        $templateId = $this->saveTemplate('Categories', self::template());
+        $this->import($templateId, $this->upload("sku,name,parent\nTZ,Inv Z,\nTY,Inv Y,Inv Z\nTA,Inv A,\nTB,Inv B,\n"));
+        $y = self::termNamed('Inv Y')->term_id;
+
+        $feed = "sku,name,parent\nTY,Inv Y,\nTZ,Inv Z,Inv Y\nTA,Inv A,Inv B\nTB,Inv B,Inv A\n";
+        $dry = $this->dryRun($templateId, $this->upload($feed));
+        $started = $this->call('POST', '/jobs/' . $dry['id'] . '/start');
+        $real = $this->drive((int) $started->get_data()['id']);
+
+        $outcome = static fn (array $rows): array => array_map(
+            static fn ($r): string => $r->errors[0]['code'] ?? (string) $r->action,
+            $rows,
+        );
+        self::assertSame(['update', 'update', 'update', 'parent_loop'], $outcome(self::rows((int) $dry['id'])));
+        self::assertSame(['update', 'update', 'update', 'parent_loop'], $outcome(self::rows((int) $real['id'])));
+        self::assertSame([0, $y], [self::termNamed('Inv Y')->parent, self::termNamed('Inv Z')->parent]);
+        self::assertSame(self::termNamed('Inv B')->term_id, self::termNamed('Inv A')->parent);
+    }
+
     private static function term(string $name, string $slug, int $parent = 0): int
     {
         $made = wp_insert_term($name, 'category', ['slug' => $slug, 'parent' => $parent]);

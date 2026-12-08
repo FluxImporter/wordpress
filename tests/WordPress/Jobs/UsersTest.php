@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Jobs;
 
+use FluxImporter\Destination\JournaledFieldInterface;
+use FluxImporter\Destination\PrefixedFieldInterface;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\TermResolver;
@@ -29,11 +31,12 @@ final class UsersTest extends TestCase
         add_role('flux_user_editor', 'Flux user editor', ['read' => true, 'edit_users' => true]);
         add_role('flux_networker', 'Flux networker', ['read' => true, 'manage_network_plugins' => true]);
         add_role('flux_reader', 'Flux reader', ['read' => true, 'edit_users' => false]);
+        add_role('flux_installer', 'Flux installer', ['read' => true, 'install_plugins' => true]);
     }
 
     protected function tearDown(): void
     {
-        foreach (['flux_manager', 'flux_user_editor', 'flux_networker', 'flux_reader'] as $role) {
+        foreach (['flux_manager', 'flux_user_editor', 'flux_networker', 'flux_reader', 'flux_installer'] as $role) {
             remove_role($role);
         }
         $this->removeTempFiles();
@@ -77,11 +80,12 @@ final class UsersTest extends TestCase
 
     public function test_roles_that_manage_users_or_the_network_are_refused(): void
     {
-        $csv = "sku,role\nflux-w1,flux_user_editor\nflux-w2,flux_networker\nflux-w3,flux_reader\nflux-w4,editor\n";
+        $csv = "sku,role\nflux-w1,flux_user_editor\nflux-w2,flux_networker\nflux-w3,flux_reader\nflux-w4,editor\n"
+            . "flux-w5,flux_installer\n";
 
         $job = $this->import($this->saveTemplate('Members', self::template()), $this->upload($csv));
 
-        self::assertSame([2, 2], [$job['counters']['created'], $job['counters']['failed']]);
+        self::assertSame([2, 3], [$job['counters']['created'], $job['counters']['failed']]);
         $rows = self::rows((int) $job['id']);
         self::assertSame(['role_not_allowed', 'role_not_allowed'], [$rows[0]->errors[0]['code'] ?? null, $rows[1]->errors[0]['code'] ?? null]);
         self::assertSame(
@@ -89,6 +93,7 @@ final class UsersTest extends TestCase
             $rows[0]->errors[0]['message'],
         );
         self::assertStringContainsString('(manage_network_plugins)', $rows[1]->errors[0]['message']);
+        self::assertStringContainsString('(install_plugins)', $rows[4]->errors[0]['message'] ?? '', 'a role that runs code');
         self::assertFalse(get_user_by('login', 'flux-w1'));
         self::assertInstanceOf(WP_User::class, get_user_by('login', 'flux-w3'), 'a capability set to false grants nothing');
     }
@@ -138,6 +143,102 @@ final class UsersTest extends TestCase
         self::assertSame('failed', $result->status);
         self::assertStringStartsWith('meta:' . $key . ': capability_meta: ', (string) $result->error);
         self::assertSame($users, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}"), 'nothing is written');
+    }
+
+    public function test_a_key_with_a_backslash_is_judged_as_stored(): void
+    {
+        global $wpdb;
+        $template = self::template();
+        $template['fields']['meta:' . $wpdb->base_prefix . '\capabilities'] = ['type' => 'json', 'expr' => '{"administrator": true}'];
+        $created = $this->call('POST', '/templates', ['name' => 'Caps slash', 'template' => $template]);
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+        self::assertSame(
+            ['fields.meta:' . $wpdb->base_prefix . '\capabilities: "' . $wpdb->base_prefix . '\capabilities" would be '
+                . 'stored as "' . $wpdb->base_prefix . 'capabilities": WordPress removes backslashes from meta keys; '
+                . 'write it without them'],
+            $created->get_data()['check']['problems'],
+        );
+
+        $users = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}");
+        $crm = new class () implements PrefixedFieldInterface {
+            /** @var list<string> */
+            public array $written = [];
+
+            public function entityTypes(): array
+            {
+                return ['user'];
+            }
+
+            public function write(string $entity, int $id, string $name, mixed $value): void
+            {
+                $this->written[] = $name;
+            }
+        };
+        foreach (
+            [
+                'meta:' . $wpdb->base_prefix . '\capabilities' => 'meta_key_backslash',
+                'meta:' . $wpdb->base_prefix . '\\\\user_level' => 'meta_key_backslash',
+                'acf:' . $wpdb->base_prefix . '\capabilities' => 'meta_key_backslash',
+                'crm:' . $wpdb->base_prefix . 'capabilities' => 'capability_meta',
+                'crm:' . $wpdb->base_prefix . '\capabilities' => 'meta_key_backslash',
+            ] as $key => $code
+        ) {
+            $result = $this->writeUser($key, ['crm' => $crm]);
+            self::assertSame('failed', $result->status, $key);
+            self::assertStringStartsWith($key . ': ' . $code . ': ', (string) $result->error, $key);
+        }
+        // A destination that names the meta keys it stores is judged by them too.
+        $journaled = new class ($wpdb->base_prefix) implements JournaledFieldInterface {
+            public function __construct(private readonly string $base)
+            {
+            }
+
+            public function entityTypes(): array
+            {
+                return ['user'];
+            }
+
+            public function metaKeys(string $entity, string $name): array
+            {
+                return [$this->base . 'capabilities'];
+            }
+
+            public function write(string $entity, int $id, string $name, mixed $value): void
+            {
+            }
+        };
+        $result = $this->writeUser('perm:level', ['perm' => $journaled]);
+        self::assertStringStartsWith('perm:level: capability_meta: ', (string) $result->error);
+        self::assertSame($users, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}"), 'nothing is written');
+        self::assertSame([], $crm->written, 'the destination is never asked');
+
+        // A plugin's own key that only looks like one holds no roles, and is written.
+        $result = $this->writeUser('meta:' . $wpdb->base_prefix . 'myplugin_capabilities', []);
+        self::assertSame('created', $result->status, (string) $result->error);
+    }
+
+    /**
+     * Writes a new user through `RecordWriter` with one extra mapped key, as a stored template would.
+     *
+     * @param array<string, PrefixedFieldInterface> $prefixes
+     */
+    private function writeUser(string $key, array $prefixes): \FluxImporter\Importer\ImportResult
+    {
+        static $n = 0;
+        $login = 'flux-s' . ++$n;
+        $template = self::template();
+        unset($template['fields']['role']);
+        $template['fields'][$key] = ['type' => 'json', 'expr' => '{"administrator": true}'];
+        $mapped = new MappedRecord();
+        $mapped->key = $login;
+        $mapped->fields = ['user_login' => $login, 'user_email' => $login . '@example.test', $key => ['administrator' => true]];
+
+        return (new RecordWriter(new TermResolver(), $prefixes))->write(
+            Template::fromValidated(JsonValue::decode((string) wp_json_encode($template))),
+            $mapped,
+            null,
+            new MapContext(),
+        );
     }
 
     public function test_an_existing_user_is_never_promoted(): void

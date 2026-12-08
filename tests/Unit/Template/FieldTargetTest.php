@@ -58,6 +58,35 @@ final class FieldTargetTest extends TestCase
         self::assertFalse(FieldTarget::validForSomeEntity('woo:x', []));
     }
 
+    public function test_a_key_is_judged_as_wordpress_stores_it(): void
+    {
+        $prefixes = ['crm' => self::destination(['user', 'post'])];
+        $caps = static fn (string $key): bool => FieldTarget::isCapabilityKey($key, 'wp_');
+        $problem = static function (string $key, string $entity) use ($prefixes, $caps): ?string {
+            $target = FieldTarget::parse($key, $entity, $prefixes);
+            self::assertInstanceOf(FieldTarget::class, $target, $key);
+
+            return FieldTarget::metaKeyProblem($entity, $target, $caps)['code'] ?? null;
+        };
+
+        self::assertSame('wp_capabilities', FieldTarget::storedKey('wp_\capabilities'));
+        self::assertSame('wp_\capabilities', FieldTarget::storedKey('wp_\\\capabilities'), 'one level is removed');
+        self::assertTrue(FieldTarget::isCapabilityKey('wp_\capabilities', 'wp_'), 'as stored');
+        self::assertSame('meta_key_backslash', $problem('meta:wp_\capabilities', 'user'));
+        self::assertSame('meta_key_backslash', $problem('meta:wp_\\\capabilities', 'user'), 'a double backslash');
+        self::assertSame('meta_key_backslash', $problem('acf:wp_\user_level', 'user'));
+        self::assertSame('meta_key_backslash', $problem('crm:wp_\capabilities', 'user'), 'a registered destination');
+        self::assertSame('meta_key_backslash', $problem('meta:price\_old', 'post'), 'any meta key is stored as written');
+        self::assertSame('capability_meta', $problem('meta:wp_capabilities', 'user'));
+        self::assertSame('capability_meta', $problem('acf:wp_2_capabilities', 'user'));
+        self::assertSame('capability_meta', $problem('crm:wp_user_level', 'user'));
+        self::assertNull($problem('meta:wp_myplugin_capabilities', 'user'), 'a plugin\'s own key holds no roles');
+        self::assertNull($problem('crm:wp_capabilities', 'post'), 'a post grants nothing');
+        self::assertNull($problem('crm:notes\x', 'post'), 'a destination on a post keeps its own rules');
+        self::assertSame(12, FieldTarget::siteOfKey('WP_12_whatever', 'wp_'));
+        self::assertNull(FieldTarget::siteOfKey('wp_x_capabilities', 'wp_'));
+    }
+
     /**
      * @param list<string> $entities
      */
