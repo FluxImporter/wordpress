@@ -12,6 +12,9 @@ use RecursiveIteratorIterator;
  * Every runtime dependency ships scoped into `FluxImporter\Vendor\` (Strauss, `composer.json` "extra"), so another
  * plugin's copy of league/commonmark, nette/utils or the rest can't be served to us, or ours to it. Fails when
  * `composer install` ran without its scripts, or a new runtime dependency isn't in Strauss's list.
+ *
+ * `bin/check-zip.sh` runs it against the unpacked release zip too, by naming the zip's plugin folder in
+ * `FLUX_IMPORTER_PACKAGE_ROOT`.
  */
 final class ShippedDependenciesTest extends TestCase
 {
@@ -21,7 +24,9 @@ final class ShippedDependenciesTest extends TestCase
 
     private static function root(): string
     {
-        return dirname(__DIR__, 2);
+        $package = getenv('FLUX_IMPORTER_PACKAGE_ROOT');
+
+        return is_string($package) && '' !== $package ? rtrim($package, '/') : dirname(__DIR__, 2);
     }
 
     public function test_every_runtime_package_autoloads_under_the_plugin_namespace(): void

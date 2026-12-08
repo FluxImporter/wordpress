@@ -1,0 +1,140 @@
+=== Flux Importer ===
+Contributors: REPLACE-WITH-WPORG-USERNAME
+Tags: import, csv, json, xml, scheduled import
+Requires at least: 6.5
+Tested up to: 7.2
+Requires PHP: 8.1
+Stable tag: 0.1.0
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Import CSV, JSON, XML and Excel files, and live URL feeds, into posts, pages, users and terms. Preview a dry run, schedule it, roll it back.
+
+== Description ==
+
+Flux Importer brings data from files and APIs into WordPress. A wizard maps the source's fields to WordPress fields, a dry run shows what would change before anything is written, and every import can be rolled back.
+
+**Sources**
+
+* Upload CSV (any delimiter), JSON, JSON Lines, XML or Excel (XLSX) files.
+* Fetch a URL feed, with a saved header or token for APIs that need one, and page through APIs that split their results.
+* Save sources and reuse them in templates and schedules.
+
+**Destinations**
+
+* Posts, pages and any public post type, with custom fields, taxonomies, authors, parents and dates.
+* Users, with a role (a role that could take over the site is refused), and taxonomy terms.
+* Images and files from URLs, as featured images, in the content, or in custom fields.
+* Content as HTML, Markdown or plain text, sanitised as WordPress sanitises post content, or built from a block pattern with placeholders.
+
+**Safe, repeatable imports**
+
+* A dry run plans every record first: what would be created, updated, left unchanged or fail, and why.
+* Each record has a key, so running the same file again updates what changed and leaves the rest alone.
+* Record rules filter records and decide what happens to existing entries. Entries that disappear from the source can be moved to the Trash or unpublished, with a limit that stops an empty feed from removing everything.
+* Roll back any import: it restores what it changed and removes what it created.
+* Every run keeps a log of each record, downloadable as CSV.
+
+**Schedules**
+
+* Run a saved template on a URL source every hour, day or week, or on a cron expression (times in UTC).
+* Runs work on shared hosting: they go in steps that fit the host's time limit, through WP-Cron, a real cron job calling a token-protected endpoint, or a webhook trigger from another system.
+* Email a run's summary to the addresses you enter, after every run or only when something fails.
+
+**More**
+
+* Optional AI help, with your own OpenAI or Anthropic key: suggested field mappings, and Detect with AI for what a source should import into.
+* Optional Agent access: AI agents can list templates and run imports through the WordPress Abilities API (WordPress 6.9 or later), always with a dry run first. It is off until an administrator turns it on.
+* Templates export as JSON and import on another site, including EmDash sites running Flux Importer for EmDash.
+* WP-CLI commands, and REST routes for administrators.
+* Works on multisite: each site keeps its own templates, sources, schedules and imports.
+* Developer hooks after each record and each run. See `HOOKS.md` in the plugin folder.
+
+== Installation ==
+
+1. In the admin, go to Plugins > Add New, search for "Flux Importer" and install it, or upload the zip under Plugins > Add New > Upload Plugin.
+2. Activate it. On a network, it can be activated for the whole network or site by site.
+3. Open Flux Importer > Imports and choose New import.
+
+Only administrators (users who can `manage_options`) see the plugin's screens and use its routes and commands.
+
+It needs PHP 8.1 or later with the mbstring extension, and the cURL extension for URL sources; almost every host has both.
+
+== Frequently Asked Questions ==
+
+= Which files can I import? =
+
+CSV, JSON, JSON Lines, XML and Excel (XLSX) files, up to your site's upload limit, from an upload or a URL.
+
+= Can I check an import before it writes anything? =
+
+Yes. Every import starts with a dry run, which plans each record and writes nothing. You run the import from its plan.
+
+= Can I undo an import? =
+
+Yes. Roll it back from the Jobs tab. A dry rollback first counts what it would restore, trash or delete.
+
+= Does it need a server process or a long time limit? =
+
+No. Imports and fetches run in short steps that fit a shared host's time limit, and schedules use WP-Cron. For exact timing on a busy or quiet site, call the plugin's cron endpoint from a real cron job instead.
+
+= Who receives schedule notifications? =
+
+Only the addresses an administrator enters in a schedule's Notifications setting. Nothing is sent when that list is empty.
+
+Privacy: a notification email names the source and its host, and can include values from the imported records, such as a failed record's key and its error message. Enter only addresses that may see that data.
+
+= What does the AI instructions setting change? =
+
+It is added to the prompt of Detect with AI, and of nothing else. Field mapping suggestions don't use it.
+
+= What do AI agents get access to? =
+
+Nothing until an administrator turns on Agent access on the Settings screen's Advanced tab; it is off by default and stays off after an upgrade. Turned on, the plugin registers its eight tools as abilities (WordPress 6.9 or later), and every call needs an administrator's credentials. An agent can't create or change templates, imports always start with a dry run, and an upgrade that changes the tools turns access off until it is turned on again. The REST route `flux-importer/v1/agent/<tool>` and the `wp flux-importer agent` command aren't covered by the setting: they need an administrator's login, or shell access to the site, anyway.
+
+= Does it work with EmDash? =
+
+Templates are the same format on both platforms. Export one from a WordPress site and import it on an EmDash site running Flux Importer for EmDash, or the other way round, then re-map the fields to the new site.
+
+= Is there a paid version? =
+
+Flux Importer Pro adds FTP, FTPS and SFTP sources, and SQL Server through Flux Relay. Everything described here works without it.
+
+== External services ==
+
+Flux Importer calls no service on its own: it sends no telemetry, checks no licence, and makes no request when it is activated. It connects only to the services below, and only once an administrator has set them up.
+
+= OpenAI =
+
+Used for AI field mapping suggestions, Detect with AI and Settings > AI > Test connection, and only after an administrator chooses OpenAI and adds an API key. A suggestion sends the source's field names and up to five sample records (values cut short); Detect with AI sends up to ten sample records with the source's field paths, and the site's post types and taxonomies. The request goes to `https://api.openai.com/v1`. Terms: https://openai.com/policies/services-agreement/ Privacy policy: https://openai.com/policies/privacy-policy/
+
+= Anthropic =
+
+The same calls and data as OpenAI, to `https://api.anthropic.com/v1`, and only after an administrator chooses Anthropic and adds an API key. Terms: https://www.anthropic.com/legal/commercial-terms Privacy policy: https://www.anthropic.com/legal/privacy
+
+= OpenAI-compatible endpoints =
+
+A developer can point the OpenAI provider at another OpenAI-compatible endpoint (for example a self-hosted model or a cloud provider's deployment) with the `flux_importer_ai_providers` filter. The calls and data above then go to that address instead, under that provider's terms and privacy policy.
+
+= URL sources and media URLs =
+
+The plugin fetches only the addresses an administrator enters: a URL source's address (and its next pages, on the same host, when paging is set up), and the image and file URLs a template maps from the imported records. The terms and privacy policy are those of the site you point it at. Credentials saved for a source are sent only to that source's host.
+
+== Source code ==
+
+The admin screens' JavaScript ships minified in `build/`. Its unminified sources are in `assets/admin/js/`, and `package.json` and `webpack.config.js` show how they are built (`npm install && npm run build`). The PHP libraries in `vendor-prefixed/` are league/commonmark and its dependencies, renamed into the `FluxImporter\Vendor\` namespace so they can't clash with other plugins' copies; the original sources are at https://github.com/thephpleague/commonmark.
+
+== Screenshots ==
+
+1. The Imports page: every run, with its status and what it changed.
+2. The New import wizard maps the source's fields to WordPress fields.
+3. A dry run's plan: what the import would create, update or leave alone, before anything is written.
+4. Schedules run a saved template on a URL source, and email a summary.
+5. Rolling back an import, after a dry rollback counts what it will undo.
+6. Settings: AI field mapping with your own key, and Agent access.
+
+== Changelog ==
+
+= 0.1.0 =
+
+* First release.

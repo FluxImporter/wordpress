@@ -1,0 +1,4425 @@
+# Copyright (C) 2026 
+# This file is distributed under the GPL-2.0-or-later.
+msgid ""
+msgstr ""
+"Project-Id-Version: Flux Importer 0.1.0\n"
+"Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/flux-importer\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"POT-Creation-Date: 2026-12-08T20:43:08+00:00\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"X-Generator: WP-CLI 2.12.0\n"
+"X-Domain: flux-importer\n"
+
+#. Plugin Name of the plugin
+#: fluximporter.php
+#: src/Admin/MenuRegistrar.php:19
+#: src/Agent/Abilities.php:61
+#: uninstall.php:36
+msgid "Flux Importer"
+msgstr ""
+
+#. Description of the plugin
+#: fluximporter.php
+msgid "Import data from APIs, files and more into WordPress posts, users and terms."
+msgstr ""
+
+#: src/Admin/ImportListColumn.php:59
+msgid "Last import"
+msgstr ""
+
+#: src/Admin/ImportListColumn.php:82
+msgid "Not imported"
+msgstr ""
+
+#. translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome.
+#. translators: 1: a number of records, with "+" when there are more, 2: a number of keys.
+#: src/Admin/ImportListColumn.php:92
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:428
+#, php-format,js-format
+msgid "%1$s · %2$s"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:66
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:278
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:167
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:231
+msgid "Import"
+msgstr ""
+
+#. translators: %d: how many days import logs are kept.
+#: src/Admin/ImportMetaBox.php:91
+#, php-format
+msgid "No import of this post is on record. Import logs are deleted after %d days."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: src/Admin/ImportMetaBox.php:102
+#, php-format
+msgid "Run by the schedule %s"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:108
+msgid "Record key"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:115
+msgid "Open the run log"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:132
+msgid "Sorry, you are not allowed to re-import posts."
+msgstr ""
+
+#. translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome.
+#: src/Admin/ImportMetaBox.php:244
+#, php-format
+msgid "Imported by a one-off import, last run %1$s · %2$s"
+msgstr ""
+
+#. translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome.
+#: src/Admin/ImportMetaBox.php:254
+#, php-format
+msgid "Imported by a deleted template, last run %1$s · %2$s"
+msgstr ""
+
+#. translators: 1: a template's name, 2: a time, such as "Today 10:14 UTC", 3: an outcome.
+#: src/Admin/ImportMetaBox.php:264
+#, php-format
+msgid "Imported by %1$s, last run %2$s · %3$s"
+msgstr ""
+
+#. translators: %s: a time such as "18:38".
+#: src/Admin/ImportMetaBox.php:288
+#: assets/admin/js/imports/ui/When.jsx:44
+#, php-format,js-format
+msgid "Today %s UTC"
+msgstr ""
+
+#. translators: %s: a time such as "18:38".
+#: src/Admin/ImportMetaBox.php:292
+#: assets/admin/js/imports/ui/When.jsx:48
+#, php-format,js-format
+msgid "Yesterday %s UTC"
+msgstr ""
+
+#. translators: 1: a date such as "24 Nov", 2: a time such as "18:38".
+#: src/Admin/ImportMetaBox.php:297
+#: assets/admin/js/imports/ui/When.jsx:18
+#, php-format,js-format
+msgid "%1$s %2$s UTC"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:306
+msgid "Writing"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:307
+#: src/Notifications/SummaryMessage.php:283
+msgid "Created"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:308
+#: src/Notifications/SummaryMessage.php:284
+msgid "Updated"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:309
+#: src/Notifications/SummaryMessage.php:285
+#: assets/admin/js/imports/home/jobs/words.js:89
+#: assets/admin/js/imports/home/jobs/words.js:101
+msgid "Unchanged"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:310
+#: src/Notifications/SummaryMessage.php:289
+#: assets/admin/js/imports/home/jobs/words.js:86
+msgid "Locked"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:311
+#: assets/admin/js/imports/home/jobs/words.js:83
+msgid "Conflict"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:312
+#: src/Notifications/SummaryMessage.php:287
+#: assets/admin/js/imports/home/jobs/words.js:25
+#: assets/admin/js/imports/home/jobs/words.js:77
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:20
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:110
+#: assets/admin/js/imports/ui/Plan.jsx:37
+msgid "Failed"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:313
+msgid "Planned"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:314
+#: assets/admin/js/imports/home/jobs/words.js:80
+msgid "Filtered"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:315
+msgid "Reverted"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:316
+#: src/Notifications/SummaryMessage.php:286
+msgid "Removed"
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:343
+msgid "Its template was deleted: start a new import to import this post again."
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:350
+msgid "Re-import needs a saved source, and this post came from an uploaded file. Start a new import instead."
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:356
+msgid "Dry runs this post's record from the source's last fetch. Nothing changes until you run the import."
+msgstr ""
+
+#: src/Admin/ImportMetaBox.php:367
+msgid "Re-import this post"
+msgstr ""
+
+#. translators: %s: why the dry run was refused.
+#: src/Admin/ImportMetaBox.php:390
+#, php-format
+msgid "The dry run could not start: %s"
+msgstr ""
+
+#: src/Admin/ImportsPageController.php:22
+#: src/Admin/SettingsPageController.php:21
+msgid "Flux Importer requires JavaScript. Please enable it in your browser."
+msgstr ""
+
+#: src/Admin/MenuRegistrar.php:18
+#: src/Admin/MenuRegistrar.php:31
+#: src/Admin/MenuRegistrar.php:32
+#: assets/admin/js/imports/home/Home.jsx:66
+#: assets/admin/js/imports/home/Home.jsx:98
+msgid "Imports"
+msgstr ""
+
+#: src/Admin/MenuRegistrar.php:40
+#: src/Admin/MenuRegistrar.php:41
+#: src/Admin/SettingsPageController.php:19
+msgid "Settings"
+msgstr ""
+
+#: src/Agent/Abilities.php:63
+msgid "Plan and run imports from saved templates, a dry run first. Each ability is a Flux Importer agent tool: flux-importer/dry-run is dry_run, and so on. Run the read-only ones with GET on wp-abilities/v1, the input in the input query parameter."
+msgstr ""
+
+#: src/Agent/ToolCatalog.php:162
+msgid "List import templates"
+msgstr ""
+
+#: src/Agent/ToolCatalog.php:163
+msgid "Read an import template"
+msgstr ""
+
+#: src/Agent/ToolCatalog.php:164
+msgid "Plan an import (dry run)"
+msgstr ""
+
+#: src/Agent/ToolCatalog.php:165
+msgid "Run a dry run for real"
+msgstr ""
+
+#: src/Agent/ToolCatalog.php:166
+msgid "Advance an import by one batch"
+msgstr ""
+
+#: src/Agent/ToolCatalog.php:167
+msgid "Read an import's status"
+msgstr ""
+
+#: src/Agent/ToolCatalog.php:168
+msgid "List import sources"
+msgstr ""
+
+#: src/Agent/ToolCatalog.php:169
+msgid "List scheduled imports"
+msgstr ""
+
+#: src/Core/SourceRegistry.php:31
+#: assets/admin/js/imports/home/jobs/words.js:48
+msgid "REST API"
+msgstr ""
+
+#: src/Core/SourceRegistry.php:33
+msgid "Connect to any REST API"
+msgstr ""
+
+#: src/Core/SourceRegistry.php:35
+#: src/Core/SourceRegistry.php:43
+msgid "Default Sources"
+msgstr ""
+
+#: src/Core/SourceRegistry.php:39
+msgid "File Upload"
+msgstr ""
+
+#: src/Core/SourceRegistry.php:41
+msgid "Upload a JSON, XML, or CSV file"
+msgstr ""
+
+#: src/Notifications/Notifier.php:300
+msgid "The email may not have been sent: sending was cut short"
+msgstr ""
+
+#: src/Notifications/Notifier.php:321
+msgid "The email could not be sent"
+msgstr ""
+
+#: src/Notifications/NotifySetting.php:26
+msgid "notify is { recipients, summary }"
+msgstr ""
+
+#: src/Notifications/NotifySetting.php:30
+msgid "notify.recipients is a list of email addresses"
+msgstr ""
+
+#. translators: %d: the most addresses a schedule emails.
+#: src/Notifications/NotifySetting.php:34
+#, php-format
+msgid "List at most %d recipients"
+msgstr ""
+
+#. translators: %s: what was given as an email address, in JSON.
+#: src/Notifications/NotifySetting.php:42
+#, php-format
+msgid "%s is not an email address"
+msgstr ""
+
+#. translators: %s: an email address.
+#: src/Notifications/NotifySetting.php:49
+#, php-format
+msgid "%s is listed twice"
+msgstr ""
+
+#: src/Notifications/NotifySetting.php:54
+msgid "notify.summary is \"always\", \"problems\" or \"off\""
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:74
+msgid "The import stopped before changing anything: the source had too few records."
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:79
+msgid "The import stopped: the source could not be read."
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:104
+#: src/Notifications/SummaryMessage.php:221
+msgid "the feed could not be fetched"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:105
+#: src/Notifications/SummaryMessage.php:222
+#: src/Notifications/SummaryMessage.php:363
+#: src/Notifications/SummaryMessage.php:364
+msgid "the source could not be read"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:106
+#: src/Notifications/SummaryMessage.php:223
+#: src/Schedules/PauseWords.php:43
+msgid "the source had too few records"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:107
+msgid "the import could not be started"
+msgstr ""
+
+#. translators: 1: the schedule's name, 2: a date and time in UTC.
+#: src/Notifications/SummaryMessage.php:115
+#, php-format
+msgid "%1$s stopped an import at %2$s."
+msgstr ""
+
+#. translators: 1: the schedule's name, 2: a date and time in UTC.
+#: src/Notifications/SummaryMessage.php:117
+#, php-format
+msgid "%1$s could not start an import at %2$s."
+msgstr ""
+
+#. translators: 1: what went wrong, 2: its error code.
+#: src/Notifications/SummaryMessage.php:123
+#, php-format
+msgid "Problem: %1$s (%2$s)."
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:125
+msgid "the import stopped with an unexpected error"
+msgstr ""
+
+#. translators: 1: the failures in a row that pause a schedule, 2: the failures so far.
+#: src/Notifications/SummaryMessage.php:136
+#, php-format
+msgid "It tries again at its next run. After %1$d failure in a row it pauses (%2$d so far)."
+msgid_plural "It tries again at its next run. After %1$d failures in a row it pauses (%2$d so far)."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a link to the Schedules tab.
+#: src/Notifications/SummaryMessage.php:150
+#, php-format
+msgid "Open the schedules: %s"
+msgstr ""
+
+#. translators: 1: the schedule's name, 2: the site's name, 3: the day of the run.
+#: src/Notifications/SummaryMessage.php:214
+#, php-format
+msgid "Import report: %1$s · %2$s · %3$s"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:224
+msgid "the schedule paused"
+msgstr ""
+
+#. translators: 1: the schedule's name, 2: the site's name, 3: what went wrong.
+#: src/Notifications/SummaryMessage.php:229
+#, php-format
+msgid "Import problem: %1$s · %2$s · %3$s"
+msgstr ""
+
+#. translators: %s: why the schedule paused, such as "its source was deleted".
+#: src/Notifications/SummaryMessage.php:240
+#, php-format
+msgid "The schedule paused itself: %s."
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:242
+msgid "It runs again once an administrator switches it on under Flux Importer → Imports → Schedules."
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:260
+msgid "completed"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:261
+#: assets/admin/js/imports/ui/Plan.jsx:27
+msgid "failed"
+msgid_plural "failed"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/Notifications/SummaryMessage.php:262
+msgid "cancelled"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:263
+msgid "stopped, too many entries were missing from the feed"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:264
+msgid "stopped, the feed was empty"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:265
+msgid "stopped, the source had too few records"
+msgstr ""
+
+#. translators: 1: the schedule's name, 2: a date and time in UTC, 3: how the run ended.
+#: src/Notifications/SummaryMessage.php:270
+#, php-format
+msgid "%1$s finished an import at %2$s: %3$s."
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:280
+msgid "Summary:"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:288
+msgid "Changed on the site, left alone"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:290
+#: assets/admin/js/imports/ui/Plan.jsx:38
+msgid "Filtered out"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:299
+#: assets/admin/js/imports/ui/Plan.jsx:408
+#: assets/admin/js/imports/ui/RecordCounts.jsx:77
+msgid "No changes"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:303
+msgid "Failed rows:"
+msgstr ""
+
+#. translators: %d: the record's position in the source, from 1.
+#: src/Notifications/SummaryMessage.php:307
+#, php-format
+msgid "record %d"
+msgstr ""
+
+#. translators: %d: how many more records failed.
+#: src/Notifications/SummaryMessage.php:314
+#, php-format
+msgid "and %d more"
+msgid_plural "and %d more"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a link to the import on the Jobs tab.
+#: src/Notifications/SummaryMessage.php:321
+#, php-format
+msgid "Open the import: %s"
+msgstr ""
+
+#. translators: %s: the source's name and host.
+#: src/Notifications/SummaryMessage.php:340
+#, php-format
+msgid "Source: %s"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:346
+msgid "none while the schedule is paused"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:348
+msgid "not scheduled"
+msgstr ""
+
+#. translators: %s: when the schedule runs next, in UTC.
+#: src/Notifications/SummaryMessage.php:351
+#, php-format
+msgid "Next run: %s"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:362
+msgid "the source had fewer records than this import needs"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:365
+msgid "the file for this import is no longer available"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:366
+msgid "the import settings no longer fit the site"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:367
+msgid "the import stopped after repeated unexpected errors"
+msgstr ""
+
+#: src/Notifications/SummaryMessage.php:371
+msgid "Error: the import stopped with an error."
+msgstr ""
+
+#. translators: %s: the error's code.
+#: src/Notifications/SummaryMessage.php:375
+#, php-format
+msgid "Error: the import stopped with an error (%s)."
+msgstr ""
+
+#. translators: 1: what went wrong, 2: the error's code.
+#: src/Notifications/SummaryMessage.php:382
+#, php-format
+msgid "Error: %1$s (%2$s)."
+msgstr ""
+
+#: src/Plugin.php:105
+msgid "Every five minutes (Flux Importer)"
+msgstr ""
+
+#. translators: %s: why the update stopped.
+#: src/Plugin.php:160
+#, php-format
+msgid "Flux Importer could not finish updating its database and will try again: %s"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:19
+msgid "its template was deleted"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:20
+msgid "its template changed after it was scheduled"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:21
+msgid "its source was deleted"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:22
+msgid "its source's address or credential changed"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:23
+msgid "the person who turned it on can no longer manage the site (manage_options)"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:27
+msgid "its template no longer fits the site"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:28
+msgid "its source's credential no longer exists"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:29
+msgid "its source's address cannot be fetched from the site"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:30
+msgid "the feed was larger than the site accepts"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:32
+msgid "the feed had more pages than its template's Most pages"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:33
+msgid "the feed's next page was on another host than its source"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:34
+msgid "the feed could not be fetched several times in a row"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:36
+msgid "the source could not be read several times in a row"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:37
+msgid "an import it ran failed"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:38
+msgid "an import it ran was cancelled"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:39
+msgid "an import it ran was rolled back"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:40
+msgid "too many entries were missing from the feed"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:41
+msgid "the feed was empty"
+msgstr ""
+
+#: src/Schedules/PauseWords.php:44
+msgid "for a reason this version does not know"
+msgstr ""
+
+#: uninstall.php:32
+msgid "Flux Importer removed its data from part of the network before running out of time. Delete the plugin again to go on where it stopped."
+msgstr ""
+
+#: assets/admin/js/imports/home/Home.jsx:19
+msgid "Jobs"
+msgstr ""
+
+#: assets/admin/js/imports/home/Home.jsx:20
+msgid "Templates"
+msgstr ""
+
+#: assets/admin/js/imports/home/Home.jsx:21
+msgid "Sources"
+msgstr ""
+
+#: assets/admin/js/imports/home/Home.jsx:22
+msgid "Schedules"
+msgstr ""
+
+#: assets/admin/js/imports/home/Home.jsx:101
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:356
+#: assets/admin/js/imports/wizard/Wizard.jsx:232
+msgid "New import"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/api.js:188
+msgid "The log was cut off. Try again, or download one status at a time."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:65
+msgid "Rollback of a one-off import"
+msgstr ""
+
+#. translators: %s: the name of the import a rollback undoes.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:69
+#, js-format
+msgid "Rollback of %s"
+msgstr ""
+
+#. translators: 1: entries rolled back, 2: entries in all.
+#. translators: 1: entries done, 2: entries in all.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:99
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:508
+#, js-format
+msgid "%1$s of %2$s entry"
+msgid_plural "%1$s of %2$s entries"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: 1: records read, 2: records in all.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:112
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:227
+#, js-format
+msgid "%1$s of %2$s record read"
+msgid_plural "%1$s of %2$s records read"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:123
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:238
+#, js-format
+msgid "%s record read"
+msgid_plural "%s records read"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:166
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:524
+msgid "Rollback progress"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:167
+msgid "Records read"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:194
+#, js-format
+msgid "Cancel the import %s?"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:202
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:54
+msgid "Records already written stay."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:206
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:466
+msgid "Its schedule will be paused."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:226
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:333
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:62
+msgid "Keep the import"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:234
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:70
+msgid "Cancel the import"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:279
+msgid "Started"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:280
+#: assets/admin/js/imports/wizard/fields.js:55
+#: assets/admin/js/imports/wizard/map/Options.jsx:220
+#: assets/admin/js/imports/wizard/map/Options.jsx:230
+msgid "Status"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:281
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:166
+#: assets/admin/js/imports/wizard/map/Options.jsx:173
+msgid "Records"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:282
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:361
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:151
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:187
+#: assets/admin/js/imports/wizard/source/tabs.jsx:532
+msgid "Actions"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:374
+msgid "Rolling back"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:377
+msgid "Rollback failed"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:385
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:197
+msgid "Rolled back"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:400
+msgid "The file this import reads is no longer stored."
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:424
+#, js-format
+msgid "Run %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:430
+msgid "Running…"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:431
+#: assets/admin/js/imports/wizard/context.js:27
+msgid "Run"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:440
+#, js-format
+msgid "Resume %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:447
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:317
+msgid "Resume"
+msgstr ""
+
+#. translators: %s: the rollback's name, such as "Rollback of Products".
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:456
+#, js-format
+msgid "Continue the rollback: %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:466
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:490
+msgid "Continue the rollback"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:477
+#, js-format
+msgid "Continue rolling back %s"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:503
+#, js-format
+msgid "Dry run the whole file of %s again"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:513
+msgid "Dry run the whole file again"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:526
+#, js-format
+msgid "Download the log of %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:536
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:343
+msgid "Download log"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:546
+#, js-format
+msgid "Download the failed records of %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:557
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:351
+msgid "Download failed records"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:569
+#, js-format
+msgid "Roll back %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:579
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:355
+msgid "Roll back"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:592
+#, js-format
+msgid "Cancel %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:600
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:332
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:282
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:968
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:307
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:223
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:153
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:327
+#: assets/admin/js/imports/wizard/Wizard.jsx:236
+#: assets/admin/js/settings/components/ResetDialog.jsx:29
+#: assets/admin/js/shared/ConfirmDialog.jsx:18
+msgid "Cancel"
+msgstr ""
+
+#. translators: %s: a number of dry runs.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:631
+#, js-format
+msgid "Dry runs: %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:636
+msgid "Not written to the site."
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:657
+#, js-format
+msgid "View plan of %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:662
+msgid "View plan"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:853
+msgid "The dry run to open was not found. The Jobs tab lists the dry runs still kept."
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:902
+#, js-format
+msgid "Another process is running %s. The list shows how far it got."
+msgstr ""
+
+#. translators: 1: the import's name, 2: its status, such as "Completed".
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:913
+#, js-format
+msgid "%1$s: %2$s."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:983
+#: assets/admin/js/imports/home/jobs/words.js:189
+#: assets/admin/js/imports/home/schedules/cron.js:240
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:71
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:101
+msgid "Something went wrong."
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1006
+#, js-format
+msgid "Cancelled %s."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1039
+msgid "Loading the imports"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1040
+msgid "Imports could not be loaded."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1047
+msgid "No imports yet"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1048
+msgid "Bring in a CSV, JSON, XML or Excel file, or a URL feed. Every run shows up here."
+msgstr ""
+
+#. translators: %s: a number of imports.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1058
+#, js-format
+msgid "%s import"
+msgid_plural "%s imports"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of imports.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1070
+#, js-format
+msgctxt "imports"
+msgid "%s running"
+msgid_plural "%s running"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of imports.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1083
+#, js-format
+msgctxt "imports"
+msgid "%s failed"
+msgid_plural "%s failed"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: 1: imports shown, 2: imports in all.
+#. translators: 1: entries done, 2: entries to do.
+#. translators: 1: rows shown, 2: rows in all.
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1134
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:493
+#: assets/admin/js/imports/ui/Plan.jsx:512
+#, js-format
+msgid "%1$s of %2$s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/JobsTab.jsx:1145
+#: assets/admin/js/imports/ui/Plan.jsx:530
+msgid "Load more"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/PlanDialog.jsx:37
+msgid "Checking every record. Nothing is written yet."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/PlanDialog.jsx:53
+msgid "Another window or process is running this dry run. Open its plan again in a moment."
+msgstr ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/home/jobs/PlanDialog.jsx:62
+#, js-format
+msgid "The dry run checked %s record."
+msgid_plural "The dry run checked %s records."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/jobs/PlanDialog.jsx:107
+#, js-format
+msgid "Dry run of %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/PlanDialog.jsx:139
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:364
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:337
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:556
+msgid "Close"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/PlanDialog.jsx:147
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:327
+msgid "Run import"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:17
+msgid "to delete"
+msgid_plural "to delete"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:21
+msgid "Created by this import. Posts go to the Trash; images and files it stored are deleted for good."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:25
+msgid "Created by this import. The Trash is turned off on this site, so posts are deleted for good, with images and files it stored."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:32
+msgid "to restore"
+msgid_plural "to restore"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:33
+msgid "Updated by this import"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:38
+msgid "to bring back"
+msgid_plural "to bring back"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:40
+msgid "Moved to Trash or unpublished by it"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:44
+msgid "kept"
+msgid_plural "kept"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:45
+msgid "Edited since, locked or failed"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:51
+msgid "Deleted"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:52
+msgid "Restored"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:53
+msgid "Brought back"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:119
+msgid "Another window or process is running this rollback. Its row in Jobs shows how far it got."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:141
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:317
+msgid "Rollback finished."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:145
+msgid "The rollback stopped before it finished."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:166
+msgid "Rolling back…"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:171
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:293
+msgid "Checking what a rollback would change…"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:184
+msgid "The check stopped before it finished."
+msgstr ""
+
+#. translators: %s: a number of entries.
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:197
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:399
+#, js-format
+msgid "A dry rollback found %s entry."
+msgid_plural "A dry rollback found %s entries."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:232
+#, js-format
+msgid "Rolling back %s."
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:269
+#, js-format
+msgid "Roll back %s?"
+msgstr ""
+
+#. translators: %s: the import's name.
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:274
+#, js-format
+msgid "Rolling back %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:310
+msgid "You can close this. The rollback keeps running and shows in Jobs."
+msgstr ""
+
+#. translators: %s: a number of entries.
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:347
+#, js-format
+msgid "Roll back %s entry"
+msgid_plural "Roll back %s entries"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:390
+msgid "The rollback has no entries to change."
+msgstr ""
+
+#. translators: %s: a number of entries.
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:409
+#, js-format
+msgid "%s will change."
+msgid_plural "%s will change."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of entries.
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:439
+#, js-format
+msgid "%s entry is already gone."
+msgid_plural "%s entries are already gone."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of entries.
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:454
+#, js-format
+msgid "%s entry was edited since the import, is locked or failed. It is kept as it is."
+msgid_plural "%s entries were edited since the import, are locked or failed. They are kept as they are."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:502
+msgid "Kept"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:15
+msgid "Waiting to start"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:17
+msgid "Running"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:19
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:218
+msgid "Paused"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:21
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:19
+msgid "Completed"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:23
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:21
+msgid "Cancelled"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:40
+msgid "AI agent"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:42
+msgid "Wizard"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:44
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:356
+msgid "Schedule"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:46
+msgid "WP-CLI"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:64
+msgid "One-off import"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:65
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:378
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:354
+msgid "Deleted template"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:93
+msgid "Move to Trash"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:95
+msgid "Unpublish"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:97
+msgid "Create"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:99
+msgid "Update"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:103
+msgid "Other"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:118
+#: assets/admin/js/imports/wizard/map/Fields.jsx:98
+msgid "empty"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:131
+msgid "yes"
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:132
+msgid "no"
+msgstr ""
+
+#. translators: 1: the import's name, 2: its status, such as "Completed".
+#: assets/admin/js/imports/home/jobs/words.js:153
+#, js-format
+msgid "%1$s is %2$s now. The list was read again."
+msgstr ""
+
+#. translators: %s: the import's name.
+#. translators: %s: the schedule's name.
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/jobs/words.js:163
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:63
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:93
+#, js-format
+msgid "%s was deleted elsewhere."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:167
+msgid "Another import of this template is waiting, running or paused. Finish or cancel it first."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:172
+msgid "The file from the last fetch is no longer stored. Fetch the source again, then run the import."
+msgstr ""
+
+#: assets/admin/js/imports/home/jobs/words.js:180
+msgid "The template changed after this dry run. Run a new dry run to see what the import would do now."
+msgstr ""
+
+#. translators: 1: the import's name, 2: why the action failed.
+#. translators: 1: the schedule's name, 2: why the action failed.
+#. translators: 1: the template's name, 2: why the action failed.
+#. translators: 1: a field, 2: why it failed.
+#. translators: 1: a field, 2: the warning.
+#: assets/admin/js/imports/home/jobs/words.js:187
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:69
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:99
+#: assets/admin/js/imports/ui/Plan.jsx:89
+#: assets/admin/js/imports/ui/Plan.jsx:112
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:88
+#, js-format
+msgid "%1$s: %2$s"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:90
+msgid "Sunday"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:91
+msgid "Monday"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:92
+msgid "Tuesday"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:93
+msgid "Wednesday"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:94
+msgid "Thursday"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:95
+msgid "Friday"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:96
+msgid "Saturday"
+msgstr ""
+
+#. translators: %d: a minute past the hour, 0 to 59.
+#: assets/admin/js/imports/home/schedules/cron.js:111
+#, js-format
+msgid "Every hour at minute %d"
+msgstr ""
+
+#. translators: %s: a time such as "06:00".
+#: assets/admin/js/imports/home/schedules/cron.js:117
+#, js-format
+msgid "Every day at %s UTC"
+msgstr ""
+
+#. translators: 1: a day of the week, 2: a time such as "06:00".
+#: assets/admin/js/imports/home/schedules/cron.js:123
+#, js-format
+msgid "Every %1$s at %2$s UTC"
+msgstr ""
+
+#. translators: %s: a cron expression.
+#: assets/admin/js/imports/home/schedules/cron.js:130
+#, js-format
+msgid "Custom: %s (UTC)"
+msgstr ""
+
+#. translators: %d: a minute past the hour, 0 to 59.
+#: assets/admin/js/imports/home/schedules/cron.js:148
+#, js-format
+msgid "Runs every hour at minute %d."
+msgstr ""
+
+#. translators: %s: a time such as "06:00".
+#: assets/admin/js/imports/home/schedules/cron.js:154
+#, js-format
+msgid "Runs every day at %s UTC."
+msgstr ""
+
+#. translators: 1: a day of the week, 2: a time such as "06:00".
+#: assets/admin/js/imports/home/schedules/cron.js:160
+#, js-format
+msgid "Runs every %1$s at %2$s UTC."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:177
+msgid "This saved source no longer exists."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:181
+msgid "The credential this source uses no longer exists."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:185
+msgid "This address cannot be fetched from the site."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:189
+msgid "The address could not be reached."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:193
+msgid "The address answered with an error."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:197
+msgid "The file or text is larger than the site accepts."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:201
+msgid "The feed has more pages than the template allows. Raise Most pages, or narrow the feed."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:205
+msgid "The feed's next page is on another site, so it was not fetched. Pages must come from the source's own address."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:209
+msgid "The data could not be read. Check its format and settings."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:213
+msgid "This file is only part of a paged feed, so the entries on its other pages would count as missing. Run the preview again to fetch every page."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:217
+msgid "This template no longer exists."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:221
+msgid "The template changed after it was scheduled."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:225
+msgid "The source changed after it was scheduled."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:229
+msgid "The person who turned it on can no longer manage the site."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:233
+msgid "The template no longer fits the site."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:252
+msgid "Started an import."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:254
+msgid "The feed had not changed, so nothing was imported."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:259
+msgid "Skipped: an import from this source was still running."
+msgstr ""
+
+#. translators: %s: why the launch failed.
+#: assets/admin/js/imports/home/schedules/cron.js:266
+#, js-format
+msgid "Couldn't start: %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:22
+msgid "Stopped: too many entries were missing from the feed"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:26
+msgid "Stopped: the feed was empty"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:27
+msgid "Stopped: the source had too few records"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:34
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:56
+msgid "Unknown outcome"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:45
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:897
+msgid "Run summary"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:46
+msgid "The feed couldn't be fetched"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:47
+msgid "The source couldn't be read"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:48
+msgid "The source had too few records"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:52
+msgid "The schedule paused itself"
+msgstr ""
+
+#. translators: %s: email addresses, separated by commas.
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:95
+#, js-format
+msgid "Emailed %s"
+msgstr ""
+
+#. translators: %s: email addresses, separated by commas.
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:104
+#, js-format
+msgid "Couldn't email %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:135
+msgid "Alerts about runs that didn't start"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:164
+msgid "Finished"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:165
+msgid "Outcome"
+msgstr ""
+
+#. translators: %s: when the import finished, such as "Today 06:00 UTC".
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:216
+#, js-format
+msgid "Open the import that finished %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:223
+msgid "Open"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:271
+msgid "Loading the run log"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:278
+msgid "The run log could not be loaded."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:286
+#: assets/admin/js/imports/ui/states.jsx:125
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:344
+msgid "Try again"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:294
+msgid "No runs yet."
+msgstr ""
+
+#. translators: 1: when the schedule runs, such as "Daily at 06:00 UTC", 2: a number of runs.
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:312
+#, js-format
+msgid "%1$s · %2$s run"
+msgid_plural "%1$s · last %2$s runs, newest first"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/RunLog.jsx:326
+#, js-format
+msgid "%s: run log"
+msgstr ""
+
+#. translators: %d: the most addresses a schedule emails.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:142
+#, js-format
+msgid "Enter at most %d addresses."
+msgstr ""
+
+#. translators: %s: what was typed as an email address.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:154
+#, js-format
+msgid "%s is not an email address."
+msgstr ""
+
+#. translators: %s: an email address.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:165
+#, js-format
+msgid "%s is listed twice."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:198
+msgid "This template removes entries missing from the feed, so choose what this schedule does about them, then save and switch the schedule on."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:202
+msgid "This template removes entries missing from the feed, so choose what this schedule does about them, then save."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:234
+msgid "Enter a cron expression."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:243
+msgid "Enter a minute from 0 to 59."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:253
+msgid "Enter a time such as 06:00."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:275
+msgid "Save a template and add a source first."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:291
+msgid "Go to Templates"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:300
+msgid "Go to Sources"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:388
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:413
+msgid "Deleted source"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:421
+msgid "Enter a name."
+msgstr ""
+
+#. translators: %d: the most characters a name may have.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:425
+#, js-format
+msgid "Use at most %d characters."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:430
+msgid "Choose a template."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:433
+msgid "Choose a source."
+msgstr ""
+
+#. translators: %d: the template's own threshold, the highest a schedule may set.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:448
+#, js-format
+msgid "Enter a whole number from 0 to %d."
+msgstr ""
+
+#. translators: 1: the smallest number allowed, 2: the largest.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:466
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:167
+#: assets/admin/js/imports/wizard/state.js:425
+#, js-format
+msgid "Enter a whole number from %1$s to %2$s."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:587
+msgid "The template's threshold changed since this form opened. Enter a lower number."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:603
+msgid "A schedule with this name already exists."
+msgstr ""
+
+#. translators: %d: how many fields have an error.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:637
+#, js-format
+msgid "%d field needs attention."
+msgid_plural "%d fields need attention."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:649
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:482
+#: assets/admin/js/imports/wizard/fields.js:69
+#: assets/admin/js/imports/wizard/map/Fields.jsx:16
+#: assets/admin/js/imports/wizard/source/tabs.jsx:393
+#: assets/admin/js/imports/wizard/source/tabs.jsx:525
+msgid "Name"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:659
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:183
+#: assets/admin/js/imports/wizard/map/Fields.jsx:18
+msgid "Template"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:667
+#: assets/admin/js/imports/wizard/source/TemplatePicker.jsx:107
+msgid "Choose a template"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:675
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:357
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:149
+#: assets/admin/js/imports/wizard/context.js:24
+msgid "Source"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:683
+msgid "Choose a source"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:691
+msgid "When it runs"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:692
+msgid "Times are in UTC, as WordPress runs schedules."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:701
+msgid "Hourly"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:702
+msgid "Daily"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:703
+msgid "Weekly"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:704
+msgid "Custom"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:714
+msgid "Minute past the hour"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:726
+msgid "Day"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:739
+msgid "Time (UTC)"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:750
+msgid "Cron expression (UTC)"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:757
+msgid "Five fields: minute, hour, day of month, month and day of week; or @hourly, @daily, @weekly, @monthly or @yearly."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:766
+msgid "Imported entries"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:774
+msgid "Publish them"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:778
+msgid "Save them as drafts"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:788
+#: assets/admin/js/imports/wizard/map/Options.jsx:342
+msgid "Fail the run when the source has fewer than this many records"
+msgstr ""
+
+#. translators: %s: the largest number allowed.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:799
+#: assets/admin/js/imports/wizard/map/Options.jsx:353
+#, js-format
+msgid "Optional, from 1 to %s. Below it the run imports and removes nothing."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:812
+msgid "Entries missing from the feed"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:823
+msgid "As the template sets"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:830
+msgid "Off"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:834
+msgid "A lower threshold"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:848
+msgid "Stop when more than this percent is missing"
+msgstr ""
+
+#. translators: %d: the template's own threshold.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:859
+#, js-format
+msgid "At most %d, the template's own threshold."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:872
+msgid "Notifications"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:879
+msgid "Email these addresses"
+msgstr ""
+
+#. translators: %d: the most addresses a schedule emails.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:887
+#, js-format
+msgid "Optional, up to %d, separated by commas. Each gets an alert when the feed can't be fetched or read, has too few records, or the schedule pauses itself."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:905
+msgid "After every run"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:909
+msgid "Only when something went wrong"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:914
+msgid "Never"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:931
+msgid "This schedule changed elsewhere."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:941
+msgid "Reload"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:949
+msgid "The schedule could not be saved."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:972
+msgid "Create schedule"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:973
+msgid "Save changes"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1015
+msgid "Copy"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1091
+msgid "Couldn't copy. Select the text and copy it yourself."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1102
+msgid "Webhook trigger"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1106
+msgid "Give this URL and token to a service that can call a webhook. Keep the token secret; it can start this schedule."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1112
+msgid "Trigger URL"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1114
+msgid "Copy the URL"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1115
+msgid "Send a POST with the token in the X-Flux-Trigger-Token header; any body is ignored. The schedule starts shortly after, at most once a minute. If it's already running, the answer is 409: try again once the run has ended."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1118
+msgid "If a security plugin or firewall limits the REST API, let this URL through, or the webhook gets its refusal."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1123
+msgid "URL copied."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1128
+msgid "A token is set. It was shown once, when it was made; rotate it to get a new one."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1135
+msgid "Trigger token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1137
+msgid "Copy the token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1141
+msgid "Copy it now: it's shown only once."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1149
+msgid "Token copied."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1160
+msgid "Revoke the token? The service that uses it gets 401 from now on."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1173
+msgid "Yes, revoke it"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1180
+msgid "Keep the token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1192
+msgid "Rotate the token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1200
+msgid "Revoke the token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1208
+msgid "No webhook can start this schedule yet."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1221
+msgid "Create a trigger token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1229
+msgid "The trigger token could not be changed."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1274
+msgid "The templates and sources could not be loaded."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1282
+msgid "Loading templates and sources"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1308
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:669
+msgid "New schedule"
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#. translators: %s: the source's name.
+#. translators: %s: a source's name.
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1311
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:418
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:218
+#, js-format
+msgid "Edit %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1321
+msgid "A schedule fetches a saved source and imports it with a saved template."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:30
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:84
+#, js-format
+msgid "%s changed elsewhere. The list was read again; try again."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:39
+#, js-format
+msgid "%s is running a launch; try again when it ends."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:48
+#, js-format
+msgid "%s is paused; switch it on first."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:54
+#, js-format
+msgid "%s: its template removes entries missing from the feed, so the schedule must say what to do about them. Choose a setting under \"Entries missing from the feed\" and save."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:91
+msgid "Its template is no longer saved. Edit the schedule to choose one."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:104
+msgid "Switched on, it runs the template's current version."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:113
+msgid "Will pause at its next run: its template changed."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:121
+#, js-format
+msgid "Use the current version for %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:126
+msgid "Use the current version"
+msgstr ""
+
+#. translators: %s: a number of templates.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:160
+#, js-format
+msgid "%s template saved"
+msgid_plural "%s templates saved"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:168
+msgid "No template saved yet"
+msgstr ""
+
+#. translators: %s: a number of URL sources.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:176
+#, js-format
+msgid "%s URL source saved"
+msgid_plural "%s URL sources saved"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:184
+msgid "No URL source yet"
+msgstr ""
+
+#. translators: %s: why the schedule paused, such as "its source was deleted".
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:225
+#, js-format
+msgid "Because %s."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:235
+msgid "Queued"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:241
+msgid "Next:"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:247
+msgid "Not scheduled"
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:276
+#, js-format
+msgid "Delete %s?"
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:286
+#, js-format
+msgid "%s stops running. The imports it ran stay."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:315
+msgid "Delete schedule"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:358
+msgid "When"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:359
+msgid "Last run"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:360
+msgid "Active"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:437
+msgid "Never launched"
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:450
+#, js-format
+msgid "Active: %s"
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:466
+#, js-format
+msgid "Run now %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:471
+msgid "Run now"
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:481
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:276
+#, js-format
+msgid "Actions for %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:486
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:223
+msgid "Edit"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:493
+msgid "Run log"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:500
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:285
+msgid "Delete"
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:613
+#, js-format
+msgid "Paused %s."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:618
+#, js-format
+msgid "Resumed %s."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:633
+#, js-format
+msgid "Updated %s to its template's current version."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:646
+#, js-format
+msgid "Queued a run of %s."
+msgstr ""
+
+#. translators: %d: the most schedules a site holds.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:678
+#, js-format
+msgid "The site holds at most %d schedules. Delete one to add another."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:706
+msgid "Loading schedules"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:707
+msgid "Schedules could not be loaded."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:714
+msgid "No schedules yet"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:715
+msgid "A schedule runs a saved template on a saved URL source, on a timer."
+msgstr ""
+
+#. translators: %s: a number of schedules.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:727
+#, js-format
+msgid "%s schedule"
+msgid_plural "%s schedules"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of schedules.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:739
+#, js-format
+msgid "%s paused"
+msgid_plural "%s paused"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:748
+msgid "times in UTC"
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:794
+#, js-format
+msgid "Created %s."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#. translators: %s: the saved source's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:799
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:363
+#, js-format
+msgid "Saved %s."
+msgstr ""
+
+#. translators: %s: the schedule's name.
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:842
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:392
+#, js-format
+msgid "Deleted %s."
+msgstr ""
+
+#. translators: Between a source's kind, host and path ("FTP · files.example.com").
+#: assets/admin/js/imports/home/sources/display.js:99
+msgid " · "
+msgstr ""
+
+#. translators: %s: a source kind such as ftp.
+#: assets/admin/js/imports/home/sources/display.js:112
+#, js-format
+msgid "Unavailable: no active plugin reads “%s” sources. Activate the plugin that added it to use this source."
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:312
+#, js-format
+msgid "%s (required)"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:369
+msgid "Cleared when you save."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:375
+msgid "None yet."
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:392
+#, js-format
+msgid "Keep %s"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:397
+#, js-format
+msgid "Forget %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:404
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:528
+msgid "Keep"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:405
+msgid "Forget"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:458
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:510
+#, js-format
+msgid "Keep the saved %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:470
+msgid "Keep the saved one"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:483
+msgid "Removed when you save."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:484
+msgid "Saved"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:492
+#, js-format
+msgid "Replace the saved %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:499
+msgid "Replace"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:518
+#, js-format
+msgid "Remove the saved %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:529
+msgid "Remove"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/ProviderFields.jsx:583
+msgid "Enter a whole number."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:43
+msgid "A source with this name already exists."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:47
+msgid "The source could not be saved."
+msgstr ""
+
+#. translators: %s: why the request failed.
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:173
+#, js-format
+msgid "The credentials could not be loaded, so none can be chosen: %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:178
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:302
+msgid "the request failed."
+msgstr ""
+
+#. translators: 1: why the setup failed, 2: its error code.
+#. translators: 1: a credential's name, 2: the header it is sent in.
+#. translators: 1: a field name from another platform's template, 2: its mapping type.
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:390
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:526
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:123
+#, js-format
+msgid "%1$s (%2$s)"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:421
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:325
+msgid "Add a source"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:436
+msgid "A source is where the site fetches its data from."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:454
+msgid "Kind"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:467
+msgid "URL"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:502
+#: assets/admin/js/imports/wizard/source/tabs.jsx:386
+#: assets/admin/js/imports/wizard/source/tabs.jsx:528
+#: assets/admin/js/imports/wizard/source/tabs.jsx:569
+msgid "Address"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:510
+#: assets/admin/js/imports/wizard/source/tabs.jsx:408
+msgid "Credential"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:516
+msgid "No credential"
+msgstr ""
+
+#. translators: 1: a number of schedules, 2: their names.
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:543
+#, js-format
+msgid "%1$s schedule reads this source: %2$s. Saving this change pauses it until you resume it on the Schedules tab."
+msgid_plural "%1$s schedules read this source: %2$s. Saving this change pauses them until you resume them on the Schedules tab."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/sources/SourceDialog.jsx:564
+msgid "Save"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:32
+msgid "(opens in a new tab)"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:48
+msgid "FTP, FTPS, SFTP and SQL Server sources come with <a>Flux Importer Pro</a>."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:122
+msgid "Fetched"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:129
+#: assets/admin/js/imports/wizard/source/tabs.jsx:561
+msgid "Never fetched"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:150
+msgid "Last fetch"
+msgstr ""
+
+#. translators: %s: a source's name.
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:206
+#, js-format
+msgid "Fetch %s now"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:211
+msgid "Fetch now"
+msgstr ""
+
+#. translators: %s: a source's name.
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:280
+#, js-format
+msgid "Fetched %s: new content."
+msgstr ""
+
+#. translators: %s: a source's name.
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:285
+#, js-format
+msgid "Fetched %s: no change since the last fetch."
+msgstr ""
+
+#. translators: 1: a source's name, 2: why the fetch failed.
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:300
+#, js-format
+msgid "%1$s could not be fetched: %2$s"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:345
+msgid "Source kinds could not be loaded, so connector sources can't be edited."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:377
+msgid "Loading sources"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:378
+msgid "Sources could not be loaded."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:387
+msgid "No sources yet"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:388
+msgid "Feeds and files that imports and schedules fetch."
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:396
+msgid "No URL sources yet"
+msgstr ""
+
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:400
+msgid "Feeds that imports and schedules fetch."
+msgstr ""
+
+#. translators: %s: a number of sources.
+#: assets/admin/js/imports/home/sources/SourcesTab.jsx:413
+#, js-format
+msgid "%s source"
+msgid_plural "%s sources"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:19
+msgid "The template could not be imported."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:87
+msgid "This file is over 2 MiB, too large for a template."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:102
+msgid "This file is not JSON."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:129
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:434
+msgid "Import a template"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:135
+msgid "Choose a template file that was exported from Flux Importer, on WordPress or EmDash."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:145
+msgid "Template file (.json)"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:172
+#: assets/admin/js/imports/wizard/source/tabs.jsx:148
+msgid "Choose a file"
+msgstr ""
+
+#. translators: %s: the chosen file's name.
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:178
+#, js-format
+msgid "Chosen file: %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/ImportTemplateDialog.jsx:195
+msgid "New name (optional)"
+msgstr ""
+
+#. translators: %s: a post type, such as "post" or "book".
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:24
+#, js-format
+msgid "Posts · %s"
+msgstr ""
+
+#. translators: %s: a taxonomy, such as "category".
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:30
+#, js-format
+msgid "Terms · %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:34
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:463
+msgid "Users"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:36
+msgid "No target yet"
+msgstr ""
+
+#. translators: %s: one schedule's name, or several names, such as "Nightly, Hourly".
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:71
+#, js-format
+msgid "%s runs this template. Delete or change that schedule first."
+msgid_plural "%s run this template. Delete or change those schedules first."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:122
+#, js-format
+msgid "Delete %s"
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:132
+#, js-format
+msgid "Delete the template %s? Jobs made from it keep their copy."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:163
+msgid "Delete template"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:184
+msgid "Target"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:185
+msgid "Revision"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:186
+msgid "Last change"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:215
+msgid "Needs re-mapping"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:225
+msgid "No description"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:229
+msgid "It can't run until its target and fields are mapped to WordPress."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:234
+msgid "Re-map it in the wizard"
+msgstr ""
+
+#. translators: %s: the template's name.
+#. translators: %s: a source's name.
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:261
+#: assets/admin/js/imports/wizard/source/tabs.jsx:587
+#, js-format
+msgid "Use %s"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:265
+#: assets/admin/js/imports/wizard/source/tabs.jsx:613
+msgid "Use"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:281
+msgid "Export"
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:359
+#, js-format
+msgid "Exported %s."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:456
+msgid "Loading templates"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:457
+msgid "Templates could not be loaded."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:464
+msgid "No templates yet"
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:465
+msgid "Save one from the wizard: tick Save as template under Options in Map."
+msgstr ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:471
+msgid "Open the wizard"
+msgstr ""
+
+#. translators: %s: a number of templates.
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:479
+#, js-format
+msgid "%s template"
+msgid_plural "%s templates"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of templates.
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:491
+#, js-format
+msgid "%s needs re-mapping"
+msgid_plural "%s need re-mapping"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:500
+msgid "saved mappings you can reuse or share"
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:530
+#, js-format
+msgid "Imported %s. It needs re-mapping before it runs."
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/home/templates/TemplatesTab.jsx:538
+#, js-format
+msgid "Imported %s."
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:19
+msgid "to create"
+msgid_plural "to create"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:20
+msgid "to update"
+msgid_plural "to update"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:23
+msgid "unchanged"
+msgid_plural "unchanged"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:25
+msgid "to remove"
+msgid_plural "to remove"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:26
+msgid "conflict"
+msgid_plural "conflicts"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:30
+msgid "filtered out"
+msgid_plural "filtered out"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:35
+msgid "All"
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:36
+msgid "Will change"
+msgstr ""
+
+#. translators: 1: a field, 2: its value now, 3: the value the import writes.
+#: assets/admin/js/imports/ui/Plan.jsx:100
+#, js-format
+msgid "%1$s: %2$s → %3$s"
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:171
+msgid "No record in the file has this key, so nothing was imported. A file from a paged feed may hold only some of its pages."
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:177
+msgid "The source has fewer records than this import needs, so nothing was imported or removed."
+msgstr ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/Plan.jsx:185
+#, js-format
+msgid "The dry run is paused after %s record. Nothing is written."
+msgid_plural "The dry run is paused after %s records. Nothing is written."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/Plan.jsx:197
+#, js-format
+msgid "The dry run was cancelled after %s record. Nothing is written."
+msgid_plural "The dry run was cancelled after %s records. Nothing is written."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/Plan.jsx:208
+#, js-format
+msgid "The dry run failed after %s record. Nothing is written."
+msgid_plural "The dry run failed after %s records. Nothing is written."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:226
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:297
+msgid "Wait for the dry run to finish."
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:229
+msgid "The dry run did not finish."
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:232
+msgid "Nothing to import: the source has no records the import can read."
+msgstr ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/Plan.jsx:256
+#, js-format
+msgid "Checking every record (%s read). Nothing is written yet."
+msgid_plural "Checking every record (%s read). Nothing is written yet."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/Plan.jsx:276
+#, js-format
+msgid "Dry run of %s record. Nothing is written yet."
+msgid_plural "Dry run of %s records. Nothing is written yet."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:384
+msgid "What the import would do"
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:430
+msgid "Show records"
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:440
+msgid "Record"
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:443
+#: assets/admin/js/imports/ui/Plan.jsx:479
+msgid "Action"
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:446
+#: assets/admin/js/imports/ui/Plan.jsx:487
+msgid "Changes"
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:460
+msgid "(no key)"
+msgstr ""
+
+#. translators: %s: the record's number in the source.
+#: assets/admin/js/imports/ui/Plan.jsx:470
+#, js-format
+msgid "Record %s"
+msgstr ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:499
+msgid "No records match this filter."
+msgstr ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:10
+#, js-format
+msgid "%s created"
+msgid_plural "%s created"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:12
+#, js-format
+msgid "%s updated"
+msgid_plural "%s updated"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of entries a rollback restored.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:14
+#, js-format
+msgid "%s restored"
+msgid_plural "%s restored"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of entries a rollback deleted.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:16
+#, js-format
+msgid "%s deleted"
+msgid_plural "%s deleted"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of entries a rollback brought back from the Trash.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:19
+#, js-format
+msgid "%s brought back"
+msgid_plural "%s brought back"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of entries a rollback kept.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:21
+#, js-format
+msgid "%s kept"
+msgid_plural "%s kept"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:24
+#, js-format
+msgid "%s unchanged"
+msgid_plural "%s unchanged"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:27
+#, js-format
+msgid "%s filtered out"
+msgid_plural "%s filtered out"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:29
+#, js-format
+msgid "%s conflict"
+msgid_plural "%s conflicts"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:31
+#, js-format
+msgid "%s locked"
+msgid_plural "%s locked"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of entries an import moved to the Trash or unpublished, missing from its feed.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:34
+#, js-format
+msgid "%s removed"
+msgid_plural "%s removed"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/ui/RecordCounts.jsx:37
+#, js-format
+msgctxt "records"
+msgid "%s failed"
+msgid_plural "%s failed"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %d: an HTTP status code such as 500.
+#: assets/admin/js/imports/ui/states.jsx:90
+#, js-format
+msgid "The server answered HTTP %d."
+msgstr ""
+
+#: assets/admin/js/imports/ui/states.jsx:95
+msgid "The server answered, but not with a list."
+msgstr ""
+
+#: assets/admin/js/imports/ui/states.jsx:100
+msgid "The server did not answer."
+msgstr ""
+
+#: assets/admin/js/imports/ui/states.jsx:121
+msgid "Your imports are not affected."
+msgstr ""
+
+#: assets/admin/js/imports/ui/states.jsx:141
+msgid "Only administrators can import."
+msgstr ""
+
+#: assets/admin/js/imports/ui/states.jsx:142
+msgid "Ask an administrator of this site for access."
+msgstr ""
+
+#: assets/admin/js/imports/ui/states.jsx:166
+msgid "The site is locked for an export. Scheduled runs wait until it ends."
+msgstr ""
+
+#: assets/admin/js/imports/ui/states.jsx:182
+msgid "A site import is running."
+msgstr ""
+
+#: assets/admin/js/imports/ui/states.jsx:184
+msgid "Imports, schedules and the wizard wait until it ends. This page updates by itself."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/api.js:159
+msgid "The fetch did not finish. Try again."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/context.js:25
+msgid "Map"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/context.js:26
+msgid "Preview"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:52
+msgid "Title"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:53
+msgid "Content"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:54
+msgid "Excerpt"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:56
+#: assets/admin/js/imports/wizard/fields.js:173
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:340
+msgid "Date"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:57
+msgid "Author"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:58
+#: assets/admin/js/imports/wizard/fields.js:70
+msgid "Parent"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:59
+msgid "Order"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:60
+msgid "Featured image"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:61
+msgid "Username"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:62
+msgid "Email"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:63
+msgid "Password"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:64
+msgid "Display name"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:65
+msgid "First name"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:66
+msgid "Last name"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:67
+msgid "Website"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:68
+msgid "Role"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:74
+msgid "Biographical info"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:75
+msgid "Description"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:90
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:456
+msgid "Key"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:93
+#: assets/admin/js/imports/wizard/fields.js:176
+#: assets/admin/js/imports/wizard/map/Fields.jsx:218
+msgid "Slug"
+msgstr ""
+
+#. translators: %s: a custom field's key.
+#: assets/admin/js/imports/wizard/fields.js:106
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:149
+#, js-format
+msgid "Custom field %s"
+msgstr ""
+
+#. translators: %s: an Advanced Custom Fields field name.
+#: assets/admin/js/imports/wizard/fields.js:113
+#, js-format
+msgid "ACF field %s"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:171
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:345
+msgid "Text"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:172
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:331
+msgid "Number"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:174
+msgid "Yes or no"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:175
+#: assets/admin/js/imports/wizard/source/formats.js:68
+msgid "JSON"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:177
+#: assets/admin/js/imports/wizard/map/Options.jsx:166
+msgid "Options"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:178
+msgid "Rich text (HTML)"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:179
+msgid "Image"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:180
+msgid "File"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:181
+msgid "Block layout"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:182
+msgid "Linked posts"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:227
+msgid "Author and Parent look up existing users and posts, so they aren’t suggested."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/fields.js:233
+msgid "Role looks up an existing role, so it isn’t suggested."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:17
+#: assets/admin/js/settings/SettingsPage.jsx:13
+msgid "AI"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:100
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:488
+msgid "[set]"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:103
+msgid "Not mapped"
+msgstr ""
+
+#. translators: %s: a source key.
+#: assets/admin/js/imports/wizard/map/Fields.jsx:107
+#, js-format
+msgid "The source key %s"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:111
+#: assets/admin/js/imports/wizard/map/Fields.jsx:431
+msgid "A block layout"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:113
+msgid "An expression"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/wizard/map/Fields.jsx:125
+#, js-format
+msgid "Details: %s"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:130
+#: assets/admin/js/imports/wizard/map/Fields.jsx:381
+#: assets/admin/js/imports/wizard/map/Fields.jsx:489
+msgid "Value from"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:138
+msgid "Mapping type"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:168
+msgid "Source format"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:171
+msgid "HTML"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:174
+msgid "Markdown"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:178
+msgid "Plain text"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:188
+msgid "Date format"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:189
+msgid "Luxon tokens, such as dd/MM/yyyy. Leave it empty for ISO 8601 dates."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:207
+msgid "Match by"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:208
+msgid "Links posts of the same post type. Import key finds the post an import created from a record with that key."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:216
+msgid "Post ID"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:221
+msgid "Import key"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:237
+msgid "Separator"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:238
+msgid "Splits a value into several posts. Empty means a comma."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:255
+msgid "Sample values"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:258
+msgid "The sample has no value here."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:294
+msgid "Kind of field"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:299
+msgid "Custom field"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:303
+msgid "ACF field"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:314
+msgid "ACF field name"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:315
+msgid "Custom field key"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:328
+msgid "Add a custom field"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:378
+msgid "Field"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:384
+#: assets/admin/js/imports/wizard/map/Fields.jsx:514
+msgid "Type"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:401
+msgid "— Choose a key —"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:405
+msgid "— Not mapped —"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:426
+msgid "Expression…"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:476
+msgid "(required)"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/wizard/map/Fields.jsx:500
+#, js-format
+msgid "Value for %s"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/wizard/map/Fields.jsx:532
+#, js-format
+msgid "Expression for %s"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:538
+msgid "JSONata, read against each record, such as name & \" \" & sku."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Fields.jsx:611
+msgid "Choose a field’s name to see its details and sample values."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:75
+msgid "Fields to re-map"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:78
+msgid "This template was made on another platform. Choose what each record becomes, then the WordPress field each of its fields writes. Next saves the template with your answers."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:87
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:604
+msgid "Import as"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:92
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:139
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:200
+msgid "— Choose —"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:129
+msgid "On WordPress it links posts of this template’s own post type, not the collection it linked before."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:159
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:222
+msgid "Leave it out"
+msgstr ""
+
+#. translators: %s: a taxonomy name from another platform's template.
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:193
+#, js-format
+msgid "%s (taxonomy)"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:375
+msgid "Asking the AI provider for suggestions…"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:377
+msgid "Suggestions by name matching."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:379
+msgid "Suggestions by AI and name matching."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:381
+msgid "Suggestions by name matching · AI unavailable."
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:388
+#, js-format
+msgid "Mapping from the template %s."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:392
+msgid "Target and key detected by AI."
+msgstr ""
+
+#. translators: 1: fields mapped, 2: fields listed.
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:400
+#, js-format
+msgid "%1$s of %2$s field mapped."
+msgid_plural "%1$s of %2$s fields mapped."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a taxonomy's name, such as Categories.
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:468
+#, js-format
+msgid "Terms: %s"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:549
+msgid "The template still has fields without a WordPress field. Answer each one, or leave it out."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:576
+msgid "The sample could not be read"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:578
+msgid "Enter the records path on Source"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:580
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:32
+msgid "Wait for the sample"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:588
+msgid "Choose what each record becomes and where each field’s value comes from."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:593
+msgid "Next: Preview"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:616
+msgid "Detect with AI"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:627
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:395
+msgid "Reading the sample"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:634
+msgid "Read it again"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:648
+msgid "Ask again"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:653
+msgid "Some fields were mapped by hand."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:661
+msgid "Keep my choices"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/MapStep.jsx:667
+msgid "Replace them"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:49
+msgid "Template name"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:54
+msgid "A template with this name exists."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:69
+msgid "Save as template"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:70
+msgid "A saved template can run again, on a schedule, and find entries missing from the feed."
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/wizard/map/Options.jsx:92
+#, js-format
+msgid "Next saves the re-mapped template %s, then runs it."
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/wizard/map/Options.jsx:106
+#, js-format
+msgid "Runs the saved template %s."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:115
+msgid "Changes to the template"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:120
+msgid "Run with these changes without saving them"
+msgstr ""
+
+#. translators: %s: the template's name.
+#: assets/admin/js/imports/wizard/map/Options.jsx:129
+#, js-format
+msgid "Save the changes to %s"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:135
+msgid "Save as a new template"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:178
+msgid "Create and update"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:185
+msgid "Create only"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:189
+msgid "Update only"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:206
+msgid "Never overwrite fields edited in the admin"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:223
+msgid "As the saved template sets it (Publish at)."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:235
+msgid "Publish"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:239
+msgid "Draft"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:257
+msgid "Missing from the feed"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:266
+msgid "Saved templates only: a one-off run has nothing to find missing."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:274
+msgid "Leave them"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:278
+msgid "Unpublish them"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:285
+msgid "Move them to the trash"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Options.jsx:311
+msgid "Stop the run if more than this share is missing (%)"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/save.js:62
+msgid "A template with this name exists. Choose another name."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/save.js:67
+msgid "The template changed elsewhere since it was loaded. Save as a new template, or run without saving."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:238
+msgid "AI suggestions are not set up completely, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:242
+msgid "The AI provider’s key cannot be read, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:246
+msgid "The AI provider’s address is not allowed, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:250
+msgid "The sample was too large to send for AI suggestions, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:254
+msgid "The hourly limit of AI suggestions is reached, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:258
+msgid "The AI provider did not answer in time, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:262
+msgid "The AI provider refused the key, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:266
+msgid "The AI provider asks for payment or credit, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:270
+msgid "The AI provider is limiting requests, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:274
+msgid "The AI provider rejected the request, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:278
+msgid "The AI provider failed, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:282
+msgid "The AI provider declined to suggest a mapping, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:286
+msgid "The AI provider’s answer was cut short, so only name matching was used."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/suggest.js:290
+msgid "The AI provider’s answer could not be used, so only name matching was used."
+msgstr ""
+
+#. translators: %s: how many AI suggestions.
+#: assets/admin/js/imports/wizard/map/suggest.js:299
+#, js-format
+msgid "%s AI suggestion named a field that does not exist and was dropped."
+msgid_plural "%s AI suggestions named fields that do not exist and were dropped."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: how many AI suggestions.
+#: assets/admin/js/imports/wizard/map/suggest.js:307
+#, js-format
+msgid "%s AI suggestion repeated a field and was dropped."
+msgid_plural "%s AI suggestions repeated a field and were dropped."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: how many AI suggestions.
+#: assets/admin/js/imports/wizard/map/suggest.js:315
+#, js-format
+msgid "%s AI suggestion named a source key that does not exist and was dropped."
+msgid_plural "%s AI suggestions named source keys that do not exist and were dropped."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: how many AI suggestions.
+#: assets/admin/js/imports/wizard/map/suggest.js:323
+#, js-format
+msgid "%s AI suggestion reused a source key and was dropped."
+msgid_plural "%s AI suggestions reused a source key and were dropped."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: how many options.
+#: assets/admin/js/imports/wizard/map/suggest.js:331
+#, js-format
+msgid "%s option the AI suggested is not allowed and was dropped."
+msgid_plural "%s options the AI suggested are not allowed and were dropped."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:63
+msgid "The dry run"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:83
+msgid "Fetching the pages"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:296
+msgid "The dry run could not be made."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:304
+msgid "Entries go live as the template’s Publish at sets."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:310
+msgid "Entries will be published."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:311
+msgid "Entries will be saved as drafts."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:321
+msgid "What the import would do, record by record. Nothing is written until you run it."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:326
+msgid "Back to Map"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:352
+msgid "Change in Map"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:363
+msgid "Fetching every page…"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:364
+msgid "Making the dry run…"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:14
+msgid "The import"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:48
+msgid "Cancel the import?"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:120
+msgid "Another window or process is running this import. See all imports to follow it."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:204
+msgid "Import complete."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:206
+msgid "Import cancelled. Records already written stay."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:211
+msgid "The import failed."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:213
+msgid "Paused. Resume to go on from where it stopped."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:218
+msgid "Importing. Keep this page open until it ends."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:251
+msgid "The import writes the records the dry run checked."
+msgstr ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:289
+#, js-format
+msgid "%s record was already up to date."
+msgid_plural "%s records were already up to date."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:308
+msgid "Pause"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/run/RunStep.jsx:335
+msgid "View the entries"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/formats.js:67
+msgid "CSV"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/formats.js:69
+msgid "JSON Lines"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/formats.js:70
+msgid "XML"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/formats.js:71
+msgid "XLSX"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/formats.js:95
+msgid "Comma"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/formats.js:96
+msgid "Semicolon"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/formats.js:97
+msgid "Tab"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/formats.js:98
+msgid "Pipe"
+msgstr ""
+
+#. translators: %s: a format such as CSV.
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:99
+#, js-format
+msgid "The file is read as %s, from its extension. Is that its format? Choose another one under Format if not."
+msgstr ""
+
+#. translators: %s: a format such as CSV.
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:107
+#, js-format
+msgid "The file's name doesn't say its format, so it is read as %s. Is that its format? Choose another one under Format if not."
+msgstr ""
+
+#. translators: %s: a format such as CSV.
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:116
+#, js-format
+msgid "Yes, it is %s"
+msgstr ""
+
+#. translators: %s: why the change was refused.
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:147
+#, js-format
+msgid "The saved source did not keep this delimiter: %s"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:170
+msgid "How to read it"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:183
+msgid "Format"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:202
+msgid "Delimiter"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:218
+msgid "Records path"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:219
+msgid "Where the records are: dot-separated keys, e.g. data.products. Leave empty for a top-level list."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:231
+msgid "Records path (XPath)"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:232
+msgid "Where the records are: element names from the root, e.g. /feed/item."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:242
+msgid "Use element names from the root, such as /feed/item."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:257
+msgid "Sheet"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:258
+msgid "A sheet name, or its number from 1. Leave empty for the first sheet."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:277
+msgid "Header row"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:278
+msgid "The row that holds the column names. Leave empty for row 1."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:299
+msgid "Row filter"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:300
+msgid "Optional. A JSONata expression. Only records it is true for are imported."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:323
+msgid "Empty"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:343
+msgid "List or object"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:381
+msgid "Enter the records path to read the sample."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:404
+msgid "No records were found"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:406
+msgid "Check the records path, or the file itself."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:423
+msgid "Sample"
+msgstr ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:432
+#, js-format
+msgid "%s+ records"
+msgstr ""
+
+#. translators: %s: a number of records.
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:437
+#, js-format
+msgid "%s record"
+msgid_plural "%s records"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: a number of keys.
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:447
+#, js-format
+msgid "%s key"
+msgid_plural "%s keys"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:459
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:473
+msgid "Looks like"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:462
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:482
+msgid "First values"
+msgstr ""
+
+#. translators: 1: keys shown, 2: keys in all.
+#: assets/admin/js/imports/wizard/source/HowToRead.jsx:503
+#, js-format
+msgid "Showing %1$s of %2$s keys. Every key can be mapped in the next step."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:31
+msgid "No paging: one request"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:32
+msgid "From the Link header"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:33
+msgid "A next URL in the response"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:34
+msgid "A page number"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:35
+msgid "An offset"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:171
+msgid "Enter a value."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:177
+msgid "Pages"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:181
+msgid "For an API that returns its records a page at a time. The import, its dry run included, fetches every page as one feed; the sample here is page 1."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:191
+msgid "Next page"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:194
+msgid "A JSON Lines file has no document to read a next URL from: use the Link header, a page number or an offset."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:220
+msgid "Next URL path"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:221
+msgid "Where each page names the next one: dot-separated keys, e.g. meta.next."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:241
+msgid "Page parameter"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:242
+msgid "Offset parameter"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:244
+msgid "The query parameter set on each request."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:259
+msgid "Use another name than the size parameter."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:273
+msgid "First page"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:274
+msgid "The first page's number, 0 or more. Leave empty for 1."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:293
+msgid "Enter a whole number, 0 or more."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:312
+msgid "Page size"
+msgstr ""
+
+#. translators: %s: the largest page size.
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:315
+#, js-format
+msgid "Records to ask for a page, 1 to %s, sent as the size parameter. The offset moves by the records each page returns."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:339
+msgid "Size parameter"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:340
+msgid "Optional. A query parameter that asks for the page size on every request."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:359
+msgid "Use another name than the offset parameter."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:376
+msgid "Most pages"
+msgstr ""
+
+#. translators: 1: the most pages allowed, 2: the default.
+#: assets/admin/js/imports/wizard/source/PagingSettings.jsx:379
+#, js-format
+msgid "1 to %1$s; %2$s when empty. A feed with more pages fails instead of importing part of it. All pages share one 120-second limit."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:20
+msgid "Choose the data to import"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:23
+msgid "Confirm the format"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:26
+msgid "Enter the records path"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:29
+msgid "Fix how the data is read"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:35
+msgid "Choose data with at least one record"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:59
+msgid "Upload a file"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:60
+msgid "From a URL"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:61
+msgid "Saved source"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:73
+msgid "Choose a file, a URL or a saved source."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/SourceStep.jsx:77
+msgid "Next: Map"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:36
+msgid "Something went wrong. Try again."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:71
+msgid "Choose a CSV, JSON, JSON Lines, XML or XLSX file."
+msgstr ""
+
+#. translators: %s: a size such as 8 MB.
+#: assets/admin/js/imports/wizard/source/tabs.jsx:83
+#, js-format
+msgid "The file is larger than this site takes: at most %s."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:147
+msgid "Choose another file"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:152
+msgid "CSV, JSON, JSON Lines (.jsonl or .ndjson), XML or XLSX."
+msgstr ""
+
+#. translators: %s: a file name.
+#: assets/admin/js/imports/wizard/source/tabs.jsx:162
+#, js-format
+msgid "Uploading %s"
+msgstr ""
+
+#. translators: %s: a number of megabytes.
+#: assets/admin/js/imports/wizard/source/tabs.jsx:182
+#, js-format
+msgid "%s MB"
+msgstr ""
+
+#. translators: %s: a number of kilobytes.
+#: assets/admin/js/imports/wizard/source/tabs.jsx:189
+#, js-format
+msgid "%s KB"
+msgstr ""
+
+#. translators: %s: a number of bytes.
+#: assets/admin/js/imports/wizard/source/tabs.jsx:195
+#, js-format
+msgid "%s bytes"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:367
+msgid "A saved source already has this name and fetches another address. Choose another name."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:394
+msgid "The source is saved under this name, so it can be fetched again later."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:411
+msgid "None"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:426
+msgid "Fetch"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:432
+msgid "A saved source already fetches this address under this name."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:440
+msgid "Use the saved source"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:487
+msgid "Loading saved sources"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:496
+msgid "No saved sources"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:500
+msgid "A source fetched from a URL, or added on the Sources tab, is listed here."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:513
+msgid "Source kinds could not be loaded, so a connector source whose plugin is inactive can't be told apart here."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/tabs.jsx:551
+msgid "Last fetch failed"
+msgstr ""
+
+#. translators: %s: a template's name.
+#: assets/admin/js/imports/wizard/source/TemplatePicker.jsx:74
+#, js-format
+msgid "%s (needs re-mapping)"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/TemplatePicker.jsx:84
+msgid "Start from a template"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/TemplatePicker.jsx:86
+msgid "· optional"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/TemplatePicker.jsx:92
+msgid "No saved templates. Tick Save as template under Options in Map to save one."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/TemplatePicker.jsx:102
+msgid "Saved template"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/TemplatePicker.jsx:125
+msgid "Load template"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/source/TemplatePicker.jsx:131
+msgid "Choose the data, then use the template."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/state.js:312
+msgid "Choose what each record becomes"
+msgstr ""
+
+#. translators: %s: a field name from another platform's template.
+#: assets/admin/js/imports/wizard/state.js:319
+#, js-format
+msgid "Choose a WordPress field for %s"
+msgstr ""
+
+#. translators: %s: a taxonomy name from another platform's template.
+#: assets/admin/js/imports/wizard/state.js:330
+#, js-format
+msgid "Choose a WordPress taxonomy for %s"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/state.js:340
+msgid "Choose the source key that identifies each record"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/wizard/state.js:349
+#, js-format
+msgid "%s is required: map a source key to it"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/wizard/state.js:359
+#, js-format
+msgid "%s is rich text: choose the format of its source"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/wizard/state.js:369
+#, js-format
+msgid "%s: choose a block layout"
+msgstr ""
+
+#. translators: %s: a field's label.
+#: assets/admin/js/imports/wizard/state.js:380
+#, js-format
+msgid "%s: enter an expression"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/state.js:386
+msgid "Map at least one field"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/state.js:389
+msgid "Name the template to save it"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/state.js:392
+msgid "Wait for the suggestions to finish"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/StepHeader.jsx:70
+msgid "Back"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/Wizard.jsx:38
+msgid "Steps"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/Wizard.jsx:235
+msgid "See all imports"
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:39
+#: assets/admin/js/settings/components/AiTab.jsx:101
+msgid "Defined in wp-config.php."
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:51
+msgid "Redis queue"
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:55
+msgid "Optional. When a host is set and reachable, import chunks are queued in Redis instead of transients."
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:62
+msgid "Redis host"
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:78
+msgid "Redis port"
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:96
+msgid "Redis password"
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:107
+msgid "Reset"
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:109
+msgid "Restore every setting on this page to its default. Saved credentials (the Redis password and the AI API key) are removed."
+msgstr ""
+
+#: assets/admin/js/settings/components/AdvancedTab.jsx:121
+#: assets/admin/js/settings/components/ResetDialog.jsx:32
+msgid "Reset to defaults"
+msgstr ""
+
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:26
+msgid "AI agents"
+msgstr ""
+
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:28
+msgid "Let AI agents plan and run imports through the WordPress Abilities API, for example with the MCP adapter. An agent acts as the administrator whose credentials it uses, always runs a dry run first, and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab."
+msgstr ""
+
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:35
+msgid "Agent access was turned off because an update changed the tools. Turn it on again to allow the tools as they are now."
+msgstr ""
+
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:43
+msgid "This WordPress has no Abilities API (it arrived in WordPress 6.9), so this setting changes nothing here yet."
+msgstr ""
+
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:50
+msgid "Let AI agents use the import tools"
+msgstr ""
+
+#. translators: %s: the filter's name.
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:60
+#, js-format
+msgid "Set on this site by the %s filter."
+msgstr ""
+
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:66
+msgid "Administrators can call the same tools over the REST API (flux-importer/v1/agent) and WP-CLI (wp flux-importer agent) whatever this setting says."
+msgstr ""
+
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:77
+msgid "Agents can use these tools:"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:52
+msgid "None (AI off)"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:56
+msgid "Choose a provider first."
+msgstr ""
+
+#. translators: %s: the provider's default model id.
+#: assets/admin/js/settings/components/AiTab.jsx:60
+#, js-format
+msgid "Leave empty to use %s."
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:75
+#: assets/admin/js/settings/components/AiTab.jsx:84
+msgid "Provider"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:77
+msgid "When you use AI features, sample records from your source are sent to the provider you choose."
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:97
+msgid "API key"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:105
+msgid "An API key is saved."
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:106
+msgid "No API key saved."
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:107
+msgid "The saved API key will be removed when you save."
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:111
+msgid "Clear saved API key"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:112
+msgid "Enter a new key to replace the saved one"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:121
+msgid "Model"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:143
+msgid "Test connection"
+msgstr ""
+
+#. translators: %d: number of models the provider reports.
+#: assets/admin/js/settings/components/AiTab.jsx:157
+#, js-format
+msgid "Connected. %d models available."
+msgstr ""
+
+#. translators: %s: model id.
+#: assets/admin/js/settings/components/AiTab.jsx:167
+#, js-format
+msgid "The model \"%s\" is not in the provider's list."
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:178
+msgid "Could not reach the provider."
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:186
+#: assets/admin/js/settings/components/AiTab.jsx:191
+msgid "Instructions"
+msgstr ""
+
+#: assets/admin/js/settings/components/AiTab.jsx:194
+msgid "Used by Detect with AI only — for example which fields identify a record. Mapping suggestions don’t use them. Detect waits up to 90 seconds for an answer; on a host that stops requests sooner, choose a faster model."
+msgstr ""
+
+#: assets/admin/js/settings/components/GeneralTab.jsx:36
+msgid "Import runs"
+msgstr ""
+
+#: assets/admin/js/settings/components/GeneralTab.jsx:41
+msgid "Chunk size"
+msgstr ""
+
+#: assets/admin/js/settings/components/GeneralTab.jsx:48
+msgid "Records processed per request. Lower it if runs pause for time or memory."
+msgstr ""
+
+#: assets/admin/js/settings/components/GeneralTab.jsx:61
+msgid "Post lists"
+msgstr ""
+
+#: assets/admin/js/settings/components/GeneralTab.jsx:66
+msgid "Show a Last import column"
+msgstr ""
+
+#: assets/admin/js/settings/components/GeneralTab.jsx:72
+msgid "When the import last wrote each post, and what it did. Posts also show their import on their edit screen."
+msgstr ""
+
+#: assets/admin/js/settings/components/ResetDialog.jsx:17
+msgid "Reset settings?"
+msgstr ""
+
+#: assets/admin/js/settings/components/ResetDialog.jsx:22
+msgid "Every setting goes back to its default and saved credentials (the Redis password and the AI API key) are removed. Importers and logs are not affected."
+msgstr ""
+
+#: assets/admin/js/settings/components/SecretField.jsx:30
+msgid "A password is saved."
+msgstr ""
+
+#: assets/admin/js/settings/components/SecretField.jsx:31
+msgid "No password saved."
+msgstr ""
+
+#: assets/admin/js/settings/components/SecretField.jsx:32
+msgid "The saved password will be removed when you save."
+msgstr ""
+
+#: assets/admin/js/settings/components/SecretField.jsx:36
+msgid "Clear saved password"
+msgstr ""
+
+#: assets/admin/js/settings/components/SecretField.jsx:37
+msgid "Enter a new password to replace the saved one"
+msgstr ""
+
+#: assets/admin/js/settings/errorMessages.js:12
+msgid "This value is out of range."
+msgstr ""
+
+#: assets/admin/js/settings/errorMessages.js:14
+msgid "Enter a valid value."
+msgstr ""
+
+#: assets/admin/js/settings/errorMessages.js:16
+msgid "This value is defined in wp-config.php and cannot be changed here."
+msgstr ""
+
+#: assets/admin/js/settings/errorMessages.js:21
+msgid "This setting is not recognised."
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:12
+msgid "General"
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:14
+msgid "Advanced"
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:122
+msgid "Settings saved."
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:133
+msgid "Could not save settings."
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:150
+msgid "Settings reset to defaults."
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:157
+msgid "Could not reset settings."
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:184
+msgid "Save settings"
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:221
+msgid "Loading settings…"
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:231
+msgid "Could not load settings."
+msgstr ""
+
+#: assets/admin/js/settings/SettingsPage.jsx:235
+msgid "Retry"
+msgstr ""

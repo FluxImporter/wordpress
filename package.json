@@ -9,6 +9,7 @@
     "test": "wp-scripts test-unit-js --passWithNoTests",
     "lint:js": "wp-scripts lint-js assets/admin/js",
     "lint:css": "wp-scripts lint-style 'assets/admin/css/**/*.css'",
+    "makepot": "wp-env run cli --env-cwd=wp-content/plugins/$(basename \"$PWD\") wp i18n make-pot . languages/flux-importer.pot --slug=flux-importer --domain=flux-importer --exclude=node_modules,vendor,vendor-prefixed,tests,spikes,build,dist,docs,.superpowers,.claude",
     "test:wp": "wp-env run tests-cli --env-cwd=wp-content/plugins/$(basename \"$PWD\") vendor/bin/phpunit -c phpunit-wp.xml",
     "test:wp:multisite": "wp-env --config .wp-env.multisite.json run tests-cli --env-cwd=wp-content/plugins/$(basename \"$PWD\") vendor/bin/phpunit -c phpunit-wp-multisite.xml",
     "wp-env": "wp-env",

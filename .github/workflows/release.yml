@@ -1,0 +1,65 @@
+name: Release
+
+# Pushing a tag `v<version>` builds the plugin's zip with bin/build-zip.sh, checks it with bin/check-zip.sh, and
+# attaches it to the tag's GitHub release, so fluximporter.com can offer it while wordpress.org's review is pending.
+# The tag must match the Version header of fluximporter.php, FLUX_IMPORTER_VERSION and readme.txt's Stable tag
+# (bin/set-version.sh sets all of them). Submitting to wordpress.org, and committing a release to its SVN, stay
+# manual steps for the owner (docs/wordpress-org-checklist.md).
+#
+# Actions is turned off in this private repo while it is developed (it bills minutes). Before tagging, turn CI back
+# on (gh workflow enable CI; gh workflow enable Release) and run the full CI matrix (Actions -> CI -> Run workflow).
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    name: Build, check and attach the zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The release runs on the plugin's lowest PHP, so nothing in vendor/ needs a newer one.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          coverage: none
+          tools: composer:v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Check the tag matches the version
+        run: |
+          version="$(sed -n 's/^ \* Version:[[:space:]]*//p' fluximporter.php | tr -d '[:space:]')"
+          constant="$(sed -n "s/^define('FLUX_IMPORTER_VERSION', '\(.*\)');/\1/p" fluximporter.php)"
+          stable="$(sed -n 's/^Stable tag:[[:space:]]*//p' readme.txt | tr -d '[:space:]')"
+          if [ "v$version" != "$GITHUB_REF_NAME" ] || [ "$constant" != "$version" ] || [ "$stable" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME, Version header $version, FLUX_IMPORTER_VERSION $constant and Stable tag $stable must agree. Run bin/set-version.sh."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_ENV"
+
+      # The development install gives bin/check-zip.sh its PHPUnit; the zip gets its own --no-dev install.
+      - run: composer install --no-interaction --no-progress
+      - run: npm ci
+
+      - run: bin/build-zip.sh
+      - run: bin/check-zip.sh "dist/flux-importer-$version.zip"
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="dist/flux-importer-$version.zip"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$zip" --title "Flux Importer $version" --generate-notes --verify-tag
+          fi
