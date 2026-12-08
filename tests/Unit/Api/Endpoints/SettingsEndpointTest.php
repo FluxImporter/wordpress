@@ -60,7 +60,7 @@ final class SettingsEndpointTest extends TestCase
     {
         $data = $this->endpoint()->get(new WP_REST_Request('GET', ''))->get_data()['data'];
 
-        self::assertSame(['chunk_size' => 50], $data['values']['general']);
+        self::assertSame(['chunk_size' => 50, 'last_import_columns' => []], $data['values']['general']);
         self::assertArrayNotHasKey('reconciliation', $data['values']);
         self::assertSame(['redis_host' => '', 'redis_port' => 6379], $data['values']['queue']);
         self::assertArrayNotHasKey('redis_password', $data['values']['queue']);

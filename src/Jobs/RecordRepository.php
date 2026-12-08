@@ -254,6 +254,75 @@ final class RecordRepository
         return array_values(array_map('intval', is_array($ids) ? $ids : []));
     }
 
+    /**
+     * Each entity's latest import (WordPress Task 31; EmDash's `entries/info`): its newest row of a real job whose
+     * template writes `$entity`, in one query. Dry runs write nothing, so they never count; a job deleted by retention
+     * takes its rows with it. Rows of one second are told apart by the later job, then the later record. An entity
+     * without such a row is left out.
+     *
+     * Each id is its own `ORDER BY ... LIMIT 1` part of a `UNION ALL`, which reads the `(entity_id, updated_at)` key
+     * from its newest end and stops at the first row of a real job: MySQL 5.5 has no window functions.
+     *
+     * @param  list<int> $ids
+     * @return array<int, array{jobId: int, kind: string, status: string, at: string, key: ?string,
+     *     templateId: string, template: ?string, origin: string, schedule: ?string, sourceKind: string,
+     *     sourceRef: string}> By entity id, in the order asked.
+     */
+    public function latestForEntities(string $entity, array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', $ids),
+            static fn (int $id): bool => $id > 0,
+        )));
+        if ([] === $ids) {
+            return [];
+        }
+        $t = $this->table();
+        $jobs = $this->wpdb->prefix . JobRepository::TABLE_SUFFIX;
+        $templates = $this->wpdb->prefix . 'fluximporter_templates';
+        $schedules = $this->wpdb->prefix . 'fluximporter_schedules';
+        $one = '(SELECT r.entity_id, r.job_id, r.status, r.source_key, r.updated_at, j.kind, j.template_id, j.origin,'
+            . ' j.source_kind, j.source_ref, t.name AS template_name, s.name AS schedule_name'
+            . " FROM {$t} r JOIN {$jobs} j ON j.id = r.job_id"
+            . " LEFT JOIN {$templates} t ON t.id = j.template_id AND j.template_id <> ''"
+            . " LEFT JOIN {$schedules} s ON s.id = j.schedule_id AND j.origin = 'schedule'"
+            . ' WHERE r.entity_id = %d AND j.dry_run = 0 AND j.entity = %s'
+            . ' ORDER BY r.updated_at DESC, r.job_id DESC, r.seq DESC LIMIT 1)';
+        $args = [];
+        foreach ($ids as $id) {
+            $args[] = $id;
+            $args[] = $entity;
+        }
+        $union = implode(' UNION ALL ', array_fill(0, count($ids), $one));
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders -- two placeholders a part, one part an id
+        $sql = $this->wpdb->prepare($union, ...$args); // @phpstan-ignore argument.type
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+        $found = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $found[(int) $row['entity_id']] = [
+                'jobId' => (int) $row['job_id'],
+                'kind' => (string) $row['kind'],
+                'status' => (string) $row['status'],
+                'at' => gmdate('Y-m-d\TH:i:s.000\Z', (int) self::time($row['updated_at'] ?? null)),
+                'key' => '' === (string) ($row['source_key'] ?? '') ? null : (string) $row['source_key'],
+                'templateId' => (string) $row['template_id'],
+                'template' => null === ($row['template_name'] ?? null) ? null : (string) $row['template_name'],
+                'origin' => (string) $row['origin'],
+                'schedule' => null === ($row['schedule_name'] ?? null) ? null : (string) $row['schedule_name'],
+                'sourceKind' => (string) $row['source_kind'],
+                'sourceRef' => (string) $row['source_ref'],
+            ];
+        }
+        $out = [];
+        foreach ($ids as $id) {
+            if (isset($found[$id])) {
+                $out[$id] = $found[$id];
+            }
+        }
+
+        return $out;
+    }
+
     public function deleteJob(int $jobId): void
     {
         $this->wpdb->delete($this->table(), ['job_id' => $jobId], ['%d']);

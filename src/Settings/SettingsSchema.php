@@ -14,6 +14,9 @@ final class SettingsSchema
 {
     public const OPTION_NAME = 'flux_importer_settings';
 
+    /** A post type's name, as `register_post_type()` takes it: at most 20 lowercase letters, digits, `_` and `-`. */
+    public const POST_TYPE_PATTERN = '/^[a-z0-9_-]{1,20}$/';
+
     /**
      * @var array<string, array<string, mixed>>
      */
@@ -23,6 +26,13 @@ final class SettingsSchema
             'default' => 50,
             'min'     => 1,
             'max'     => 1000,
+        ],
+        // WordPress Task 31: the post types whose lists show a "Last import" column; none by default.
+        'general.last_import_columns' => [
+            'type'      => 'list',
+            'default'   => [],
+            'max_items' => 100,
+            'pattern'   => self::POST_TYPE_PATTERN,
         ],
         'queue.redis_host' => [
             'type'       => 'string',

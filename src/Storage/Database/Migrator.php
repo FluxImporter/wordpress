@@ -63,6 +63,16 @@ final class Migrator
      */
     public const TRIGGER_VERSION = 17;
 
+    /**
+     * Version 18 (WordPress Task 31): a job's target entity (`entity`, filled from the templates of the jobs before
+     * it), and the records' `(entity_id, updated_at)` key, by which the meta box and the list column ask for an
+     * entity's latest import.
+     */
+    public const ENTITY_INFO_VERSION = 18;
+
+    /** Jobs read per query while version 18 fills `entity` from their templates. */
+    private const ENTITY_FILL_BATCH = 100;
+
     /** Where the key of an entry lives (spec S12); the owner stays in `_flux_importer_id`. */
     public const META_KEY = '_flux_importer_key';
 
@@ -193,6 +203,7 @@ final class Migrator
             started_as bigint(20) unsigned,
             publish tinyint(1) NOT NULL DEFAULT 1,
             force_run tinyint(1) NOT NULL DEFAULT 0,
+            entity varchar(16) NOT NULL DEFAULT '',
             source_kind varchar(16) NOT NULL,
             source_ref varchar(255) NOT NULL DEFAULT '',
             path text,
@@ -237,7 +248,8 @@ final class Migrator
             PRIMARY KEY  (job_id,seq),
             KEY idx_job_status (job_id, status),
             KEY idx_job_key (job_id, source_key(191)),
-            KEY idx_job_entity (job_id, entity_id)
+            KEY idx_job_entity (job_id, entity_id),
+            KEY idx_entity (entity_id, updated_at)
         ) {$charsetCollate};";
 
         // Version 12 (parity slice 7): what each real import's first write to an entity found there (spec R1).
@@ -279,6 +291,9 @@ final class Migrator
         dbDelta([$templates, $files, $sources, $schedules, $jobs, $records, $journal, $notifications]);
         if ($stored >= self::SCHEDULES_VERSION && $stored < self::JOBS_VERSION) {
             $this->forgetLogIds($wpdb);
+        }
+        if ($stored >= self::JOBS_VERSION && $stored < self::ENTITY_INFO_VERSION) {
+            $this->fillJobEntities($wpdb);
         }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the plugin's own table
         $wpdb->query("DROP TABLE IF EXISTS {$prefix}fluximporter_logs");
@@ -335,6 +350,42 @@ final class Migrator
                 $wpdb->update($table, $patch, ['id' => (string) $row['id']]);
             }
         }
+    }
+
+    /**
+     * Version 18: each job made before it gets its target entity from the template it ran. A job whose template has
+     * none (it can't run) keeps `''`. Retention keeps 30 days of jobs, so there are few to read.
+     */
+    private function fillJobEntities(wpdb $wpdb): void
+    {
+        $table = $wpdb->prefix . 'fluximporter_jobs';
+        $after = 0;
+        // The table name is the safe prefix and a constant.
+        $select = "SELECT id, template FROM {$table} WHERE id > %d AND entity = '' ORDER BY id ASC LIMIT %d";
+        do {
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- the query above, with its placeholders
+            $sql = $wpdb->prepare($select, $after, self::ENTITY_FILL_BATCH); // @phpstan-ignore argument.type
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+            $rows = $wpdb->get_results((string) $sql, ARRAY_A);
+            $rows = is_array($rows) ? $rows : [];
+            $read = count($rows);
+            $byEntity = [];
+            foreach ($rows as $row) {
+                $after = (int) $row['id'];
+                $entity = \FluxImporter\Jobs\JobRepository::entityOf($row['template'] ?? null);
+                if ('' !== $entity) {
+                    $byEntity[$entity][] = $after;
+                }
+            }
+            foreach ($byEntity as $entity => $ids) {
+                $in = implode(', ', array_fill(0, count($ids), '%d'));
+                $update = "UPDATE {$table} SET entity = %s WHERE id IN ({$in})";
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders -- one %d an id
+                $sql = $wpdb->prepare($update, $entity, ...$ids); // @phpstan-ignore argument.type
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+                $wpdb->query((string) $sql);
+            }
+        } while (self::ENTITY_FILL_BATCH === $read);
     }
 
     /**

@@ -3035,6 +3035,218 @@ try {
 		}
 	} );
 
+	// WordPress Task 31: a post a template owns shows its import in a meta box, in the block editor
+	// and the classic one, and in the Last import column once Settings turns it on for posts. "Re-import
+	// this post" dry runs its record alone from the source's last fetch and opens the plan.
+	await step( page, 'post-import-info', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-info-${ stamp }`;
+		const tpl = `${ NAME } info <b>`;
+		const feed = `E2E Info Feed ${ stamp }`;
+		const made = new Set();
+		const drive = async ( id ) => {
+			for ( let i = 0; i < 50; i++ ) {
+				const ran = await rest( 'POST', `jobs/${ id }/run` );
+				if ( ! ran.body.more ) {
+					return ran.body;
+				}
+			}
+			throw new Error( `job ${ id } never ended` );
+		};
+		const noSideways = async ( where ) => {
+			const over = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			if ( over > 0 ) {
+				throw new Error( `${ where } scrolls sideways by ${ over }px` );
+			}
+		};
+		const setColumns = async ( types ) => {
+			const saved = await rest( 'PATCH', 'settings', { general: { last_import_columns: types } } );
+			if ( 200 !== saved.status ) {
+				throw new Error( `the settings answered ${ saved.status }` );
+			}
+		};
+		// The block editor's first-visit guide would cover the screen.
+		const quietEditor = async () => {
+			await page.locator( '.editor-header, .edit-post-header' ).first().waitFor( { timeout: 30000 } );
+			await page.evaluate( () => {
+				window.wp?.data?.dispatch( 'core/preferences' )?.set( 'core/edit-post', 'welcomeGuide', false );
+			} );
+			const guide = page.getByRole( 'dialog', { name: /Welcome to the (block )?editor/i } );
+			if ( await guide.isVisible().catch( () => false ) ) {
+				await page.keyboard.press( 'Escape' );
+			}
+		};
+		const box = () => page.locator( `#${ 'flux-importer-import' }` );
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+		try {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=1,2` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-*.php to wp-content/mu-plugins/' );
+			}
+			const saved = await rest( 'POST', 'templates', {
+				name: tpl,
+				template: {
+					version: 1,
+					source: { format: 'csv' },
+					target: { entity: 'post', postType: 'post' },
+					key: { from: 'sku' },
+					rules: { owner: `walk-info-${ stamp }` },
+					fields: { post_title: { type: 'text', from: 'name' } },
+				},
+			} );
+			const source = await rest( 'POST', 'sources', { name: feed, url: `${ FEED_BASE }/?flux_e2e_feed=${ prefix }` } );
+			if ( 201 !== saved.status || 201 !== source.status ) {
+				throw new Error( `the template answered ${ saved.status }, the source ${ source.status }` );
+			}
+			const sourceId = source.body.source?.id ?? source.body.id;
+			const templateId = saved.body.template?.id ?? saved.body.id;
+			for ( let i = 0; i < 20; i++ ) {
+				const f = await rest( 'POST', `sources/${ sourceId }/fetch` );
+				if ( f.body.done ) {
+					break;
+				}
+			}
+			const dry = await drive( ( await rest( 'POST', 'jobs', { templateId, sourceId, dryRun: true, origin: 'wizard' } ) ).body.id );
+			const real = await drive( ( await rest( 'POST', `jobs/${ dry.id }/start` ) ).body.id );
+			const rows = ( await rest( 'GET', `jobs/${ real.id }/records?limit=50` ) ).body.items ?? [];
+			for ( const r of rows ) {
+				made.add( r.entityId );
+			}
+			const post = rows.find( ( r ) => r.sourceKey === `${ prefix }-2` )?.entityId;
+			if ( 'completed' !== real.status || 2 !== real.counters.created || ! post ) {
+				throw new Error( `the import ended as ${ JSON.stringify( real ).slice( 0, 300 ) }` );
+			}
+
+			// Settings: the column is off until Posts is ticked.
+			await setColumns( [] );
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await page.goto( `${ ADMIN }/edit.php`, { waitUntil: 'networkidle' } );
+			if ( ( await page.locator( 'th#flux_importer_last_import' ).count() ) > 0 ) {
+				throw new Error( 'the column shows before Settings turns it on' );
+			}
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, { waitUntil: 'networkidle' } );
+			await settingsApp().waitFor( { timeout: 20000 } );
+			const columns = settingsApp().getByRole( 'group', { name: 'Show a Last import column' } );
+			await columns.getByRole( 'checkbox', { name: 'Posts' } ).check();
+			await shot( page, `post-info-settings-${ SCHEME }-1280` );
+			await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+			await settingsApp().getByText( 'Settings saved.' ).first().waitFor( { timeout: 10000 } );
+
+			// The list: one cell per post, "<when> · Created", the template in the tooltip.
+			const when = /^(Today|Yesterday) \d\d:\d\d UTC · Created$/;
+			for ( const width of [ 1280, 782 ] ) {
+				await page.setViewportSize( { width, height: 900 } );
+				await page.goto( `${ ADMIN }/edit.php`, { waitUntil: 'networkidle' } );
+				const cell = page.locator( `#post-${ post } td.column-flux_importer_last_import` );
+				if ( width < 783 ) {
+					// Narrow lists fold every column but the title under the row's toggle.
+					await page.locator( `#post-${ post } button.toggle-row` ).click();
+				}
+				await cell.waitFor( { timeout: 10000 } );
+				const text = ( await cell.innerText() ).replace( /^Last import\s*/, '' ).trim();
+				if ( ! when.test( text ) ) {
+					throw new Error( `the cell at ${ width } px reads "${ text }"` );
+				}
+				const title = await cell.locator( 'span[title]' ).getAttribute( 'title' );
+				if ( ! title.startsWith( `Imported by ${ tpl }, last run ` ) ) {
+					throw new Error( `the tooltip reads "${ title }"` );
+				}
+				await noSideways( `the posts list at ${ width }px` );
+				await shot( page, `post-info-list-${ SCHEME }-${ width }` );
+			}
+
+			// The block editor, then the classic one: the box says who imported the post and when.
+			const expected = new RegExp( `^Imported by ${ tpl.replace( /[<>]/g, '.' ) }, last run (Today|Yesterday) \\d\\d:\\d\\d UTC · Created$` );
+			for ( const [ width, classic ] of [ [ 1280, false ], [ 782, false ], [ 1280, true ] ] ) {
+				await page.setViewportSize( { width, height: 1000 } );
+				// The block editor keeps polling, so it never goes network-idle.
+				await page.goto( `${ ADMIN }/post.php?post=${ post }&action=edit${ classic ? '&flux_e2e_classic=1' : '' }`, { waitUntil: 'load' } );
+				if ( ! classic ) {
+					await quietEditor();
+					if ( ! ( await box().isVisible().catch( () => false ) ) ) {
+						// A narrow editor starts with its settings sidebar closed.
+						await page.getByRole( 'button', { name: 'Settings', exact: true } ).first().click();
+					}
+				}
+				await box().waitFor( { timeout: 20000 } );
+				await box().scrollIntoViewIfNeeded();
+				const line = ( await box().locator( 'p' ).first().innerText() ).trim();
+				if ( ! expected.test( line ) ) {
+					throw new Error( `the box reads "${ line }"` );
+				}
+				await box().getByText( `${ prefix }-2`, { exact: true } ).waitFor();
+				const log = await box().getByRole( 'link', { name: 'Open the run log' } ).getAttribute( 'href' );
+				if ( ! log.endsWith( `admin.php?page=flux-importer&tab=jobs&job=${ real.id }` ) ) {
+					throw new Error( `the run log link is ${ log }` );
+				}
+				await page.waitForTimeout( 300 );
+				await shot( page, `post-info-${ classic ? 'classic' : 'block' }-editor-${ SCHEME }-${ width }` );
+			}
+
+			// Re-import from the block editor: a dry run of this record alone opens in its plan.
+			await page.setViewportSize( { width: 1280, height: 1000 } );
+			await page.goto( `${ ADMIN }/post.php?post=${ post }&action=edit`, { waitUntil: 'load' } );
+			await quietEditor();
+			await box().waitFor( { timeout: 20000 } );
+			await Promise.all( [
+				page.waitForURL( /page=flux-importer&tab=jobs/, { timeout: 30000 } ),
+				box().getByRole( 'link', { name: 'Re-import this post' } ).click(),
+			] );
+			const plan = page.getByRole( 'dialog', { name: `Dry run of ${ tpl }` } );
+			await plan.waitFor( { timeout: 20000 } );
+			await plan.getByText( 'No changes' ).first().waitFor( { timeout: 30000 } );
+			const run = plan.getByRole( 'button', { name: 'Run import' } );
+			await run.waitFor( { timeout: 10000 } );
+			if ( ! ( await run.isEnabled() ) ) {
+				throw new Error( 'Run import is held for the re-import' );
+			}
+			if ( page.url().includes( 'plan=' ) ) {
+				throw new Error( 'the plan link stays in the address' );
+			}
+			await shot( page, `post-info-reimport-plan-${ SCHEME }-1280` );
+			const dryRuns = ( await rest( 'GET', 'jobs?dryRun=1' ) ).body.items ?? [];
+			const again = dryRuns.find( ( j ) => j.templateId === templateId && j.id > dry.id );
+			if ( ! again || `${ prefix }-2` !== again.onlyKey || 1 !== again.counters.unchanged || 2 !== again.read ) {
+				throw new Error( `the re-import dry run is ${ JSON.stringify( again ).slice( 0, 300 ) }` );
+			}
+			await run.click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `${ tpl }: Completed.` } ).waitFor( { timeout: 30000 } );
+
+			// The box now shows that import.
+			await page.goto( `${ ADMIN }/post.php?post=${ post }&action=edit&flux_e2e_classic=1`, { waitUntil: 'load' } );
+			await box().waitFor( { timeout: 20000 } );
+			const after = ( await box().locator( 'p' ).first().innerText() ).trim();
+			if ( ! after.endsWith( '· Unchanged' ) ) {
+				throw new Error( `after the re-import the box reads "${ after }"` );
+			}
+			return `column off by default, on for Posts in Settings; cell "<when> · Created" at 1280 and 782 px; box in the block editor (1280, 782) and the classic editor; re-import dry run ${ again.id } (onlyKey ${ prefix }-2, read 2, 1 unchanged) opened in its plan and imported`;
+		} finally {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			if ( ! page.url().includes( 'page=flux-importer' ) ) {
+				await page.goto( `${ ADMIN }/admin.php?page=flux-importer`, { waitUntil: 'networkidle' } );
+			}
+			await setColumns( [] ).catch( () => {} );
+			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=&delete=1` );
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.__fluxRest();
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const postId of ids ) {
+					await fetch( `${ core }posts/${ postId }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, [ ...made ] );
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === feed ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( i ) => i.name === tpl ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+		}
+	} );
+
 	// A semicolon feed fetched from a URL in the wizard: the Delimiter chosen there is kept on the
 	// saved source, so a schedule of the saved template on that source reads it the same way.
 	await step( page, 'wizard-url-semicolon-then-schedule', async () => {

@@ -99,6 +99,8 @@ function SettingsForm( { values, locked, secrets, onSave, onReset } ) {
 
 	const tabProps = {
 		draft,
+		// The post types a list can show the Last import column for (WordPress Task 31).
+		postTypes: window.fluxImporterMain?.postTypes ?? [],
 		locked,
 		secrets,
 		fieldErrors,

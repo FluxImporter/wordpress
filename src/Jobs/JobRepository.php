@@ -41,6 +41,8 @@ final class JobRepository
     {
         $now = gmdate('Y-m-d H:i:s');
         $inserted = $this->wpdb->insert($this->table(), self::encode($columns + [
+            // WordPress Task 31: what the job writes, so an entity's latest import is read without its template.
+            'entity' => self::entityOf($columns['template'] ?? null),
             'version' => 1,
             'created_at' => $now,
             'updated_at' => $now,
@@ -398,6 +400,29 @@ final class JobRepository
     public function delete(int $id): void
     {
         $this->wpdb->delete($this->table(), ['id' => $id], ['%d']);
+    }
+
+    /**
+     * The target entity (`post`, `user` or `term`) of a template, given as its JSON or decoded; `''` without one.
+     */
+    public static function entityOf(mixed $template): string
+    {
+        if (is_string($template)) {
+            $template = json_decode($template);
+        }
+        if (is_array($template)) {
+            $target = $template['target'] ?? null;
+        } elseif (is_object($template)) {
+            $target = $template->target ?? null;
+        } else {
+            return '';
+        }
+        if (is_object($target)) {
+            $target = (array) $target;
+        }
+        $entity = is_array($target) ? ($target['entity'] ?? null) : null;
+
+        return in_array($entity, ['post', 'user', 'term'], true) ? $entity : '';
     }
 
     private function table(): string

@@ -22,7 +22,12 @@ export function buildPatch( values, draft, locked = [] ) {
 				return;
 			}
 			const current = values?.[ section ]?.[ name ];
-			if ( current === value ) {
+			// A list is the same list when its items are.
+			const same =
+				Array.isArray( current ) && Array.isArray( value )
+					? JSON.stringify( current ) === JSON.stringify( value )
+					: current === value;
+			if ( same ) {
 				return;
 			}
 			patch[ section ] = patch[ section ] || {};

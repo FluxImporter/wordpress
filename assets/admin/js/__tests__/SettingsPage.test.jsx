@@ -414,4 +414,35 @@ describe( 'SettingsPage', () => {
 		expect( hook.reset ).not.toHaveBeenCalled();
 		expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument();
 	} );
+
+	it( 'turns on the Last import column for the post types the page was given', async () => {
+		window.fluxImporterMain = {
+			postTypes: [
+				{ name: 'post', label: 'Posts' },
+				{ name: 'page', label: 'Pages' },
+			],
+		};
+		const hook = mockHook( {
+			values: {
+				...VALUES,
+				general: { chunk_size: 50, last_import_columns: [] },
+			},
+		} );
+		try {
+			await renderPage();
+			fireEvent.click(
+				screen.getByRole( 'checkbox', { name: 'Pages' } )
+			);
+			await act( async () => {
+				fireEvent.click(
+					screen.getByRole( 'button', { name: 'Save settings' } )
+				);
+			} );
+			expect( hook.save ).toHaveBeenCalledWith( {
+				general: { last_import_columns: [ 'page' ] },
+			} );
+		} finally {
+			delete window.fluxImporterMain;
+		}
+	} );
 } );

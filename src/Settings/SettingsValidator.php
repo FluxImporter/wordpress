@@ -91,6 +91,7 @@ final class SettingsValidator
             'int'   => $this->checkInt($field, $value),
             'bool'  => is_bool($value) ? null : self::ERROR_INVALID,
             'enum'  => $this->checkEnum($field, $value),
+            'list'  => $this->checkList($field, $value),
             default => $this->checkString($field, $value),
         };
     }
@@ -103,6 +104,28 @@ final class SettingsValidator
         $values = $field['values'] ?? [];
         if (! is_string($value) || ! is_array($values) || ! in_array($value, $values, true)) {
             return self::ERROR_INVALID;
+        }
+        return null;
+    }
+
+    /**
+     * A list of strings, each matching the field's pattern, of at most `max_items`.
+     *
+     * @param array<string, mixed> $field
+     */
+    private function checkList(array $field, mixed $value): ?string
+    {
+        if (! is_array($value) || ! array_is_list($value)) {
+            return self::ERROR_INVALID;
+        }
+        $pattern = (string) ($field['pattern'] ?? '/^/');
+        foreach ($value as $item) {
+            if (! is_string($item) || 1 !== preg_match($pattern, $item)) {
+                return self::ERROR_INVALID;
+            }
+        }
+        if (count($value) > (int) ($field['max_items'] ?? PHP_INT_MAX)) {
+            return self::ERROR_RANGE;
         }
         return null;
     }
@@ -154,6 +177,7 @@ final class SettingsValidator
         return match ($field['type'] ?? 'string') {
             'int'   => (int) $value,
             'bool'  => (bool) $value,
+            'list'  => array_values(array_unique(array_map('strval', (array) $value))),
             'text'  => sanitize_textarea_field((string) $value),
             default => true === ($field['secret'] ?? false)
                 ? (string) $value

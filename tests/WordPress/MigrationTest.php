@@ -135,8 +135,42 @@ final class MigrationTest extends TestCase
         self::assertContains('trigger_token_hash', $columns);
         self::assertContains('last_trigger_at', $columns);
         self::assertSame(17, Migrator::TRIGGER_VERSION);
-        self::assertSame(Migrator::TRIGGER_VERSION, FLUX_IMPORTER_DB_VERSION);
         self::assertSame(Migrator::TRIGGER_VERSION, (int) get_option(Migrator::OPTION_NAME));
+    }
+
+    public function test_version_18_fills_job_entities_and_keys_records_by_entity(): void
+    {
+        global $wpdb;
+        $jobs = $wpdb->prefix . 'fluximporter_jobs';
+        $records = $wpdb->prefix . 'fluximporter_records';
+        $wpdb->query("ALTER TABLE {$jobs} DROP COLUMN entity"); // phpcs:ignore WordPress.DB
+        $wpdb->query("ALTER TABLE {$records} DROP INDEX idx_entity"); // phpcs:ignore WordPress.DB
+        $now = gmdate('Y-m-d H:i:s');
+        $job = static function (string $template) use ($wpdb, $jobs, $now): int {
+            $wpdb->insert($jobs, [
+                'template_id' => self::SHOP,
+                'template' => $template,
+                'source_kind' => 'upload',
+                'format' => 'csv',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            return (int) $wpdb->insert_id;
+        };
+        $post = $job('{"version":1,"target":{"entity":"post","postType":"page"}}');
+        $term = $job('{"version":1,"target":{"entity":"term","taxonomy":"category"}}');
+        $broken = $job('not json');
+        update_option(Migrator::OPTION_NAME, Migrator::TRIGGER_VERSION);
+
+        (new Migrator(Migrator::ENTITY_INFO_VERSION))->run();
+
+        $entity = static fn (int $id): mixed => $wpdb->get_row($wpdb->prepare("SELECT entity FROM {$jobs} WHERE id = %d", $id), ARRAY_A)['entity'] ?? null; // phpcs:ignore WordPress.DB
+        self::assertSame(['post', 'term', ''], [$entity($post), $entity($term), $entity($broken)]);
+        $index = $wpdb->get_col("SHOW INDEX FROM {$records} WHERE Key_name = 'idx_entity'", 4); // phpcs:ignore WordPress.DB
+        self::assertSame(['entity_id', 'updated_at'], $index);
+        self::assertSame(18, Migrator::ENTITY_INFO_VERSION);
+        self::assertSame(Migrator::ENTITY_INFO_VERSION, FLUX_IMPORTER_DB_VERSION);
+        self::assertSame(Migrator::ENTITY_INFO_VERSION, (int) get_option(Migrator::OPTION_NAME));
     }
 
     public function test_v5_importer_rows_become_templates(): void
