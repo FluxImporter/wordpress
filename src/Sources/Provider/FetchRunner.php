@@ -24,6 +24,15 @@ use Throwable;
  * counts that step's time and resumes from the part file. A complete fetch is checked (`checkResult`,
  * `plugin/sources.ts:596-626`), moved into the staged store and saved as `lastFetch`; a failure is saved as
  * `lastError`, deletes the part file and leaves `lastFetch` as it was.
+ *
+ * **Pins** (EmDash `withPin`, `plugin/sources.ts:777-815`). A provider's step may report config values to remember,
+ * such as an SFTP host key from the first successful key exchange: `pin` on its result (`FetchStepResult::withPin()`)
+ * or on the `ProviderError` it throws. They are saved in the same write as the step's result: after a `more` step too,
+ * so the next step already checks the pinned key. Only keys the config lacks are added (a stored pin is never
+ * replaced, and `credentials` is never pinned), the merged config is re-parsed with the provider's `parseConfig`, and a
+ * pin it refuses is dropped without failing the fetch. A result that doesn't check out (`PROVIDER_BAD_RESULT`) pins
+ * nothing. The row's `pinnedKeys` lists the keys pinned this way, which a schedule's source pin leaves out
+ * (`Scheduler::sourcePin`); the admin's Forget clears one through `PATCH sources/{id}`.
  */
 final class FetchRunner
 {
@@ -282,18 +291,19 @@ final class FetchRunner
         } catch (ProviderError $e) {
             throw $e->httpStatus >= 400 && $e->httpStatus <= 599
                 ? $e
-                : new ProviderError($e->errorCode, $e->getMessage(), 503, $e->responseStatus, $e->remote);
+                : new ProviderError($e->errorCode, $e->getMessage(), 503, $e->responseStatus, $e->remote, $e->pin);
         } catch (Throwable) {
             // Its message could quote a secret.
             throw new ProviderError('PROVIDER_FAILED', 'The source provider failed');
         }
         $elapsed = max(0.0, $this->clock() - (float) $state['stepStartedAt']);
         $state['usedSeconds'] = (float) $state['usedSeconds'] + $elapsed;
+        $pins = $this->pinPatch($row, $result->pin);
 
         if (FetchStepResult::MORE === $result->kind) {
             unset($state['stepStartedAt'], $state['lockUntil']);
             $state['cursor'] = $result->cursor;
-            $this->save($row, ['fetchState' => $state]);
+            $this->save($row, ['fetchState' => $state] + $pins);
             clearstatcache(true, $partPath);
             return new FetchOutcome(false, (int) $state['step'], is_file($partPath) ? (int) filesize($partPath) : 0);
         }
@@ -301,7 +311,7 @@ final class FetchRunner
         $fetch = $this->checked($result, $previous, $partPath);
         if (FetchStepResult::UNCHANGED === $result->kind) {
             $this->staged->deletePart((string) $state['part']);
-            $this->save($row, ['lastFetch' => $fetch, 'lastError' => null, 'fetchState' => null]);
+            $this->save($row, ['lastFetch' => $fetch, 'lastError' => null, 'fetchState' => null] + $pins);
             return new FetchOutcome(true, (int) $state['step'], $fetch->bytes, false, $fetch);
         }
 
@@ -312,7 +322,7 @@ final class FetchRunner
         }
         $fetch = $fetch->with(['stagedId' => $stagedId, 'records' => null]);
         try {
-            $this->save($row, ['lastFetch' => $fetch, 'lastError' => null, 'fetchState' => null]);
+            $this->save($row, ['lastFetch' => $fetch, 'lastError' => null, 'fetchState' => null] + $pins);
         } catch (ProviderError $e) {
             $this->staged->delete($stagedId);
             throw $e;
@@ -420,6 +430,49 @@ final class FetchRunner
     }
 
     /**
+     * The write that keeps a provider's pin (see the class): the config with the keys it lacked added and re-parsed,
+     * and `pinnedKeys` with them; empty when there is nothing to add, the pin isn't a map of strings or names
+     * `credentials`, the source is a URL source, or `parseConfig` refuses the merged config.
+     *
+     * @param  array<string, mixed>         $row The row the step leased.
+     * @param  array<array-key, mixed>|null $pin The provider's pin.
+     * @return array{config?: array<string, mixed>, pinnedKeys?: list<string>}
+     */
+    private function pinPatch(array $row, ?array $pin): array
+    {
+        $kind = (string) $row['kind'];
+        if (null === $pin || [] === $pin || UrlProvider::KIND === $kind) {
+            return [];
+        }
+        foreach ($pin as $key => $value) {
+            if (! is_string($key) || 'credentials' === $key || ! is_string($value)) {
+                return [];
+            }
+        }
+        $provider = $this->providers->get($kind);
+        $config = is_array($row['config']) ? $row['config'] : [];
+        $added = array_diff_key($pin, $config);
+        if (null === $provider || [] === $added) {
+            return [];
+        }
+        try {
+            $parsed = $provider->parseConfig($config + $added);
+        } catch (Throwable) {
+            return [];
+        }
+        $keys = is_array($row['pinnedKeys'] ?? null) ? $row['pinnedKeys'] : [];
+        foreach (array_keys($added) as $key) {
+            if (array_key_exists($key, $parsed)) {
+                $keys[] = (string) $key;
+            }
+        }
+        $keys = array_values(array_unique(array_map('strval', $keys)));
+        sort($keys, SORT_STRING);
+
+        return ['config' => $parsed, 'pinnedKeys' => $keys];
+    }
+
+    /**
      * Writes onto the newest row while it is the same source with the same fetch: another write (a rename) only
      * moves the revision. A source deleted or reconfigured meanwhile is `CONFLICT`.
      *
@@ -458,7 +511,7 @@ final class FetchRunner
             $error['remote'] = $e->remote;
         }
         try {
-            $this->save($row, ['lastError' => $error, 'fetchState' => null]);
+            $this->save($row, ['lastError' => $error, 'fetchState' => null] + $this->pinPatch($row, $e->pin));
         } catch (ProviderError $conflict) {
             // Reconfigured or deleted: the error belongs to the old setup.
             unset($conflict);

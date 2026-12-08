@@ -12,9 +12,10 @@ use wpdb;
  * Saved sources (`fluximporter_sources`, spec U1): EmDash's `SourceRow` (`plugin/sources.ts:36-76`) with the
  * WordPress additions `delimiter` (P13) and the state of a fetch between steps (U15).
  *
- * A row reads as `{id, name, kind, url, credential, config, delimiter, lastFetch, lastError, fetchState, revision,
- * createdAt, updatedAt}`: `lastFetch` a `LastFetch` or null, `config`, `lastError` and `fetchState` arrays or null.
- * Every write after the insert compares `revision`.
+ * A row reads as `{id, name, kind, url, credential, config, delimiter, lastFetch, lastError, fetchState, pinnedKeys,
+ * revision, createdAt, updatedAt}`: `lastFetch` a `LastFetch` or null, `config`, `lastError` and `fetchState` arrays or
+ * null, `pinnedKeys` the sorted config keys a fetch pinned (EmDash `SourceRow.pinnedKeys`; `[]` when none). Every write
+ * after the insert compares `revision`.
  */
 final class SourceRepository
 {
@@ -23,7 +24,12 @@ final class SourceRepository
     public const NAME_MAX = 100;
 
     /** The columns `update()` writes as JSON, by patch key. */
-    private const JSON = ['config' => 'config', 'lastError' => 'last_error', 'fetchState' => 'fetch_state'];
+    private const JSON = [
+        'config'     => 'config',
+        'lastError'  => 'last_error',
+        'fetchState' => 'fetch_state',
+        'pinnedKeys' => 'pinned_keys',
+    ];
 
     /** The columns `update()` writes as text, by patch key. */
     private const TEXT = ['name' => 'name', 'url' => 'url', 'credential' => 'credential', 'delimiter' => 'delimiter'];
@@ -121,8 +127,9 @@ final class SourceRepository
 
     /**
      * Compare-and-set: applies `$patch` (`name`, `url`, `credential`, `config`, `delimiter`, `lastFetch`,
-     * `lastError`, `fetchState`; null clears) when the stored revision is `$revision`, and returns the row with the
-     * next revision; null when the row is gone or another write got there first.
+     * `lastError`, `fetchState`, `pinnedKeys`; null clears, and so does `[]` for `pinnedKeys`) when the stored revision
+     * is `$revision`, and returns the row with the next revision; null when the row is gone or another write got there
+     * first.
      *
      * @param  array<string, mixed> $patch
      * @return array<string, mixed>|null
@@ -134,6 +141,9 @@ final class SourceRepository
             if (array_key_exists($key, $patch)) {
                 $set[$column] = null === $patch[$key] ? null : (string) $patch[$key];
             }
+        }
+        if ([] === ($patch['pinnedKeys'] ?? null)) {
+            $patch['pinnedKeys'] = null;
         }
         foreach (self::JSON as $key => $column) {
             if (array_key_exists($key, $patch)) {
@@ -197,10 +207,20 @@ final class SourceRepository
             'lastFetch'  => LastFetch::fromArray($json($row['last_fetch'] ?? null)),
             'lastError'  => $json($row['last_error'] ?? null),
             'fetchState' => $json($row['fetch_state'] ?? null),
+            'pinnedKeys' => self::keys($json($row['pinned_keys'] ?? null)),
             'revision'   => (int) ($row['revision'] ?? 1),
             'createdAt'  => (string) ($row['created_at'] ?? ''),
             'updatedAt'  => (string) ($row['updated_at'] ?? ''),
         ];
+    }
+
+    /**
+     * @param  array<mixed>|null $value
+     * @return list<string>
+     */
+    private static function keys(?array $value): array
+    {
+        return array_values(array_filter($value ?? [], 'is_string'));
     }
 
     private function table(): string

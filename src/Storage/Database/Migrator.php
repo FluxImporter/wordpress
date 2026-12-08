@@ -89,6 +89,12 @@ final class Migrator
      */
     public const ENTITY_INFO_VERSION = 18;
 
+    /**
+     * Version 19 (WordPress Task 22): the config keys a source's fetch pinned (`pinned_keys`), such as an SFTP host
+     * key, which a schedule's source pin leaves out.
+     */
+    public const SOURCE_PINS_VERSION = 19;
+
     /** Jobs read per query while version 18 fills `entity` from their templates. */
     private const ENTITY_FILL_BATCH = 100;
 
@@ -187,7 +193,8 @@ final class Migrator
             KEY idx_uploaded (uploaded_at)
         ) {$charsetCollate};";
 
-        // Version 7 (parity slice 3): saved sources, with the fetch a source is in the middle of.
+        // Version 7 (parity slice 3): saved sources, with the fetch a source is in the middle of. Version 19 (Task 22):
+        // the config keys a fetch pinned.
         $sources = "CREATE TABLE {$prefix}fluximporter_sources (
             id varchar(36) NOT NULL,
             name varchar(255) NOT NULL,
@@ -200,6 +207,7 @@ final class Migrator
             last_error longtext,
             staged_id varchar(32),
             fetch_state longtext,
+            pinned_keys text,
             revision int NOT NULL DEFAULT 1,
             created_at datetime NOT NULL,
             updated_at datetime NOT NULL,
