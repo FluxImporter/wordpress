@@ -254,6 +254,9 @@ final class PlaceholderFillerTest extends TestCase
             'media-text\'s save() keeps the link, with no image in it',
         );
         self::assertArrayNotHasKey('mediaId', $result->blocks[1]['attrs']);
+        // With `mediaType` left as `image`, save() before WordPress 6.6 writes `<img alt="">` and the editor calls
+        // the block invalid; without it, every version writes the empty figure above.
+        self::assertArrayNotHasKey('mediaType', $result->blocks[1]['attrs']);
         self::assertSame($result->blocks, parse_blocks($html));
     }
 

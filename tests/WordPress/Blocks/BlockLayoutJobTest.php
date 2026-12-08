@@ -223,10 +223,11 @@ final class BlockLayoutJobTest extends TestCase
 
         self::assertSame(1, $job['counters']['created'] ?? null, (string) wp_json_encode($job));
         $filtered = self::postFor('BK2')->post_content;
-        // kses rewrites a void tag's `/>` as ` />`, which the editor reads the same; nothing else changes.
-        self::assertSame(
+        // kses rewrites a void tag's `/>` (as ` />` before WordPress 7.2, as `>` with its attributes in name order
+        // from 7.2), which the editor reads the same; nothing else changes.
+        self::assertSameHtml(
             str_replace('shop.test/bk1', 'shop.test/bk2', $admin),
-            str_replace('" />', '"/>', $filtered),
+            $filtered,
             'kses leaves the filled post as the importer wrote it',
         );
         self::assertSame($filtered, serialize_blocks(parse_blocks($filtered)));

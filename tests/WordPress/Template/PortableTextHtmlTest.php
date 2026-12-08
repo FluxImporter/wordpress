@@ -33,7 +33,7 @@ final class PortableTextHtmlTest extends TestCase
             . '<img data-lazy-src="pics/l.png" src="data:image/png;base64,iVBORw0KGgo=" class="lazy"></p>',
         );
 
-        self::assertSame(
+        self::assertSameHtml(
             '<p><img src="https://cdn.test/lazy.png" alt="Lazy"><img src="https://news.test/a/pics/l.png" class="lazy"></p>',
             $out['html'],
         );
@@ -48,7 +48,7 @@ final class PortableTextHtmlTest extends TestCase
             . '<img src="data:image/gif;base64,R0lGOD" data-srcset="c-1x.png 1x, c-2x.png 2x"></p>',
         );
 
-        self::assertSame(
+        self::assertSameHtml(
             '<p><img src="https://news.test/a/pics/A~.png" alt="Sun"><img src="https://news.test/a/b-960.png" alt="Wide">'
             . '<img src="https://news.test/a/c-2x.png"></p>',
             $out['html'],
@@ -70,8 +70,8 @@ final class PortableTextHtmlTest extends TestCase
             . '<noscript><p><img class="lazy" src="pics/c.jpg"></p></noscript></p>',
         );
 
-        self::assertSame('<p>A <img src="https://cdn.test/a.jpg" alt="A"> b</p>', $rocket['html']);
-        self::assertSame(
+        self::assertSameHtml('<p>A <img src="https://cdn.test/a.jpg" alt="A"> b</p>', $rocket['html']);
+        self::assertSameHtml(
             '<p><img class="lazyload" src="https://news.test/a/pics/b.jpg" alt="B"></p>'
             . '<p><img class="lazy lazy-hidden" src="https://news.test/a/pics/c.jpg"></p>',
             $lazysizes['html'],
@@ -213,7 +213,7 @@ final class PortableTextHtmlTest extends TestCase
             . str_repeat('a', 1001) . '"></p>';
 
         $dropped = (new PortableTextHtml())->convert($source, ['format' => 'html']);
-        self::assertSame('<p><img src="https://x.test/c.png" alt="' . str_repeat('a', 1000) . '"></p>', $dropped['html']);
+        self::assertSameHtml('<p><img src="https://x.test/c.png" alt="' . str_repeat('a', 1000) . '"></p>', $dropped['html']);
         self::assertSame([
             ['code' => 'alt_truncated', 'message' => 'Cut the alt text of 1 image to 1000 characters'],
             ['code' => 'image_dropped', 'message' => 'invalid_media_url: pics/a.png: A relative URL needs the mapping\'s baseUrl'],
@@ -232,7 +232,7 @@ final class PortableTextHtmlTest extends TestCase
     {
         $out = (new PortableTextHtml())->convert('![Sun](sun.png)', ['format' => 'markdown', 'baseUrl' => 'https://news.test/']);
 
-        self::assertSame("<p><img src=\"https://news.test/sun.png\" alt=\"Sun\" /></p>\n", $out['html']);
+        self::assertSameHtml("<p><img src=\"https://news.test/sun.png\" alt=\"Sun\" /></p>\n", $out['html']);
     }
 
     public function test_html_with_links_is_kept_as_written_and_unsafe_markdown_links_are_cleaned(): void
@@ -251,7 +251,7 @@ final class PortableTextHtmlTest extends TestCase
         $out = self::convert('<p>' . str_repeat('<a href="r">l</a>', 1000)
             . '<img src="data:image/gif;base64,R0lGOD"><img src="/real.png" alt="Real"></p>');
 
-        self::assertStringContainsString('<img src="https://news.test/real.png" alt="Real">', (string) $out['html']);
+        self::assertStringContainsHtml('<img src="https://news.test/real.png" alt="Real">', (string) $out['html']);
         self::assertSame(1000, substr_count((string) $out['html'], '<a href="https://news.test/a/r">'));
         self::assertSame(['image_dropped'], array_column($out['warnings'], 'code'), 'only the data: image');
     }
@@ -331,7 +331,7 @@ final class PortableTextHtmlTest extends TestCase
             ['allowedTags' => ['p', 'a']],
         );
 
-        self::assertSame(
+        self::assertSameHtml(
             '<p class="lead">a <a href="https://x.test/" title="T" target="_blank">b</a> c</p>',
             $out['html'],
         );

@@ -1233,13 +1233,23 @@ try {
 				}
 				const panel = page.locator( '.editor-post-featured-image img' );
 				if ( ! ( await panel.isVisible().catch( () => false ) ) ) {
-					await page
+					const settings = page
 						.getByRole( 'button', {
 							name: 'Settings',
 							exact: true,
 						} )
-						.first()
-						.click();
+						.first();
+					if ( 'true' !== ( await settings.getAttribute( 'aria-pressed' ) ) ) {
+						await settings.click();
+					}
+					// Before WordPress 6.6 the featured image has its own panel, closed on a new site.
+					const closed = page.getByRole( 'button', {
+						name: 'Featured image',
+						expanded: false,
+					} );
+					if ( await closed.isVisible().catch( () => false ) ) {
+						await closed.click();
+					}
 				}
 				await panel.waitFor( { timeout: 15000 } );
 				await page.waitForTimeout( 600 );
@@ -1730,15 +1740,30 @@ try {
 					await openEditor(
 						`${ ADMIN }/post.php?post=${ post.id }&action=edit`
 					);
+					// The editor's canvas is an iframe, except before WordPress 6.6 on a screen with meta
+					// boxes, such as the Import box on an imported post.
 					await page
-						.locator( 'iframe[name="editor-canvas"]' )
+						.locator( 'iframe[name="editor-canvas"], .editor-styles-wrapper' )
 						.first()
 						.waitFor( { timeout: 30000 } );
+					const framed =
+						( await page.locator( 'iframe[name="editor-canvas"]' ).count() ) > 0;
 					const blocks = await page.evaluate( () => {
 						const all = [];
 						const walk = ( list ) =>
 							list.forEach( ( b ) => {
-								all.push( { name: b.name, valid: b.isValid } );
+								all.push(
+									b.isValid
+										? { name: b.name, valid: true }
+										: {
+												name: b.name,
+												valid: false,
+												html: b.originalContent,
+												issues: ( b.validationIssues || [] ).map(
+													( i ) => i.args
+												),
+										  }
+								);
 								walk( b.innerBlocks );
 							} );
 						walk(
@@ -1754,9 +1779,9 @@ try {
 							} blocks, invalid: ${ JSON.stringify( invalid ) }`
 						);
 					}
-					const canvas = page.frameLocator(
-						'iframe[name="editor-canvas"]'
-					);
+					const canvas = framed
+						? page.frameLocator( 'iframe[name="editor-canvas"]' )
+						: page;
 					await canvas
 						.locator( '.wp-block-table' )
 						.first()
@@ -1768,9 +1793,10 @@ try {
 							.waitFor( { timeout: 15000 } );
 					}
 					// The canvas scrolls inside the editor: grow the window to the whole post for the screenshot.
-					const tall = await canvas
-						.locator( 'html' )
-						.evaluate( ( el ) => el.scrollHeight );
+					const tall = await ( framed
+						? canvas.locator( 'html' )
+						: page.locator( '.interface-interface-skeleton__content' ).first()
+					).evaluate( ( el ) => el.scrollHeight );
 					await page.setViewportSize( {
 						width,
 						height: Math.min( 5000, tall + 160 ),
