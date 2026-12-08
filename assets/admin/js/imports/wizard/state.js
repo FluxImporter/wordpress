@@ -56,7 +56,35 @@ export const initialState = {
 	run: null,
 	generation: 0,
 	dirty: false,
+	/**
+	 * The server's problems with the draft's `source.paging`, by key (`path`, `maxPages`, …; `''` for
+	 * the paging itself or its kind), from a refused fetch (`pagingRefused`). Any draft change clears them.
+	 */
+	pagingProblems: {},
 };
+
+/**
+ * The `source.paging` problems among a refusal's `data.problems` (`path: message`, or a message
+ * that starts with its path), by key: `''` for the paging itself, its kind or a key it has no field for.
+ *
+ * @param {Array}    problems The refusal's problems.
+ * @param {string[]} fields   The keys with a field of their own.
+ * @return {Object} Messages by key; empty when none is about the paging.
+ */
+export function pagingProblemsOf( problems, fields ) {
+	const out = {};
+	for ( const problem of Array.isArray( problems ) ? problems : [] ) {
+		const text = String( problem );
+		const m = /^source\.paging(?:\.([A-Za-z]+))?(:?) (.*)$/.exec( text );
+		if ( ! m ) {
+			continue;
+		}
+		const key = fields.includes( m[ 1 ] ) ? m[ 1 ] : '';
+		const message = ':' === m[ 2 ] ? m[ 3 ] : text;
+		out[ key ] = out[ key ] ? `${ out[ key ] } ${ message }` : message;
+	}
+	return out;
+}
 
 /**
  * The row ids a template maps: `key`, `slug`, `field:<name>`, `taxonomy:<name>`.
@@ -455,6 +483,7 @@ export function pagedFetchFor( state ) {
 /** Actions that leave the draft as it is; every other one discards the dry run. */
 const KEEPS_DRAFT = new Set( [
 	'sourceFetched',
+	'pagingRefused',
 	'stepChanged',
 	'advanced',
 	'sampleRead',
@@ -475,6 +504,7 @@ function changed( state, next ) {
 		dryRun: null,
 		generation: state.generation + 1,
 		dirty: true,
+		pagingProblems: {},
 	};
 }
 
@@ -682,6 +712,13 @@ function apply( state, action ) {
 				},
 			};
 		}
+		case 'pagingRefused':
+			// The fetch refused the paging (review I1): back to Source, where its fields show why.
+			return {
+				...state,
+				pagingProblems: action.problems,
+				step: 'source',
+			};
 		case 'sourceFetched': {
 			if ( 'saved' !== state.source?.kind ) {
 				return state;

@@ -9,6 +9,7 @@ use FluxImporter\Importer\StepBudget;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
 use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use RuntimeException;
@@ -114,9 +115,20 @@ final class FetchRunner
             throw self::busy();
         }
         $stepSeconds = (float) ($this->stepSeconds)();
-        if (is_array($state) && ($state['paged'] ?? null) !== $paged) {
-            $this->discard($state);
+        // Only a URL source pages (EmDash Ruling 35): a connector source's fetch ignores it.
+        if (UrlProvider::KIND !== (string) $row['kind']) {
+            $paged = null;
+        }
+        // A fetch under way with other paging is replaced, but its part file is deleted only once this request holds
+        // the lease: another request may lease the row first and still be writing it (review I1).
+        $replaced = null;
+        if (is_array($state) && ! self::samePaging($state['paged'] ?? null, $paged)) {
+            $replaced = $state;
             $state = null;
+        }
+        if (is_array($state)) {
+            // The same feed, maybe with another maxPages or key order: the caller's applies from here on.
+            $state['paged'] = $paged;
         }
         if (! is_array($state)) {
             $state = [
@@ -142,6 +154,9 @@ final class FetchRunner
         $leased = $this->sources->update($sourceId, (int) $row['revision'], ['fetchState' => $state]);
         if (null === $leased) {
             throw self::busy();
+        }
+        if (null !== $replaced) {
+            $this->discard($replaced);
         }
 
         try {
@@ -175,6 +190,22 @@ final class FetchRunner
         } while (! $outcome->done);
 
         return $outcome;
+    }
+
+    /**
+     * Whether two fetches read the same feed: no paging, or paging with the same `Paging::key()` (format, records
+     * path and paging, without `maxPages`, whatever the keys' order).
+     *
+     * @param array{format: string, records: ?string, paging: array<string, mixed>}|null $paged
+     */
+    private static function samePaging(mixed $stored, ?array $paged): bool
+    {
+        if (null === $stored || null === $paged) {
+            return null === $stored && null === $paged;
+        }
+        $was = Paging::of($stored);
+
+        return null !== $was && Paging::key($was) === Paging::key($paged);
     }
 
     /**
@@ -304,7 +335,8 @@ final class FetchRunner
     private function inputs(array $row, SourceProviderInterface $provider): array
     {
         if (UrlProvider::KIND === $provider->kind()) {
-            $config = ['url' => (string) $row['url']];
+            // The source's id names it in a message that tells how to fetch it with WP-CLI.
+            $config = ['url' => (string) $row['url'], 'sourceId' => (string) $row['id']];
             $secrets = [];
             if (is_string($row['credential'])) {
                 $credential = $this->credential($row['credential']);

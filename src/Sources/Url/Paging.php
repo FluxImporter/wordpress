@@ -19,6 +19,9 @@ use stdClass;
  */
 final class Paging
 {
+    /** `start` at most: JavaScript's largest safe integer, as on EmDash, so `start` plus the page index stays an int. */
+    public const MAX_SAFE_INTEGER = 9007199254740991;
+
     public const MAX_PAGES = 1000;
 
     public const DEFAULT_PAGES = 100;
@@ -105,7 +108,7 @@ final class Paging
             $text('param');
         }
         if ('page' === $kind) {
-            $whole('start', 0, PHP_INT_MAX, false);
+            $whole('start', 0, self::MAX_SAFE_INTEGER, false);
         }
         if ('offset' === $kind) {
             $whole('size', 1, self::MAX_SIZE, true);

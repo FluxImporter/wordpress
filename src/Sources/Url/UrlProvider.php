@@ -31,6 +31,9 @@ final class UrlProvider implements SourceProviderInterface
     /** The most of a failed reply's body that is read for the error it names (`fetcher.ts:332`). */
     public const REMOTE_ERROR_MAX_BYTES = 8192;
 
+    /** The most bytes one page of a paged fetch may have (`pageCap()`), as EmDash caps a page on Workers. */
+    public const PAGE_MAX_BYTES = 8 * 1024 * 1024;
+
     private const REMOTE_MESSAGE_MAX_CHARS = 500;
 
     private const REMOTE_CODE = '/^[A-Z][A-Z0-9_]{0,63}$/D';
@@ -508,11 +511,12 @@ final class UrlProvider implements SourceProviderInterface
                 }
                 throw new ProviderError('TIMEOUT', sprintf(
                     'Page %d from %s did not finish within %d s, the most one step can take on this site (PHP\'s '
-                    . 'max_execution_time). Fetch the source with WP-CLI (wp flux-importer fetch <source> '
-                    . '--template=<template>), which has no time limit.',
+                    . 'max_execution_time). Fetch the source with WP-CLI (wp flux-importer fetch %s '
+                    . '--template=<the template\'s id or name>), which has no time limit.',
                     $index + 1,
                     self::hostOf($url),
                     (int) round($limits->stepSeconds),
+                    (string) ($in->config['sourceId'] ?? '<source>'),
                 ));
             }
             $pagesThisStep++;
@@ -528,8 +532,9 @@ final class UrlProvider implements SourceProviderInterface
             }
             if ((int) $c['withRecords'] === $maxPages) {
                 throw new ProviderError('TOO_MANY_PAGES', sprintf(
-                    'The feed has more than %d pages with records, the most source.paging.maxPages allows',
+                    'The feed has more than %d %s with records, the most source.paging.maxPages allows',
                     $maxPages,
+                    1 === $maxPages ? 'page' : 'pages',
                 ), 413);
             }
             $c['withRecords'] = (int) $c['withRecords'] + 1;
@@ -565,7 +570,7 @@ final class UrlProvider implements SourceProviderInterface
             }
         }
         if ('json' === $paged['format']) {
-            self::appendText($in->partPath, (string) $c['tail']);
+            self::appendText($in->partPath, (string) $c['tail'], (int) $c['written']);
         }
 
         return $this->finished($in, (int) $c['status'], null, null, (int) $c['index'], Paging::key($paged));
@@ -588,15 +593,24 @@ final class UrlProvider implements SourceProviderInterface
         int $received
     ): ?array {
         $limits = $in->limits;
-        $left = $limits->maxBytes - $received;
+        // Each page is held and decoded in memory, so one page has a cap of its own (review I2, EmDash's per-page
+        // cap on Workers): whichever limit is the lower one is the one the error names.
+        $cap = self::pageCap();
+        $left = min($limits->maxBytes - $received, $cap);
         $pageStart = $in->now();
         $headersDeadline = min($pageStart + $limits->connectSeconds, $stepDeadline);
         $credentialHeader = $in->config['credentialHeader'] ?? null;
-        $tooLarge = new ProviderError(
-            'TOO_LARGE',
-            sprintf('The pages are larger than the limit of %d bytes in all', $limits->maxBytes),
-            413,
-        );
+        $tooLarge = $cap < $limits->maxBytes - $received
+            ? new ProviderError(
+                'TOO_LARGE',
+                sprintf('Page %d is larger than %d bytes, the most one page may be on this site', $index + 1, $cap),
+                413,
+            )
+            : new ProviderError(
+                'TOO_LARGE',
+                sprintf('The pages are larger than the limit of %d bytes in all', $limits->maxBytes),
+                413,
+            );
         $previousOrigin = null;
         for ($hop = 0;; $hop++) {
             $target = $this->guard->check($url);
@@ -738,12 +752,52 @@ final class UrlProvider implements SourceProviderInterface
                 $text .= ((int) $c['read'] > 0 ? ',' : '') . Paging::itemsJson($parsed['items']);
             }
         }
-        self::appendText($part, $text);
+        self::appendText($part, $text, (int) $c['written']);
         $c['written'] = (int) $c['written'] + strlen($text);
     }
 
-    private static function appendText(string $path, string $text): void
+    /**
+     * The most bytes one page may have: 8 MiB (EmDash's per-page cap on Workers), or a sixteenth of PHP's memory
+     * limit when that is less, since a page is held whole and decoded to objects several times its size.
+     */
+    public static function pageCap(): int
     {
+        $memory = self::bytesOf((string) ini_get('memory_limit'));
+
+        return $memory > 0 ? min(self::PAGE_MAX_BYTES, intdiv($memory, 16)) : self::PAGE_MAX_BYTES;
+    }
+
+    /**
+     * An ini size (`128M`, `1G`, `-1`) in bytes; 0 for none.
+     */
+    private static function bytesOf(string $value): int
+    {
+        $value = strtolower(trim($value));
+        if (1 !== preg_match('/^(\d+)([kmg]?)$/', $value, $m)) {
+            return 0;
+        }
+        $n = (int) $m[1];
+
+        return match ($m[2]) {
+            'g' => $n * 1024 ** 3,
+            'm' => $n * 1024 ** 2,
+            'k' => $n * 1024,
+            default => $n,
+        };
+    }
+
+    /**
+     * Appends to the part file, which must hold exactly `$written` bytes: another request that replaced this fetch
+     * would have deleted or rewritten it, and its pages must not be staged as a whole feed.
+     *
+     * @throws ProviderError FETCH_FAILED.
+     */
+    private static function appendText(string $path, string $text, ?int $written = null): void
+    {
+        clearstatcache(true, $path);
+        if (null !== $written && (! is_file($path) || (int) filesize($path) !== $written)) {
+            throw ProviderError::fetchFailed('The fetched file changed during the fetch; fetch the source again');
+        }
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_file_put_contents
         if ('' !== $text && false === file_put_contents($path, $text, FILE_APPEND)) {
             throw ProviderError::fetchFailed('The fetched file could not be written');

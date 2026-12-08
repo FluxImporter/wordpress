@@ -208,6 +208,10 @@ final class SourcesEndpoint extends BaseEndpoint
      * One step of the source's fetch (`sources/fetch`): `{done: false, step, bytes}` while there is more, then
      * EmDash's `FetchOutcome` with `done: true`. Call again while `done` is false. A `source` block with
      * `paging` (a template's) fetches a URL source's every page; `pagesRead` says how many a fetch read.
+     *
+     * Two codes differ only in case (review M6): `invalid_source` (with `data.problems`) is a `source` block the
+     * template validator refuses; `INVALID_SOURCE` is a provider error (spec U20), a page whose content can't be read.
+     * Tell them apart by `data.problems`, not by comparing the codes without case.
      */
     public function fetch(WP_REST_Request $request): WP_REST_Response|WP_Error
     {

@@ -2738,6 +2738,22 @@ try {
 			// The sample is page 1 whatever the paging.
 			await importsApp().getByText( '2 records · 2 keys' ).waitFor( { timeout: 10000 } );
 
+			// One page at most for a feed of three: the fetch before the dry run says so, named as the
+			// fetch (review M4); back on Source, an empty Most pages reads them all.
+			await pages.getByLabel( 'Most pages' ).fill( '1' );
+			await pages.getByLabel( 'Most pages' ).press( 'Enter' );
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			await importsApp().getByText(
+				'Fetching the pages: The feed has more pages than the template allows. Raise Most pages, or narrow the feed.'
+			).waitFor( { timeout: 60000 } );
+			await shot( page, `wizard-pages-too-many-${ SCHEME }-1280` );
+			await importsApp().getByRole( 'button', { name: 'Back to Map' } ).click();
+			await importsApp().getByRole( 'button', { name: 'Back', exact: true } ).click();
+			await pages.getByLabel( 'Most pages' ).fill( '' );
+			await pages.getByLabel( 'Most pages' ).press( 'Enter' );
+
 			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
 			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
 			await importsApp().getByLabel( 'Save as template' ).check();
@@ -2808,7 +2824,7 @@ try {
 			await bothWidths( 'schedules-paged' );
 			await page.setViewportSize( { width: 1280, height: 900 } );
 			const after = ( await rest( 'GET', `sources/${ source.body.id }` ) ).body.lastFetch;
-			return `Pages offered for the saved JSON source (0 Most pages refused), the sample stayed page 1 (2 records); `
+			return `Pages offered for the saved JSON source (0 Most pages refused; 1 refused by the fetch, named as the fetch), the sample stayed page 1 (2 records); `
 				+ `the dry run and import read all 5 over ${ fetched.pages } requests; the schedule's run fetched `
 				+ `${ after?.pages } pages and created the new record (1 created, 5 unchanged)`;
 		} finally {
