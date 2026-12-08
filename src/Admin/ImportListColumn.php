@@ -74,7 +74,7 @@ final class ImportListColumn
         if (self::COLUMN !== $column) {
             return;
         }
-        $info = ImportMetaBox::owned($postId) ? $this->info($postId) : null;
+        $info = $this->info($postId);
         if (null === $info) {
             // A dash, with what it stands for said to screen readers only.
             printf(
@@ -96,7 +96,7 @@ final class ImportListColumn
     }
 
     /**
-     * The post's latest import, read with the posts of its page that aren't read yet.
+     * The post's latest import, read with the posts of its page that aren't read yet; null when Flux doesn't own it.
      *
      * @return array{jobId: int, kind: string, status: string, at: string, key: ?string, templateId: string,
      *     template: ?string, origin: string, schedule: ?string, sourceKind: string, sourceRef: string}|null
@@ -105,7 +105,8 @@ final class ImportListColumn
     {
         if (! array_key_exists($postId, $this->loaded)) {
             $batch = $this->batch($postId);
-            $found = $this->records->latestForEntities('post', $batch);
+            $owned = array_values(array_filter($batch, [ImportMetaBox::class, 'owned']));
+            $found = [] === $owned ? [] : $this->records->latestForEntities('post', $owned);
             foreach ($batch as $id) {
                 $this->loaded[$id] = $found[$id] ?? null;
             }
@@ -116,36 +117,83 @@ final class ImportListColumn
     }
 
     /**
-     * The post and the posts of the list's page after it that aren't read yet: on a flat list, those Flux owns (their
-     * meta came with the list's query). A hierarchical list's query holds every page as an id and a parent, with no
-     * meta, so the next ones are asked about as they are.
+     * The post and the posts the list shows after it that aren't read yet, up to `BATCH`, with their meta loaded.
+     *
+     * The list's own query or rendering has loaded the meta of the posts on the page (a flat list's query loads it; a
+     * hierarchical list, whose query holds only ids and parents, loads it for the rows it shows). Then only those are
+     * asked about, which costs no query for the meta. Rows rendered where nothing loaded it, such as Quick Edit's, load
+     * the meta of the post and the ones after it at once.
      *
      * @return list<int>
      */
     private function batch(int $postId): array
     {
-        global $wp_query;
-        $posts = $wp_query instanceof \WP_Query && is_array($wp_query->posts) ? $wp_query->posts : [];
-        $ids = [];
-        $flat = true;
-        foreach ($posts as $post) {
-            $id = is_object($post) ? (get_object_vars($post)['ID'] ?? null) : $post;
-            if (is_numeric($id)) {
-                $ids[] = (int) $id;
-                $flat = $flat && $post instanceof WP_Post;
-            }
-        }
+        $ids = self::shown();
         $at = array_search($postId, $ids, true);
         $batch = [$postId];
         foreach (false === $at ? [] : array_slice($ids, $at + 1) as $id) {
             if (count($batch) >= self::BATCH) {
                 break;
             }
-            if (! array_key_exists($id, $this->loaded) && (! $flat || ImportMetaBox::owned($id))) {
+            if (! array_key_exists($id, $this->loaded)) {
                 $batch[] = $id;
             }
         }
+        if (false !== wp_cache_get($postId, 'post_meta')) {
+            return array_values(array_filter(
+                $batch,
+                static fn (int $id): bool => $id === $postId || false !== wp_cache_get($id, 'post_meta'),
+            ));
+        }
+        update_meta_cache('post', $batch);
 
         return $batch;
+    }
+
+    /**
+     * The ids of the list's posts in the order it shows them. A hierarchical list (core's `_display_rows_hierarchical`)
+     * shows each top-level page followed by its subpages, then the subpages whose parent isn't in the list; a search
+     * shows them as its query found them.
+     *
+     * @return list<int>
+     */
+    private static function shown(): array
+    {
+        global $wp_query;
+        $listed = $wp_query instanceof \WP_Query;
+        $posts = $listed && is_array($wp_query->posts) ? $wp_query->posts : [];
+        $top = [];
+        $children = [];
+        $tree = $listed && ! $wp_query->is_search();
+        foreach ($posts as $post) {
+            $fields = is_object($post) ? get_object_vars($post) : ['ID' => $post];
+            if (! is_numeric($fields['ID'] ?? null)) {
+                continue;
+            }
+            $id = (int) $fields['ID'];
+            $parent = $post instanceof WP_Post || ! $tree ? 0 : (int) ($fields['post_parent'] ?? 0);
+            if ($parent > 0 && $parent !== $id) {
+                $children[$parent][] = $id;
+            } else {
+                $top[] = $id;
+            }
+        }
+        $out = [];
+        $walk = static function (int $id) use (&$walk, &$out, &$children): void {
+            $out[] = $id;
+            $under = $children[$id] ?? [];
+            unset($children[$id]);
+            foreach ($under as $child) {
+                $walk($child);
+            }
+        };
+        foreach ($top as $id) {
+            $walk($id);
+        }
+        foreach ($children as $orphans) {
+            array_push($out, ...$orphans);
+        }
+
+        return $out;
     }
 }

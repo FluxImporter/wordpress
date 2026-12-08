@@ -11,6 +11,7 @@ use FluxImporter\Jobs\JobRepository;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\RecordRepository;
+use FluxImporter\Jobs\Retention;
 use FluxImporter\Storage\Database\Migrator;
 use WP_Post;
 
@@ -85,7 +86,11 @@ final class ImportMetaBox
         echo '<div class="flux-importer-import">';
         $this->failure($post->ID);
         if (null === $info) {
-            printf('<p>%s</p></div>', esc_html__('No import of this post is on record.', 'flux-importer'));
+            printf('<p>%s</p></div>', esc_html(sprintf(
+                /* translators: %d: how many days import logs are kept. */
+                __('No import of this post is on record. Import logs are deleted after %d days.', 'flux-importer'),
+                Retention::DAYS,
+            )));
             return;
         }
         printf('<p>%s</p>', esc_html(self::importedLine($info)));
