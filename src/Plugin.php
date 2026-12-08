@@ -455,7 +455,12 @@ final class Plugin
             \FluxImporter\Ai\FieldMappingSuggester::class,
             static fn (Container $c): \FluxImporter\Ai\FieldMappingSuggester =>
                 new \FluxImporter\Ai\FieldMappingSuggester(
-                    $c->get(\FluxImporter\Importer\MappingTransforms::class),
+                    new \FluxImporter\Ai\AiSettings(
+                        $c->get(\FluxImporter\Settings\SettingsStore::class),
+                        $c->get(\FluxImporter\Ai\ProviderRegistry::class),
+                    ),
+                    new \FluxImporter\Ai\MappingProvider(),
+                    new \FluxImporter\Ai\AiRateLimit($wpdbRef),
                     $c->get(\FluxImporter\Destination\DestinationFields::class),
                 ),
         );
@@ -480,6 +485,7 @@ final class Plugin
                     $c->get(\FluxImporter\Storage\FileResolver::class),
                     $c->get(\FluxImporter\Ai\SetupDetector::class),
                     $c->get(\FluxImporter\Importer\SourceFieldPaths::class),
+                    $c->get(\FluxImporter\Template\TemplateValidator::class),
                 ),
         );
 

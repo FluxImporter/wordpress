@@ -539,6 +539,75 @@ try {
 		}
 	} );
 
+	// Parity slice 13: the AI stub answers a mapping suggestion for the key `sk-ant-e2e-mapping` once the
+	// request is EmDash's (prompt, schema output, payload in <import_data>). Its answer maps Title and
+	// Order, names two targets never sent, and asks a decimal comma the values don't have: Map shows the
+	// AI's rows with the AI badge, drops the rest, and says so in plain words.
+	await step( page, 'wizard-ai-suggestions', async () => {
+		const set = await rest( 'PATCH', 'settings', { ai: { provider: 'anthropic', api_key: 'sk-ant-e2e-mapping' } } );
+		if ( 200 !== set.status ) {
+			throw new Error( `the AI key was not saved: ${ JSON.stringify( set.body ).slice( 0, 200 ) }` );
+		}
+		const asked = [];
+		const seen = ( response ) => {
+			if ( response.url().includes( 'suggest-mappings' ) ) {
+				asked.push( response );
+			}
+		};
+		page.on( 'response', seen );
+		try {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			await wizard();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			await chooseFile( CSV_FIXTURE );
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( 'Suggestions by AI and name matching.' ).waitFor( { timeout: 60000 } );
+			const value = ( field ) => importsApp().getByLabel( `Value for ${ field }` ).inputValue();
+			const chosen = {
+				key: await value( 'Key' ),
+				title: await value( 'Title' ),
+				order: await value( 'Order' ),
+				author: await value( 'Author' ),
+			};
+			if ( 'sku' !== chosen.key || 'name' !== chosen.title || 'price' !== chosen.order || '' !== chosen.author ) {
+				throw new Error( `the AI suggestions chose ${ JSON.stringify( chosen ) }` );
+			}
+			const titleRow = importsApp().getByRole( 'row' ).filter( { has: page.getByLabel( 'Value for Title' ) } );
+			if ( ! /\bAI\b/.test( await titleRow.innerText() ) ) {
+				throw new Error( `Title carries no AI badge: ${ ( await titleRow.innerText() ).replace( /\s+/g, ' ' ) }` );
+			}
+			await importsApp()
+				.getByText(
+					'2 AI suggestions named fields that do not exist and were dropped. 1 option the AI suggested is not allowed and was dropped.'
+				)
+				.waitFor( { timeout: 5000 } );
+			const details = importsApp().getByRole( 'region', { name: 'Details: Order' } );
+			if ( await details.count() ) {
+				const type = await details.getByLabel( 'Mapping type' ).inputValue();
+				if ( 'number' !== type ) {
+					throw new Error( `Order maps as ${ type }` );
+				}
+			}
+			const body = await asked[ 0 ]?.json();
+			const answer = body?.data;
+			if ( 'ai' !== answer?.method || 'claude-opus-5-5' !== answer?.ai?.model ) {
+				throw new Error( `the route answered ${ JSON.stringify( answer ).slice( 0, 300 ) }` );
+			}
+			if ( JSON.stringify( answer ).includes( 'sk-ant-e2e-mapping' ) ) {
+				throw new Error( 'the key is in the answer' );
+			}
+			const order = answer.template?.fields?.menu_order;
+			if ( 'number' !== order?.type || 'price' !== order?.from || 'decimal' in order ) {
+				throw new Error( `Order's mapping is ${ JSON.stringify( order ) }` );
+			}
+			await bothWidths( 'wizard-map-ai' );
+			return `Map: Key sku, Title name (AI), Order price as a number (AI, decimal comma dropped), Author left; sent ${ JSON.stringify( answer.sent ) }`;
+		} finally {
+			page.off( 'response', seen );
+			await rest( 'PATCH', 'settings', { ai: { provider: 'anthropic', api_key: 'sk-ant-e2e-invalid-key' } } );
+		}
+	} );
+
 	// A dry run that stopped (paused here, over REST, while the walk holds its first step) says so,
 	// and Try again resumes it to its end.
 	await step( page, 'wizard-dry-run-try-again', async () => {

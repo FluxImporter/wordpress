@@ -17,7 +17,14 @@ file and loads the template: Preview and Run both say "No changes" (3 unchanged,
 (named after `FLUX_E2E_SCHEME`) with no sideways scroll, and every form control
 shown at 1280 px must still show at 390 px. It then holds the AI provider's
 answer (`page.route`), goes Back to Source and to Map again, and expects the
-suggestions by name with Next: Preview enabled; and it pauses a dry run over
+suggestions by name with Next: Preview enabled. With the AI key
+`sk-ant-e2e-mapping`, which the AI stub answers only when the request is EmDash's
+(its system prompt, the JSON-schema output, the payload between `<import_data>`
+tags, `anthropic-version: 2026-10-21`), Map says "Suggestions by AI and name
+matching.": Key `sku`, Title `name` and Order `price` (a number) carry the AI
+badge, Author stays empty, and the note says 2 suggestions named fields that do
+not exist and 1 option was dropped (screenshots at 1280 and 390 px); the key goes
+back to the invalid one afterwards. It pauses a dry run over
 REST while holding its first step, expects the "paused" lead with no "No
 changes" and Run import held, then Try again to finish it. Over REST it then checks the rules
 the wizard relies on: a template of format version 2 and a taken name are

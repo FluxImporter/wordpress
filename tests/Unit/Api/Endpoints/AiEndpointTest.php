@@ -5,19 +5,22 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Api\Endpoints;
 
 use FluxImporter\Ai\AiClientFactory;
+use FluxImporter\Ai\AiSettings;
+use FluxImporter\Ai\MappingProvider;
 use FluxImporter\Ai\FieldMappingSuggester;
 use FluxImporter\Ai\ProviderRegistry;
 use FluxImporter\Ai\SetupDetector;
 use FluxImporter\Api\Endpoints\AiEndpoint;
 use FluxImporter\Core\SourceFactory;
 use FluxImporter\Destination\DestinationFields;
-use FluxImporter\Importer\MappingTransforms;
 use FluxImporter\Importer\SourceFieldPaths;
 use FluxImporter\Settings\SettingsSchema;
 use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Sources\SourceInterface;
 use FluxImporter\Storage\FileResolver;
 use FluxImporter\Storage\Repositories\FileRepository;
+use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Tests\Support\MemoryCallLimit;
 use PHPUnit\Framework\TestCase;
 use WP_Error;
 use WP_REST_Request;
@@ -65,12 +68,18 @@ final class AiEndpointTest extends TestCase
         return new AiEndpoint(
             $registry,
             new AiClientFactory($store, $registry),
-            new FieldMappingSuggester(new MappingTransforms(), new DestinationFields()),
+            new FieldMappingSuggester(
+                new AiSettings($store, $registry),
+                new MappingProvider(),
+                new MemoryCallLimit(),
+                new DestinationFields(),
+            ),
             $store,
             new SourceFactory(),
             new FileResolver($this->files),
             new SetupDetector(new DestinationFields()),
             new SourceFieldPaths(),
+            new TemplateValidator(null, []),
         );
     }
 
@@ -133,13 +142,37 @@ final class AiEndpointTest extends TestCase
         return $request;
     }
 
+    /**
+     * A Chat Completions answer holding the mapping reply.
+     */
     private function goodAnswer(): string
     {
-        return json_encode(['choices' => [['message' => ['content' => json_encode([
-            'title_source' => 'name', 'content_template' => '',
-            'mappings' => [['source' => 'sku', 'destination' => 'meta_sku', 'transform' => null]],
-            'unique_fields' => ['sku'], 'confidence' => 0.8, 'reasoning' => 'ok',
-        ])]]]]);
+        $item = static fn (string $field, ?string $from): array => [
+            'field' => $field, 'from' => $from, 'confidence' => 'high', 'rationale' => 'Fits.',
+            'dateFormat' => null, 'decimalComma' => null, 'portableTextFormat' => null,
+        ];
+        $reply = ['key' => 'sku', 'slug' => null, 'fields' => [$item('post_title', 'name'), $item('meta:price', 'cost')]];
+
+        return (string) json_encode(['choices' => [['message' => ['content' => json_encode($reply)], 'finish_reason' => 'stop']]]);
+    }
+
+    /**
+     * A suggestion request from the Map step.
+     *
+     * @param  array<string, mixed> $extra
+     * @return array<string, mixed>
+     */
+    private function suggestBody(array $extra = []): array
+    {
+        return $extra + [
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'template' => [],
+            'custom' => [],
+            'key_column' => 'sku',
+            'sample' => ['format' => 'csv', 'keys' => ['sku', 'name', 'cost'], 'records' => [
+                ['sku' => 'a', 'name' => 'A', 'cost' => '1'],
+            ]],
+        ];
     }
 
     public function test_register_wires_four_routes(): void
@@ -226,108 +259,94 @@ final class AiEndpointTest extends TestCase
         self::assertStringNotContainsString('sk-live', $response->get_error_message());
     }
 
-    public function test_suggest_requires_records_and_fields(): void
+    public function test_suggest_requires_the_sample_keys(): void
     {
         $this->configure();
 
-        $response = $this->endpoint()->suggestMappings($this->post(['sample_records' => [], 'source_fields' => ['sku']]));
+        $response = $this->endpoint()->suggestMappings($this->post($this->suggestBody([
+            'sample' => ['format' => 'csv', 'keys' => [], 'records' => []],
+        ])));
 
         self::assertInstanceOf(WP_Error::class, $response);
         self::assertSame('invalid_request', $response->get_error_code());
         self::assertSame(400, $response->get_error_data()['status']);
     }
 
-    public function test_suggest_is_409_when_not_configured(): void
+    public function test_suggest_without_a_provider_answers_and_sends_nothing(): void
     {
-        $response = $this->endpoint()->suggestMappings($this->post([
-            'sample_records' => [['sku' => 'a']], 'source_fields' => ['sku'], 'entity_type' => 'post', 'post_type' => 'post',
-        ]));
+        $response = $this->endpoint()->suggestMappings($this->post($this->suggestBody()));
 
-        self::assertInstanceOf(WP_Error::class, $response);
-        self::assertSame('ai_not_configured', $response->get_error_code());
+        self::assertInstanceOf(WP_REST_Response::class, $response);
+        $data = $response->get_data()['data'];
+        self::assertSame('fallback', $data['method']);
+        self::assertSame(['available' => false], $data['ai']);
         self::assertSame([], $GLOBALS['wp_test_http_calls'], 'nothing is sent when nothing is configured');
     }
 
-    public function test_suggest_returns_the_filtered_result_and_passes_instructions(): void
+    public function test_suggest_returns_template_field_mappings(): void
     {
         $this->configure();
         $GLOBALS['wp_test_http_queue'] = [['body' => $this->goodAnswer(), 'status' => 200]];
 
-        $data = $this->endpoint()->suggestMappings($this->post([
-            'sample_records' => [['sku' => 'a', 'name' => 'A']], 'source_fields' => ['sku', 'name'],
-            'entity_type' => 'post', 'post_type' => 'post', 'taxonomy' => '',
-        ]))->get_data()['data'];
+        $data = $this->endpoint()->suggestMappings($this->post($this->suggestBody([
+            'custom' => ['meta:price', 'post_title', 'nope:x', 'meta:'],
+        ])))->get_data()['data'];
 
-        self::assertSame('name', $data['title_source']);
-        self::assertSame([['source' => 'sku', 'destination' => 'meta_sku', 'transform' => '']], $data['mappings']);
-        self::assertSame(['sku'], $data['unique_fields']);
-        self::assertSame([], $data['dropped']);
+        self::assertSame('ai', $data['method']);
+        self::assertEquals(
+            (object) [
+                'post_title' => ['type' => 'text', 'from' => 'name'],
+                'meta:price' => ['type' => 'text', 'from' => 'cost'],
+            ],
+            $data['template']['fields'],
+        );
+        self::assertSame(['from' => 'sku'], $data['template']['key']);
         $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
-        self::assertStringContainsString('Prefer SKU.', $sent['messages'][0]['content']);
+        self::assertSame('https://api.openai.com/v1/chat/completions', $GLOBALS['wp_test_http_calls'][0]['url']);
+        $payload = json_decode(substr($sent['messages'][1]['content'], 14, -15), true);
+        $slugs = array_column($payload['fields'], 'slug');
+        self::assertContains('meta:price', $slugs, 'a custom field the Map step lists is sent');
+        self::assertNotContains('nope:x', $slugs, 'a target the site has no destination for is not');
+        self::assertSame(1, count(array_keys($slugs, 'post_title')));
+        self::assertStringNotContainsString('Prefer SKU.', (string) $GLOBALS['wp_test_http_calls'][0]['args']['body']);
     }
 
-    public function test_suggest_bounds_the_number_of_source_fields_sent_to_the_provider(): void
+    public function test_suggest_an_empty_mapping_list_is_an_object(): void
     {
-        $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->goodAnswer(), 'status' => 200]];
+        $data = $this->endpoint()->suggestMappings($this->post($this->suggestBody()))->get_data()['data'];
 
-        $fields = array_map(static fn (int $i): string => 'f' . $i, range(0, 599));
-        $this->endpoint()->suggestMappings($this->post([
-            'sample_records' => [['sku' => 'a']], 'source_fields' => $fields,
-            'entity_type' => 'post', 'post_type' => 'post',
-        ]));
-
-        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
-        $userMessage = $sent['messages'][1]['content'];
-        self::assertStringContainsString('- f499', $userMessage);
-        self::assertStringNotContainsString('- f500', $userMessage);
+        self::assertEquals(new \stdClass(), $data['template']['fields']);
     }
 
-    public function test_suggest_drops_a_source_field_longer_than_the_limit(): void
-    {
-        $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->goodAnswer(), 'status' => 200]];
-
-        $overlong = str_repeat('x', 300);
-        $this->endpoint()->suggestMappings($this->post([
-            'sample_records' => [['sku' => 'a']], 'source_fields' => ['sku', $overlong],
-            'entity_type' => 'post', 'post_type' => 'post',
-        ]));
-
-        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
-        $userMessage = $sent['messages'][1]['content'];
-        self::assertStringContainsString('- sku', $userMessage);
-        self::assertStringNotContainsString($overlong, $userMessage);
-    }
-
-    public function test_suggest_rejects_an_unknown_entity_type(): void
+    public function test_suggest_rejects_an_unknown_entity_type_or_format(): void
     {
         $this->configure();
 
-        $response = $this->endpoint()->suggestMappings($this->post([
-            'sample_records' => [['sku' => 'a']], 'source_fields' => ['sku'], 'entity_type' => 'comment',
-        ]));
+        $entity = $this->endpoint()->suggestMappings($this->post($this->suggestBody(['target' => ['entity' => 'comment']])));
+        $format = $this->endpoint()->suggestMappings($this->post($this->suggestBody([
+            'sample' => ['format' => 'pdf', 'keys' => ['a'], 'records' => []],
+        ])));
 
-        self::assertInstanceOf(WP_Error::class, $response);
-        self::assertSame('invalid_request', $response->get_error_code());
+        self::assertInstanceOf(WP_Error::class, $entity);
+        self::assertSame('invalid_request', $entity->get_error_code());
+        self::assertInstanceOf(WP_Error::class, $format);
     }
 
-    public function test_suggest_maps_provider_and_answer_failures_to_502(): void
+    public function test_suggest_turns_a_provider_failure_into_a_warning_without_its_words(): void
     {
         $this->configure();
-        $body = ['sample_records' => [['sku' => 'a']], 'source_fields' => ['sku'], 'entity_type' => 'post', 'post_type' => 'post'];
+        $GLOBALS['wp_test_http_queue'] = [
+            ['body' => json_encode(['error' => ['message' => 'overloaded, key sk-live']]), 'status' => 529],
+        ];
 
-        $GLOBALS['wp_test_http_queue'] = [['body' => json_encode(['error' => ['message' => 'overloaded']]), 'status' => 529]];
-        $response = $this->endpoint()->suggestMappings($this->post($body));
-        self::assertInstanceOf(WP_Error::class, $response);
-        self::assertSame('ai_request_failed', $response->get_error_code());
+        $response = $this->endpoint()->suggestMappings($this->post($this->suggestBody()));
 
-        $prose = json_encode(['choices' => [['message' => ['content' => 'I would rather chat.']]]]);
-        $GLOBALS['wp_test_http_queue'] = [['body' => $prose, 'status' => 200], ['body' => $prose, 'status' => 200]];
-        $response = $this->endpoint()->suggestMappings($this->post($body));
-        self::assertInstanceOf(WP_Error::class, $response);
-        self::assertSame('ai_bad_response', $response->get_error_code());
-        self::assertSame(502, $response->get_error_data()['status']);
+        self::assertInstanceOf(WP_REST_Response::class, $response);
+        $data = $response->get_data()['data'];
+        self::assertContains(['code' => 'ai_provider_error'], $data['warnings']);
+        self::assertSame('fallback', $data['method']);
+        self::assertStringNotContainsString('sk-live', (string) json_encode($data));
+        self::assertStringNotContainsString('overloaded', (string) json_encode($data));
     }
 
     public function test_detect_setup_reads_the_sample_records_the_wizard_sends(): void

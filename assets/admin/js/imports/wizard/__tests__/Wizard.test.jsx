@@ -699,6 +699,96 @@ describe( 'New import wizard', () => {
 		).toBe( 'products-copy' );
 	} );
 
+	it( 'lays the AI suggestions over name matching and says what was dropped', async () => {
+		window.fluxImporterImports.aiConfigured = true;
+		const calls = answer(
+			runRoutes( {
+				'POST ai/suggest-mappings': {
+					success: true,
+					data: {
+						method: 'ai',
+						ai: { available: true, provider: 'anthropic' },
+						key: null,
+						slug: null,
+						fields: [
+							{
+								field: 'post_excerpt',
+								from: 'name',
+								confidence: 0.9,
+								rationale: 'Fits.',
+								origin: 'ai',
+								mapping: 'text',
+							},
+						],
+						template: {
+							fields: {
+								post_excerpt: { type: 'text', from: 'name' },
+							},
+						},
+						warnings: [ { code: 'ai_unknown_field', count: 1 } ],
+						sent: { records: 2, keys: 3, fields: 7, bytes: 900 },
+					},
+				},
+			} )
+		);
+		open();
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		next( 'Next: Map' );
+
+		await screen.findByText( 'Suggestions by AI and name matching.' );
+		expect( rowSelect( 'Excerpt' ) ).toHaveValue( 'name' );
+		// Name matching gave Title the key the AI took, so Title drops it.
+		expect( rowSelect( 'Title' ) ).toHaveValue( '' );
+		expect( rowSelect( 'Key' ) ).toHaveValue( 'sku' );
+		expect(
+			screen.getByText(
+				'1 AI suggestion named a field that does not exist and was dropped.'
+			)
+		).toBeInTheDocument();
+		const body = calls.find(
+			( c ) => 'POST ai/suggest-mappings' === c.key
+		).data;
+		expect( body.key_column ).toBe( 'sku' );
+		expect( body.target ).toEqual( { entity: 'post', postType: 'post' } );
+		expect( body.template.fields ).toEqual( {} );
+		expect( body.sample.keys ).toEqual( [ 'sku', 'name', 'password' ] );
+		expect( body.sample.records ).toHaveLength( 2 );
+	} );
+
+	it( 'keeps name matching when the AI provider fails, and says why', async () => {
+		window.fluxImporterImports.aiConfigured = true;
+		answer(
+			runRoutes( {
+				'POST ai/suggest-mappings': {
+					success: true,
+					data: {
+						method: 'fallback',
+						ai: { available: true, provider: 'anthropic' },
+						key: null,
+						slug: null,
+						fields: [],
+						template: { fields: {} },
+						warnings: [ { code: 'ai_auth_failed' } ],
+						sent: { records: 2, keys: 3, fields: 7, bytes: 900 },
+					},
+				},
+			} )
+		);
+		open();
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		next( 'Next: Map' );
+
+		await screen.findByText(
+			'The AI provider refused the key, so only name matching was used.'
+		);
+		expect( screen.getByRole( 'status' ) ).toHaveTextContent(
+			/^Suggestions by name matching\.$/
+		);
+		expect( rowSelect( 'Title' ) ).toHaveValue( 'name' );
+	} );
+
 	it( 'ends the suggestions by name when Map is left while the AI answers', async () => {
 		window.fluxImporterImports.aiConfigured = true;
 		const calls = answer(

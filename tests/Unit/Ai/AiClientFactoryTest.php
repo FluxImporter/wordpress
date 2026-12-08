@@ -51,7 +51,7 @@ final class AiClientFactoryTest extends TestCase
         $client = $this->factory()->create();
 
         self::assertInstanceOf(AnthropicClient::class, $client);
-        self::assertSame('claude-haiku-4-5-20251001', $client->model());
+        self::assertSame('claude-opus-5-5', $client->model());
         self::assertTrue($this->factory()->isConfigured());
     }
 
@@ -76,7 +76,7 @@ final class AiClientFactoryTest extends TestCase
         $client = $this->factory()->create(['provider' => 'anthropic', 'api_key' => '', 'model' => '']);
 
         self::assertInstanceOf(AnthropicClient::class, $client);
-        self::assertSame('claude-haiku-4-5-20251001', $client->model(), 'an empty model override falls back to the provider default');
+        self::assertSame('claude-opus-5-5', $client->model(), 'an empty model override falls back to the provider default');
     }
 
     public function test_an_override_key_alone_configures_a_bare_site(): void

@@ -835,20 +835,35 @@ function apply( state, action ) {
 					'user' !== meta[ row ]?.origin
 				) {
 					template = withRow( template, row, mapping );
-					meta[ row ] = { origin };
+					if ( null === mapping ) {
+						delete meta[ row ];
+					} else {
+						meta[ row ] = { origin };
+					}
 				}
 			}
 			return {
 				...state,
 				template,
 				meta,
-				suggestion: { status: 'done', by: action.by },
+				suggestion: {
+					status: 'done',
+					by: action.by,
+					warnings: action.warnings ?? [],
+				},
 			};
 		}
 		case 'suggestionStarted':
 			return { ...state, suggestion: { status: 'loading', by: '' } };
 		case 'suggestionFinished':
-			return { ...state, suggestion: { status: 'done', by: action.by } };
+			return {
+				...state,
+				suggestion: {
+					status: 'done',
+					by: action.by,
+					warnings: action.warnings ?? [],
+				},
+			};
 		case 'remapAnswered':
 			return {
 				...state,

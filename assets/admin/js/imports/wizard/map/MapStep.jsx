@@ -12,7 +12,7 @@ import { failure, Problem } from '../source/tabs.jsx';
 import { Fields } from './Fields.jsx';
 import { Options } from './Options.jsx';
 import { saveChoice, saveRefusal } from './save.js';
-import { byName, fromAi, rowsOf } from './suggest.js';
+import { aiNotes, aiRequest, byName, fromAi, rowsOf } from './suggest.js';
 
 /**
  * The Import as select's value for a target: `post:<type>`, `user`, `term:<taxonomy>`.
@@ -246,11 +246,14 @@ function Remap( { targets, onTarget } ) {
 
 /**
  * Name matching, then the AI provider when one is set up (spec §4.3), each time Map opens with its
- * suggestions not yet made for the target. `replace` lays them over the rows mapped by hand.
+ * suggestions not yet made for the target. `replace` lays them over the rows mapped by hand. The
+ * AI is asked only about the fields name matching left unsettled, and its answer is merged over
+ * name matching as EmDash merges it (parity slice 13).
  *
+ * @param {Object} extra The custom field rows added on the step, by ref.
  * @return {Function} Asks again.
  */
-function useSuggestions() {
+function useSuggestions( extra ) {
 	const { state, dispatch, destinations } = useWizard();
 	const latest = useRef( state );
 	latest.current = state;
@@ -262,19 +265,16 @@ function useSuggestions() {
 		const now = latest.current;
 		const keys = ( now.sample?.columns ?? [] ).map( ( c ) => c.key );
 		const mine = ++asking.current;
-		const named = byName(
-			replace
-				? {
-						...now.template,
-						key: undefined,
-						slug: undefined,
-						fields: {},
-						taxonomies: undefined,
-				  }
-				: now.template,
-			keys,
-			destinations.taxonomies
-		);
+		const base = replace
+			? {
+					...now.template,
+					key: undefined,
+					slug: undefined,
+					fields: {},
+					taxonomies: undefined,
+			  }
+			: now.template;
+		const named = byName( base, keys, destinations.taxonomies );
 		dispatch( { type: 'rowsSuggested', rows: named, replace, by: 'name' } );
 		if ( ! pageData().aiConfigured || 0 === keys.length ) {
 			return;
@@ -282,22 +282,43 @@ function useSuggestions() {
 		dispatch( { type: 'suggestionStarted' } );
 		pending.current = mine;
 		try {
-			const target = now.template.target ?? {};
-			const answer = await suggestMappings( {
-				sample_records: now.sample.records.slice( 0, 5 ),
-				source_fields: keys,
-				entity_type: target.entity ?? 'post',
-				post_type: target.postType ?? '',
-				taxonomy: target.taxonomy ?? '',
-			} );
+			const rows = [
+				...rowsOf( base, destinations.taxonomies ),
+				...extra.current,
+			];
+			const answer = await suggestMappings(
+				aiRequest(
+					base,
+					named,
+					rows,
+					now.sample,
+					now.template.source?.format ?? 'csv'
+				)
+			);
 			if ( mine !== asking.current ) {
 				return;
 			}
+			const warnings = ( answer?.warnings ?? [] ).filter( ( w ) =>
+				String( w?.code ?? '' ).startsWith( 'ai_' )
+			);
+			let by = 'name';
+			if ( 'ai' === answer?.method ) {
+				by = 'ai';
+			} else if ( false === answer?.ai?.available ) {
+				by = 'name-no-ai';
+			}
 			dispatch( {
 				type: 'rowsSuggested',
-				rows: fromAi( answer, latest.current.template ),
+				rows: fromAi(
+					answer,
+					latest.current.template,
+					latest.current.meta,
+					keys,
+					destinations.taxonomies
+				),
 				replace,
-				by: 'ai',
+				by,
+				warnings,
 			} );
 		} catch {
 			if ( mine === asking.current ) {
@@ -404,7 +425,9 @@ export function MapStep() {
 	const [ problem, setProblem ] = useState( null );
 	const [ detecting, setDetecting ] = useState( false );
 	const [ asking, setAsking ] = useState( false );
-	const ask = useSuggestions();
+	const extraRef = useRef( extra );
+	extraRef.current = extra;
+	const ask = useSuggestions( extraRef );
 	const ai = pageData().aiConfigured;
 
 	const names = useMemo(
@@ -646,6 +669,12 @@ export function MapStep() {
 					</span>
 				) : null }
 			</div>
+			{ 'done' === state.suggestion.status &&
+			aiNotes( state.suggestion.warnings ).length > 0 ? (
+				<p className="description">
+					{ aiNotes( state.suggestion.warnings ).join( ' ' ) }
+				</p>
+			) : null }
 			{ lookupNote( template.target?.entity ) ? (
 				<p className="description">
 					{ lookupNote( template.target?.entity ) }
