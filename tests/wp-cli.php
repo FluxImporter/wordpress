@@ -17,6 +17,11 @@ namespace {
                 $GLOBALS['wp_test_cli'][] = ['log', $message];
             }
 
+            public static function line(string $message = ''): void
+            {
+                $GLOBALS['wp_test_cli'][] = ['line', $message];
+            }
+
             public static function warning(string $message): void
             {
                 $GLOBALS['wp_test_cli'][] = ['warning', $message];

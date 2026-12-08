@@ -53,6 +53,8 @@
         <exclude-pattern>src/Media/*</exclude-pattern>
         <!-- Block layouts (parity slice 10) port EmDash's layouts the same way. -->
         <exclude-pattern>src/Blocks/*</exclude-pattern>
+        <!-- The agent tools (parity slice 14) port EmDash's agent routes the same way. -->
+        <exclude-pattern>src/Agent/*</exclude-pattern>
     </rule>
     <rule ref="Squiz.Commenting.FunctionComment.MissingParamName">
         <exclude-pattern>src/Template/*</exclude-pattern>
@@ -69,6 +71,8 @@
         <exclude-pattern>src/Template/TemplateFiles.php</exclude-pattern>
         <!-- Media from URLs (parity slice 9) throws through private helpers too. -->
         <exclude-pattern>src/Media/*</exclude-pattern>
+        <!-- The agent tools (parity slice 14) throw AgentError through private helpers too. -->
+        <exclude-pattern>src/Agent/*</exclude-pattern>
     </rule>
 
     <config name="minimum_supported_wp_version" value="6.5"/>

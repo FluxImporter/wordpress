@@ -51,7 +51,11 @@ final class Plugin
                 'flux-importer cron-token',
                 $this->container->get(\FluxImporter\Cli\CronTokenCommand::class),
             );
+            // Parity slice 14: the agent tools.
+            \WP_CLI::add_command('flux-importer agent', $this->container->get(\FluxImporter\Cli\AgentCommand::class));
         }
+        // Parity slice 14: the agent tools as abilities, where the Abilities API exists (WordPress 6.9+).
+        $this->container->get(\FluxImporter\Agent\Abilities::class)->hook();
         // The interval is Scheduler::INTERVAL_SECONDS, 300.
         add_filter('cron_schedules', [self::class, 'cronSchedules']); // phpcs:ignore WordPress.WP.CronInterval
         add_action(\FluxImporter\Schedules\Scheduler::HOOK, [$this, 'tick']);
@@ -617,6 +621,7 @@ final class Plugin
         );
         $this->registerSourceServices();
         $this->registerScheduleServices();
+        $this->registerAgentServices();
         $this->container->set(
             \FluxImporter\Cli\ImportCommand::class,
             static fn (Container $c): \FluxImporter\Cli\ImportCommand =>
@@ -649,6 +654,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\AiEndpoint::class,
             \FluxImporter\Api\Endpoints\LayoutsEndpoint::class,
             \FluxImporter\Api\Endpoints\SampleEndpoint::class,
+            \FluxImporter\Api\Endpoints\AgentEndpoint::class,
         ];
         $this->container->set(
             RestController::class,
@@ -700,6 +706,42 @@ final class Plugin
                 $c->get(\FluxImporter\Jobs\RecordRepository::class),
                 $c->get(\FluxImporter\Settings\SettingsStore::class),
             ),
+        );
+    }
+
+    /**
+     * The agent tools and their surfaces (parity slice 14): abilities, the REST route and the WP-CLI command, each
+     * building the tools only when called.
+     */
+    private function registerAgentServices(): void
+    {
+        $this->container->set(
+            \FluxImporter\Agent\AgentTools::class,
+            static fn (Container $c): \FluxImporter\Agent\AgentTools => new \FluxImporter\Agent\AgentTools(
+                $c->get(\FluxImporter\Jobs\JobRunner::class),
+                $c->get(\FluxImporter\Jobs\JobRepository::class),
+                $c->get(\FluxImporter\Jobs\RecordRepository::class),
+                $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
+                $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+                $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
+                $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
+                $c->get(\FluxImporter\Sources\StagedFiles::class),
+            ),
+        );
+        $tools = static fn (Container $c): \Closure => static fn (): \FluxImporter\Agent\AgentTools =>
+            $c->get(\FluxImporter\Agent\AgentTools::class);
+        $this->container->set(
+            \FluxImporter\Agent\Abilities::class,
+            static fn (Container $c): \FluxImporter\Agent\Abilities => new \FluxImporter\Agent\Abilities($tools($c)),
+        );
+        $this->container->set(
+            \FluxImporter\Api\Endpoints\AgentEndpoint::class,
+            static fn (Container $c): \FluxImporter\Api\Endpoints\AgentEndpoint =>
+                new \FluxImporter\Api\Endpoints\AgentEndpoint($tools($c)),
+        );
+        $this->container->set(
+            \FluxImporter\Cli\AgentCommand::class,
+            static fn (Container $c): \FluxImporter\Cli\AgentCommand => new \FluxImporter\Cli\AgentCommand($tools($c)),
         );
     }
 

@@ -1705,3 +1705,30 @@ if (! function_exists('wp_cache_delete')) {
         return true;
     }
 }
+
+if (! function_exists('rest_validate_value_from_schema')) {
+    /**
+     * Accepts everything, or what `$GLOBALS['wp_test_rest_validate']` answers: the unit suite has no schema
+     * validator, and the real-WordPress suite checks the agent tools' schemas (parity slice 14).
+     *
+     * @param array<string, mixed> $args
+     */
+    function rest_validate_value_from_schema(mixed $value, array $args, string $param = ''): mixed
+    {
+        $GLOBALS['wp_test_calls']['rest_validate_value_from_schema'][] = compact('value', 'args', 'param');
+        $answer = $GLOBALS['wp_test_rest_validate'] ?? true;
+
+        return is_callable($answer) ? $answer($value, $args, $param) : $answer;
+    }
+}
+
+if (! function_exists('wp_check_invalid_utf8')) {
+    function wp_check_invalid_utf8(string $text, bool $strip = false): string
+    {
+        if (1 === preg_match('//u', $text)) {
+            return $text;
+        }
+
+        return $strip ? (string) mb_convert_encoding($text, 'UTF-8', 'UTF-8') : '';
+    }
+}
