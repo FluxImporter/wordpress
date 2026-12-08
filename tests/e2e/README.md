@@ -83,7 +83,11 @@ problem and Run import stays disabled. It then fetches the feed with semicolons
 (`&sep=semicolon`) From a URL in the wizard, chooses Delimiter `;`, checks the
 saved source keeps it, saves and runs the template, then schedules it on that
 source and runs the schedule: its run reads the same 2 records (2 unchanged,
-none failed). On the Templates tab it exports the walk's template
+none failed). It then pages through a JSON API (the feed mu-plugin's `/flux-e2e-pages/<prefix>.json?page=N`, two
+records a page): on the wizard's Source step the saved source offers Pages (A page number; a Most pages of 0 is refused,
+emptied it is fine; at 1280 and 390 px), the sample stays page 1 (2 records), the dry run and the import read all 5, and
+the source's last fetch read 4 pages. A schedule of the saved template on that source, run once a sixth record arrives,
+fetches every page again (1 created, 5 unchanged). On the Templates tab it exports the walk's template
 through its menu and reads the download back, imports the shared EmDash posts
 template through Import a template and checks the row says Needs re-mapping.
 "Re-map it in the wizard" opens the wizard on it: after an upload and Load

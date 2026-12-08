@@ -325,6 +325,24 @@ final class FetchRunnerTest extends TestCase
         self::assertSame('bytes=' . $first->bytes . '-', $this->h->server->requests[0]['headers']['range'] ?? null);
     }
 
+    public function test_a_web_step_writes_its_first_chunk_before_it_yields(): void
+    {
+        // The body's first 64 bytes arrive after 25.6 s: a step that yielded before writing them would leave nothing
+        // to resume from, start over each time and never finish.
+        $this->h->stepSeconds = 120.0;
+        $body = str_repeat('z', 200);
+        $this->h->server->serveFile(self::URL, new FakeFile($body, 'v1', null, 2.5));
+        $id = $this->h->source(self::URL);
+
+        $first = $this->h->runner->step($id, false, FetchRunner::WEB_YIELD_SECONDS);
+
+        self::assertFalse($first->done);
+        self::assertSame(64, $first->bytes);
+        $this->h->server->requests = [];
+        $this->h->runner->step($id, false, FetchRunner::WEB_YIELD_SECONDS);
+        self::assertSame('bytes=64-', $this->h->server->requests[0]['headers']['range'] ?? null);
+    }
+
     public function test_a_web_step_keeps_the_whole_step_when_the_server_cannot_resume(): void
     {
         $this->h->stepSeconds = 120.0;

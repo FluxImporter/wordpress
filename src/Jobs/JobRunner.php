@@ -25,6 +25,8 @@ use FluxImporter\Sources\Readers\ReaderError;
 use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Sources\Readers\XlsxReader;
 use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Sources\Url\Paging;
+use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
@@ -168,6 +170,11 @@ final class JobRunner
             throw new JobException('invalid_options', 'The options are invalid', 400, ['problems' => [$problem]]);
         }
         [$path, $stagedId, $sha256, $sourceDelimiter] = $this->resolve($source);
+        $skipsMissing = is_array($missingLimit) && true === ($options['missingUnset'] ?? false)
+            && ! array_key_exists('missing', $options);
+        if (is_array($missingLimit) && ! $skipsMissing) {
+            $this->refusePartialFeed($row['template'], $source);
+        }
         $fetchedId = $stagedId;
         $delimiter ??= $sourceDelimiter;
         if (! $this->readers->has($template->format())) {
@@ -233,8 +240,7 @@ final class JobRunner
                 // Parity slice 10 (spec B3): the block layout, read once; every record of the job uses it.
                 'layout' => $layout,
                 // Ruling 38: a schedule saved before it could choose never runs the phase until someone chooses.
-                'missingSkip' => is_array($missingLimit) && true === ($options['missingUnset'] ?? false)
-                    && ! array_key_exists('missing', $options) ? Missing::UNCHOSEN_WARNING : null,
+                'missingSkip' => $skipsMissing ? Missing::UNCHOSEN_WARNING : null,
                 // EmDash Task 30: below this many records the job fails before any write (`count()`).
                 'minRecords' => MinRecords::of($minRecords),
             ], static fn (mixed $v): bool => null !== $v),
@@ -1578,6 +1584,39 @@ final class JobRunner
         $path = $job['path'] ?? null;
 
         return is_string($path) && is_file($path) && is_readable($path) ? $path : null;
+    }
+
+    /**
+     * Refuses a job whose missing-entries phase would run on part of a paged feed (`template-format.md` §10, EmDash
+     * Ruling 34 I6, `partialFeed`): the template pages, and the saved URL source's last fetch was made without that
+     * paging (page 1 only, or other paging). Every entry on the other pages would read as missing. Called only when
+     * the job runs the phase; a dry run is refused too, as its real run imports the dry run's file.
+     *
+     * @throws JobException `partial_feed` (409).
+     */
+    private function refusePartialFeed(mixed $template, JobSource $source): void
+    {
+        if (JobSource::SOURCE !== $source->kind || ! is_array($template)) {
+            return;
+        }
+        $paged = Paging::of($template['source'] ?? null);
+        $row = null === $paged ? null : $this->sources->find($source->id);
+        // A provider's source never pages, so its fetch has no paging to compare (EmDash Ruling 35).
+        if (null === $paged || null === $row || UrlProvider::KIND !== $row['kind']) {
+            return;
+        }
+        $fetch = $row['lastFetch'];
+        if (! $fetch instanceof LastFetch || $fetch->paged === Paging::key($paged)) {
+            return;
+        }
+        throw new JobException('partial_feed', sprintf(
+            'The last fetch of the source "%s" %s, so rules.missing would treat the entries it lacks as missing. '
+            . 'Fetch the source again with the template\'s source block, or run without the missing-entries phase',
+            (string) $row['name'],
+            null === $fetch->paged
+                ? 'is its page 1 only'
+                : 'was made with another format, records path or paging than the template\'s',
+        ), 409);
     }
 
     /**

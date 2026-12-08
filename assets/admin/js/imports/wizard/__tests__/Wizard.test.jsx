@@ -1090,6 +1090,185 @@ describe( 'New import wizard: Source', () => {
 	} );
 } );
 
+describe( 'New import wizard: Pages', () => {
+	const SAVED = {
+		'GET sources': {
+			items: [
+				{
+					id: 's1',
+					name: 'Api',
+					url: 'https://api.example.com/items.json',
+					delimiter: null,
+					lastFetch: '2026-12-01T00:00:00Z',
+					lastError: null,
+				},
+			],
+			hasMore: false,
+			total: 1,
+		},
+		'POST sources/s1/fetch': { done: true, bytes: 40, pagesRead: 1 },
+	};
+
+	async function useSaved() {
+		fireEvent.click(
+			await screen.findByRole( 'tab', { name: 'Saved source' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Use Api' } )
+		);
+		await screen.findByRole( 'cell', { name: 'sku' } );
+	}
+
+	function commit( label, value ) {
+		const input = screen.getByLabelText( label );
+		fireEvent.change( input, { target: { value } } );
+		fireEvent.blur( input );
+	}
+
+	it( 'pages a saved URL source, and the dry run fetches every page first', async () => {
+		const calls = answer( runRoutes( SAVED ) );
+		open();
+		await useSaved();
+
+		const pages = screen.getByRole( 'group', { name: 'Pages' } );
+		const kind = within( pages ).getByRole( 'combobox', {
+			name: 'Next page',
+		} );
+		expect( kind ).toHaveValue( 'none' );
+		expect(
+			within( kind )
+				.getAllByRole( 'option' )
+				.map( ( o ) => o.value )
+		).toEqual( [ 'none', 'link', 'next', 'page', 'offset' ] );
+		const samples = () =>
+			calls.filter( ( c ) => 'POST sample' === c.key ).length;
+		const before = samples();
+
+		fireEvent.change( kind, { target: { value: 'page' } } );
+		expect(
+			screen.getByRole( 'textbox', { name: 'Page parameter' } )
+		).toHaveValue( 'page' );
+		commit( 'Most pages', '0' );
+		expect(
+			screen.getByText( 'Enter a whole number from 1 to 1,000.' )
+		).toBeInTheDocument();
+		// Emptied again, it is the default: nothing is wrong any more.
+		commit( 'Most pages', '' );
+		expect(
+			screen.queryByText( 'Enter a whole number from 1 to 1,000.' )
+		).not.toBeInTheDocument();
+		commit( 'Most pages', '20' );
+		// Paging changes what the import fetches, not page 1, the sample.
+		expect( samples() ).toBe( before );
+
+		next( 'Next: Map' );
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		await screen.findByText( /Suggestions by name matching/ );
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const keys = calls.map( ( c ) => c.key );
+		const paged = calls.filter(
+			( c ) => 'POST sources/s1/fetch' === c.key
+		);
+		expect( paged ).toHaveLength( 2 );
+		expect( paged[ 1 ].data ).toEqual( {
+			source: {
+				format: 'json',
+				paging: { kind: 'page', param: 'page', maxPages: 20 },
+			},
+		} );
+		expect( keys.lastIndexOf( 'POST sources/s1/fetch' ) ).toBeLessThan(
+			keys.indexOf( 'POST jobs' )
+		);
+		const create = calls.find( ( c ) => 'POST jobs' === c.key );
+		expect( create.data ).toMatchObject( {
+			sourceId: 's1',
+			template: {
+				source: {
+					format: 'json',
+					paging: { kind: 'page', param: 'page', maxPages: 20 },
+				},
+			},
+		} );
+	} );
+
+	it( 'says why a paged fetch failed instead of making the dry run', async () => {
+		const calls = answer(
+			runRoutes( {
+				...SAVED,
+				'POST sources/s1/fetch': ( request ) =>
+					request.data?.source
+						? Promise.reject( {
+								code: 'TOO_MANY_PAGES',
+								message:
+									'The feed has more than 100 pages with records',
+								data: { status: 413 },
+						  } )
+						: Promise.resolve( { done: true, bytes: 40 } ),
+			} )
+		);
+		open();
+		await useSaved();
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Next page' } ),
+			{ target: { value: 'link' } }
+		);
+		next( 'Next: Map' );
+		await screen.findByText( /Suggestions by name matching/ );
+		next( 'Next: Preview' );
+		expect(
+			await screen.findByText(
+				'The dry run: The feed has more pages than the template allows. Raise Most pages, or narrow the feed.'
+			)
+		).toBeInTheDocument();
+		expect( calls.map( ( c ) => c.key ) ).not.toContain( 'POST jobs' );
+	} );
+
+	it( 'offers no next URL for JSON Lines and no Pages for an upload', async () => {
+		answer( runRoutes( SAVED ) );
+		open();
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		expect(
+			screen.queryByRole( 'group', { name: 'Pages' } )
+		).not.toBeInTheDocument();
+
+		await useSaved();
+		fireEvent.change( screen.getByRole( 'combobox', { name: 'Format' } ), {
+			target: { value: 'jsonl' },
+		} );
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const kind = await screen.findByRole( 'combobox', {
+			name: 'Next page',
+		} );
+		expect(
+			within( kind )
+				.getAllByRole( 'option' )
+				.map( ( o ) => o.value )
+		).toEqual( [ 'none', 'link', 'page', 'offset' ] );
+		fireEvent.change( kind, { target: { value: 'offset' } } );
+		expect(
+			screen.getByRole( 'textbox', { name: 'Offset parameter' } )
+		).toHaveValue( 'offset' );
+		expect(
+			screen.getByRole( 'spinbutton', { name: 'Page size' } )
+		).toHaveValue( 100 );
+		commit( 'Size parameter', 'offset' );
+		expect(
+			screen.getByText( 'Use another name than the offset parameter.' )
+		).toBeInTheDocument();
+		fireEvent.change( screen.getByRole( 'combobox', { name: 'Format' } ), {
+			target: { value: 'csv' },
+		} );
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		expect(
+			screen.queryByRole( 'group', { name: 'Pages' } )
+		).not.toBeInTheDocument();
+	} );
+} );
+
 describe( 'New import wizard: Map', () => {
 	it( 'tells Detect with AI the records path is set and keeps its XML path as typed', async () => {
 		window.fluxImporterImports.aiConfigured = true;

@@ -198,6 +198,22 @@ export function launchError( code ) {
 			'The file or text is larger than the site accepts.',
 			'flux-importer'
 		),
+		TOO_MANY_PAGES: __(
+			'The feed has more pages than the template allows. Raise Most pages, or narrow the feed.',
+			'flux-importer'
+		),
+		PAGING_OTHER_HOST: __(
+			"The feed's next page is on another site, so it was not fetched. Pages must come from the source's own address.",
+			'flux-importer'
+		),
+		INVALID_SOURCE: __(
+			'The data could not be read. Check its format and settings.',
+			'flux-importer'
+		),
+		PARTIAL_FEED: __(
+			'This file is only part of a paged feed, so the entries on its other pages would count as missing. Run the preview again to fetch every page.',
+			'flux-importer'
+		),
 		TEMPLATE_NOT_FOUND: __(
 			'This template no longer exists.',
 			'flux-importer'

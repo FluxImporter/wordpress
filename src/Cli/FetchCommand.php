@@ -8,18 +8,22 @@ use Closure;
 use FluxImporter\Sources\Provider\FetchOutcome;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Storage\Repositories\TemplateRepository;
 
 /**
- * `wp flux-importer fetch <source> [--force]` (spec U16): fetches a saved source to the end in one process. WP-CLI
- * has no time limit, so a fetch that a web request can't finish in its steps (a server that can't resume) finishes
- * here.
+ * `wp flux-importer fetch <source> [--force] [--template=<template>]` (spec U16): fetches a saved source to the end in
+ * one process. WP-CLI has no time limit, so a fetch that a web request can't finish in its steps (a server that can't
+ * resume, a paged feed with a slow page) finishes here. `--template` fetches every page the template's `source.paging`
+ * pages through (WordPress Task 28).
  */
 final class FetchCommand
 {
     public function __construct(
         private readonly SourceRepository $sources,
-        private readonly FetchRunner $runner
+        private readonly FetchRunner $runner,
+        private readonly ?TemplateRepository $templates = null
     ) {
     }
 
@@ -34,6 +38,9 @@ final class FetchCommand
      * [--force]
      * : Fetch it whole, without asking the server whether it changed.
      *
+     * [--template=<template>]
+     * : A template's id or name: fetch every page its source block pages through, as its imports and schedules do.
+     *
      * @param list<string>               $args
      * @param array<string, string|bool> $assoc
      */
@@ -44,12 +51,18 @@ final class FetchCommand
                 (string) ($args[0] ?? ''),
                 self::flag(\WP_CLI\Utils\get_flag_value($assoc, 'force', false)),
                 static fn (string $line) => \WP_CLI::log($line),
+                is_string($assoc['template'] ?? null) ? $assoc['template'] : null,
             );
         } catch (ProviderError $e) {
             \WP_CLI::error(sprintf('%s (%s)', $e->getMessage(), $e->errorCode));
             return;
         }
-        \WP_CLI::success(true === $outcome->changed ? 'New content fetched.' : 'No change since the last fetch.');
+        $pages = $outcome->fetch?->pages;
+        \WP_CLI::success(match (true) {
+            true !== $outcome->changed => 'No change since the last fetch.',
+            null !== $outcome->fetch?->paged && null !== $pages => sprintf('New content fetched: %d pages.', $pages),
+            default => 'New content fetched.',
+        });
     }
 
     /**
@@ -61,22 +74,36 @@ final class FetchCommand
     }
 
     /**
-     * Fetches the source named or numbered `$source` to the end.
+     * Fetches the source named or numbered `$source` to the end, every page the template `$template` (an id or a
+     * name) pages through when given.
      *
      * @param  (Closure(string): void)|null $log
-     * @throws ProviderError When the source is missing or the fetch fails.
+     * @throws ProviderError When the source or the template is missing, or the fetch fails.
      */
-    public function run(string $source, bool $force, ?Closure $log = null): FetchOutcome
+    public function run(string $source, bool $force, ?Closure $log = null, ?string $template = null): FetchOutcome
     {
         $row = $this->sources->find($source) ?? $this->sources->findByName($source);
         if (null === $row) {
             throw new ProviderError('NOT_FOUND', sprintf('No source has the id or name "%s"', $source), 404);
         }
-
-        return $this->runner->run((string) $row['id'], $force, static function (FetchOutcome $o) use ($log): void {
-            if (null !== $log) {
-                $log(sprintf('Step %d: %d bytes so far', $o->step, $o->bytes));
+        $paged = null;
+        if (null !== $template) {
+            $found = $this->templates?->find($template) ?? $this->templates?->findByName($template);
+            if (null === $found) {
+                throw new ProviderError('NOT_FOUND', sprintf('No template has the id or name "%s"', $template), 404);
             }
-        });
+            $paged = is_array($found['template'] ?? null) ? Paging::of($found['template']['source'] ?? null) : null;
+        }
+
+        return $this->runner->run(
+            (string) $row['id'],
+            $force,
+            static function (FetchOutcome $o) use ($log): void {
+                if (null !== $log) {
+                    $log(sprintf('Step %d: %d bytes so far', $o->step, $o->bytes));
+                }
+            },
+            $paged,
+        );
     }
 }

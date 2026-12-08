@@ -1,7 +1,8 @@
 import { Button, Spinner } from '@wordpress/components';
 import { useEffect, useRef, useState } from '@wordpress/element';
-import { __ } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 import { changeJob, startJob } from '../../home/jobs/api.js';
+import { launchError } from '../../home/schedules/cron.js';
 import { stepToEnd } from '../../home/jobs/steps.js';
 import { refusal } from '../../home/jobs/words.js';
 import {
@@ -13,9 +14,15 @@ import {
 	planBlocked,
 } from '../../ui/Plan.jsx';
 import { StepHeader } from '../StepHeader.jsx';
-import { createDryRun } from '../api.js';
+import { createDryRun, fetchSource } from '../api.js';
 import { useWizard } from '../context.js';
-import { draftOf, isEdited, minRecordsOf } from '../state.js';
+import {
+	draftOf,
+	isEdited,
+	minRecordsOf,
+	pagedBlockOf,
+	pagedFetchFor,
+} from '../state.js';
 import { Problem } from '../source/tabs.jsx';
 
 /**
@@ -54,6 +61,32 @@ export function jobBody( state ) {
 /** The job's name in a refusal. */
 const NAME = () => __( 'The dry run', 'flux-importer' );
 
+/** The codes a paged fetch or a job refuses a paged feed with, told as a launch tells them. */
+const PAGING_CODES = [
+	'TOO_MANY_PAGES',
+	'PAGING_OTHER_HOST',
+	'INVALID_SOURCE',
+	'PARTIAL_FEED',
+];
+
+/**
+ * Why the dry run could not be made or stepped.
+ *
+ * @param {Object} e apiFetch's error.
+ * @return {string} The sentence.
+ */
+function why( e ) {
+	const code = String( e?.code ?? '' ).toUpperCase();
+	return PAGING_CODES.includes( code )
+		? sprintf(
+				/* translators: 1: the import's name, 2: why the action failed. */
+				__( '%1$s: %2$s', 'flux-importer' ),
+				NAME(),
+				launchError( code )
+		  )
+		: refusal( NAME(), e );
+}
+
 /**
  * Preview (spec §5): the dry run of the draft, made once per change and stepped to its end, its
  * plan, how entries go live, and Run import, which starts the real run from the dry run.
@@ -68,6 +101,42 @@ export function PreviewStep() {
 	const startingNow = useRef( false );
 	const mounted = useRef( true );
 	const job = state.dryRun;
+	const [ fetching, setFetching ] = useState( false );
+
+	/**
+	 * A new dry run of the draft. A saved source whose template pages is fetched again first, every
+	 * page, so the dry run and the real run after it read the whole feed (WordPress Task 28).
+	 *
+	 * @param {Function} keepGoing Whether the step is still shown.
+	 * @return {Promise<?Object>} The dry run, or null when the fetch was left.
+	 */
+	const makeDryRun = async ( keepGoing ) => {
+		const paged = pagedFetchFor( state );
+		if ( paged ) {
+			setFetching( true );
+			try {
+				const last = await fetchSource(
+					paged.id,
+					() => {},
+					keepGoing,
+					paged.sourceBlock
+				);
+				if ( ! last.done || ! keepGoing() ) {
+					return null;
+				}
+				dispatch( {
+					type: 'sourceFetched',
+					bytes: last.bytes,
+					paged: pagedBlockOf( paged.sourceBlock ),
+				} );
+			} finally {
+				if ( mounted.current ) {
+					setFetching( false );
+				}
+			}
+		}
+		return createDryRun( jobBody( state ) );
+	};
 
 	useEffect( () => {
 		mounted.current = true;
@@ -90,7 +159,10 @@ export function PreviewStep() {
 			try {
 				let current = state.dryRun;
 				if ( null === state.dryRunJobId ) {
-					current = await createDryRun( jobBody( state ) );
+					current = await makeDryRun( () => live );
+					if ( null === current ) {
+						return;
+					}
 					if ( ! live ) {
 						// Nobody steps it now: it would wait in Jobs as Checking.
 						changeJob( current.id, 'cancel' ).catch( () => {} );
@@ -111,7 +183,7 @@ export function PreviewStep() {
 				}
 			} catch ( e ) {
 				if ( live ) {
-					setProblem( refusal( NAME(), e ) );
+					setProblem( why( e ) );
 				}
 			}
 		} )();
@@ -135,7 +207,10 @@ export function PreviewStep() {
 		try {
 			let id = job.id;
 			if ( 'cancelled' === job.status ) {
-				const fresh = await createDryRun( jobBody( state ) );
+				const fresh = await makeDryRun( () => mounted.current );
+				if ( null === fresh ) {
+					return;
+				}
 				if ( ! mounted.current ) {
 					changeJob( fresh.id, 'cancel' ).catch( () => {} );
 					return;
@@ -156,7 +231,7 @@ export function PreviewStep() {
 			await stepIt( id );
 		} catch ( e ) {
 			if ( mounted.current ) {
-				setProblem( refusal( NAME(), e ) );
+				setProblem( why( e ) );
 			}
 		} finally {
 			if ( mounted.current ) {
@@ -250,7 +325,9 @@ export function PreviewStep() {
 			{ ! job && ! problem ? (
 				<p className="flux-imports-plan__checking">
 					<Spinner />
-					{ __( 'Making the dry run…', 'flux-importer' ) }
+					{ fetching
+						? __( 'Fetching every page…', 'flux-importer' )
+						: __( 'Making the dry run…', 'flux-importer' ) }
 				</p>
 			) : null }
 		</div>

@@ -684,6 +684,7 @@ final class Plugin
                     $c->get(\FluxImporter\Security\CredentialStore::class),
                     $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
                     $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
+                    $c->get(\FluxImporter\Template\TemplateValidator::class),
                 ),
         );
         $this->container->set(
@@ -700,6 +701,7 @@ final class Plugin
                 new \FluxImporter\Cli\FetchCommand(
                     $c->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
                     $c->get(\FluxImporter\Sources\Provider\FetchRunner::class),
+                    $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
                 ),
         );
     }

@@ -824,6 +824,11 @@
 	padding: 0 4px;
 }
 
+/* Pages (Task 28): its hint above the settings. */
+.flux-wizard-paging > .description {
+	margin: 0 0 12px;
+}
+
 .flux-wizard-field__error {
 	margin: 4px 0 0;
 	color: #b32d2e;

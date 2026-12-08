@@ -6,6 +6,7 @@ namespace FluxImporter\Tests\Unit\Cli;
 
 use FluxImporter\Cli\FetchCommand;
 use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Tests\Support\FakeFile;
 use FluxImporter\Tests\Support\FakeResponse;
 use FluxImporter\Tests\Support\SourcesHarness;
@@ -78,6 +79,49 @@ final class FetchCommandTest extends TestCase
                 [null, '"v1"', null, '"v1"', '"v1"', null],
                 array_map(static fn (array $r): ?string => $r['headers']['if-none-match'] ?? null, $h->server->requests),
             );
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_template_fetches_every_page_its_source_block_pages_through(): void
+    {
+        $h = new SourcesHarness();
+        try {
+            $api = 'https://api.example.com/items';
+            $h->server->on(
+                $api . '?page=1',
+                new FakeResponse(200, ['Content-Type' => 'application/json'], '{"items":[{"id":1}]}'),
+            );
+            $h->server->on(
+                $api . '?page=2',
+                new FakeResponse(200, ['Content-Type' => 'application/json'], '{"items":[{"id":2}]}'),
+            );
+            $h->server->on($api . '?page=3', new FakeResponse(200, ['Content-Type' => 'application/json'], '{"items":[]}'));
+            $h->source($api, null, 'Api');
+            $templates = new TemplateRepository($GLOBALS['wpdb']);
+            $templates->create('Paged items', '', [
+                'version' => 1,
+                'source'  => ['format' => 'json', 'records' => 'items', 'paging' => ['kind' => 'page', 'param' => 'page']],
+                'key'     => ['from' => 'id'],
+                'fields'  => ['post_title' => ['type' => 'text', 'from' => 'id']],
+            ]);
+            $command = new FetchCommand($h->sources, $h->runner, $templates);
+
+            $GLOBALS['wp_test_cli'] = [];
+            $command(['Api'], ['template' => 'Paged items']);
+
+            self::assertSame([['success', 'New content fetched: 3 pages.']], $GLOBALS['wp_test_cli']);
+            $fetch = $h->row($h->sources->findByName('Api')['id'] ?? '')['lastFetch'];
+            self::assertSame('{"items":[{"id":1},{"id":2}]}', $h->stagedContent((string) $fetch?->stagedId));
+
+            $GLOBALS['wp_test_cli'] = [];
+            try {
+                $command(['Api'], ['template' => 'nope']);
+                self::fail('The command did not exit');
+            } catch (WpCliExit $e) {
+                self::assertSame('No template has the id or name "nope" (NOT_FOUND)', $e->getMessage());
+            }
         } finally {
             $h->cleanup();
         }

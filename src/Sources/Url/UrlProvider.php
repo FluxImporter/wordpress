@@ -68,6 +68,11 @@ final class UrlProvider implements SourceProviderInterface
 
     public function fetchStep(FetchStepInput $in): FetchStepResult
     {
+        // The block FetchRunner keeps is Paging::of()'s, which takes it back as a source block.
+        $paged = Paging::of($in->config['paged'] ?? null);
+        if (null !== $paged) {
+            return $this->pagedStep($in, $paged);
+        }
         $limits = $in->limits;
         $start = $in->now();
         $stepDeadline = $start + $limits->stepBudget();
@@ -241,11 +246,6 @@ final class UrlProvider implements SourceProviderInterface
         $yieldAt = $ctx['yieldAt'];
         $now = $ctx['now'];
         $onBody = static function (string $chunk) use ($r, $maxBytes, $yieldAt, $now): bool {
-            if ('body' === $r->mode && $r->resume && null !== $yieldAt && $now() >= $yieldAt) {
-                // A web request's step (spec C15): the part file holds a prefix, and the next step resumes it.
-                $r->yielded = true;
-                return false;
-            }
             if ('error' === $r->mode) {
                 if (strlen($r->body) + strlen($chunk) > self::REMOTE_ERROR_MAX_BYTES) {
                     $r->overflow = true;
@@ -265,6 +265,12 @@ final class UrlProvider implements SourceProviderInterface
                 return false;
             }
             $r->written += strlen($chunk);
+            if ($r->resume && null !== $yieldAt && $now() >= $yieldAt) {
+                // A web request's step (spec C15): the part file holds a prefix, and the next step resumes it. The
+                // chunk is written first, so a body whose first bytes come after the yield still moves on.
+                $r->yielded = true;
+                return false;
+            }
             return true;
         };
 
@@ -302,6 +308,8 @@ final class UrlProvider implements SourceProviderInterface
                 'status'       => 304,
                 'etag'         => self::text($r->headers['etag'] ?? null) ?? $in->previous->etag,
                 'lastModified' => self::text($r->headers['last-modified'] ?? null) ?? $in->previous->lastModified,
+                'pages'        => 1,
+                'paged'        => null,
             ]));
         }
         if ('error' === $r->mode) {
@@ -397,9 +405,16 @@ final class UrlProvider implements SourceProviderInterface
 
     /**
      * The part file is whole: changed, or unchanged when its SHA-256 is the previous fetch's (`fetcher.ts:315-323`).
+     * `$pages` are the page requests the fetch made, and `$paged` the `Paging::key` of a paged fetch.
      */
-    private function finished(FetchStepInput $in, int $status, ?string $etag, ?string $lastModified): FetchStepResult
-    {
+    private function finished(
+        FetchStepInput $in,
+        int $status,
+        ?string $etag,
+        ?string $lastModified,
+        int $pages = 1,
+        ?string $paged = null
+    ): FetchStepResult {
         clearstatcache(true, $in->partPath);
         $bytes = (int) filesize($in->partPath);
         $sha256 = (string) hash_file('sha256', $in->partPath);
@@ -415,10 +430,376 @@ final class UrlProvider implements SourceProviderInterface
                 $bytes,
                 $previous->stagedId,
                 $previous->records,
+                null,
+                $pages,
+                $paged,
             ));
         }
 
-        return FetchStepResult::changed(new LastFetch($at, $status, $etag, $lastModified, $sha256, $bytes, ''));
+        return FetchStepResult::changed(
+            new LastFetch($at, $status, $etag, $lastModified, $sha256, $bytes, '', null, null, $pages, $paged),
+        );
+    }
+
+    /**
+     * A step of a paged fetch (`source.paging`, `template-format.md` §10; EmDash `downloadPaged` and `readPages`): it
+     * requests pages one at a time, each whole within the step, and appends what each adds to the merged file (page
+     * 1's document around the records for JSON, the non-blank lines for JSON Lines). Every page sends the credential
+     * and no validator; the upload limit counts every byte received and the 120 s total every page. The cursor says
+     * where the fetch stands after the last whole page: the next URL, the pages and records read, the URLs requested
+     * and the part file's length, which a later step cuts the file back to, so a step killed mid-page redoes that page.
+     *
+     * A page the step's time cuts is asked for again by the next step; the first page of a step that can't finish
+     * within it fails with `TIMEOUT`. A web request's step stops after the page that passes its yield time.
+     *
+     * @param  array{format: string, records: ?string, paging: array<string, mixed>} $paged
+     * @throws ProviderError When the fetch fails.
+     */
+    private function pagedStep(FetchStepInput $in, array $paged): FetchStepResult
+    {
+        $limits = $in->limits;
+        $start = $in->now();
+        $stepDeadline = $start + $limits->stepBudget();
+        $yieldAt = null === $limits->yieldAfter() ? null : $start + $limits->yieldAfter();
+        $source = (string) ($in->config['url'] ?? '');
+        $origin = (string) Paging::origin($source);
+        $paging = $paged['paging'];
+        $fresh = [
+            'paged'       => true,
+            'next'        => Paging::firstUrl($paging, $source),
+            'index'       => 0,
+            'withRecords' => 0,
+            'read'        => 0,
+            'requested'   => [],
+            'received'    => 0,
+            'written'     => 0,
+            'tail'        => null,
+            'status'      => 200,
+        ];
+        $c = $in->cursor;
+        if (! is_array($c) || true !== ($c['paged'] ?? null) || ! self::cut($in->partPath, (int) $c['written'])) {
+            $c = $fresh;
+            self::write($in->partPath, '');
+        }
+
+        $headers = [];
+        $credentialHeader = $in->config['credentialHeader'] ?? null;
+        if (is_string($credentialHeader) && isset($in->secrets['credential'])) {
+            $headers[$credentialHeader] = $in->secrets['credential'];
+        }
+        $maxPages = Paging::maxPages($paging);
+        $pagesThisStep = 0;
+        for (;;) {
+            if ($pagesThisStep > 0 && $in->now() >= $stepDeadline) {
+                return FetchStepResult::more($c);
+            }
+            $url = (string) $c['next'];
+            $index = (int) $c['index'];
+            $page = $this->page($in, $url, $index, $headers, $stepDeadline, (int) $c['received']);
+            if (null === $page) {
+                if ($limits->lastStep()) {
+                    throw ProviderError::fetchFailed(sprintf(
+                        'The download did not finish within %d s',
+                        $limits->totalSeconds,
+                    ));
+                }
+                if ($pagesThisStep > 0) {
+                    return FetchStepResult::more($c);
+                }
+                throw new ProviderError('TIMEOUT', sprintf(
+                    'Page %d from %s did not finish within %d s, the most one step can take on this site (PHP\'s '
+                    . 'max_execution_time). Fetch the source with WP-CLI (wp flux-importer fetch <source> '
+                    . '--template=<template>), which has no time limit.',
+                    $index + 1,
+                    self::hostOf($url),
+                    (int) round($limits->stepSeconds),
+                ));
+            }
+            $pagesThisStep++;
+            $c['requested'][] = Paging::requestKey($url);
+            $c['received'] = (int) $c['received'] + strlen($page['body']);
+            $c['status'] = $page['status'];
+            $parsed = Paging::parsePage($paged['format'], $paged['records'], $page['body'], $index);
+            if (0 === $parsed['records']) {
+                // Rule 1: an empty page ends the feed, and adds nothing but page 1's document.
+                self::append($in->partPath, $c, $parsed, $paged);
+                $c['index'] = $index + 1;
+                break;
+            }
+            if ((int) $c['withRecords'] === $maxPages) {
+                throw new ProviderError('TOO_MANY_PAGES', sprintf(
+                    'The feed has more than %d pages with records, the most source.paging.maxPages allows',
+                    $maxPages,
+                ), 413);
+            }
+            $c['withRecords'] = (int) $c['withRecords'] + 1;
+            // Before the page is merged: merging page 1 changes its document.
+            $next = Paging::nextUrl(
+                $paging,
+                $url,
+                $page['headers'],
+                $parsed['body'],
+                $parsed['records'],
+                (int) $c['read'],
+                $index,
+                $origin,
+            );
+            self::append($in->partPath, $c, $parsed, $paged);
+            $c['read'] = (int) $c['read'] + $parsed['records'];
+            $c['index'] = $index + 1;
+            if (null === $next) {
+                break;
+            }
+            $earlier = array_search(Paging::requestKey($next), $c['requested'], true);
+            if (false !== $earlier) {
+                // EmDash Ruling 35: a next URL already requested would loop until maxPages.
+                throw new ProviderError('INVALID_SOURCE', sprintf(
+                    'Page %d\'s next page is page %d again, so the feed would never end',
+                    $index + 1,
+                    (int) $earlier + 1,
+                ), 400);
+            }
+            $c['next'] = $next;
+            if (null !== $yieldAt && $in->now() >= $yieldAt) {
+                return FetchStepResult::more($c);
+            }
+        }
+        if ('json' === $paged['format']) {
+            self::appendText($in->partPath, (string) $c['tail']);
+        }
+
+        return $this->finished($in, (int) $c['status'], null, null, (int) $c['index'], Paging::key($paged));
+    }
+
+    /**
+     * One page, read whole: its request, and the redirects it follows (each checked and pinned by the guard, the
+     * credential dropped from the first hop to another origin on). Null when the step's time cuts it.
+     *
+     * @param  array<string, string> $headers
+     * @return array{status: int, headers: array<string, string>, body: string}|null
+     * @throws ProviderError When the page fails: HTTP_ERROR, TOO_LARGE, TOO_MANY_REDIRECTS, FETCH_FAILED, URL_BLOCKED.
+     */
+    private function page(
+        FetchStepInput $in,
+        string $url,
+        int $index,
+        array $headers,
+        float $stepDeadline,
+        int $received
+    ): ?array {
+        $limits = $in->limits;
+        $left = $limits->maxBytes - $received;
+        $pageStart = $in->now();
+        $headersDeadline = min($pageStart + $limits->connectSeconds, $stepDeadline);
+        $credentialHeader = $in->config['credentialHeader'] ?? null;
+        $tooLarge = new ProviderError(
+            'TOO_LARGE',
+            sprintf('The pages are larger than the limit of %d bytes in all', $limits->maxBytes),
+            413,
+        );
+        $previousOrigin = null;
+        for ($hop = 0;; $hop++) {
+            $target = $this->guard->check($url);
+            if (null !== $previousOrigin && $target->origin() !== $previousOrigin && is_string($credentialHeader)) {
+                unset($headers[$credentialHeader]);
+            }
+            $previousOrigin = $target->origin();
+            $r = self::pageState();
+            $onHead = static function (int $status, array $h) use ($r, $left, $tooLarge): bool {
+                $r->status = $status;
+                $r->headers = $h;
+                if (in_array($status, self::REDIRECTS, true) && isset($h['location'])) {
+                    $r->mode = 'redirect';
+                    $r->location = $h['location'];
+                    return false;
+                }
+                if ($status < 200 || $status > 299) {
+                    $r->mode = 'error';
+                    return str_starts_with(strtolower($h['content-type'] ?? ''), 'application/json');
+                }
+                $encoding = strtolower(trim($h['content-encoding'] ?? ''));
+                if ('' !== $encoding && 'identity' !== $encoding) {
+                    $r->error = ProviderError::fetchFailed(sprintf(
+                        'The server sent a %s-encoded body, which was not asked for',
+                        $encoding,
+                    ));
+                    return false;
+                }
+                $r->total = self::length($h['content-length'] ?? null);
+                if (null !== $r->total && $r->total > $left) {
+                    $r->error = $tooLarge;
+                    return false;
+                }
+                $r->mode = 'body';
+                return true;
+            };
+            $onBody = static function (string $chunk) use ($r, $left, $tooLarge): bool {
+                $limit = 'error' === $r->mode ? self::REMOTE_ERROR_MAX_BYTES : $left;
+                if (strlen($r->body) + strlen($chunk) > $limit) {
+                    if ('error' === $r->mode) {
+                        $r->overflow = true;
+                    } else {
+                        $r->error = $tooLarge;
+                    }
+                    return false;
+                }
+                $r->body .= $chunk;
+                return true;
+            };
+            $result = $this->transport->get($target, $headers, $headersDeadline, $stepDeadline, $onHead, $onBody);
+            if ($r->error instanceof ProviderError) {
+                throw $r->error;
+            }
+            if ('redirect' !== $r->mode) {
+                break;
+            }
+            if (UrlGuard::MAX_REDIRECTS === $hop) {
+                throw new ProviderError(
+                    'TOO_MANY_REDIRECTS',
+                    sprintf('More than %d redirects', UrlGuard::MAX_REDIRECTS),
+                );
+            }
+            $url = self::resolve((string) $r->location, $target->url);
+        }
+
+        if ('error' === $r->mode) {
+            $whole = TransportResult::COMPLETE === $result->outcome && ! $r->overflow;
+            $remote = $whole ? self::remoteError($r->body) : null;
+            throw new ProviderError(
+                'HTTP_ERROR',
+                sprintf(
+                    'Page %d: the server answered HTTP %d%s',
+                    $index + 1,
+                    $r->status,
+                    null === $remote ? '' : ': ' . $remote['code'] . ': ' . $remote['message'],
+                ),
+                503,
+                $r->status,
+                $remote,
+            );
+        }
+        $late = in_array($result->outcome, [TransportResult::HEADERS_TIMEOUT, TransportResult::DEADLINE], true);
+        if ('body' !== $r->mode) {
+            if ($late && $headersDeadline < $pageStart + $limits->connectSeconds) {
+                // The step's time ran out before the headers came, not the 15 s they have.
+                return null;
+            }
+            if ($late) {
+                throw ProviderError::fetchFailed(sprintf('No response within %d s', $limits->connectSeconds));
+            }
+            throw ProviderError::fetchFailed(sprintf(
+                'Could not fetch from %s: %s',
+                $target->host,
+                '' === $result->error ? 'no response' : $result->error,
+            ));
+        }
+        if (TransportResult::DEADLINE === $result->outcome) {
+            return null;
+        }
+        $size = strlen($r->body);
+        if (TransportResult::COMPLETE !== $result->outcome) {
+            throw ProviderError::fetchFailed(sprintf(
+                'The download from %s failed: %s',
+                $target->host,
+                '' === $result->error ? 'the connection closed' : $result->error,
+            ));
+        }
+        if (null !== $r->total && $size !== $r->total) {
+            throw ProviderError::fetchFailed(sprintf(
+                'The response from %s is %d bytes, not the %d it announced',
+                $target->host,
+                $size,
+                $r->total,
+            ));
+        }
+
+        return ['status' => $r->status, 'headers' => $r->headers, 'body' => $r->body];
+    }
+
+    /**
+     * Appends what a page adds to the merged file and counts it in the cursor's `written`. JSON: page 1's document up
+     * to its records array (its end kept as `tail`), then the page's records; JSON Lines: its kept lines.
+     *
+     * @param array<string, mixed>                                                  $c      The cursor.
+     * @param array{body: mixed, records: int, items: list<mixed>, lines: string}   $parsed
+     * @param array{format: string, records: ?string, paging: array<string, mixed>} $paged
+     * @throws ProviderError INVALID_SOURCE when page 1 can't be written back; FETCH_FAILED when the file can't be.
+     */
+    private static function append(string $part, array &$c, array $parsed, array $paged): void
+    {
+        $text = $parsed['lines'];
+        if ('json' === $paged['format']) {
+            $text = '';
+            if (0 === (int) $c['index']) {
+                [$head, $c['tail']] = Paging::frame($parsed['body'], $paged['records']);
+                $text = $head;
+            }
+            if ([] !== $parsed['items']) {
+                $text .= ((int) $c['read'] > 0 ? ',' : '') . Paging::itemsJson($parsed['items']);
+            }
+        }
+        self::appendText($part, $text);
+        $c['written'] = (int) $c['written'] + strlen($text);
+    }
+
+    private static function appendText(string $path, string $text): void
+    {
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_file_put_contents
+        if ('' !== $text && false === file_put_contents($path, $text, FILE_APPEND)) {
+            throw ProviderError::fetchFailed('The fetched file could not be written');
+        }
+    }
+
+    /**
+     * Cuts the part file back to `$length`, the bytes the cursor counts (a step killed after it wrote more). False
+     * when the file is shorter, or gone: the fetch then starts again.
+     */
+    private static function cut(string $path, int $length): bool
+    {
+        clearstatcache(true, $path);
+        if (! is_file($path) || (int) filesize($path) < $length) {
+            return false;
+        }
+        if ((int) filesize($path) === $length) {
+            return true;
+        }
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_fopen, Generic.PHP.ForbiddenFunctions.Found
+        $handle = fopen($path, 'r+b');
+        if (false === $handle) {
+            return false;
+        }
+        $cut = ftruncate($handle, max(0, $length));
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_fclose
+        fclose($handle);
+        clearstatcache(true, $path);
+
+        return $cut;
+    }
+
+    /**
+     * What a page's request learns, which its callbacks fill in.
+     */
+    private static function pageState(): stdClass
+    {
+        return (object) [
+            'mode'     => null,
+            'status'   => 0,
+            'headers'  => [],
+            'location' => null,
+            'error'    => null,
+            'body'     => '',
+            'overflow' => false,
+            'total'    => null,
+        ];
+    }
+
+    private static function hostOf(string $url): string
+    {
+        try {
+            return UrlGuard::parse($url)['host'];
+        } catch (ProviderError) {
+            return 'the source';
+        }
     }
 
     /**

@@ -130,22 +130,26 @@ export const updateSource = ( id, patch ) =>
 	} );
 
 /**
- * Fetches a saved source to its end, one step at a time: `POST sources/{id}/fetch`.
+ * Fetches a saved source to its end, one step at a time: `POST sources/{id}/fetch`. With a
+ * `source` block that pages, every page is fetched as one feed (WordPress Task 28).
  *
- * @param {string}   id      The source.
- * @param {Function} onStep  Called with each step's answer.
- * @param {Function} goingOn Whether to go on.
+ * @param {string}   id          The source.
+ * @param {Function} onStep      Called with each step's answer.
+ * @param {Function} goingOn     Whether to go on.
+ * @param {?Object}  sourceBlock The template's `source` block, or null for page 1 only.
  * @return {Promise<Object>} The last step's answer.
  */
 export async function fetchSource(
 	id,
 	onStep = () => {},
-	goingOn = () => true
+	goingOn = () => true,
+	sourceBlock = null
 ) {
 	let step;
 	do {
 		step = await call( `sources/${ encodeURIComponent( id ) }/fetch`, {
 			method: 'POST',
+			...( sourceBlock ? { data: { source: sourceBlock } } : {} ),
 		} );
 		onStep( step );
 	} while ( ! step.done && goingOn() );

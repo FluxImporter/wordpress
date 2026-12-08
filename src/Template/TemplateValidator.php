@@ -7,7 +7,9 @@ namespace FluxImporter\Template;
 use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Expressions\CompiledExpression;
 use FluxImporter\Expressions\ExpressionCompiler;
+use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Sources\Readers\SourcePaths;
+use FluxImporter\Sources\Url\Paging;
 use stdClass;
 
 // phpcs:disable Generic.Metrics.CyclomaticComplexity.MaxExceeded,Generic.Metrics.NestingLevel.MaxExceeded
@@ -66,6 +68,24 @@ final class TemplateValidator
     {
         $this->site = $site ?? new WordPressSite();
         $this->prefixes = $prefixes;
+    }
+
+    /**
+     * The problems of a `source` block, as a template holding it would have them (the sample route, a fetch with a
+     * template's paging).
+     *
+     * @param  array<string, mixed> $source
+     * @return list<string>
+     */
+    public function sourceProblems(array $source): array
+    {
+        $template = ['version' => 1, 'source' => $source, 'key' => ['from' => 'id'], 'fields' => new stdClass()];
+        $problems = $this->validate(JsonValue::decodeTemplate(JsonValue::encode($template)));
+
+        return array_values(array_map(
+            'strval',
+            array_filter($problems, static fn (Problem $p): bool => str_starts_with($p->path, 'source')),
+        ));
     }
 
     /**
@@ -608,6 +628,15 @@ final class TemplateValidator
             },
             'headerRow' => fn (mixed $v, string $p) => $this->integer($v, $p, 1, self::XLSX_MAX_ROWS),
             'filter' => fn (mixed $v, string $p) => $this->string($v, $p, 1),
+            'paging' => function (mixed $v, string $p) use ($source): bool {
+                // A format that is itself wrong has its own problem: the paging is checked as for JSON then.
+                $format = $source['format'] ?? 'csv';
+                $problems = Paging::problems($v, in_array($format, self::FORMATS, true) ? (string) $format : 'json');
+                foreach ($problems as [$at, $message]) {
+                    $this->problem($at, $message);
+                }
+                return [] === $problems;
+            },
         ], []);
     }
 

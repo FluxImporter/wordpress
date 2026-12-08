@@ -20,7 +20,8 @@ final class FetchOutcome
     }
 
     /**
-     * EmDash's `FetchOutcome` (`plugin/sources.ts:150-155`), plus `done` and `step`.
+     * EmDash's `FetchOutcome` (`plugin/sources.ts:150-155`), plus `done` and `step`; `pagesRead`, the page requests a
+     * URL source's fetch made (1 without paging), as EmDash's `sources/fetch` answers it.
      *
      * @return array<string, mixed>
      */
@@ -30,7 +31,7 @@ final class FetchOutcome
             return ['done' => false, 'step' => $this->step, 'bytes' => $this->bytes];
         }
 
-        return [
+        $out = [
             'done'     => true,
             'step'     => $this->step,
             'changed'  => (bool) $this->changed,
@@ -38,5 +39,10 @@ final class FetchOutcome
             'bytes'    => $this->fetch->bytes,
             'sha256'   => $this->fetch->sha256,
         ];
+        if (null !== $this->fetch->pages) {
+            $out['pagesRead'] = $this->fetch->pages;
+        }
+
+        return $out;
     }
 }
