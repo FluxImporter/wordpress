@@ -1276,6 +1276,42 @@ describe( 'Run log', () => {
 		).toBeInTheDocument();
 	} );
 
+	it( 'says how many runs it shows, newest first', async () => {
+		const runs = Array.from( { length: 10 }, ( _, i ) => ( {
+			jobId: 20 - i,
+			at: `2026-12-${ String( 20 - i ).padStart(
+				2,
+				'0'
+			) }T06:00:05.000Z`,
+			outcome: 'completed',
+			counters: { updated: 1 },
+		} ) );
+		apiFetch.mockResolvedValue( { runs, alerts: [] } );
+		renderTab( ready( [ row() ] ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Actions for Nightly' } )
+		);
+		fireEvent.click(
+			await screen.findByRole( 'menuitem', { name: 'Run log' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Nightly: run log',
+		} );
+		expect(
+			await within( dialog ).findByText(
+				'Every day at 06:00 UTC · last 10 runs, newest first'
+			)
+		).toBeInTheDocument();
+		const open = within( dialog ).getAllByRole( 'link', {
+			name: /^Open the import/,
+		} );
+		expect( open ).toHaveLength( 10 );
+		expect( open[ 0 ] ).toHaveAttribute(
+			'href',
+			'admin.php?page=flux-importer&tab=jobs&job=20'
+		);
+	} );
+
 	it( 'says when a schedule has not run yet', async () => {
 		apiFetch.mockResolvedValue( { runs: [], alerts: [] } );
 		renderTab( ready( [ row() ] ) );
@@ -1290,6 +1326,10 @@ describe( 'Run log', () => {
 		} );
 		expect(
 			await within( dialog ).findByText( 'No runs yet.' )
+		).toBeInTheDocument();
+		// Without runs, the sentence says only when it runs.
+		expect(
+			within( dialog ).getByText( 'Every day at 06:00 UTC' )
 		).toBeInTheDocument();
 	} );
 } );

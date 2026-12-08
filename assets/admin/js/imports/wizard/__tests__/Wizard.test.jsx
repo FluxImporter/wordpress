@@ -273,6 +273,78 @@ describe( 'New import wizard', () => {
 			screen.getByRole( 'link', { name: 'See all imports' } )
 		).toHaveAttribute( 'href', 'admin.php?page=flux-importer' );
 		expect( calls.map( ( c ) => c.key ) ).toContain( 'POST jobs/11/start' );
+		// Parity slice 12: the log downloads; nothing failed, so no failed records' log.
+		expect(
+			screen.getByRole( 'button', { name: 'Download log' } )
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: 'Download failed records' } )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'downloads the log of the import it ran', async () => {
+		const calls = answer(
+			runRoutes( {
+				'POST jobs/12/run': {
+					...dryRun( {
+						id: 12,
+						dryRun: false,
+						status: 'completed',
+						read: 2,
+						recordTotal: 2,
+						counters: { created: 1, failed: 1 },
+					} ),
+					more: false,
+				},
+				'GET jobs/12/log.csv?*': {
+					headers: {
+						get: () => 'attachment; filename="fluximporter-12.csv"',
+					},
+					blob: () => Promise.resolve( new Blob( [ 'record\r\n' ] ) ),
+				},
+			} )
+		);
+		const created = URL.createObjectURL;
+		const revoked = URL.revokeObjectURL;
+		URL.createObjectURL = jest.fn( () => 'blob:log' );
+		URL.revokeObjectURL = jest.fn();
+		const clicked = [];
+		const click = jest
+			.spyOn( window.HTMLAnchorElement.prototype, 'click' )
+			.mockImplementation( function () {
+				clicked.push( this.download );
+			} );
+		try {
+			open();
+			await toMap();
+			next( 'Next: Preview' );
+			await screen.findByText(
+				'Dry run of 2 records. Nothing is written yet.'
+			);
+			next( 'Run import' );
+			await screen.findByText( 'Import complete.' );
+
+			fireEvent.click(
+				screen.getByRole( 'button', {
+					name: 'Download failed records',
+				} )
+			);
+			await waitFor( () =>
+				expect( clicked ).toEqual( [ 'fluximporter-12.csv' ] )
+			);
+			const asked = calls.filter( ( c ) => c.key.includes( 'log.csv' ) );
+			expect( asked.map( ( c ) => c.key ) ).toEqual( [
+				'GET jobs/12/log.csv?status=failed',
+			] );
+			expect( apiFetch ).toHaveBeenCalledWith( {
+				path: '/flux-importer/v1/jobs/12/log.csv?status=failed',
+				parse: false,
+			} );
+		} finally {
+			click.mockRestore();
+			URL.createObjectURL = created;
+			URL.revokeObjectURL = revoked;
+		}
 	} );
 
 	it( 'discards the dry run when the mapping changes', async () => {
