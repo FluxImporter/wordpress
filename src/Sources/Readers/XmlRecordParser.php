@@ -2,8 +2,13 @@
 
 declare(strict_types=1);
 
+// Exception messages leave as JSON (REST), plain text (WP-CLI, logs, plain-text mail) or React text, never as
+// HTML, so they are not HTML-escaped (Plugin Check).
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+
 namespace FluxImporter\Sources\Readers;
 
+use FluxImporter\Utils\Utf8;
 use RuntimeException;
 
 /**
@@ -249,7 +254,7 @@ final class XmlRecordParser
                     self::fail(sprintf('Invalid character reference &%s;', $name));
                 }
 
-                return (string) mb_chr($code, 'UTF-8');
+                return Utf8::chr($code);
             },
             $raw,
         );

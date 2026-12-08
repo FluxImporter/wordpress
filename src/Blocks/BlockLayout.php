@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+// Exception messages leave as JSON (REST), plain text (WP-CLI, logs, plain-text mail) or React text, never as
+// HTML, so they are not HTML-escaped (Plugin Check).
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+
 namespace FluxImporter\Blocks;
 
 use InvalidArgumentException;

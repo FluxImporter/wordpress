@@ -199,6 +199,8 @@ final class LinkResolver
             'no_found_rows' => true,
             'update_post_meta_cache' => false,
             'update_post_term_cache' => false,
+            // Looked up by the entry's own key, so other plugins' query filters must not hide or add rows.
+            // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters
             'suppress_filters' => true,
         ]);
         // WordPress cleans the slug it is asked for, and the column compares without case: the slug must be as written.
@@ -235,6 +237,8 @@ final class LinkResolver
             'fields' => 'ids',
             'no_found_rows' => true,
             'update_post_term_cache' => false,
+            // Looked up by the entry's own key, so other plugins' query filters must not hide or add rows.
+            // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters
             'suppress_filters' => true,
         ]);
         // phpcs:enable

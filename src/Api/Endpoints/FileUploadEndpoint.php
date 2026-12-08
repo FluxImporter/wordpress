@@ -177,7 +177,7 @@ final class FileUploadEndpoint extends BaseEndpoint
         $hashedName = sprintf('%d-%s.%s', $id, $sha, $ext);
         $finalPath = dirname($uploadedPath) . '/' . $hashedName;
         if ($uploadedPath !== $finalPath) {
-            // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename -- the staged upload, in the same folder
             @rename($uploadedPath, $finalPath);
             $this->files->delete($id);
             $id = $this->files->create([
