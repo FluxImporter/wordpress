@@ -195,6 +195,49 @@ export function defaultType( entity, name ) {
 	return typesFor( entity, name )[ 0 ];
 }
 
+/**
+ * The fields name matching never fills (Ruling 58, as EmDash's suggester leaves reference fields out
+ * with `reference_not_suggested`): each looks up an existing user, post or role, which a source
+ * column of that name seldom holds, so a suggestion would fail every record.
+ */
+export const LOOKUPS = {
+	post: [ 'post_author', 'post_parent' ],
+	user: [ 'role' ],
+};
+
+/**
+ * Whether name matching or the AI may fill a field.
+ *
+ * @param {string} entity The target's entity.
+ * @param {string} name   The field.
+ * @return {boolean} Whether it may.
+ */
+export function suggestable( entity, name ) {
+	return ! ( LOOKUPS[ entity ] ?? [] ).includes( name );
+}
+
+/**
+ * The Map step's note on the fields that aren't suggested, or null when the entity has none.
+ *
+ * @param {string} entity The target's entity.
+ * @return {?string} The note.
+ */
+export function lookupNote( entity ) {
+	if ( 'post' === entity ) {
+		return __(
+			'Author and Parent look up existing users and posts, so they aren’t suggested.',
+			'flux-importer'
+		);
+	}
+	if ( 'user' === entity ) {
+		return __(
+			'Role looks up an existing role, so it isn’t suggested.',
+			'flux-importer'
+		);
+	}
+	return null;
+}
+
 /** Names a source key is matched to, by row, after `normalise`. */
 const NAMES = {
 	key: [ 'id', 'sku', 'uuid', 'key', 'guid', 'code', 'externalid' ],
@@ -210,8 +253,6 @@ const NAMES = {
 		'publishedat',
 		'postdate',
 	],
-	post_author: [ 'author', 'postauthor' ],
-	post_parent: [ 'parent', 'postparent' ],
 	menu_order: [ 'order', 'menuorder', 'position' ],
 	post_thumbnail: [
 		'image',
@@ -228,7 +269,6 @@ const NAMES = {
 	last_name: [ 'lastname', 'surname', 'familyname' ],
 	description: [ 'description', 'bio', 'biography' ],
 	user_url: [ 'url', 'website', 'homepage', 'userurl' ],
-	role: [ 'role', 'roles' ],
 	name: [ 'name', 'title', 'term', 'label' ],
 	parent: [ 'parent' ],
 };
@@ -264,5 +304,8 @@ export function namesFor( row, taxonomy = null ) {
 		return names.filter( Boolean );
 	}
 	const name = row.startsWith( 'field:' ) ? row.slice( 6 ) : row;
+	if ( Object.values( LOOKUPS ).flat().includes( name ) ) {
+		return [];
+	}
 	return NAMES[ name ] ?? [ normalise( name ) ];
 }

@@ -1473,9 +1473,15 @@ try {
 			await importsApp().getByRole( 'cell', { name: 'question', exact: true } ).waitFor( { timeout: 20000 } );
 			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
 			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
-			// The author column is a byline for the layout's citation, not a user: name matching proposes it for
-			// Author, where a name that is no user's ID, login or email fails with author_not_found (slice 11).
-			await importsApp().getByLabel( 'Value for Author' ).selectOption( '' );
+			// The author column is a byline for the layout's citation, not a user. Author looks up a user, so name
+			// matching leaves it alone and says so (Ruling 58): mapped, the name would fail with author_not_found.
+			const author = await importsApp().getByLabel( 'Value for Author' ).inputValue();
+			if ( '' !== author ) {
+				throw new Error( `name matching mapped Author to "${ author }"` );
+			}
+			await importsApp()
+				.getByText( 'Author and Parent look up existing users and posts, so they aren’t suggested.' )
+				.waitFor( { timeout: 5000 } );
 			await importsApp().getByLabel( 'Value for Content' ).selectOption( '__layout' );
 			const picker = importsApp().getByLabel( 'Block layout' );
 			await picker.locator( `option[value="${ made.pattern }"]` ).waitFor( { state: 'attached', timeout: 20000 } );

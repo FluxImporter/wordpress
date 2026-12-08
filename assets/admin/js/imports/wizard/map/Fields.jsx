@@ -153,6 +153,10 @@ function Details( { row, label, id } ) {
 						if ( 'portableText' === type ) {
 							next.format = 'html';
 						}
+						if ( 'reference' === type && 'post_parent' === name ) {
+							// A feed names a parent by its key far more often than by a post ID.
+							next.match = 'key';
+						}
 						set( next );
 					} }
 				/>
