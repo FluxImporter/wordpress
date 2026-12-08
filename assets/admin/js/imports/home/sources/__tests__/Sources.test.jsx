@@ -357,6 +357,77 @@ describe( 'Sources tab', () => {
 		).toBeInTheDocument();
 	} );
 
+	it( 'pauses no schedule when a pinned key is forgotten', async () => {
+		const pinnedForm = {
+			...FORM,
+			fields: [
+				...FORM.fields,
+				{
+					name: 'hostKey',
+					label: 'Host key',
+					type: 'text',
+					readOnly: true,
+				},
+			],
+		};
+		const pinned = {
+			...FILES,
+			config: { ...FILES.config, hostKey: 'SHA256:abc' },
+			pinnedKeys: [ 'hostKey' ],
+		};
+		const writes = answer( {
+			'GET sources/kinds': () =>
+				Promise.resolve( {
+					kinds: [
+						{
+							kind: 'test-files',
+							label: 'Test files',
+							form: pinnedForm,
+						},
+					],
+				} ),
+			'GET sources': () =>
+				Promise.resolve( { items: [ pinned ], total: 1 } ),
+		} );
+		render(
+			<SourcesTab
+				list={ ready( [ pinned ] ) }
+				schedules={ ready( [
+					{
+						id: 'h1',
+						name: 'Nightly',
+						sourceId: 's2',
+						enabled: true,
+					},
+				] ) }
+			/>
+		);
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Edit Nightly files' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		expect(
+			within( dialog ).getByText( 'SHA256:abc' )
+		).toBeInTheDocument();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Forget Host key' } )
+		);
+		expect( within( dialog ).queryByText( /pauses/ ) ).toBeNull();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save' } )
+		);
+
+		await waitFor( () =>
+			expect( writes ).toEqual( [
+				{
+					key: 'PATCH sources/s2',
+					data: { config: FILES.config },
+				},
+			] )
+		);
+	} );
+
 	it( 'fetches a source now, step by step, and says what came', async () => {
 		let steps = 0;
 		answer( {

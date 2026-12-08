@@ -125,7 +125,9 @@ final class SourcesEndpoint extends BaseEndpoint
 
     /**
      * Changing the URL or the credential (a provider's source: its config) clears `lastFetch`, `lastError` and the
-     * fetch under way, and deletes their files (spec U3, `plugin/sources.ts:388-456`).
+     * fetch under way, and deletes their files (spec U3, `plugin/sources.ts:388-456`). A key a fetch pinned stays
+     * pinned while the new config keeps its value; one the config drops (the admin's Forget) or changes is no longer
+     * pinned (`plugin/sources.ts:447-452`).
      */
     public function update(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
@@ -175,6 +177,9 @@ final class SourcesEndpoint extends BaseEndpoint
                     || (array_key_exists($key, $patch) && wp_json_encode($patch[$key]) !== wp_json_encode($row[$key]));
             }
             $write = $reconfigured ? $patch + ['lastFetch' => null, 'lastError' => null, 'fetchState' => null] : $patch;
+            if (array_key_exists('config', $patch) && [] !== ($row['pinnedKeys'] ?? [])) {
+                $write['pinnedKeys'] = self::keptPins($row, (array) $patch['config']);
+            }
             $saved = $this->sources->update((string) $row['id'], (int) $row['revision'], $write);
             if (null !== $saved) {
                 if ($reconfigured) {
@@ -256,8 +261,8 @@ final class SourcesEndpoint extends BaseEndpoint
     }
 
     /**
-     * The row as the API shows it: EmDash's `SourceRow` (`plugin/sources.ts:36-76`) with `delimiter` and, while a
-     * fetch is between steps, `fetching`. `lastFetch.state` is never shown.
+     * The row as the API shows it: EmDash's `SourceRow` (`plugin/sources.ts:36-76`, `pinnedKeys` included when a fetch
+     * pinned any) with `delimiter` and, while a fetch is between steps, `fetching`. `lastFetch.state` is never shown.
      *
      * @param  array<string, mixed> $row
      * @return array<string, mixed>
@@ -268,6 +273,9 @@ final class SourcesEndpoint extends BaseEndpoint
         if (UrlProvider::KIND !== $row['kind']) {
             $out['kind'] = $row['kind'];
             $out['config'] = $row['config'] ?? [];
+            if ([] !== ($row['pinnedKeys'] ?? [])) {
+                $out['pinnedKeys'] = $row['pinnedKeys'];
+            }
         }
         foreach (['url', 'credential', 'delimiter'] as $key) {
             if (null !== $row[$key]) {
@@ -292,6 +300,24 @@ final class SourcesEndpoint extends BaseEndpoint
         $out['updatedAt'] = self::iso((string) $row['updatedAt']);
 
         return $out;
+    }
+
+    /**
+     * The row's pinned keys that `$config` keeps with the same value.
+     *
+     * @param  array<string, mixed> $row
+     * @param  array<string, mixed> $config
+     * @return list<string>
+     */
+    private static function keptPins(array $row, array $config): array
+    {
+        $stored = is_array($row['config']) ? $row['config'] : [];
+
+        return array_values(array_filter(
+            $row['pinnedKeys'],
+            static fn (string $key): bool => array_key_exists($key, $config) && array_key_exists($key, $stored)
+                && wp_json_encode($config[$key]) === wp_json_encode($stored[$key]),
+        ));
     }
 
     /**

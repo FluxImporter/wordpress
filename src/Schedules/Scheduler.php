@@ -130,16 +130,22 @@ final class Scheduler
 
     /**
      * A source's pin (EmDash `sourcePinOf`): the SHA-256 of its URL and credential name, or of a provider's kind and
-     * config. A change to either pauses the schedule at its next launch.
+     * config without the keys a fetch pinned (`pinnedKeys`, such as an SFTP host key), so a fetch's pin never pauses
+     * a schedule. A change to either pauses the schedule at its next launch.
      *
      * @param array<string, mixed> $source A source row.
      */
     public static function sourcePin(array $source): string
     {
         $kind = (string) ($source['kind'] ?? UrlProvider::KIND);
+        $config = $source['config'] ?? null;
+        $keys = $source['pinnedKeys'] ?? [];
+        if (is_array($config) && is_array($keys) && [] !== $keys) {
+            $config = array_diff_key($config, array_flip(array_filter($keys, 'is_string')));
+        }
         $pinned = UrlProvider::KIND === $kind
             ? ['url' => $source['url'] ?? null, 'credential' => $source['credential'] ?? null]
-            : ['kind' => $kind, 'config' => $source['config'] ?? null];
+            : ['kind' => $kind, 'config' => $config];
 
         return hash('sha256', (string) wp_json_encode($pinned));
     }

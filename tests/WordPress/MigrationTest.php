@@ -189,8 +189,23 @@ final class MigrationTest extends TestCase
         $index = $wpdb->get_col("SHOW INDEX FROM {$records} WHERE Key_name = 'idx_entity'", 4); // phpcs:ignore WordPress.DB
         self::assertSame(['entity_id', 'updated_at'], $index);
         self::assertSame(18, Migrator::ENTITY_INFO_VERSION);
-        self::assertSame(Migrator::ENTITY_INFO_VERSION, FLUX_IMPORTER_DB_VERSION);
         self::assertSame(Migrator::ENTITY_INFO_VERSION, (int) get_option(Migrator::OPTION_NAME));
+    }
+
+    public function test_version_19_adds_the_sources_pinned_keys(): void
+    {
+        global $wpdb;
+        $sources = $wpdb->prefix . 'fluximporter_sources';
+        $wpdb->query("ALTER TABLE {$sources} DROP COLUMN pinned_keys"); // phpcs:ignore WordPress.DB
+        update_option(Migrator::OPTION_NAME, Migrator::ENTITY_INFO_VERSION);
+
+        (new Migrator(Migrator::SOURCE_PINS_VERSION))->run();
+
+        $columns = $wpdb->get_col("SHOW COLUMNS FROM {$sources}"); // phpcs:ignore WordPress.DB
+        self::assertContains('pinned_keys', $columns);
+        self::assertSame(19, Migrator::SOURCE_PINS_VERSION);
+        self::assertSame(Migrator::SOURCE_PINS_VERSION, FLUX_IMPORTER_DB_VERSION);
+        self::assertSame(Migrator::SOURCE_PINS_VERSION, (int) get_option(Migrator::OPTION_NAME));
     }
 
     public function test_v5_importer_rows_become_templates(): void

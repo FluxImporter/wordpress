@@ -67,6 +67,33 @@ export function canonicalJson( value ) {
 }
 
 /**
+ * Whether a provider source's new `config` moves its schedules' source pin, as `Scheduler::sourcePin`
+ * and the update route do (EmDash `providerPinChanged`): the pin leaves out the keys a fetch pinned,
+ * and a pinned key stays pinned only while the new config keeps its value. So forgetting a pinned
+ * key (SFTP's host key) pauses no schedule.
+ *
+ * @param {Object} row    The source: `config` and `pinnedKeys`.
+ * @param {Object} config The new config.
+ * @return {boolean} Whether the schedules' source pin moves.
+ */
+export function providerPinChanged( row, config ) {
+	const stored = row.config ?? {};
+	const pinned = row.pinnedKeys ?? [];
+	const without = ( c, keys ) =>
+		canonicalJson(
+			Object.fromEntries(
+				Object.entries( c ).filter( ( [ k ] ) => ! keys.includes( k ) )
+			)
+		);
+	const kept = pinned.filter(
+		( k ) =>
+			Object.hasOwn( config, k ) &&
+			canonicalJson( config[ k ] ) === canonicalJson( stored[ k ] )
+	);
+	return without( stored, pinned ) !== without( config, kept );
+}
+
+/**
  * Add a source (no `source`) or edit one (EmDash `home/sources/SourceDialog.tsx`). A URL source
  * has a name, an address and, optionally, a header credential to send. When `sources/kinds`
  * lists kinds with a form, Add offers them in Kind, and a provider's source is added and edited
@@ -178,9 +205,13 @@ export function SourceDialog( {
 		}
 	}
 	// What a schedule pins (`Scheduler::sourcePin`): a URL source's address and credential, a provider's
-	// config. A secret replaced in place keeps the config, so it pauses nothing.
+	// config without the keys a fetch pinned. A secret replaced in place keeps the config, so it pauses
+	// nothing, and neither does forgetting a pinned key.
 	const moving =
-		source && ( 'url' in edit || 'credential' in edit || 'config' in edit );
+		source &&
+		( 'url' in edit ||
+			'credential' in edit ||
+			( 'config' in edit && providerPinChanged( source, edit.config ) ) );
 	const reading = moving
 		? schedules.filter( ( s ) => s.sourceId === source.id && s.enabled )
 		: [];
