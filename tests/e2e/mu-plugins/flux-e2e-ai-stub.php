@@ -138,6 +138,20 @@ function flux_e2e_ai_mapping_answer( array $parsed_args, array $headers ): array
     ];
 }
 
+// Every walk spends several suggestion calls (each Map step asks, and the invalid key's 401s count too), so a few walks
+// in one hour reach the plugin's limit of 30 and the mapping step would see "the hourly limit is reached". Saving the
+// mapping walk's key starts the hour afresh, for the walk only.
+add_action(
+    'update_option_flux_importer_settings',
+    static function ( $old_value, $value ): void {
+        if ( is_array( $value ) && 'sk-ant-e2e-mapping' === ( $value['ai']['api_key'] ?? null ) ) {
+            delete_option( 'flux_importer_ai_usage' );
+        }
+    },
+    10,
+    2
+);
+
 add_action(
     'admin_notices',
     static function (): void {
