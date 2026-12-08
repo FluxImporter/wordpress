@@ -1,0 +1,783 @@
+/*
+ * Unicode ranges and the mark's data URI can't wrap, and the rules go
+ * component by component: line length and specificity order follow that.
+ */
+/* stylelint-disable max-line-length, no-descending-specificity, function-url-quotes */
+
+/*
+ * The Flux Importer admin theme: the look of www.fluximporter.com on the plugin's own screens.
+ *
+ * Registered as the `flux-importer-admin-theme` style (AssetEnqueuer::THEME_HANDLE), which the plugin's screens and
+ * Flux Importer Pro's depend on. Every rule sits under `.flux-admin`, the root of a Flux Importer page (and of its
+ * dialogs and menus, which WordPress renders outside the page), so nothing else in wp-admin changes.
+ *
+ * The tokens are the site's (fluximporter-site, src/styles/flux.css): the light set for the content, the dark navy
+ * and the yellow for the brand header. The design doc, docs/superpowers/specs/2026-12-08-admin-design-pass-design.md,
+ * maps each one. Fonts are bundled (SIL Open Font License 1.1, see ../fonts/OFL-*.txt), never loaded from a font host.
+ */
+
+@font-face {
+	font-family: "Flux Inter";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 100 900;
+	src: url(../fonts/inter-latin-wght-normal.woff2) format("woff2");
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+	font-family: "Flux Inter";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 100 900;
+	src: url(../fonts/inter-latin-ext-wght-normal.woff2) format("woff2");
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+	font-family: "Flux Space Grotesk";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 300 700;
+	src: url(../fonts/space-grotesk-latin-wght-normal.woff2) format("woff2");
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+	font-family: "Flux Space Grotesk";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 300 700;
+	src: url(../fonts/space-grotesk-latin-ext-wght-normal.woff2) format("woff2");
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+	font-family: "Flux JetBrains Mono";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 100 800;
+	src: url(../fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2");
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+	font-family: "Flux JetBrains Mono";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 100 800;
+	src: url(../fonts/jetbrains-mono-latin-ext-wght-normal.woff2) format("woff2");
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* ---- Tokens ---- */
+
+.flux-admin {
+
+	/* The site's light set (flux.css, :root[data-theme="light"]). */
+	--fx-bg: #fff;
+	--fx-bg-1: #f2f5f7;
+	--fx-bg-2: #e7edf1;
+	--fx-bg-3: #dbe4ea;
+	--fx-line: #d5dde3;
+	--fx-line-strong: #9fb0bd;
+	--fx-text: #0f2233;
+	--fx-text-2: #3a4c5c;
+	--fx-text-3: #55667a;
+	--fx-accent: #ffd23f;
+	--fx-accent-ink: #0f2233;
+	--fx-accent-line: #b38600;
+	--fx-accent-high: #ffe58a;
+	--fx-success: #146c3f;
+	--fx-warning: #b45309;
+	--fx-danger: #c62828;
+	--fx-info: #0a5c6b;
+
+	/* The brand header: the site's dark set (flux.css, :root). */
+	--fx-navy: #0f2233;
+	--fx-navy-line: #3a5a76;
+	--fx-navy-text: #f4f7f9;
+	--fx-navy-text-2: #c9d5de;
+
+	/* The site's asides, light (site.css, .starlight-aside--*): the notices. */
+	--fx-note-bg: #f2f5f7;
+	--fx-note-line: #9fb0bd;
+	--fx-tip-bg: #fff8dc;
+	--fx-tip-line: #e0b000;
+	--fx-tip-fg: #7a5b00;
+	--fx-caution-bg: #fff3e8;
+	--fx-caution-line: #e8a065;
+	--fx-danger-bg: #fdeeee;
+	--fx-danger-line: #e59a9a;
+
+	--fx-font-display: "Flux Space Grotesk", "Flux Inter", -apple-system, blinkmacsystemfont, "Segoe UI", sans-serif;
+	--fx-font-body: "Flux Inter", -apple-system, blinkmacsystemfont, "Segoe UI", roboto, sans-serif;
+	--fx-font-mono: "Flux JetBrains Mono", ui-monospace, consolas, monaco, monospace;
+	--fx-radius-sm: 6px;
+	--fx-radius-md: 12px;
+	--fx-radius-lg: 16px;
+	--fx-radius-pill: 999px;
+	--fx-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+	--fx-dur: 150ms;
+
+	/*
+	 * WordPress components take their accent from these. Navy, so a checked box, a switch and a spinner read as the
+	 * brand under every admin colour scheme; the focus ring is set apart below.
+	 */
+	--wp-admin-theme-color: #0f2233;
+	--wp-admin-theme-color--rgb: 15, 34, 51;
+	--wp-admin-theme-color-darker-10: #0b1824;
+	--wp-admin-theme-color-darker-10--rgb: 11, 24, 36;
+	--wp-admin-theme-color-darker-20: #07131d;
+	--wp-admin-theme-color-darker-20--rgb: 7, 19, 29;
+	--wp-components-color-accent: #0f2233;
+	--wp-components-color-accent-darker-10: #0b1824;
+	--wp-components-color-accent-darker-20: #07131d;
+	--wp-components-color-accent-inverted: #fff;
+
+	color: var(--fx-text);
+	font-family: var(--fx-font-body);
+}
+
+/* Form controls and components that set their own font. */
+.flux-admin :is(button, input, select, textarea, .components-button, .components-base-control, .components-modal__frame, .components-tab-panel__tabs-item, .components-menu-item__button) {
+	font-family: var(--fx-font-body);
+}
+
+.flux-admin :is(h1, h2, h3, h4, .components-modal__header-heading) {
+	color: var(--fx-text);
+	font-family: var(--fx-font-display);
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.flux-admin :is(code, kbd, pre, samp) {
+	font-family: var(--fx-font-mono);
+}
+
+.flux-admin code {
+	padding: 1px 6px;
+	border: 1px solid var(--fx-line);
+	border-radius: 5px;
+	background: var(--fx-bg-1);
+	color: var(--fx-text);
+	font-size: 0.88em;
+}
+
+.flux-admin .description,
+.flux-admin .components-base-control__help {
+	color: var(--fx-text-3);
+}
+
+/* Keyboard focus: the site's ring, 2 px of the accent line. */
+.flux-admin :focus-visible {
+	outline: 2px solid var(--fx-accent-line);
+	outline-offset: 2px;
+}
+
+/* ---- The page ---- */
+
+.wrap.flux-admin {
+	margin-block-start: 16px;
+}
+
+/*
+ * The brand header (the site's header, Header.astro): the mark and the wordmark, the page's title and its primary
+ * action, on the site's navy.
+ */
+.flux-admin__header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 20px;
+	box-sizing: border-box;
+	min-height: 64px;
+	margin: 0 0 20px;
+	padding: 12px 20px;
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-navy);
+	color: var(--fx-navy-text);
+}
+
+.flux-admin__brand {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 10px;
+	padding-inline-end: 20px;
+	border-inline-end: 1px solid var(--fx-navy-line);
+	color: var(--fx-navy-text);
+	font-family: var(--fx-font-display);
+	font-size: 18px;
+	line-height: 28px;
+	letter-spacing: -0.02em;
+	white-space: nowrap;
+}
+
+/* The site's mark (Logo.astro): a yellow square with navy bars. */
+.flux-admin__mark {
+	flex: none;
+	width: 28px;
+	height: 28px;
+	background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23ffd23f'/%3E%3Crect x='4' y='6.2' width='6' height='2.6' rx='1.3' fill='%230f2233'/%3E%3Crect x='4' y='10.7' width='8.5' height='2.6' rx='1.3' fill='%230f2233'/%3E%3Crect x='4' y='15.2' width='6' height='2.6' rx='1.3' fill='%230f2233'/%3E%3Crect x='13.8' y='5.2' width='6.2' height='13.6' rx='1.6' fill='%230f2233'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.flux-admin__wordmark b {
+	font-weight: 700;
+}
+
+.flux-admin__wordmark span {
+	color: var(--fx-navy-text-2);
+	font-weight: 500;
+}
+
+/* Beats core's `.wrap h1` and `.wrap .wp-heading-inline`. */
+.wrap.flux-admin .flux-admin__title,
+.flux-admin .flux-admin__header h1 {
+	display: block;
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	color: var(--fx-navy-text);
+	font-family: var(--fx-font-display);
+	font-size: 20px;
+	font-weight: 600;
+	line-height: 28px;
+	letter-spacing: -0.02em;
+}
+
+.flux-admin__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-inline-start: auto;
+}
+
+/* The content under the header: the site's light page, in a card. */
+.flux-admin__body {
+	box-sizing: border-box;
+	padding: 24px;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-lg);
+	background: var(--fx-bg);
+	color: var(--fx-text);
+}
+
+/* Notices moved under the header by core (`.wp-header-end`) keep their own look, with room around them. */
+.flux-admin .wp-header-end ~ :is(.notice, div.updated, div.error) {
+	margin: 0 0 16px;
+}
+
+@media screen and (max-width: 782px) {
+
+	.flux-admin__header {
+		gap: 8px 12px;
+		padding: 10px 14px;
+	}
+
+	.flux-admin__brand {
+		padding-inline-end: 12px;
+	}
+
+	.flux-admin__wordmark {
+		display: none;
+	}
+
+	.flux-admin__body {
+		padding: 16px 12px;
+	}
+}
+
+/* ---- Buttons (the site's .mk-btn: yellow primary, outlined secondary, 8 px corners) ---- */
+
+.flux-admin .components-button {
+	--fx-btn-ring: none;
+	border-radius: 8px;
+	font-weight: 600;
+	transition:
+		background-color var(--fx-dur) var(--fx-ease),
+		box-shadow var(--fx-dur) var(--fx-ease),
+		color var(--fx-dur) var(--fx-ease);
+}
+
+.flux-admin .components-button:focus:not(:disabled) {
+	box-shadow: var(--fx-btn-ring);
+	outline: none;
+}
+
+.flux-admin .components-button:focus-visible:not(:disabled) {
+	box-shadow: var(--fx-btn-ring);
+	outline: 2px solid var(--fx-accent-line);
+	outline-offset: 2px;
+}
+
+.flux-admin .components-button.is-primary,
+.flux-admin .flux-admin__header .page-title-action {
+	--fx-btn-ring: none;
+	background: var(--fx-accent);
+	box-shadow: none;
+	color: var(--fx-accent-ink);
+}
+
+.flux-admin .components-button.is-primary:hover:not(:disabled, [aria-disabled="true"]),
+.flux-admin .flux-admin__header .page-title-action:hover {
+	background: var(--fx-accent-high);
+	color: var(--fx-accent-ink);
+}
+
+.flux-admin .components-button.is-primary:active:not(:disabled, [aria-disabled="true"]) {
+	background: var(--fx-accent);
+	color: var(--fx-accent-ink);
+}
+
+.flux-admin .components-button.is-primary:is(:disabled, [aria-disabled="true"]),
+.flux-admin .components-button.is-primary:is(:disabled, [aria-disabled="true"]):hover {
+	background: var(--fx-bg-2);
+	color: var(--fx-text-3);
+	opacity: 1;
+}
+
+.flux-admin .components-button.is-primary.is-busy,
+.flux-admin .components-button.is-primary.is-busy:is(:disabled, [aria-disabled="true"]) {
+	background-color: var(--fx-accent);
+	background-image: linear-gradient(-45deg, var(--fx-accent) 33%, var(--fx-accent-high) 33%, var(--fx-accent-high) 70%, var(--fx-accent) 70%);
+	color: var(--fx-accent-ink);
+}
+
+.flux-admin .components-button.is-secondary,
+.flux-admin .button:not(.button-primary),
+.flux-admin .button-secondary {
+	--fx-btn-ring: inset 0 0 0 1px var(--fx-line-strong);
+	border: 0;
+	background: var(--fx-bg);
+	box-shadow: var(--fx-btn-ring);
+	color: var(--fx-text);
+}
+
+.flux-admin .components-button.is-secondary:hover:not(:disabled, [aria-disabled="true"]),
+.flux-admin .button:not(.button-primary):hover {
+	--fx-btn-ring: inset 0 0 0 1px var(--fx-accent-line);
+	background: var(--fx-bg-1);
+	box-shadow: var(--fx-btn-ring);
+	color: var(--fx-text);
+}
+
+.flux-admin .components-button.is-secondary:is(:disabled, [aria-disabled="true"]) {
+	--fx-btn-ring: inset 0 0 0 1px var(--fx-line);
+	background: var(--fx-bg);
+	box-shadow: var(--fx-btn-ring);
+	color: var(--fx-text-3);
+	opacity: 1;
+}
+
+.flux-admin .components-button.is-tertiary {
+	color: var(--fx-text);
+}
+
+.flux-admin .components-button.is-tertiary:hover:not(:disabled, [aria-disabled="true"]) {
+	background: var(--fx-bg-1);
+	color: var(--fx-text);
+}
+
+/* Destructive: the site's danger. */
+.flux-admin .components-button.is-destructive:not(.is-primary) {
+	color: var(--fx-danger);
+}
+
+.flux-admin .components-button.is-secondary.is-destructive {
+	--fx-btn-ring: inset 0 0 0 1px var(--fx-danger);
+}
+
+.flux-admin .components-button.is-secondary.is-destructive:hover:not(:disabled, [aria-disabled="true"]) {
+	--fx-btn-ring: inset 0 0 0 1px var(--fx-danger);
+	background: var(--fx-danger-bg);
+	color: var(--fx-danger);
+}
+
+.flux-admin .components-button.is-tertiary.is-destructive:hover:not(:disabled, [aria-disabled="true"]) {
+	background: var(--fx-danger-bg);
+	color: var(--fx-danger);
+}
+
+.flux-admin .components-button.is-primary.is-destructive:not(:disabled, [aria-disabled="true"]) {
+	background: var(--fx-danger);
+	color: #fff;
+}
+
+/* Links, and buttons that look like links: the text colour with the site's accent underline. */
+.flux-admin .components-button.is-link,
+.flux-admin__body a:not([class*="button"], .page-title-action),
+.flux-admin.components-modal__frame a:not([class*="button"]) {
+	color: var(--fx-text);
+	text-decoration: underline;
+	text-decoration-color: var(--fx-accent-line);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 3px;
+}
+
+.flux-admin .components-button.is-link:hover:not(:disabled),
+.flux-admin__body a:not([class*="button"], .page-title-action):hover,
+.flux-admin.components-modal__frame a:not([class*="button"]):hover {
+	background: var(--fx-accent);
+	color: var(--fx-accent-ink);
+}
+
+.flux-admin .components-button.is-link.is-destructive {
+	color: var(--fx-danger);
+	text-decoration-color: currentcolor;
+}
+
+/* The header's action (a link that core styles as "Add New"): a primary button. */
+.flux-admin .flux-admin__header .page-title-action {
+	position: static;
+	top: auto;
+	display: inline-flex;
+	align-items: center;
+	min-height: 36px;
+	margin: 0;
+	padding: 0 16px;
+	border: 0;
+	border-radius: 8px;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1;
+	text-decoration: none;
+}
+
+.flux-admin .flux-admin__header .page-title-action.is-quiet {
+	background: transparent;
+	box-shadow: inset 0 0 0 1px var(--fx-navy-line);
+	color: var(--fx-navy-text);
+}
+
+.flux-admin .flux-admin__header .page-title-action.is-quiet:hover {
+	background: transparent;
+	box-shadow: inset 0 0 0 1px var(--fx-accent);
+	color: var(--fx-navy-text);
+}
+
+.flux-admin .flux-admin__header :focus-visible {
+	outline-color: var(--fx-accent);
+}
+
+/*
+ * ---- Form controls ----
+ * Borders in the muted text colour (5.9:1 on white): a control's edge needs 3:1 (WCAG 1.4.11), which the
+ * site's line colours don't reach.
+ */
+
+.flux-admin :is(input[type="text"], input[type="password"], input[type="email"], input[type="url"], input[type="number"], input[type="search"], input[type="time"], input:not([type]), textarea, select):not(:disabled) {
+	border-color: var(--fx-text-3);
+	color: var(--fx-text);
+}
+
+.flux-admin :is(input[type="text"], input[type="password"], input[type="email"], input[type="url"], input[type="number"], input[type="search"], input[type="time"], input:not([type]), textarea, select) {
+	border-radius: 8px;
+}
+
+.flux-admin :is(input[type="text"], input[type="password"], input[type="email"], input[type="url"], input[type="number"], input[type="search"], input[type="time"], input:not([type]), textarea, select):focus {
+	border-color: var(--fx-accent-line);
+	box-shadow: 0 0 0 1px var(--fx-accent-line);
+	outline: 2px solid transparent;
+}
+
+/* InputControl draws its border on a backdrop. */
+.flux-admin .components-input-control__backdrop {
+	border-color: var(--fx-text-3) !important;
+	border-radius: 8px !important;
+}
+
+.flux-admin .components-input-control__container:focus-within .components-input-control__backdrop {
+	border-color: var(--fx-accent-line) !important;
+	box-shadow: 0 0 0 1px var(--fx-accent-line) !important;
+}
+
+.flux-admin .components-select-control__input,
+.flux-admin .components-input-control__input {
+	border-radius: 8px;
+}
+
+.flux-admin .components-base-control__label,
+.flux-admin .components-input-control__label {
+	color: var(--fx-text);
+}
+
+.flux-admin .components-checkbox-control__input[type="checkbox"],
+.flux-admin .components-radio-control__input[type="radio"],
+.flux-admin input[type="checkbox"],
+.flux-admin input[type="radio"] {
+	border-color: var(--fx-text-3);
+}
+
+.flux-admin .components-checkbox-control__input[type="checkbox"]:focus,
+.flux-admin .components-radio-control__input[type="radio"]:focus,
+.flux-admin .components-form-toggle__input:focus + .components-form-toggle__track {
+	box-shadow: 0 0 0 2px var(--fx-bg), 0 0 0 4px var(--fx-accent-line);
+}
+
+.flux-admin progress {
+	accent-color: var(--fx-accent-line);
+}
+
+/* ---- Tabs (the site's header nav: an accent underline under the current one) ---- */
+
+.flux-admin .components-tab-panel__tabs {
+	border-block-end: 1px solid var(--fx-line);
+}
+
+.flux-admin .components-tab-panel__tabs-item {
+	border-radius: 0;
+	color: var(--fx-text-2);
+	font-size: 14px;
+	font-weight: 500;
+}
+
+.flux-admin .components-tab-panel__tabs-item:hover:not(:disabled) {
+	color: var(--fx-text);
+}
+
+.flux-admin .components-tab-panel__tabs-item.is-active {
+	color: var(--fx-text);
+	font-weight: 600;
+}
+
+/* Core draws the current tab's line as `::after` (and, in older versions, as an inset shadow). */
+.flux-admin .components-tab-panel__tabs-item.is-active,
+.flux-admin .components-tab-panel__tabs-item.is-active:focus:not(:disabled) {
+	box-shadow: inset 0 -2px 0 0 var(--fx-accent-line);
+}
+
+.flux-admin .components-tab-panel__tabs-item.is-active::after {
+	border-block-end-color: var(--fx-accent-line);
+	background: var(--fx-accent-line);
+}
+
+.flux-admin .components-tab-panel__tabs-item:focus-visible {
+	outline: 2px solid var(--fx-accent-line);
+	outline-offset: -2px;
+}
+
+.flux-admin .components-tab-panel__tabs-item::before {
+	box-shadow: none !important;
+}
+
+/* ---- Tables (the site's tables: a header row on the light grey, lines between rows, round corners) ---- */
+
+.flux-admin .wp-list-table,
+.flux-admin table.widefat {
+	overflow: hidden;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	border-spacing: 0;
+	border-collapse: separate;
+	background: var(--fx-bg);
+	box-shadow: none;
+	color: var(--fx-text);
+}
+
+.flux-admin .wp-list-table thead th,
+.flux-admin .wp-list-table thead td,
+.flux-admin table.widefat thead th {
+	border-block-end: 1px solid var(--fx-line);
+	background: var(--fx-bg-1);
+	color: var(--fx-text);
+	font-weight: 600;
+}
+
+.flux-admin .wp-list-table thead tr > :first-child {
+	border-start-start-radius: 11px;
+}
+
+.flux-admin .wp-list-table thead tr > :last-child {
+	border-start-end-radius: 11px;
+}
+
+.flux-admin .wp-list-table tbody tr:last-child > :first-child {
+	border-end-start-radius: 11px;
+}
+
+.flux-admin .wp-list-table tbody tr:last-child > :last-child {
+	border-end-end-radius: 11px;
+}
+
+.flux-admin .wp-list-table td,
+.flux-admin .wp-list-table tbody th {
+	color: var(--fx-text-2);
+}
+
+.flux-admin .wp-list-table td strong,
+.flux-admin .wp-list-table td .row-title {
+	color: var(--fx-text);
+}
+
+.flux-admin .wp-list-table tbody tr + tr > * {
+	border-block-start: 1px solid var(--fx-line);
+}
+
+.flux-admin .striped > tbody > :nth-child(odd),
+.flux-admin .striped > tbody > :nth-child(even) {
+	background: var(--fx-bg);
+}
+
+.flux-admin .wp-list-table tbody tr.is-selected > * {
+	background: var(--fx-bg-1);
+}
+
+/* ---- Notices (the site's asides: note, caution, danger) ---- */
+
+.flux-admin :is(.flux-admin__body, .components-modal__content) .notice,
+.flux-admin .components-notice {
+	border: 1px solid var(--fx-note-line);
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-note-bg);
+	box-shadow: none;
+	color: var(--fx-text);
+}
+
+.flux-admin :is(.flux-admin__body, .components-modal__content) .notice-info,
+.flux-admin .components-notice.is-info {
+	border-color: var(--fx-note-line);
+	border-inline-start: 4px solid var(--fx-info);
+	background: var(--fx-note-bg);
+}
+
+.flux-admin :is(.flux-admin__body, .components-modal__content) .notice-warning,
+.flux-admin .components-notice.is-warning {
+	border-color: var(--fx-caution-line);
+	border-inline-start: 4px solid var(--fx-warning);
+	background: var(--fx-caution-bg);
+}
+
+.flux-admin :is(.flux-admin__body, .components-modal__content) .notice-error,
+.flux-admin .components-notice.is-error {
+	border-color: var(--fx-danger-line);
+	border-inline-start: 4px solid var(--fx-danger);
+	background: var(--fx-danger-bg);
+}
+
+.flux-admin :is(.flux-admin__body, .components-modal__content) .notice-success,
+.flux-admin .components-notice.is-success {
+	border-color: var(--fx-line);
+	border-inline-start: 4px solid var(--fx-success);
+	background: var(--fx-bg);
+}
+
+/* ---- Cards, panels and groups (the site's .mk-card) ---- */
+
+.flux-admin .components-card,
+.flux-admin .components-panel {
+	overflow: hidden;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	box-shadow: none;
+}
+
+.flux-admin .components-card__header {
+	border-block-end: 1px solid var(--fx-line);
+	background: var(--fx-bg-1);
+}
+
+.flux-admin .components-panel__body {
+	border-color: var(--fx-line);
+}
+
+.flux-admin .components-panel__body-title .components-button {
+	color: var(--fx-text);
+	font-family: var(--fx-font-display);
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.flux-admin .components-panel__body-title:hover {
+	background: var(--fx-bg-1);
+}
+
+/* ---- Dialogs and menus, which WordPress renders outside the page ---- */
+
+.flux-admin.components-modal__frame {
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-lg);
+	box-shadow: 0 24px 60px rgb(15 34 51 / 0.16);
+}
+
+.flux-admin .components-modal__header {
+	border-block-end: 1px solid var(--fx-line);
+}
+
+.flux-admin .components-modal__header-heading {
+	font-size: 20px;
+	line-height: 28px;
+	letter-spacing: -0.02em;
+}
+
+.flux-admin.components-popover .components-popover__content {
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	box-shadow: 0 12px 32px rgb(15 34 51 / 0.12);
+	outline: none;
+}
+
+.flux-admin .components-menu-item__button,
+.flux-admin .components-menu-item__button.components-button {
+	border-radius: var(--fx-radius-sm);
+	color: var(--fx-text);
+	font-weight: 500;
+}
+
+.flux-admin .components-menu-item__button:hover:not(:disabled) {
+	background: var(--fx-bg-1);
+	color: var(--fx-text);
+}
+
+/* ---- Pills (the site's StatusBadge: the word always shows; the colour repeats it) ---- */
+
+.flux-admin .flux-admin-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px 10px;
+	border: 1px solid currentcolor;
+	border-radius: var(--fx-radius-pill);
+	background: var(--fx-bg);
+	color: var(--fx-text-2);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 18px;
+	white-space: nowrap;
+}
+
+.flux-admin .flux-admin-pill.is-success {
+	color: var(--fx-success);
+}
+
+.flux-admin .flux-admin-pill.is-info {
+	color: var(--fx-info);
+}
+
+.flux-admin .flux-admin-pill.is-warning {
+	color: var(--fx-warning);
+}
+
+.flux-admin .flux-admin-pill.is-danger {
+	color: var(--fx-danger);
+}
+
+.flux-admin .flux-admin-pill.is-quiet {
+	border-color: transparent;
+	background: var(--fx-bg-2);
+	color: var(--fx-text-2);
+}
+
+/* ---- Motion ---- */
+
+@media (prefers-reduced-motion: reduce) {
+
+	.flux-admin *,
+	.flux-admin *::before,
+	.flux-admin *::after {
+		transition-duration: 0.01ms !important;
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+	}
+}

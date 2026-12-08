@@ -16,6 +16,7 @@ export function ResetDialog( { onConfirm, onCancel } ) {
 		<Modal
 			title={ __( 'Reset settings?', 'flux-importer' ) }
 			onRequestClose={ onCancel }
+			className="flux-admin"
 		>
 			<p>
 				{ __(

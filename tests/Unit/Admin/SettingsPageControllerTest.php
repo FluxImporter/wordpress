@@ -25,8 +25,9 @@ final class SettingsPageControllerTest extends TestCase
     {
         $html = $this->render();
 
-        self::assertStringContainsString('class="wrap"', $html);
-        self::assertStringContainsString('<h1>Settings</h1>', $html);
+        self::assertStringContainsString('class="wrap flux-admin"', $html);
+        self::assertStringContainsString('<h1 class="flux-admin__title">Settings</h1>', $html);
+        self::assertStringContainsString('<hr class="wp-header-end">', $html);
         // Native components page: the Tailwind scope class must not wrap it.
         self::assertStringNotContainsString('flux-importer-app', $html);
     }
