@@ -90,12 +90,35 @@ final class RecordRepository
      */
     public function page(int $jobId, int $afterSeq, int $limit, ?string $status = null): array
     {
+        return $this->select('*', $jobId, $afterSeq, $limit, $status);
+    }
+
+    /**
+     * As `page()`, without the rows' changes, which the log CSV doesn't show (parity slice 12): a page of a big job's
+     * log stays small whatever its records changed.
+     *
+     * @phpstan-impure
+     * @return list<RecordRow>
+     */
+    public function logPage(int $jobId, int $afterSeq, int $limit, ?string $status = null): array
+    {
+        $columns = 'seq, status, source_key, entity_id, action, errors, warnings';
+
+        return $this->select($columns, $jobId, $afterSeq, $limit, $status);
+    }
+
+    /**
+     * @phpstan-impure
+     * @return list<RecordRow>
+     */
+    private function select(string $columns, int $jobId, int $afterSeq, int $limit, ?string $status): array
+    {
         $t = $this->table();
         [$where, $args] = self::filter($status);
         // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the filter adds its own.
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
-            "SELECT * FROM {$t} WHERE job_id = %d AND seq > %d{$where} ORDER BY seq ASC LIMIT %d",
+            "SELECT {$columns} FROM {$t} WHERE job_id = %d AND seq > %d{$where} ORDER BY seq ASC LIMIT %d",
             ...[$jobId, $afterSeq, ...$args, max(1, $limit)],
         );
         $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
