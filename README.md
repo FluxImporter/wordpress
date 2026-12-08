@@ -36,3 +36,16 @@ composer style:check
 ```
 
 Slice A (this branch) ships only the foundations: plugin bootstrap, activation, database migrator, DI container, REST controller. No endpoints, no UI yet.
+
+## Credits
+
+The admin screens use three fonts, bundled in `assets/admin/fonts/` and never loaded from a font host, each under the
+SIL Open Font License 1.1 (the licence texts are beside the fonts):
+
+- [Inter](https://github.com/rsms/inter), copyright 2016 The Inter Project Authors (`OFL-Inter.txt`);
+- [Space Grotesk](https://github.com/floriankarsten/space-grotesk), copyright 2020 The Space Grotesk Project Authors
+  (`OFL-SpaceGrotesk.txt`);
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), copyright 2020 The JetBrains Mono Project Authors
+  (`OFL-JetBrainsMono.txt`).
+
+The files are the Latin and Latin Extended subsets of each variable font, as Fontsource publishes them (version 5.3.1).

@@ -13,7 +13,7 @@ final class ImportsPageControllerTest extends TestCase
     {
         $html = $this->render();
 
-        self::assertStringContainsString('<div class="wrap">', $html);
+        self::assertStringContainsString('<div class="wrap flux-admin">', $html);
         self::assertStringContainsString('id="flux-importer-imports"', $html);
     }
 

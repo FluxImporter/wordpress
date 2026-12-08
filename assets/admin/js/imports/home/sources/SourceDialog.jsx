@@ -423,8 +423,8 @@ export function SourceDialog( {
 			onRequestClose={ onClose }
 			className={
 				null === form
-					? 'flux-imports-dialog'
-					: 'flux-imports-dialog flux-imports-dialog--wide'
+					? 'flux-admin flux-imports-dialog'
+					: 'flux-admin flux-imports-dialog flux-imports-dialog--wide'
 			}
 		>
 			<form

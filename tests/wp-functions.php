@@ -1350,12 +1350,20 @@ if (! function_exists('wp_register_style')) {
      */
     function wp_register_style(
         string $handle,
-        string $src,
+        string|false $src,
         array $deps = [],
         string|bool|null $ver = false,
         string $media = 'all'
     ): bool {
         $GLOBALS['wp_test_calls']['wp_register_style'][] = compact('handle', 'src', 'deps', 'ver', 'media');
+        return true;
+    }
+}
+
+if (! function_exists('wp_add_inline_style')) {
+    function wp_add_inline_style(string $handle, string $data): bool
+    {
+        $GLOBALS['wp_test_calls']['wp_add_inline_style'][] = compact('handle', 'data');
         return true;
     }
 }

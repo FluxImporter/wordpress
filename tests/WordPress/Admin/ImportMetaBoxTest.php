@@ -172,7 +172,7 @@ final class ImportMetaBoxTest extends TestCase
 
         $html = self::printed(static fn () => self::box()->render($post));
         self::assertMatchesRegularExpression(
-            '/Imported by Shop feed, last run Today \d\d:\d\d UTC · Created/u',
+            '/Imported by Shop feed, last run Today \d\d:\d\d UTC · <span class="flux-importer-status is-created">Created<\/span>/u',
             $html,
         );
         self::assertStringContainsString('Record key', $html);
@@ -191,7 +191,7 @@ final class ImportMetaBoxTest extends TestCase
         // A dry run writes nothing, so it never counts.
         $this->dryRun($templateId, $this->upload(self::csv('MB', 1, 2)));
         $html = self::printed(static fn () => self::box()->render($post));
-        self::assertMatchesRegularExpression('/last run Today \d\d:\d\d UTC · Unchanged/u', $html);
+        self::assertMatchesRegularExpression('/last run Today \d\d:\d\d UTC · <span class="flux-importer-status is-unchanged">Unchanged<\/span>/u', $html);
         self::assertStringContainsString('job=' . $second['id'] . '"', $html);
 
         // A one-off import (no saved template), then a deleted template, say so.
@@ -205,7 +205,7 @@ final class ImportMetaBoxTest extends TestCase
         $started = $this->call('POST', '/jobs/' . $dry['id'] . '/start');
         $this->drive((int) $started->get_data()['id']);
         $html = self::printed(static fn () => self::box()->render($post));
-        self::assertMatchesRegularExpression('/Imported by a one-off import, last run Today \d\d:\d\d UTC · Unchanged/u', $html);
+        self::assertMatchesRegularExpression('/Imported by a one-off import, last run Today \d\d:\d\d UTC · <span class="flux-importer-status is-unchanged">Unchanged<\/span>/u', $html);
 
         $this->import($templateId, $this->upload(self::csv('MB', 1)));
         $templates = Plugin::getInstance()->container()->get(TemplateRepository::class);
@@ -293,7 +293,7 @@ final class ImportMetaBoxTest extends TestCase
         self::assertSame(201, $rollback->get_status(), (string) wp_json_encode($rollback->get_data()));
         $this->drive((int) $rollback->get_data()['id']);
         $html = self::printed(static fn () => self::box()->render($post));
-        self::assertMatchesRegularExpression('/last run Today \d\d:\d\d UTC · Reverted/u', $html);
+        self::assertMatchesRegularExpression('/last run Today \d\d:\d\d UTC · <span class="flux-importer-status is-reverted">Reverted<\/span>/u', $html);
         self::assertStringContainsString('job=' . $rollback->get_data()['id'] . '"', $html);
         $answer = $this->reimport(['action' => ImportMetaBox::ACTION, 'post' => (string) $post->ID, '_wpnonce' => $nonce]);
         $again = self::runner()->get((int) substr($answer, (int) strrpos($answer, '=') + 1));

@@ -86,12 +86,14 @@ final class ImportListColumn
         printf(
             '<span title="%s">%s</span>',
             esc_attr(ImportMetaBox::importedLine($info)),
-            esc_html(sprintf(
-                /* translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome. */
-                __('%1$s · %2$s', 'flux-importer'),
-                ImportMetaBox::when($info['at'], time()),
-                ImportMetaBox::status($info['status']),
-            )),
+            sprintf(
+                esc_html(
+                    /* translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome. */
+                    __('%1$s · %2$s', 'flux-importer'),
+                ),
+                esc_html(ImportMetaBox::when($info['at'], time())),
+                ImportMetaBox::statusHtml($info['status']), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped.
+            ),
         );
     }
 

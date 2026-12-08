@@ -280,7 +280,7 @@ export function RollbackDialog( { target, onClose, onChanged } ) {
 		<Modal
 			title={ title }
 			onRequestClose={ close }
-			className="flux-imports-dialog flux-imports-rollback"
+			className="flux-admin flux-imports-dialog flux-imports-rollback"
 		>
 			<div className="flux-imports-dialog__form">
 				<p role="status" className="screen-reader-text">

@@ -5,9 +5,12 @@ native in wp-admin. The handoff names Kumo components; this is what each one bec
 One row per element of `Spec.dc.html`, in the emdash repo at
 `/home/dan/Code/misc/emdash-fluximporter/docs/flux-design-handoff/admin/Spec.dc.html`.
 
-No `__experimental*` components. Fonts are the admin's system stack: nothing is loaded from a
-font host. Colours are wp-admin's (`#1d2327` text, `#50575e` secondary text, `#dcdcde` and
-`#c3c4c7` lines, `#b32d2e` errors, `#007017` success), which pass AA on white.
+No `__experimental*` components. Since the design pass (Task 23b,
+`docs/superpowers/specs/2026-12-08-admin-design-pass-design.md`) the look is the Flux Importer
+site's: `assets/admin/css/theme.css` (the `flux-importer-admin-theme` style) restyles these
+components under `.flux-admin` with the site's `--fx-*` tokens and its bundled fonts (Space
+Grotesk, Inter, JetBrains Mono, under the OFL; nothing is loaded from a font host). Every text
+colour passes AA on its background. The rows below still say which component each element is.
 
 **Status** says what this task built (Task 14). "Slice" means the tab's slice builds it, using
 this row.
@@ -46,8 +49,8 @@ this row.
 
 | Element | Kumo | wp-admin | Status |
 |---|---|---|---|
-| Page title | `h1` + inline `<svg>` | `h1.wp-heading-inline` + `MarkIcon` | Built |
-| New import | LinkButton `variant="primary"` | `a.page-title-action`, WordPress's own "Add New" beside the title | Built |
+| Page title | `h1` + inline `<svg>` | the brand header (`shared/BrandHeader.jsx`): the site's mark and wordmark, `h1.flux-admin__title` | Built |
+| New import | LinkButton `variant="primary"` | `a.page-title-action` in the header's actions, drawn as the primary button | Built |
 | Tabs with counts | Tabs (segmented) | `TabPanel`; count `span.flux-imports-tabs__count`, `aria-hidden` | Built |
 | Tab summary line | Text | `p.flux-imports-summary`, lead in `<strong>` (`TabSummary`) | Built |
 | Narrow layout | container query or ResizeObserver | the tab strip scrolls sideways; tables follow wp-list-table's own narrow layout (`column-primary`; rows `is-expanded` so every cell shows; no `data-colname` on the primary cell, which WordPress 7.1 would print over it) | Built (tabs) / Slice (tables) |
@@ -129,7 +132,7 @@ The wizard screens (`wsource`, `wmap`, `wpreview`, `wrun` in `Spec.dc.html`), at
 
 | Element | Kumo | wp-admin | Status |
 |---|---|---|---|
-| Title + Cancel | `h1` + ghost LinkButton | `h1.wp-heading-inline` + `a.page-title-action` (Cancel, "See all imports" on Run) | Built |
+| Title + Cancel | `h1` + ghost LinkButton | the brand header: `h1.flux-admin__title` + `a.page-title-action.is-quiet` (Cancel, "See all imports" on Run) | Built |
 | Stepper | Stepper | `nav[aria-label=Steps] > ol.flux-wizard-steps`; `aria-current="step"`; a reached step is a link `Button`; narrow, only the current label shows | Built |
 | Step header | h2 + Text + Buttons | `StepHeader`: `h2` focused on step change, summary `p`, Back (secondary), Next (primary, "Next: Map", "Run import"); the reason it is disabled beside it, `aria-describedby` | Built |
 | Source tabs | Tabs | `TabPanel`: Upload a file, From a URL, Saved source | Built |

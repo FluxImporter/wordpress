@@ -1,7 +1,7 @@
 import { TabPanel } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
+import { BrandHeader } from '../../shared/BrandHeader.jsx';
 import { formatNumber } from '../ui/format.js';
-import { MarkIcon } from '../ui/icons.jsx';
 import { Forbidden } from '../ui/states.jsx';
 import { listJobs } from './jobs/api.js';
 import { JobsTab } from './jobs/JobsTab.jsx';
@@ -44,15 +44,6 @@ function TabLabel( { label, list } ) {
 	);
 }
 
-function Title() {
-	return (
-		<h1 className="wp-heading-inline flux-imports-title">
-			<MarkIcon />
-			{ __( 'Imports', 'flux-importer' ) }
-		</h1>
-	);
-}
-
 /**
  * The Imports home (Home.dc.html): the title, New import (once there is a wizard), and the Jobs, Templates, Sources
  * and Schedules tabs with their counts. The open tab lives in `?tab=`. A 403 from any list
@@ -72,9 +63,10 @@ export function Home() {
 	if ( Object.values( lists ).some( ( l ) => 'forbidden' === l.status ) ) {
 		return (
 			<div className="flux-imports">
-				<Title />
-				<hr className="wp-header-end" />
-				<Forbidden />
+				<BrandHeader title={ __( 'Imports', 'flux-importer' ) } />
+				<div className="flux-admin__body">
+					<Forbidden />
+				</div>
 			</div>
 		);
 	}
@@ -103,15 +95,15 @@ export function Home() {
 
 	return (
 		<div className="flux-imports">
-			<Title />
-			{ WIZARD_URL ? (
-				<a href={ WIZARD_URL } className="page-title-action">
-					{ __( 'New import', 'flux-importer' ) }
-				</a>
-			) : null }
-			<hr className="wp-header-end" />
+			<BrandHeader title={ __( 'Imports', 'flux-importer' ) }>
+				{ WIZARD_URL ? (
+					<a href={ WIZARD_URL } className="page-title-action">
+						{ __( 'New import', 'flux-importer' ) }
+					</a>
+				) : null }
+			</BrandHeader>
 			<TabPanel
-				className="flux-imports-tabs"
+				className="flux-imports-tabs flux-admin__body"
 				tabs={ TABS.map( ( id ) => ( {
 					name: id,
 					title: (

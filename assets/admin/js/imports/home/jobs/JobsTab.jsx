@@ -194,7 +194,7 @@ function ConfirmCancel( { job, busy, error, onKeep, onConfirm } ) {
 				jobName( job )
 			) }
 			onRequestClose={ busy ? () => {} : onKeep }
-			className="flux-imports-dialog"
+			className="flux-admin flux-imports-dialog"
 		>
 			<div className="flux-imports-dialog__form">
 				<p>

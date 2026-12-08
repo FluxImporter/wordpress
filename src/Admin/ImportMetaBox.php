@@ -93,7 +93,8 @@ final class ImportMetaBox
             )));
             return;
         }
-        printf('<p>%s</p>', esc_html(self::importedLine($info)));
+        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- importedHtml escapes every part.
+        printf('<p>%s</p>', self::importedHtml($info));
         if (null !== $info['schedule']) {
             printf(
                 '<p>%s</p>',
@@ -198,21 +199,71 @@ final class ImportMetaBox
      */
     public static function importedLine(array $info): string
     {
-        $when = self::when($info['at'], time());
-        $status = self::status($info['status']);
+        return self::imported($info, false);
+    }
+
+    /**
+     * The same line as markup, escaped, with the outcome as a status pill (`statusHtml`).
+     *
+     * @param array<string, mixed> $info
+     * @phpstan-param array{templateId: string, template: ?string, at: string, status: string} $info
+     */
+    public static function importedHtml(array $info): string
+    {
+        return self::imported($info, true);
+    }
+
+    /**
+     * A record's status in words, escaped, in a pill the post screens' few rules colour
+     * (`AssetEnqueuer::POST_INFO_CSS`). The words always show; the colour only repeats them.
+     */
+    public static function statusHtml(string $status): string
+    {
+        return sprintf(
+            '<span class="flux-importer-status is-%s">%s</span>',
+            esc_attr(sanitize_html_class($status)),
+            esc_html(self::status($status)),
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $info
+     * @phpstan-param array{templateId: string, template: ?string, at: string, status: string} $info
+     */
+    private static function imported(array $info, bool $html): string
+    {
+        $text = $html
+            ? static fn (string $words): string => esc_html($words)
+            : static fn (string $words): string => $words;
+        $when = $text(self::when($info['at'], time()));
+        $status = $html ? self::statusHtml($info['status']) : self::status($info['status']);
         if ('' === $info['templateId']) {
-            /* translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome. */
-            return sprintf(__('Imported by a one-off import, last run %1$s · %2$s', 'flux-importer'), $when, $status);
+            return sprintf(
+                $text(
+                    /* translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome. */
+                    __('Imported by a one-off import, last run %1$s · %2$s', 'flux-importer'),
+                ),
+                $when,
+                $status,
+            );
         }
         if (null === $info['template']) {
-            /* translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome. */
-            return sprintf(__('Imported by a deleted template, last run %1$s · %2$s', 'flux-importer'), $when, $status);
+            return sprintf(
+                $text(
+                    /* translators: 1: when the last run handled the post, such as "Today 10:14 UTC", 2: its outcome. */
+                    __('Imported by a deleted template, last run %1$s · %2$s', 'flux-importer'),
+                ),
+                $when,
+                $status,
+            );
         }
 
         return sprintf(
-            /* translators: 1: a template's name, 2: a time, such as "Today 10:14 UTC", 3: an outcome. */
-            __('Imported by %1$s, last run %2$s · %3$s', 'flux-importer'),
-            $info['template'],
+            $text(
+                /* translators: 1: a template's name, 2: a time, such as "Today 10:14 UTC", 3: an outcome. */
+                __('Imported by %1$s, last run %2$s · %3$s', 'flux-importer'),
+            ),
+            $text($info['template']),
             $when,
             $status,
         );

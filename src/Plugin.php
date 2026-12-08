@@ -655,6 +655,10 @@ final class Plugin
                 buildDir: defined('FLUX_IMPORTER_BUILD_DIR') ? FLUX_IMPORTER_BUILD_DIR : __DIR__ . '/../build/',
                 buildUrl: defined('FLUX_IMPORTER_BUILD_URL') ? FLUX_IMPORTER_BUILD_URL : '',
                 settings: $c->get(\FluxImporter\Settings\SettingsStore::class),
+                themeUrl: defined('FLUX_IMPORTER_PLUGIN_URL')
+                    ? FLUX_IMPORTER_PLUGIN_URL . 'assets/admin/css/theme.css'
+                    : '',
+                themeVersion: defined('FLUX_IMPORTER_VERSION') ? FLUX_IMPORTER_VERSION : '',
             ),
         );
         // WordPress Task 31: import info on posts.

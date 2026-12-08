@@ -20,29 +20,6 @@ const svg = ( size, children, extra = {} ) => (
 	</svg>
 );
 
-/** The Flux Importer mark, the site logo drawn in `currentColor`. */
-export const MarkIcon = () =>
-	svg(
-		24,
-		<>
-			<rect
-				x="1"
-				y="1"
-				width="22"
-				height="22"
-				rx="5.5"
-				strokeWidth="1.8"
-			/>
-			<g fill="currentColor" stroke="none">
-				<rect x="5" y="6.6" width="5" height="2.2" rx="1.1" />
-				<rect x="5" y="10.9" width="7.3" height="2.2" rx="1.1" />
-				<rect x="5" y="15.2" width="5" height="2.2" rx="1.1" />
-				<rect x="13.8" y="5.6" width="5" height="12.8" rx="1.4" />
-			</g>
-		</>,
-		{ className: 'flux-imports-mark' }
-	);
-
 /** Jobs' empty state: a list of lines beside a file. */
 export const ListIcon = () =>
 	svg( 28, <path d="M4 7h7M4 12h9M4 17h7M15 5h5v14h-5z" />, {
