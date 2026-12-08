@@ -91,20 +91,3 @@ export const deleteCredential = ( name ) =>
 		path: `${ NAMESPACE }/credentials/${ encodeURIComponent( name ) }`,
 		method: 'DELETE',
 	} );
-
-/**
- * Fetches a source now, one step at a time (`POST sources/{id}/fetch`), until it is done.
- *
- * @param {string} id The source.
- * @return {Promise<Object>} The last step's answer: `{done: true, changed, bytes, …}`.
- */
-export async function fetchNow( id ) {
-	let step;
-	do {
-		step = await apiFetch( {
-			path: `${ NAMESPACE }/sources/${ encodeURIComponent( id ) }/fetch`,
-			method: 'POST',
-		} );
-	} while ( ! step?.done );
-	return step;
-}

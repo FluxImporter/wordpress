@@ -12,6 +12,7 @@ import {
 	within,
 } from '@testing-library/react';
 import { SourcesTab } from '../SourcesTab.jsx';
+import { FETCH_STEPS_MAX } from '../../../wizard/api.js';
 
 const FORM = {
 	label: 'Test files',
@@ -21,6 +22,7 @@ const FORM = {
 		{ name: 'port', label: 'Port', type: 'number', default: 2121 },
 		{ name: 'password', label: 'Password', type: 'secret', required: true },
 		{ name: 'path', label: 'Path', type: 'text', required: true },
+		{ name: 'token', label: 'Token', type: 'secret' },
 	],
 };
 
@@ -452,5 +454,129 @@ describe( 'Sources tab', () => {
 		).toBeInTheDocument();
 		expect( steps ).toBe( 3 );
 		expect( list.refresh ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'says "No sources yet" without the Pro line once a provider adds kinds', async () => {
+		answer();
+		render( <SourcesTab list={ ready() } /> );
+
+		expect(
+			await screen.findByRole( 'heading', { name: 'No sources yet' } )
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'link', { name: /Flux Importer Pro/ } )
+		).toBeNull();
+	} );
+
+	it( 'keeps the URL empty state and the Pro line on a site with no other kinds', async () => {
+		answer( {
+			'GET sources/kinds': () => Promise.resolve( { kinds: [] } ),
+		} );
+		render( <SourcesTab list={ ready() } /> );
+
+		expect(
+			await screen.findByRole( 'link', { name: /Flux Importer Pro/ } )
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole( 'heading', { name: 'No URL sources yet' } )
+		).toBeInTheDocument();
+	} );
+
+	it( "deletes a removed secret's credential once the source is saved, unless another source names it", async () => {
+		const withToken = {
+			...FILES,
+			config: {
+				...FILES.config,
+				credentials: {
+					password: 'nightly-files-password',
+					token: 'nightly-files-token',
+				},
+			},
+		};
+		const shared = {
+			id: 's9',
+			name: 'Other',
+			kind: 'test-files',
+			config: { credentials: { token: 'shared-token' } },
+		};
+		for ( const [ token, sources, deleted ] of [
+			[ 'nightly-files-token', [ withToken ], true ],
+			[ 'shared-token', [ withToken, shared ], false ],
+		] ) {
+			apiFetch.mockReset();
+			const row = {
+				...withToken,
+				config: {
+					...withToken.config,
+					credentials: { ...withToken.config.credentials, token },
+				},
+			};
+			const writes = answer( {
+				'GET sources': () =>
+					Promise.resolve( {
+						items: sources.map( ( s ) =>
+							s.id === row.id ? row : s
+						),
+						total: sources.length,
+					} ),
+				[ `DELETE credentials/${ token }` ]: () =>
+					Promise.resolve( { deleted: true } ),
+			} );
+			const list = ready( [ row ] );
+			const { unmount } = render( <SourcesTab list={ list } /> );
+
+			fireEvent.click(
+				await screen.findByRole( 'button', {
+					name: 'Edit Nightly files',
+				} )
+			);
+			const dialog = await screen.findByRole( 'dialog' );
+			fireEvent.click(
+				within( dialog ).getByRole( 'button', {
+					name: 'Remove the saved Token',
+				} )
+			);
+			fireEvent.click(
+				within( dialog ).getByRole( 'button', { name: 'Save' } )
+			);
+			await waitFor( () => expect( list.retry ).toHaveBeenCalled() );
+
+			expect( writes.map( ( w ) => w.key ) ).toEqual( [
+				'PATCH sources/s2',
+				...( deleted ? [ `DELETE credentials/${ token }` ] : [] ),
+			] );
+			expect( writes[ 0 ].data.config.credentials ).toEqual( {
+				password: 'nightly-files-password',
+			} );
+			unmount();
+		}
+	} );
+
+	it( 'stops Fetch now when the server never says done', async () => {
+		let steps = 0;
+		answer( {
+			'POST sources/s2/fetch': () => {
+				steps++;
+				return Promise.resolve( {
+					done: false,
+					step: steps,
+					bytes: 0,
+				} );
+			},
+		} );
+		render( <SourcesTab list={ ready( [ FILES ] ) } /> );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Fetch Nightly files now' } )
+		);
+
+		expect(
+			await screen.findByText(
+				'Nightly files could not be fetched: The fetch did not finish. Try again.',
+				{},
+				{ timeout: 10000 }
+			)
+		).toBeInTheDocument();
+		expect( steps ).toBe( FETCH_STEPS_MAX );
 	} );
 } );

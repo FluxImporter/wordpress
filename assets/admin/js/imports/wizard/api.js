@@ -1,4 +1,5 @@
 import apiFetch from '@wordpress/api-fetch';
+import { __ } from '@wordpress/i18n';
 import { listOrNone, NAMESPACE, pageData } from '../api.js';
 
 /**
@@ -129,6 +130,9 @@ export const updateSource = ( id, patch ) =>
 		data: patch,
 	} );
 
+/** The most fetch steps one call makes (a paged fetch may take one per page, at most 1,000 pages). */
+export const FETCH_STEPS_MAX = 2000;
+
 /**
  * Fetches a saved source to its end, one step at a time: `POST sources/{id}/fetch`. With a
  * `source` block that pages, every page is fetched as one feed (WordPress Task 28).
@@ -146,7 +150,19 @@ export async function fetchSource(
 	sourceBlock = null
 ) {
 	let step;
+	let steps = 0;
 	do {
+		// The server ends a fetch after 120 s; this only stops a loop on an answer that never says done.
+		if ( steps >= FETCH_STEPS_MAX ) {
+			throw {
+				code: 'fetch_unfinished',
+				message: __(
+					'The fetch did not finish. Try again.',
+					'flux-importer'
+				),
+			};
+		}
+		steps++;
 		step = await call( `sources/${ encodeURIComponent( id ) }/fetch`, {
 			method: 'POST',
 			...( sourceBlock ? { data: { source: sourceBlock } } : {} ),

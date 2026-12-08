@@ -64,7 +64,8 @@ template at its end.
 It then opens the Imports home (`admin.php?page=flux-importer`) at 1280 and 782
 px wide: each tab, its count against the route's `total`, New import pointing
 into the wizard, and no sideways scroll. Jobs and Templates show what the run
-made; Sources and Schedules show their empty states. It then adds a URL source
+made; Sources and Schedules show their empty states. The Sources empty state reads "No sources yet" with no Pro line
+while a provider adds kinds (the e2e provider mu-plugin), and "No URL sources yet" with the pricing link otherwise. It then adds a URL source
 through the Sources tab's dialog, checks the route lists it and the summary
 counts it, checks a second source by the same name is refused, and deletes it
 through the route. It then adds a source of a connector kind: `tests/e2e/mu-plugins/flux-e2e-provider.php`

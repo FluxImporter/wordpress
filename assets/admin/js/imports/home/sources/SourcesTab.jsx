@@ -2,6 +2,7 @@ import { Button } from '@wordpress/components';
 import {
 	createInterpolateElement,
 	useEffect,
+	useRef,
 	useState,
 } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
@@ -11,7 +12,8 @@ import { EmptyState } from '../../ui/states.jsx';
 import { When } from '../../ui/When.jsx';
 import { PRICING_URL } from '../links.js';
 import { TabContent, TabSummary } from '../TabContent.jsx';
-import { fetchNow, listKinds } from './api.js';
+import { fetchSource } from '../../wizard/api.js';
+import { listKinds } from './api.js';
 import {
 	isUnavailable,
 	isUrlKind,
@@ -235,6 +237,14 @@ export function SourcesTab( { list, schedules } ) {
 	const [ dialog, setDialog ] = useState( null );
 	const [ said, setSaid ] = useState( null );
 	const [ fetching, setFetching ] = useState( null );
+	// Fetch now stops stepping once the tab is gone, as the wizard's Saved tab does.
+	const live = useRef( true );
+	useEffect(
+		() => () => {
+			live.current = false;
+		},
+		[]
+	);
 	const n = list.total;
 	// Shown once the list has loaded, and kept while it reads again after a save.
 	const toolbar =
@@ -244,7 +254,14 @@ export function SourcesTab( { list, schedules } ) {
 		setFetching( row.id );
 		setSaid( null );
 		try {
-			const outcome = await fetchNow( row.id );
+			const outcome = await fetchSource(
+				row.id,
+				() => {},
+				() => live.current
+			);
+			if ( ! live.current ) {
+				return;
+			}
 			setSaid( {
 				error: false,
 				text: outcome.changed
@@ -263,6 +280,9 @@ export function SourcesTab( { list, schedules } ) {
 					  ),
 			} );
 		} catch ( e ) {
+			if ( ! live.current ) {
+				return;
+			}
 			setSaid( {
 				error: true,
 				text: sprintf(
@@ -273,9 +293,11 @@ export function SourcesTab( { list, schedules } ) {
 				),
 			} );
 		} finally {
-			setFetching( null );
-			// The fetch saved its result, or its failure, on the row either way.
-			list.refresh?.();
+			if ( live.current ) {
+				setFetching( null );
+				// The fetch saved its result, or its failure, on the row either way.
+				list.refresh?.();
+			}
 		}
 	};
 
@@ -345,16 +367,31 @@ export function SourcesTab( { list, schedules } ) {
 					'flux-importer'
 				) }
 				empty={
-					<EmptyState
-						icon={ <LinkIcon /> }
-						title={ __( 'No URL sources yet', 'flux-importer' ) }
-						text={ __(
-							'Feeds that imports and schedules fetch.',
-							'flux-importer'
-						) }
-					>
-						<ProLine />
-					</EmptyState>
+					// With other kinds (Pro's connectors), not only URLs, and no pitch for what is installed.
+					( kinds.items ?? [] ).length > 0 ? (
+						<EmptyState
+							icon={ <LinkIcon /> }
+							title={ __( 'No sources yet', 'flux-importer' ) }
+							text={ __(
+								'Feeds and files that imports and schedules fetch.',
+								'flux-importer'
+							) }
+						/>
+					) : (
+						<EmptyState
+							icon={ <LinkIcon /> }
+							title={ __(
+								'No URL sources yet',
+								'flux-importer'
+							) }
+							text={ __(
+								'Feeds that imports and schedules fetch.',
+								'flux-importer'
+							) }
+						>
+							{ 'ready' === kinds.status ? <ProLine /> : null }
+						</EmptyState>
+					)
 				}
 				summary={
 					<TabSummary

@@ -112,7 +112,7 @@ final class SourceKindsEndpointTest extends TestCase
         self::assertStringNotContainsString('the form broke', $logged[2]);
     }
 
-    public function test_a_malformed_form_is_checked_once_when_the_registry_loads(): void
+    public function test_a_form_is_checked_once_when_the_kinds_are_first_listed_not_when_the_registry_loads(): void
     {
         $calls = 0;
         $this->providers([self::described('counted', static function () use (&$calls): array {
@@ -121,6 +121,8 @@ final class SourceKindsEndpointTest extends TestCase
         })]);
         $endpoint = $this->endpoint();
 
+        // Under WP-CLI the registry is built as the free plugin loads, before a provider may translate its form.
+        self::assertSame(0, $calls);
         $endpoint->kinds();
         $endpoint->kinds();
 

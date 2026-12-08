@@ -248,4 +248,22 @@ describe( 'Saved source of every kind', () => {
 			screen.getByRole( 'combobox', { name: 'Format' } )
 		).toHaveValue( 'jsonl' );
 	} );
+
+	it( 'says when the kinds could not be loaded', async () => {
+		answer( {
+			...ROUTES,
+			...sources( [ FILES ] ),
+			'GET sources/kinds': undefined,
+		} );
+		await openSaved();
+
+		expect(
+			await screen.findByText(
+				"Source kinds could not be loaded, so a connector source whose plugin is inactive can't be told apart here."
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole( 'button', { name: 'Use Nightly files' } )
+		).toBeEnabled();
+	} );
 } );

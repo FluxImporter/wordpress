@@ -599,7 +599,7 @@ export function ProviderFields( {
 						notWhole || errors[ f.name ] ? true : undefined
 					}
 					{ ...( 'number' === f.type
-						? { type: 'number', inputMode: 'numeric', step: 1 }
+						? { inputMode: 'numeric' }
 						: {} ) }
 					value={ text }
 					onChange={ ( v ) => setField( f.name, v ) }

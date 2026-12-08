@@ -1708,6 +1708,10 @@ try {
 			if ( 'admin.php?page=flux-importer&view=new' !== newImport ) {
 				throw new Error( `New import goes to ${ newImport }` );
 			}
+			// With a provider's kinds (the walk's e2e-files mu-plugin), the empty Sources tab says "No sources yet"
+			// and makes no Pro pitch; without any, it keeps the URL wording and the one Pro line (P19).
+			const otherKinds = ( ( await rest( 'GET', 'sources/kinds' ) ).body.kinds ?? [] ).length > 0;
+			HOME_TABS.sources[ 1 ] = otherKinds ? 'No sources yet' : 'No URL sources yet';
 			const seen = [];
 			for ( const [ id, [ label, expected ] ] of Object.entries( HOME_TABS ) ) {
 				await importsApp().getByRole( 'tab', { name: label } ).click();
@@ -1745,7 +1749,12 @@ try {
 			}
 			const pro = importsApp().getByRole( 'link', { name: /Flux Importer Pro/ } );
 			await importsApp().getByRole( 'tab', { name: 'Sources' } ).click();
-			if ( ( await pro.getAttribute( 'href' ) ) !== 'https://www.fluximporter.com/pricing/' ) {
+			await importsApp().getByRole( 'heading', { name: HOME_TABS.sources[ 1 ] } ).waitFor( { timeout: 10000 } );
+			if ( otherKinds ) {
+				if ( ( await pro.count() ) > 0 ) {
+					throw new Error( 'the Sources empty state pitches Pro on a site with other kinds' );
+				}
+			} else if ( ( await pro.getAttribute( 'href' ) ) !== 'https://www.fluximporter.com/pricing/' ) {
 				throw new Error( 'the Sources empty state has no pricing link' );
 			}
 			await page.reload( { waitUntil: 'networkidle' } );
