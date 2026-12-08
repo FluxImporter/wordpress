@@ -428,7 +428,7 @@ final class MigrationTest extends TestCase
         ob_start();
         self::adminNotices();
         $notice = (string) ob_get_clean();
-        self::assertStringContainsString('notice-error', $notice);
+        self::assertStringContainsString('notice-error is-dismissible', $notice);
         self::assertStringContainsString('Books', $notice);
 
         (new Migrator(Migrator::TEMPLATES_VERSION))->run();

@@ -23,6 +23,15 @@ declare(strict_types=1);
 // `/?flux_e2e_tick=1`, from a signed-in administrator, runs the scheduler's tick in that request, so
 // the walk need not wait for WP-Cron (whose loopback a container cannot always make).
 
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+// A test double: it does nothing on a site whose environment type is production (Task 24 fix round 1).
+if ( 'production' === wp_get_environment_type() ) {
+    return;
+}
+
 add_action(
     'muplugins_loaded',
     static function (): void {

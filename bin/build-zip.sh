@@ -4,8 +4,8 @@
 #
 #   bin/build-zip.sh
 #
-# The zip holds one folder, flux-importer/, built from the files git knows (tracked, or new and not ignored) on the
-# paths listed below, so nothing ignored or outside them slips in:
+# The zip holds one folder, flux-importer/, built from the files git tracks on the paths listed below, so nothing
+# ignored, untracked or outside them slips in (an untracked file there stops the build: commit or remove it):
 #
 # - the plugin's PHP (fluximporter.php, uninstall.php, src/, includes/), readme.txt, and docs/hooks.md as HOOKS.md;
 # - assets/ (the admin's unminified JavaScript sources, its CSS and its fonts), without __tests__ folders;
@@ -31,6 +31,16 @@ if [ -z "$version" ]; then
     exit 1
 fi
 
+# Only tracked files go in the zip: stop before touching dist/ if anything untracked sits where it packs from.
+packed=(fluximporter.php uninstall.php readme.txt composer.json composer.lock package.json webpack.config.js
+    src includes assets languages)
+untracked="$(git ls-files --others --exclude-standard -- "${packed[@]}")"
+if [ -n "$untracked" ]; then
+    echo "build-zip: untracked files where the zip packs from; commit or remove them:" >&2
+    echo "$untracked" >&2
+    exit 1
+fi
+
 dist="$root/dist"
 stage="$dist/build"
 pkg="$stage/flux-importer"
@@ -44,8 +54,7 @@ echo "Building flux-importer $version"
 npm run build
 
 # 2. The files the plugin needs at runtime, the sources of its bundles and how they are built.
-git ls-files -z --cached --others --exclude-standard -- fluximporter.php uninstall.php readme.txt composer.json composer.lock package.json webpack.config.js \
-    src includes assets languages \
+git ls-files -z -- "${packed[@]}" \
     | grep -zv '/__tests__/' \
     | xargs -0 -I{} cp --parents {} "$pkg/"
 cp -R build "$pkg/build"

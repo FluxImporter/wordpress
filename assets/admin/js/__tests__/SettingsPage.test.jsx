@@ -63,7 +63,9 @@ async function openAdvanced() {
 		fireEvent.click( screen.getByRole( 'tab', { name: 'Advanced' } ) );
 	} );
 	await waitFor( () =>
-		expect( screen.getByLabelText( 'Redis host' ) ).toBeInTheDocument()
+		expect(
+			screen.getByRole( 'button', { name: 'Reset to defaults' } )
+		).toBeInTheDocument()
 	);
 }
 
@@ -317,13 +319,15 @@ describe( 'SettingsPage', () => {
 		).toBeGreaterThan( 0 );
 	} );
 
-	it( 'clears a saved password through the Advanced tab', async () => {
-		const hook = mockHook( { secrets: { 'queue.redis_password': true } } );
+	it( 'clears a saved API key through the AI tab', async () => {
+		const hook = mockHook( { secrets: { 'ai.api_key': true } } );
 		await renderPage();
-		await openAdvanced();
+		await act( async () => {
+			fireEvent.click( screen.getByRole( 'tab', { name: 'AI' } ) );
+		} );
 
 		fireEvent.click(
-			screen.getByRole( 'button', { name: 'Clear saved password' } )
+			screen.getByRole( 'button', { name: 'Clear saved API key' } )
 		);
 		await act( async () => {
 			fireEvent.click(
@@ -331,35 +335,15 @@ describe( 'SettingsPage', () => {
 			);
 		} );
 
-		expect( hook.save ).toHaveBeenCalledWith( {
-			queue: { redis_password: '' },
-		} );
+		expect( hook.save ).toHaveBeenCalledWith( { ai: { api_key: '' } } );
 	} );
 
-	it( 'never sends a locked key', async () => {
-		const hook = mockHook( {
-			locked: [ 'queue.redis_host' ],
-			values: {
-				...VALUES,
-				queue: { redis_host: 'wpconfig.local', redis_port: 6379 },
-			},
-		} );
+	it( 'shows no Redis queue on the Advanced tab', async () => {
+		mockHook( { secrets: { 'queue.redis_password': true } } );
 		await renderPage();
 		await openAdvanced();
 
-		expect( screen.getByLabelText( 'Redis host' ) ).toBeDisabled();
-		fireEvent.change( screen.getByLabelText( 'Redis port' ), {
-			target: { value: '6380' },
-		} );
-		await act( async () => {
-			fireEvent.click(
-				screen.getByRole( 'button', { name: 'Save settings' } )
-			);
-		} );
-
-		expect( hook.save ).toHaveBeenCalledWith( {
-			queue: { redis_port: '6380' },
-		} );
+		expect( screen.queryByText( /Redis/ ) ).not.toBeInTheDocument();
 	} );
 
 	it( 'asks before resetting, then resets and confirms', async () => {
