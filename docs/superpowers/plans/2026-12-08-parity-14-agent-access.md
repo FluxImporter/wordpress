@@ -43,15 +43,15 @@ annotations and input schema; `AgentViews` builds the redacted summaries. `Abili
 
 ## Task 1: Spec, plan and fixture
 
-- [ ] W4 checked on developer.wordpress.org (spec §2).
-- [ ] emdash PR #135 adds `docs/shared/fixtures/agent-tools.json`; merged, then synced.
-- [ ] This plan and the spec, committed on `parity-14-agent-access`.
+- [x] W4 checked on developer.wordpress.org (spec §2).
+- [x] emdash PR #135 adds `docs/shared/fixtures/agent-tools.json`; merged, then synced.
+- [x] This plan and the spec, committed on `parity-14-agent-access`.
 
 ## Task 2: Failing tests
 
 **Files:** `tests/Unit/Agent/AgentToolsTest.php`, `tests/WordPress/Agent/AgentToolsTest.php`.
 
-- [ ] `test_every_emdash_tool_has_a_wordpress_counterpart`, `test_requires_manage_options`: run, see them fail
+- [x] `test_every_emdash_tool_has_a_wordpress_counterpart`, `test_requires_manage_options`: run, see them fail
   (classes missing).
 
 ## Task 3: Catalog and views
@@ -61,25 +61,25 @@ annotations and input schema; `AgentViews` builds the redacted summaries. `Abili
 
 **Interfaces:** spec §4.
 
-- [ ] The eight tools with EmDash's inputs (D6), descriptions adapted to WordPress (D8, D20), annotations (D2).
-- [ ] Job, step and record summaries (D12-D15), redaction and cut-offs.
+- [x] The eight tools with EmDash's inputs (D6), descriptions adapted to WordPress (D8, D20), annotations (D2).
+- [x] Job, step and record summaries (D12-D15), redaction and cut-offs.
 
 ## Task 4: The service
 
 **Files:** `src/Agent/AgentTools.php`; `src/Jobs/JobRunner.php` (origin `agent`, `budgetMs`, the `text` source),
 `src/Jobs/JobSource.php`, `src/Api/BaseEndpoint.php` (`canManageOptions`).
 
-- [ ] `call()`: capability (D5), input validation (D6), dispatch.
-- [ ] Read tools (D16-D19), `dry_run` (D7-D9), `start_import` (D10), `next_batch` (D11), `import_status` (D13-D14).
+- [x] `call()`: capability (D5), input validation (D6), dispatch.
+- [x] Read tools (D16-D19), `dry_run` (D7-D9), `start_import` (D10), `next_batch` (D11), `import_status` (D13-D14).
 
 ## Task 5: Surfaces
 
 **Files:** `src/Agent/Abilities.php`, `src/Api/Endpoints/AgentEndpoint.php`, `src/Cli/AgentCommand.php`,
 `src/Plugin.php`; `assets/admin/js/imports/home/jobs/words.js` (the origin label).
 
-- [ ] Abilities on their hooks when the API exists (D2); the REST route (D3); the command (D4).
+- [x] Abilities on their hooks when the API exists (D2); the REST route (D3); the command (D4).
 
 ## Task 6: Verify and merge
 
-- [ ] The Definition of done on 7.1.5 and 6.5; WP-CLI in wp-env; REST with an application password.
-- [ ] PR "Parity slice 14: agent access" with the acceptance list; rebase onto origin/main; merge with `--merge`.
+- [x] The Definition of done on 7.1.5 and 6.5; WP-CLI in wp-env; REST with an application password.
+- [x] PR "Parity slice 14: agent access" with the acceptance list; rebase onto origin/main; merge with `--merge`.

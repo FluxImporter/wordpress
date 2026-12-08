@@ -1,6 +1,6 @@
 # Parity slice 14 — agent access: design
 
-Status: in progress
+Status: implemented
 Spec authority: WordPress track plan (`FluxImporter/emdash` `docs/superpowers/plans/2026-11-30-wordpress-track.md`),
 Task 19, its Global Constraints, Fact W4 and "How a parity slice task runs"; the shared fixture
 `docs/shared/fixtures/agent-tools.json` (emdash PR #135); EmDash `plugin/mcp.ts`, `plugin/agent.ts`,
