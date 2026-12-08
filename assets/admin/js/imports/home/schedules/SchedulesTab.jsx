@@ -277,7 +277,7 @@ function ConfirmDelete( { s, busy, error, onCancel, onConfirm } ) {
 				s.name
 			) }
 			onRequestClose={ busy ? () => {} : onCancel }
-			className="flux-imports-dialog"
+			className="flux-admin flux-imports-dialog"
 		>
 			<div className="flux-imports-dialog__form">
 				<p>
@@ -471,6 +471,7 @@ function SchedulesTable( {
 									{ __( 'Run now', 'flux-importer' ) }
 								</Button>
 								<DropdownMenu
+									popoverProps={ { className: 'flux-admin' } }
 									toggleProps={ {
 										'data-schedule-actions': s.id,
 									} }

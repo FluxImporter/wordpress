@@ -308,7 +308,7 @@ export function RunLog( { schedule, onClose } ) {
 				schedule.name
 			) }
 			onRequestClose={ onClose }
-			className="flux-imports-dialog flux-imports-dialog--log"
+			className="flux-admin flux-imports-dialog flux-imports-dialog--log"
 		>
 			<p className="flux-imports-dialog__sentence">
 				{ describeTiming( fromCron( schedule.cron ) ) }

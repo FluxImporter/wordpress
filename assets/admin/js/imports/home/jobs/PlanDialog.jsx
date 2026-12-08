@@ -108,7 +108,7 @@ export function PlanDialog( { dryRun, onClose, onStarted } ) {
 				name
 			) }
 			onRequestClose={ starting ? () => {} : onClose }
-			className="flux-imports-dialog flux-imports-plan"
+			className="flux-admin flux-imports-dialog flux-imports-plan"
 			size="large"
 		>
 			<div className="flux-imports-dialog__form">

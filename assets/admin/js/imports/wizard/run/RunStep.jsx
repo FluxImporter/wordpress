@@ -47,7 +47,7 @@ function ConfirmCancel( { busy, onKeep, onConfirm } ) {
 		<Modal
 			title={ __( 'Cancel the import?', 'flux-importer' ) }
 			onRequestClose={ busy ? () => {} : onKeep }
-			className="flux-imports-dialog"
+			className="flux-admin flux-imports-dialog"
 		>
 			<div className="flux-imports-dialog__form">
 				<p>

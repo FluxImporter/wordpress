@@ -1315,7 +1315,7 @@ export function ScheduleDialog( {
 			onRequestClose={ onClose }
 			// The form focuses the select itself when it asks for the missing setting.
 			focusOnMount={ required ? false : 'firstElement' }
-			className="flux-imports-dialog flux-imports-dialog--wide"
+			className="flux-admin flux-imports-dialog flux-imports-dialog--wide"
 		>
 			<p className="flux-imports-dialog__sentence">
 				{ __(

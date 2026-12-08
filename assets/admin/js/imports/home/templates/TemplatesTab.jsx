@@ -123,7 +123,7 @@ function ConfirmDelete( { t, busy, error, onCancel, onConfirm } ) {
 				t.name
 			) }
 			onRequestClose={ busy ? () => {} : onCancel }
-			className="flux-imports-dialog"
+			className="flux-admin flux-imports-dialog"
 		>
 			<div className="flux-imports-dialog__form">
 				<p>
@@ -266,6 +266,7 @@ function TemplatesTable( { items, onExport, onDelete } ) {
 								</a>
 							) }
 							<DropdownMenu
+								popoverProps={ { className: 'flux-admin' } }
 								toggleProps={ {
 									'data-template-actions': t.id,
 								} }

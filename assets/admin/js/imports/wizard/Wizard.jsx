@@ -10,7 +10,7 @@ import {
 import { __ } from '@wordpress/i18n';
 import { changeJob } from '../home/jobs/api.js';
 import { HOME_URL } from '../home/links.js';
-import { MarkIcon } from '../ui/icons.jsx';
+import { BrandHeader } from '../../shared/BrandHeader.jsx';
 import { isChecking } from '../ui/Plan.jsx';
 import {
 	postTypes as readPostTypes,
@@ -229,20 +229,17 @@ function OpenedWizard( { template, restart, focusHeading } ) {
 	return (
 		<WizardContext.Provider value={ value }>
 			<div className="flux-imports flux-wizard">
-				<div className="flux-wizard__title">
-					<h1 className="wp-heading-inline flux-imports-title">
-						<MarkIcon />
-						{ __( 'New import', 'flux-importer' ) }
-					</h1>
-					<a className="page-title-action" href={ HOME_URL }>
+				<BrandHeader title={ __( 'New import', 'flux-importer' ) }>
+					<a className="page-title-action is-quiet" href={ HOME_URL }>
 						{ 'run' === state.step
 							? __( 'See all imports', 'flux-importer' )
 							: __( 'Cancel', 'flux-importer' ) }
 					</a>
+				</BrandHeader>
+				<div className="flux-admin__body">
+					<StepBar />
+					<Step />
 				</div>
-				<hr className="wp-header-end" />
-				<StepBar />
-				<Step />
 			</div>
 		</WizardContext.Provider>
 	);

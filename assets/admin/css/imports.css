@@ -1,23 +1,16 @@
 /*
- * The Imports home. Native wp-admin: core's admin and component styles do
- * most of the work, and these rules only lay the page out. No web fonts:
- * the admin's system stack.
+ * The Imports home and the New import wizard: WordPress components and
+ * admin markup, with the site's look from the shared theme (theme.css: the
+ * `--fx-*` tokens, the brand header, buttons, tables, notices). These rules
+ * lay the screens out and style what is theirs alone, with those tokens.
  */
-
-/* Beats core's `.wrap .wp-heading-inline { display: inline-block }`. */
-.flux-imports h1.flux-imports-title {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-}
-
-.flux-imports-mark {
-	flex: none;
-}
+/* stylelint-disable no-descending-specificity -- grouped by screen. */
 
 .flux-imports-tabs .components-tab-panel__tabs {
 	overflow-x: auto;
-	border-bottom: 1px solid #dcdcde;
+	margin: -8px -8px 0;
+	padding: 0 8px;
+	border-block-end: 1px solid var(--fx-line);
 }
 
 .flux-imports-tabs .components-tab-panel__tabs-item {
@@ -26,9 +19,20 @@
 }
 
 .flux-imports-tabs__count {
-	color: #50575e;
+	padding: 0 7px;
+	border-radius: var(--fx-radius-pill);
+	background: var(--fx-bg-2);
+	color: var(--fx-text-2);
+	font-family: var(--fx-font-mono);
 	font-size: 12px;
+	font-weight: 500;
+	line-height: 18px;
 	font-variant-numeric: tabular-nums;
+}
+
+.components-tab-panel__tabs-item.is-active .flux-imports-tabs__count {
+	background: var(--fx-accent);
+	color: var(--fx-accent-ink);
 }
 
 .flux-imports-panel {
@@ -40,7 +44,12 @@
 
 .flux-imports-summary {
 	margin: 0;
+	color: var(--fx-text-2);
 	font-size: 14px;
+}
+
+.flux-imports-summary strong {
+	color: var(--fx-text);
 }
 
 .flux-imports-empty {
@@ -48,19 +57,29 @@
 	flex-direction: column;
 	align-items: center;
 	gap: 8px;
-	padding: 40px 16px;
-	border: 1px dashed #c3c4c7;
-	border-radius: 4px;
-	background: #fff;
-	color: #50575e;
+	padding: 48px 16px;
+	border: 1px dashed var(--fx-line-strong);
+	border-radius: var(--fx-radius-lg);
+	background: var(--fx-bg-1);
+	color: var(--fx-text-2);
 	text-align: center;
 }
 
+/* The empty state's icon, in the site's yellow square. */
+.flux-imports-empty > svg {
+	box-sizing: content-box;
+	padding: 10px;
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-accent);
+	color: var(--fx-accent-ink);
+}
+
 .flux-imports-empty__title {
-	margin: 0;
-	color: #1d2327;
-	font-size: 15px;
+	margin: 4px 0 0;
+	color: var(--fx-text);
+	font-size: 20px;
 	font-weight: 600;
+	line-height: 28px;
 }
 
 .flux-imports-empty__text {
@@ -83,7 +102,7 @@
 }
 
 .flux-imports-checklist li.is-done svg {
-	color: #007017;
+	color: var(--fx-success);
 }
 
 .flux-imports-notice.notice {
@@ -101,7 +120,7 @@
 }
 
 .flux-imports-counts .is-error {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-imports-loading__table td {
@@ -114,7 +133,7 @@
 	height: 10px;
 	margin: 4px 0;
 	border-radius: 5px;
-	background: #dcdcde;
+	background: var(--fx-bg-2);
 	animation: flux-imports-pulse 1.4s ease-in-out infinite;
 }
 
@@ -186,7 +205,7 @@
 
 .flux-imports-dialog__sentence {
 	margin: 0 0 16px;
-	color: #50575e;
+	color: var(--fx-text-3);
 }
 
 /* Two fields side by side when there is room (Template and Source; Day and Time). */
@@ -211,20 +230,21 @@
 	gap: 16px;
 	margin: 0;
 	padding: 12px 16px 16px;
-	border: 1px solid #dcdcde;
-	border-radius: 4px;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
 	min-width: 0;
 }
 
 .flux-imports-dialog__group legend {
 	padding: 0 4px;
+	font-family: var(--fx-font-display);
 	font-weight: 600;
 }
 
 /* A line in a group: a hint, a state or a status (hidden while empty). */
 .flux-imports-dialog__note {
 	margin: 0;
-	color: #50575e;
+	color: var(--fx-text-3);
 }
 
 .flux-imports-dialog__note:empty {
@@ -263,8 +283,9 @@
 	flex-direction: column;
 	gap: 12px;
 	padding: 12px;
-	border: 1px solid #d63638;
-	border-radius: 4px;
+	border: 1px solid var(--fx-danger-line);
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-danger-bg);
 }
 
 .flux-imports-confirm p {
@@ -272,7 +293,7 @@
 }
 
 .flux-imports-dialog .has-error .components-base-control__help {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-imports-dialog .notice p {
@@ -283,7 +304,8 @@
 }
 
 .flux-imports-problems {
-	margin: 8px 0 0 1.5em;
+	margin-block: 8px 0;
+	margin-inline: 1.5em 0;
 	list-style: disc;
 }
 
@@ -293,7 +315,7 @@
 }
 
 .flux-imports-schedules .is-error {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 /* The template's version note under a schedule's name. */
@@ -303,7 +325,7 @@
 }
 
 .flux-imports-schedules .flux-imports-note.is-warning {
-	color: #8a4d00;
+	color: var(--fx-warning);
 }
 
 .flux-imports-schedules .flux-imports-note .components-button.is-link {
@@ -330,7 +352,7 @@
 }
 
 .flux-imports-runlog__told.is-error {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-imports-runlog__alerts h3 {
@@ -388,12 +410,12 @@
 }
 
 .flux-imports-sources .flux-imports-where.is-address {
-	font-family: Consolas, Monaco, monospace;
+	font-family: var(--fx-font-mono);
 }
 
 .flux-imports-sources .is-error,
 .flux-imports-toolbar__status.is-error {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-imports-sources__actions {
@@ -401,7 +423,7 @@
 }
 
 .flux-imports-sources__actions .components-button + .components-button {
-	margin-left: 8px;
+	margin-inline-start: 8px;
 }
 
 /*
@@ -434,11 +456,11 @@
 }
 
 .flux-imports-field__mono textarea {
-	font-family: Consolas, Monaco, monospace;
+	font-family: var(--fx-font-mono);
 }
 
 .flux-imports-dialog .flux-imports-field.has-error .flux-imports-field__help {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 /* The Import a template dialog's file row: the button, then the chosen file's name. */
@@ -451,47 +473,48 @@
 }
 
 .flux-imports-dialog__error {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
-/* A word, never colour alone: "Paused" and "Queued" stay text. */
+/*
+ * A word, never colour alone: "Paused" and "Queued" stay text. The site's
+ * status pill (StatusBadge.astro).
+ */
 .flux-imports-badge {
-	display: inline-block;
-	padding: 0 6px;
-	border: 1px solid #c3c4c7;
-	border-radius: 2px;
+	display: inline-flex;
+	align-items: center;
+	padding: 1px 10px;
+	border: 1px solid currentcolor;
+	border-radius: var(--fx-radius-pill);
+	background: var(--fx-bg);
+	color: var(--fx-text-2);
 	font-size: 12px;
+	font-weight: 600;
 	line-height: 18px;
+	white-space: nowrap;
 }
 
 .flux-imports-badge.is-paused {
-	border-color: #dba617;
-	background: #fcf9e8;
+	color: var(--fx-warning);
 }
 
 .flux-imports-badge.is-running {
-	border-color: #72aee6;
-	background: #f0f6fc;
+	color: var(--fx-info);
 }
 
 .flux-imports-badge.is-completed {
-	border-color: #68de7c;
-	background: #edfaef;
+	color: var(--fx-success);
 }
 
 .flux-imports-badge.is-failed {
-	border-color: #f86368;
-	background: #fcf0f1;
+	color: var(--fx-danger);
 }
 
-.flux-imports-badge.is-cancelled {
-	border-color: #c3c4c7;
-	background: #f6f7f7;
-}
-
+.flux-imports-badge.is-cancelled,
 .flux-imports-badge.is-rolled-back {
-	border-color: #8c8f94;
-	background: #f0f0f1;
+	border-color: transparent;
+	background: var(--fx-bg-2);
+	color: var(--fx-text-2);
 }
 
 /* The Jobs tab's table (parity slice 6). */
@@ -510,7 +533,7 @@
 }
 
 .flux-imports-note.is-error {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-imports-jobs__actions {
@@ -545,18 +568,27 @@
 /* The dry runs under the imports: one line, the list when opened. */
 .flux-imports-dry-runs {
 	margin-top: 16px;
-	border: 1px solid #c3c4c7;
-	background: #fff;
+	overflow: hidden;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-bg-1);
 }
 
 .flux-imports-dry-runs summary {
-	padding: 10px 12px;
+	padding: 12px 16px;
+	color: var(--fx-text-2);
 	cursor: pointer;
 }
 
+.flux-imports-dry-runs summary strong {
+	color: var(--fx-text);
+}
+
+
 .flux-imports-dry-runs ul {
 	margin: 0;
-	border-top: 1px solid #dcdcde;
+	background: var(--fx-bg);
+	border-block-start: 1px solid var(--fx-line);
 }
 
 .flux-imports-dry-runs li {
@@ -566,12 +598,12 @@
 	gap: 4px 16px;
 	margin: 0;
 	padding: 8px 12px;
-	border-top: 1px solid #f0f0f1;
+	border-block-start: 1px solid var(--fx-bg-2);
 	overflow-wrap: anywhere;
 }
 
 .flux-imports-dry-runs li:first-child {
-	border-top: 0;
+	border-block-start: 0;
 }
 
 .flux-imports-dry-runs .flux-imports-counts {
@@ -583,7 +615,7 @@
 }
 
 .flux-imports-dry-runs__view.components-button {
-	margin-left: auto;
+	margin-inline-start: auto;
 }
 
 /* A dry run's plan. */
@@ -616,9 +648,17 @@
 
 .flux-imports-plan__tiles li {
 	margin: 0;
-	padding: 6px 10px;
-	border: 1px solid #dcdcde;
-	border-radius: 2px;
+	padding: 8px 14px;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-bg-1);
+	color: var(--fx-text-2);
+}
+
+.flux-imports-plan__tiles li strong {
+	color: var(--fx-text);
+	font-family: var(--fx-font-display);
+	font-size: 18px;
 }
 
 .flux-imports-dialog__form .flux-imports-plan__none {
@@ -626,8 +666,13 @@
 }
 
 .flux-imports-plan__tiles li.is-error {
-	border-color: #f86368;
-	color: #b32d2e;
+	border-color: var(--fx-danger-line);
+	background: var(--fx-danger-bg);
+	color: var(--fx-danger);
+}
+
+.flux-imports-plan__tiles li.is-error strong {
+	color: var(--fx-danger);
 }
 
 .flux-imports-plan__filter {
@@ -648,11 +693,11 @@
 }
 
 .flux-imports-changes li.is-error {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-imports-changes li.is-warning {
-	color: #8a4d00;
+	color: var(--fx-warning);
 }
 
 .flux-imports-plan__more {
@@ -664,7 +709,8 @@
 }
 
 .flux-imports-dialog__actions .flux-imports-plan__reason {
-	margin: 0 auto 0 0;
+	margin-block: 0;
+	margin-inline: 0 auto;
 	align-self: center;
 }
 
@@ -702,29 +748,32 @@
 	flex-direction: column;
 	gap: 2px;
 	margin: 0;
-	padding: 10px 12px;
-	border: 1px solid #dcdcde;
-	border-radius: 2px;
+	padding: 12px 14px;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-bg-1);
 }
 
 .flux-imports-rollback__tile strong {
-	font-size: 20px;
+	color: var(--fx-text);
+	font-family: var(--fx-font-display);
+	font-size: 24px;
 	line-height: 1.2;
 	font-variant-numeric: tabular-nums;
 }
 
 .flux-imports-rollback__tile.is-todelete strong {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-imports-rollback__tile.is-kept {
-	border-color: #fdba74;
-	background: #ffedd5;
+	border-color: var(--fx-caution-line);
+	background: var(--fx-caution-bg);
 }
 
 .flux-imports-rollback__tile.is-kept strong,
 .flux-imports-rollback__tile.is-kept .description {
-	color: #9a3412;
+	color: var(--fx-warning);
 }
 
 .flux-imports-rollback__words {
@@ -762,24 +811,14 @@
  * each step's header, then the step. Native controls; these rules lay out.
  */
 
-.flux-wizard__title {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
-}
-
-.flux-wizard__title .page-title-action {
-	margin-left: auto;
-}
-
+/* The site's step pills (FlowDemo.astro): done green, current yellow. */
 .flux-wizard-steps {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 4px 20px;
-	margin: 16px 0 0;
-	padding: 0 0 12px;
-	border-bottom: 1px solid #dcdcde;
+	gap: 6px;
+	margin: 0;
+	padding: 0 0 16px;
+	border-block-end: 1px solid var(--fx-line);
 	list-style: none;
 }
 
@@ -792,37 +831,58 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	color: #50575e;
+	box-sizing: border-box;
+	height: auto;
+	min-height: 36px;
+	padding-block: 0;
+	padding-inline: 6px 14px;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-pill);
+	background: var(--fx-bg);
+	color: var(--fx-text-3);
 	font-size: 13px;
+	font-weight: 600;
+	line-height: 18px;
 	text-decoration: none;
+}
+
+.flux-wizard-steps .components-button.flux-wizard-steps__link:hover:not(:disabled) {
+	border-color: var(--fx-accent-line);
+	background: var(--fx-bg);
+	color: var(--fx-text);
 }
 
 .flux-wizard-steps__mark {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 22px;
-	height: 22px;
-	border: 1px solid #8c8f94;
+	width: 24px;
+	height: 24px;
 	border-radius: 50%;
+	background: var(--fx-bg-2);
+	color: var(--fx-text-2);
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
 }
 
-.flux-wizard-steps__step.is-current .flux-wizard-steps__link {
-	color: #1d2327;
-	font-weight: 600;
-}
-
-.flux-wizard-steps__step.is-current .flux-wizard-steps__mark {
-	border-color: var(--wp-admin-theme-color, #2271b1);
-	background: var(--wp-admin-theme-color, #2271b1);
-	color: #fff;
+.flux-wizard-steps__step.is-done .flux-wizard-steps__link {
+	color: var(--fx-text);
 }
 
 .flux-wizard-steps__step.is-done .flux-wizard-steps__mark {
-	border-color: #007017;
-	color: #007017;
+	background: var(--fx-success);
+	color: var(--fx-bg);
+}
+
+.flux-wizard-steps__step.is-current .flux-wizard-steps__link {
+	border-color: var(--fx-accent);
+	background: var(--fx-accent);
+	color: var(--fx-accent-ink);
+}
+
+.flux-wizard-steps__step.is-current .flux-wizard-steps__mark {
+	background: var(--fx-accent-ink);
+	color: var(--fx-accent);
 }
 
 .flux-wizard-step {
@@ -842,7 +902,8 @@
 
 .flux-wizard-header__title {
 	margin: 0;
-	font-size: 1.3em;
+	font-size: 22px;
+	line-height: 30px;
 }
 
 .flux-wizard-header__title:focus {
@@ -850,13 +911,13 @@
 }
 
 .flux-wizard-header__title:focus-visible {
-	outline: 2px solid var(--wp-admin-theme-color, #2271b1);
+	outline: 2px solid var(--fx-accent-line);
 	outline-offset: 2px;
 }
 
 .flux-wizard-header__summary {
 	margin: 4px 0 0;
-	color: #50575e;
+	color: var(--fx-text-3);
 }
 
 .flux-wizard-header__actions {
@@ -922,7 +983,8 @@
 }
 
 .flux-wizard-file__input:focus-visible + .flux-wizard-file__button {
-	box-shadow: 0 0 0 var(--wp-admin-border-width-focus, 2px) var(--wp-admin-theme-color, #2271b1);
+	outline: 2px solid var(--fx-accent-line);
+	outline-offset: 2px;
 }
 
 .flux-wizard-read,
@@ -930,16 +992,19 @@
 .flux-wizard-options {
 	min-width: 0;
 	margin: 0;
-	padding: 12px 16px 16px;
-	border: 1px solid #dcdcde;
-	border-radius: 4px;
-	background: #fff;
+	padding: 12px 20px 20px;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-bg-1);
 }
 
 .flux-wizard-read legend,
 .flux-wizard-remap legend,
 .flux-wizard-options legend {
-	padding: 0 4px;
+	padding: 0 6px;
+	font-family: var(--fx-font-display);
+	font-size: 15px;
+	font-weight: 600;
 }
 
 /* Pages (Task 28): its hint above the settings. */
@@ -949,7 +1014,7 @@
 
 .flux-wizard-field__error {
 	margin: 4px 0 0;
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-wizard-sample__table td,
@@ -967,11 +1032,11 @@
 }
 
 .flux-wizard-saved .flux-imports-note.is-error {
-	color: #b32d2e;
+	color: var(--fx-danger);
 }
 
 .flux-wizard-sample__values {
-	color: #50575e;
+	color: var(--fx-text-3);
 }
 
 .flux-wizard-template__row {
@@ -998,7 +1063,8 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	border-color: #dba617;
+	border-color: var(--fx-caution-line);
+	background: var(--fx-caution-bg);
 }
 
 .flux-wizard-remap .flux-wizard-remap__lead {
@@ -1036,11 +1102,11 @@
 
 .flux-wizard-fields .components-button.flux-wizard-fields__name {
 	font-weight: 600;
-	text-align: left;
+	text-align: start;
 }
 
 .flux-wizard-fields tr.is-selected td {
-	background: #f0f6fc;
+	background: var(--fx-bg-1);
 }
 
 .flux-wizard-fields tr.flux-wizard-fields__more td {
@@ -1048,19 +1114,20 @@
 }
 
 .flux-wizard-required {
-	margin-left: 6px;
-	color: #50575e;
+	margin-inline-start: 6px;
+	color: var(--fx-text-3);
 	font-size: 12px;
 }
 
 .flux-wizard-badge {
 	display: inline-block;
-	margin-left: 6px;
-	padding: 0 6px;
-	border-radius: 2px;
-	background: #f0f0f1;
-	color: #50575e;
+	margin-inline-start: 6px;
+	padding: 0 8px;
+	border-radius: var(--fx-radius-pill);
+	background: var(--fx-bg-2);
+	color: var(--fx-text-2);
 	font-size: 11px;
+	font-weight: 600;
 	line-height: 18px;
 }
 
@@ -1076,10 +1143,10 @@
 	position: sticky;
 	top: 46px;
 	margin: 0;
-	padding: 12px 16px;
-	border: 1px solid #dcdcde;
-	border-radius: 4px;
-	background: #fff;
+	padding: 16px 20px;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-bg-1);
 }
 
 .flux-wizard-details > * + * {
@@ -1113,12 +1180,14 @@
 }
 
 .flux-wizard-layout__warnings {
-	margin: 4px 0 0 1.2em;
+	margin-block: 4px 0;
+	margin-inline: 1.2em 0;
 	list-style: disc;
 }
 
 .flux-wizard-layout__warnings ul {
-	margin: 2px 0 0 1.2em;
+	margin-block: 2px 0;
+	margin-inline: 1.2em 0;
 	list-style: circle;
 }
 
@@ -1132,15 +1201,16 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 16px;
-	border: 1px solid #dcdcde;
-	border-radius: 4px;
-	background: #fff;
+	padding: 20px;
+	border: 1px solid var(--fx-line);
+	border-radius: var(--fx-radius-md);
+	background: var(--fx-bg-1);
 }
 
 .flux-wizard-run__lead {
 	margin: 0;
-	font-size: 15px;
+	font-family: var(--fx-font-display);
+	font-size: 18px;
 	font-weight: 600;
 }
 
@@ -1148,7 +1218,7 @@
 	width: 100%;
 	max-width: 480px;
 	height: 12px;
-	accent-color: var(--wp-admin-theme-color, #2271b1);
+	accent-color: var(--fx-accent-line);
 }
 
 .flux-wizard-run__actions {

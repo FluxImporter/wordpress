@@ -128,7 +128,7 @@ export function ImportTemplateDialog( { onClose, onImported } ) {
 		<Modal
 			title={ __( 'Import a template', 'flux-importer' ) }
 			onRequestClose={ busy ? () => {} : onClose }
-			className="flux-imports-dialog"
+			className="flux-admin flux-imports-dialog"
 		>
 			<div className="flux-imports-dialog__form">
 				<p>
