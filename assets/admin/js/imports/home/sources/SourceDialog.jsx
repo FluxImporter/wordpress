@@ -147,6 +147,16 @@ export function SourceDialog( {
 	const [ fieldErrors, setFieldErrors ] = useState( {} );
 	// Set at once, unlike `saving`: two submits in one tick both see `saving` still false.
 	const sending = useRef( false );
+	const formRef = useRef( null );
+
+	// A refusal shows above the fields: bring it into view in a dialog scrolled down to Save.
+	useEffect( () => {
+		if ( error ) {
+			formRef.current
+				?.querySelector( '.components-notice.is-error' )
+				?.scrollIntoView?.( { block: 'nearest' } );
+		}
+	}, [ error ] );
 
 	useEffect( () => {
 		let live = true;
@@ -418,7 +428,11 @@ export function SourceDialog( {
 					: 'flux-imports-dialog flux-imports-dialog--wide'
 			}
 		>
-			<form onSubmit={ save } className="flux-imports-dialog__form">
+			<form
+				ref={ formRef }
+				onSubmit={ save }
+				className="flux-imports-dialog__form"
+			>
 				<p>
 					{ __(
 						'A source is where the site fetches its data from.',
