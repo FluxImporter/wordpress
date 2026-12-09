@@ -33,15 +33,14 @@ abstract class BaseEndpoint
     }
 
     /**
-     * Whether the current user may use the plugin: `manage_options` through the plugin's filter. The REST routes and
-     * the agent tools (parity slice 14) share it.
+     * Whether the current user may use the plugin: `manage_options`, as the admin screens ask. The REST routes and the
+     * agent tools (parity slice 14) share it. There is no filter (Task 24d): EmDash's routes need its Admin-only
+     * `import:execute`, which a site can't widen, and the plan names one capability, so the routes, the tools and the
+     * screens can never disagree about who may import.
      */
     public static function canManageOptions(): bool
     {
-        $can = current_user_can('manage_options');
-        /** @var bool $filtered */
-        $filtered = apply_filters('flux-importer/user/can-manage-options', $can);
-        return (bool) $filtered;
+        return current_user_can('manage_options');
     }
 
     /**

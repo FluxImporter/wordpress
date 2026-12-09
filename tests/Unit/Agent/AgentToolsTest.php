@@ -148,19 +148,8 @@ final class AgentToolsTest extends TestCase
             // Refused before the input is even read.
             self::assertSame([], $GLOBALS['wp_test_calls']['rest_validate_value_from_schema']);
 
-            // The plugin's filter can take the capability away, as from its REST routes.
+            // With the capability, the same call runs.
             $GLOBALS['wp_test_current_user_can'] = true;
-            $deny = static fn (): bool => false;
-            add_filter('flux-importer/user/can-manage-options', $deny);
-            try {
-                $tools->call('list_templates', []);
-                self::fail('list_templates ran with the capability filtered away');
-            } catch (AgentError $e) {
-                self::assertSame('forbidden', $e->errorCode);
-            }
-            remove_filter('flux-importer/user/can-manage-options', $deny);
-
-            // With it, the same call runs.
             self::assertSame(['items' => [], 'hasMore' => false], $tools->call('list_templates', []));
         } finally {
             $h->cleanup();

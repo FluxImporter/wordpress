@@ -310,6 +310,62 @@ final class JobRunnerTest extends TestCase
         self::assertSame('not_found', self::rows((int) $updated['id'])[1]->warnings[0]['code']);
     }
 
+    public function test_a_post_open_in_the_editor_is_locked_in_the_dry_run_and_the_run(): void
+    {
+        $templateId = $this->saveTemplate('Locks');
+        $this->import($templateId, $this->upload("sku,name,price\nL1,Lamp,12\nL2,Clock,7\n"));
+        [$locked, $free] = [self::postFor('L1')->ID, self::postFor('L2')->ID];
+        $editor = wp_insert_user(['user_login' => 'lock-editor', 'user_pass' => wp_generate_password(), 'role' => 'editor']);
+        self::assertIsInt($editor);
+        // As the block editor keeps it while the post is open: another user's lock, renewed within 150 seconds.
+        update_post_meta($locked, '_edit_lock', time() . ':' . $editor);
+        $changed = "sku,name,price\nL1,Desk lamp,14\nL2,Wall clock,8\n";
+
+        // EmDash's code and words (`engine/batch.ts`), in the dry run as in the run.
+        $dry = $this->dryRun($templateId, $this->upload($changed));
+        self::assertSame([1, 1], [$dry['counters']['locked'], $dry['counters']['updated']]);
+        $row = self::rows((int) $dry['id'])[0];
+        self::assertSame([RecordRow::LOCKED, 'L1', $locked, 'update'], [$row->status, $row->sourceKey, $row->entityId, $row->action]);
+        self::assertSame([['code' => 'locked', 'message' => 'Not imported: the entry is being edited (locked)']], $row->errors);
+        self::assertSame(JobRunner::LOCKED_MESSAGE, $row->errors[0]['message']);
+        self::assertSame(RecordRow::PLANNED, self::rows((int) $dry['id'])[1]->status);
+
+        $saved = [];
+        $track = static function (int $post) use (&$saved): void {
+            $saved[] = $post;
+        };
+        add_action('save_post', $track);
+        try {
+            $job = $this->import($templateId, $this->upload($changed));
+        } finally {
+            remove_action('save_post', $track);
+        }
+        self::assertSame([1, 1, 0], [$job['counters']['locked'], $job['counters']['updated'], $job['counters']['failed']]);
+        self::assertSame([RecordRow::LOCKED, RecordRow::UPDATED], array_map(
+            static fn (RecordRow $r): string => $r->status,
+            self::rows((int) $job['id']),
+        ));
+        self::assertNotContains($locked, $saved, 'the locked post is not written');
+        self::assertSame(['Lamp', 'Wall clock'], [get_post($locked)?->post_title, get_post($free)?->post_title]);
+        self::assertSame('12', get_post_meta($locked, 'price', true));
+
+        // A record with nothing to write is unchanged, locked or not, as on EmDash.
+        $same = $this->import($templateId, $this->upload("sku,name,price\nL1,Lamp,12\n"));
+        self::assertSame([0, 1], [$same['counters']['locked'], $same['counters']['unchanged']]);
+
+        // The importing user's own lock doesn't stop it (`wp_check_post_lock()`, as EmDash skips the job's own user).
+        update_post_meta($locked, '_edit_lock', time() . ':' . get_current_user_id());
+        $own = $this->import($templateId, $this->upload("sku,name,price\nL1,Desk lamp,14\n"));
+        self::assertSame([0, 1], [$own['counters']['locked'], $own['counters']['updated']]);
+        self::assertSame('Desk lamp', get_post($locked)?->post_title);
+
+        // Closed in the editor, the post imports as before.
+        delete_post_meta($locked, '_edit_lock');
+        $after = $this->import($templateId, $this->upload("sku,name,price\nL1,Floor lamp,30\n"));
+        self::assertSame([0, 1], [$after['counters']['locked'], $after['counters']['updated']]);
+        self::assertSame('Floor lamp', get_post($locked)?->post_title);
+    }
+
     public function test_equal_values_with_stale_fingerprints_refresh_them_without_a_write(): void
     {
         $templateId = $this->saveTemplate('Refresh');

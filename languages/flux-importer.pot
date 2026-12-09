@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-08T23:08:33+00:00\n"
+"POT-Creation-Date: 2026-12-09T08:40:05+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: flux-importer\n"
@@ -148,6 +148,7 @@ msgstr ""
 #: src/Admin/ImportMetaBox.php:310
 #: src/Notifications/SummaryMessage.php:289
 #: assets/admin/js/imports/home/jobs/words.js:86
+#: assets/admin/js/imports/ui/Plan.jsx:41
 msgid "Locked"
 msgstr ""
 
@@ -162,7 +163,7 @@ msgstr ""
 #: assets/admin/js/imports/home/jobs/words.js:77
 #: assets/admin/js/imports/home/schedules/RunLog.jsx:20
 #: assets/admin/js/imports/home/sources/SourcesTab.jsx:110
-#: assets/admin/js/imports/ui/Plan.jsx:37
+#: assets/admin/js/imports/ui/Plan.jsx:39
 msgid "Failed"
 msgstr ""
 
@@ -418,7 +419,7 @@ msgid "completed"
 msgstr ""
 
 #: src/Notifications/SummaryMessage.php:261
-#: assets/admin/js/imports/ui/Plan.jsx:27
+#: assets/admin/js/imports/ui/Plan.jsx:29
 msgid "failed"
 msgid_plural "failed"
 msgstr[0] ""
@@ -455,12 +456,12 @@ msgid "Changed on the site, left alone"
 msgstr ""
 
 #: src/Notifications/SummaryMessage.php:290
-#: assets/admin/js/imports/ui/Plan.jsx:38
+#: assets/admin/js/imports/ui/Plan.jsx:42
 msgid "Filtered out"
 msgstr ""
 
 #: src/Notifications/SummaryMessage.php:299
-#: assets/admin/js/imports/ui/Plan.jsx:408
+#: assets/admin/js/imports/ui/Plan.jsx:412
 #: assets/admin/js/imports/ui/RecordCounts.jsx:77
 msgid "No changes"
 msgstr ""
@@ -976,13 +977,13 @@ msgstr[1] ""
 #. translators: 1: rows shown, 2: rows in all.
 #: assets/admin/js/imports/home/jobs/JobsTab.jsx:1134
 #: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:493
-#: assets/admin/js/imports/ui/Plan.jsx:512
+#: assets/admin/js/imports/ui/Plan.jsx:516
 #, js-format
 msgid "%1$s of %2$s"
 msgstr ""
 
 #: assets/admin/js/imports/home/jobs/JobsTab.jsx:1145
-#: assets/admin/js/imports/ui/Plan.jsx:530
+#: assets/admin/js/imports/ui/Plan.jsx:534
 msgid "Load more"
 msgstr ""
 
@@ -1292,8 +1293,8 @@ msgstr ""
 #: assets/admin/js/imports/home/jobs/words.js:187
 #: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:69
 #: assets/admin/js/imports/home/templates/TemplatesTab.jsx:99
-#: assets/admin/js/imports/ui/Plan.jsx:89
-#: assets/admin/js/imports/ui/Plan.jsx:112
+#: assets/admin/js/imports/ui/Plan.jsx:93
+#: assets/admin/js/imports/ui/Plan.jsx:116
 #: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:88
 #, js-format
 msgid "%1$s: %2$s"
@@ -2654,36 +2655,46 @@ msgid_plural "conflicts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:30
+#: assets/admin/js/imports/ui/Plan.jsx:28
+msgid "locked"
+msgid_plural "locked"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/js/imports/ui/Plan.jsx:32
 msgid "filtered out"
 msgid_plural "filtered out"
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:35
+#: assets/admin/js/imports/ui/Plan.jsx:37
 msgid "All"
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:36
+#: assets/admin/js/imports/ui/Plan.jsx:38
 msgid "Will change"
 msgstr ""
 
+#: assets/admin/js/imports/ui/Plan.jsx:40
+msgid "Conflicts"
+msgstr ""
+
 #. translators: 1: a field, 2: its value now, 3: the value the import writes.
-#: assets/admin/js/imports/ui/Plan.jsx:100
+#: assets/admin/js/imports/ui/Plan.jsx:104
 #, js-format
 msgid "%1$s: %2$s → %3$s"
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:171
+#: assets/admin/js/imports/ui/Plan.jsx:175
 msgid "No record in the file has this key, so nothing was imported. A file from a paged feed may hold only some of its pages."
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:177
+#: assets/admin/js/imports/ui/Plan.jsx:181
 msgid "The source has fewer records than this import needs, so nothing was imported or removed."
 msgstr ""
 
 #. translators: %s: a number of records.
-#: assets/admin/js/imports/ui/Plan.jsx:185
+#: assets/admin/js/imports/ui/Plan.jsx:189
 #, js-format
 msgid "The dry run is paused after %s record. Nothing is written."
 msgid_plural "The dry run is paused after %s records. Nothing is written."
@@ -2691,7 +2702,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s: a number of records.
-#: assets/admin/js/imports/ui/Plan.jsx:197
+#: assets/admin/js/imports/ui/Plan.jsx:201
 #, js-format
 msgid "The dry run was cancelled after %s record. Nothing is written."
 msgid_plural "The dry run was cancelled after %s records. Nothing is written."
@@ -2699,28 +2710,28 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s: a number of records.
-#: assets/admin/js/imports/ui/Plan.jsx:208
+#: assets/admin/js/imports/ui/Plan.jsx:212
 #, js-format
 msgid "The dry run failed after %s record. Nothing is written."
 msgid_plural "The dry run failed after %s records. Nothing is written."
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:226
+#: assets/admin/js/imports/ui/Plan.jsx:230
 #: assets/admin/js/imports/wizard/preview/PreviewStep.jsx:297
 msgid "Wait for the dry run to finish."
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:229
+#: assets/admin/js/imports/ui/Plan.jsx:233
 msgid "The dry run did not finish."
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:232
+#: assets/admin/js/imports/ui/Plan.jsx:236
 msgid "Nothing to import: the source has no records the import can read."
 msgstr ""
 
 #. translators: %s: a number of records.
-#: assets/admin/js/imports/ui/Plan.jsx:256
+#: assets/admin/js/imports/ui/Plan.jsx:260
 #, js-format
 msgid "Checking every record (%s read). Nothing is written yet."
 msgid_plural "Checking every record (%s read). Nothing is written yet."
@@ -2728,46 +2739,46 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s: a number of records.
-#: assets/admin/js/imports/ui/Plan.jsx:276
+#: assets/admin/js/imports/ui/Plan.jsx:280
 #, js-format
 msgid "Dry run of %s record. Nothing is written yet."
 msgid_plural "Dry run of %s records. Nothing is written yet."
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:384
+#: assets/admin/js/imports/ui/Plan.jsx:388
 msgid "What the import would do"
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:430
+#: assets/admin/js/imports/ui/Plan.jsx:434
 msgid "Show records"
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:440
+#: assets/admin/js/imports/ui/Plan.jsx:444
 msgid "Record"
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:443
-#: assets/admin/js/imports/ui/Plan.jsx:479
+#: assets/admin/js/imports/ui/Plan.jsx:447
+#: assets/admin/js/imports/ui/Plan.jsx:483
 msgid "Action"
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:446
-#: assets/admin/js/imports/ui/Plan.jsx:487
+#: assets/admin/js/imports/ui/Plan.jsx:450
+#: assets/admin/js/imports/ui/Plan.jsx:491
 msgid "Changes"
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:460
+#: assets/admin/js/imports/ui/Plan.jsx:464
 msgid "(no key)"
 msgstr ""
 
 #. translators: %s: the record's number in the source.
-#: assets/admin/js/imports/ui/Plan.jsx:470
+#: assets/admin/js/imports/ui/Plan.jsx:474
 #, js-format
 msgid "Record %s"
 msgstr ""
 
-#: assets/admin/js/imports/ui/Plan.jsx:499
+#: assets/admin/js/imports/ui/Plan.jsx:503
 msgid "No records match this filter."
 msgstr ""
 
@@ -4306,28 +4317,20 @@ msgstr ""
 msgid "Used by Detect with AI only — for example which fields identify a record. Mapping suggestions don’t use them. Detect waits up to 90 seconds for an answer; on a host that stops requests sooner, choose a faster model."
 msgstr ""
 
-#: assets/admin/js/settings/components/GeneralTab.jsx:36
-msgid "Import runs"
-msgstr ""
-
-#: assets/admin/js/settings/components/GeneralTab.jsx:41
-msgid "Chunk size"
-msgstr ""
-
-#: assets/admin/js/settings/components/GeneralTab.jsx:48
-msgid "Records processed per request. Lower it if runs pause for time or memory."
-msgstr ""
-
-#: assets/admin/js/settings/components/GeneralTab.jsx:61
+#: assets/admin/js/settings/components/GeneralTab.jsx:31
 msgid "Post lists"
 msgstr ""
 
-#: assets/admin/js/settings/components/GeneralTab.jsx:66
+#: assets/admin/js/settings/components/GeneralTab.jsx:37
 msgid "Show a Last import column"
 msgstr ""
 
-#: assets/admin/js/settings/components/GeneralTab.jsx:72
+#: assets/admin/js/settings/components/GeneralTab.jsx:43
 msgid "When the import last wrote each post, and what it did. Posts also show their import on their edit screen."
+msgstr ""
+
+#: assets/admin/js/settings/components/GeneralTab.jsx:59
+msgid "No post type has a list that can show a Last import column."
 msgstr ""
 
 #: assets/admin/js/settings/components/ResetDialog.jsx:17

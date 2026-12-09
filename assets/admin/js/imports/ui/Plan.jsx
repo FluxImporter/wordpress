@@ -24,6 +24,8 @@ const TILES = [
 	],
 	[ 'removed', ( n ) => _n( 'to remove', 'to remove', n, 'flux-importer' ) ],
 	[ 'conflict', ( n ) => _n( 'conflict', 'conflicts', n, 'flux-importer' ) ],
+	// Open in the editor (Task 24d): the run leaves it alone, as EmDash's Preview counts it.
+	[ 'locked', ( n ) => _n( 'locked', 'locked', n, 'flux-importer' ) ],
 	[ 'failed', ( n ) => _n( 'failed', 'failed', n, 'flux-importer' ) ],
 	[
 		'filtered',
@@ -35,6 +37,8 @@ const SHOW = () => [
 	{ value: 'all', label: __( 'All', 'flux-importer' ) },
 	{ value: 'change', label: __( 'Will change', 'flux-importer' ) },
 	{ value: 'failed', label: __( 'Failed', 'flux-importer' ) },
+	{ value: 'conflict', label: __( 'Conflicts', 'flux-importer' ) },
+	{ value: 'locked', label: __( 'Locked', 'flux-importer' ) },
 	{ value: 'filtered', label: __( 'Filtered out', 'flux-importer' ) },
 ];
 

@@ -127,7 +127,7 @@ export const rollbackJob = ( id, dryRun ) =>
  * @param {number}  id          The job.
  * @param {Object}  query
  * @param {number}  query.after The last `seq` shown; -1 from the start.
- * @param {string}  query.show  `all`, `change`, `failed` or `filtered`.
+ * @param {string}  query.show  `all`, `change`, or a status: `failed`, `conflict`, `locked` or `filtered`.
  * @param {number=} query.limit Rows in the page.
  * @return {Promise<{items: Object[], hasMore: boolean, total: number, cursor?: string}>} The page.
  */

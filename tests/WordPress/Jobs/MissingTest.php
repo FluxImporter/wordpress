@@ -369,7 +369,7 @@ final class MissingTest extends TestCase
         $dry = $this->dryRun($templateId, $this->upload(self::csv('MR', 1)));
         $warning = 'Missing entries: 3 of the 4 entries owner shop-ref created before this import are not in the feed (75%),'
             . ' more than the limit of 25%, so a real run would leave them alone. Check the feed, then import it again with'
-            . ' the job option missing: { maxPercent: 75 } to apply it (with force: true for an unchanged URL source).';
+            . ' the job option missing: { maxPercent: 75 } to apply it.';
         self::assertContains($warning, $dry['warnings']);
         self::assertSame(3, $dry['counters']['removed'], 'the dry run still plans the rows');
 
@@ -380,7 +380,7 @@ final class MissingTest extends TestCase
         self::assertContains(
             'Missing entries were left alone: 3 of the 4 entries owner shop-ref created before this import are not in the'
             . ' feed (75%), more than the limit of 25%. Check the feed, then import it again with the job option missing:'
-            . ' { maxPercent: 75 } to apply it (with force: true for an unchanged URL source).',
+            . ' { maxPercent: 75 } to apply it.',
             $job['warnings'],
         );
         self::assertCount(1, self::rows((int) $job['id']), 'no phase rows');
