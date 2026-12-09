@@ -51,7 +51,7 @@ mkdir -p "$unpacked"
 unzip -q "$zipfile" -d "$unpacked"
 plugin="$unpacked/flux-importer"
 
-for file in fluximporter.php uninstall.php readme.txt HOOKS.md \
+for file in fluximporter.php uninstall.php readme.txt LICENSE HOOKS.md \
     vendor/autoload.php vendor-prefixed/autoload.php \
     build/imports-home.js build/imports-wizard.js build/settings.js \
     assets/admin/js/imports/home.js assets/admin/css/theme.css \
