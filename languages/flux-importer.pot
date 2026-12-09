@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-09T08:59:05+00:00\n"
+"POT-Creation-Date: 2026-12-09T09:46:42+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: flux-importer\n"
@@ -738,20 +738,20 @@ msgstr ""
 
 #: assets/admin/js/imports/home/jobs/JobsTab.jsx:280
 #: assets/admin/js/imports/wizard/fields.js:55
-#: assets/admin/js/imports/wizard/map/Options.jsx:311
-#: assets/admin/js/imports/wizard/map/Options.jsx:321
+#: assets/admin/js/imports/wizard/map/Options.jsx:312
+#: assets/admin/js/imports/wizard/map/Options.jsx:322
 msgid "Status"
 msgstr ""
 
 #: assets/admin/js/imports/home/jobs/JobsTab.jsx:281
 #: assets/admin/js/imports/home/schedules/RunLog.jsx:166
-#: assets/admin/js/imports/wizard/map/Options.jsx:255
+#: assets/admin/js/imports/wizard/map/Options.jsx:256
 msgid "Records"
 msgstr ""
 
 #: assets/admin/js/imports/home/jobs/JobsTab.jsx:282
 #: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:361
-#: assets/admin/js/imports/home/sources/Credentials.jsx:407
+#: assets/admin/js/imports/home/sources/Credentials.jsx:420
 #: assets/admin/js/imports/home/sources/SourcesTab.jsx:228
 #: assets/admin/js/imports/home/templates/TemplatesTab.jsx:187
 #: assets/admin/js/imports/wizard/source/tabs.jsx:546
@@ -1637,7 +1637,7 @@ msgstr ""
 #. translators: 1: the smallest number allowed, 2: the largest.
 #: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:466
 #: assets/admin/js/imports/wizard/source/PagingSettings.jsx:167
-#: assets/admin/js/imports/wizard/state.js:460
+#: assets/admin/js/imports/wizard/state.js:487
 #, js-format
 msgid "Enter a whole number from %1$s to %2$s."
 msgstr ""
@@ -1663,7 +1663,7 @@ msgstr[1] ""
 #: assets/admin/js/imports/home/sources/SourceDialog.jsx:482
 #: assets/admin/js/imports/wizard/fields.js:69
 #: assets/admin/js/imports/wizard/map/Fields.jsx:17
-#: assets/admin/js/imports/wizard/map/Settings.jsx:963
+#: assets/admin/js/imports/wizard/map/Settings.jsx:975
 #: assets/admin/js/imports/wizard/source/tabs.jsx:393
 #: assets/admin/js/imports/wizard/source/tabs.jsx:539
 msgid "Name"
@@ -1748,13 +1748,13 @@ msgid "Save them as drafts"
 msgstr ""
 
 #: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:788
-#: assets/admin/js/imports/wizard/map/Options.jsx:433
+#: assets/admin/js/imports/wizard/map/Options.jsx:434
 msgid "Fail the run when the source has fewer than this many records"
 msgstr ""
 
 #. translators: %s: the largest number allowed.
 #: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:799
-#: assets/admin/js/imports/wizard/map/Options.jsx:444
+#: assets/admin/js/imports/wizard/map/Options.jsx:445
 #, js-format
 msgid "Optional, from 1 to %s. Below it the run imports and removes nothing."
 msgstr ""
@@ -2103,7 +2103,7 @@ msgstr ""
 
 #: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:500
 #: assets/admin/js/imports/home/sources/Credentials.jsx:321
-#: assets/admin/js/imports/home/sources/Credentials.jsx:532
+#: assets/admin/js/imports/home/sources/Credentials.jsx:546
 #: assets/admin/js/imports/home/templates/TemplatesTab.jsx:285
 msgid "Delete"
 msgstr ""
@@ -2214,13 +2214,13 @@ msgstr ""
 
 #. translators: %s: a credential's name.
 #: assets/admin/js/imports/home/sources/Credentials.jsx:133
-#: assets/admin/js/imports/home/sources/Credentials.jsx:497
+#: assets/admin/js/imports/home/sources/Credentials.jsx:510
 #, js-format
 msgid "Replace the credential %s"
 msgstr ""
 
 #: assets/admin/js/imports/home/sources/Credentials.jsx:136
-#: assets/admin/js/imports/home/sources/Credentials.jsx:569
+#: assets/admin/js/imports/home/sources/Credentials.jsx:583
 msgid "Add a credential"
 msgstr ""
 
@@ -2239,7 +2239,7 @@ msgstr ""
 
 #: assets/admin/js/imports/home/sources/Credentials.jsx:186
 #: assets/admin/js/imports/home/sources/Credentials.jsx:216
-#: assets/admin/js/imports/home/sources/Credentials.jsx:406
+#: assets/admin/js/imports/home/sources/Credentials.jsx:419
 msgid "Value"
 msgstr ""
 
@@ -2265,7 +2265,7 @@ msgstr ""
 
 #. translators: %s: a credential's name.
 #: assets/admin/js/imports/home/sources/Credentials.jsx:270
-#: assets/admin/js/imports/home/sources/Credentials.jsx:520
+#: assets/admin/js/imports/home/sources/Credentials.jsx:533
 #, js-format
 msgid "Delete the credential %s"
 msgstr ""
@@ -2285,75 +2285,75 @@ msgid "Sources that use it: %s. Their fetches will fail until the credential is 
 msgstr ""
 
 #. translators: %s: a credential's name.
-#: assets/admin/js/imports/home/sources/Credentials.jsx:364
+#: assets/admin/js/imports/home/sources/Credentials.jsx:368
 #, js-format
 msgid "Deleted the credential %s."
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:381
+#: assets/admin/js/imports/home/sources/Credentials.jsx:394
 msgid "Loading credentials"
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:388
+#: assets/admin/js/imports/home/sources/Credentials.jsx:401
 msgid "Credentials could not be loaded."
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:399
+#: assets/admin/js/imports/home/sources/Credentials.jsx:412
 msgid "No credentials yet"
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:404
+#: assets/admin/js/imports/home/sources/Credentials.jsx:417
 #: assets/admin/js/imports/home/sources/SourceDialog.jsx:510
 #: assets/admin/js/imports/home/sources/SourcesTab.jsx:226
 #: assets/admin/js/imports/wizard/source/tabs.jsx:408
 msgid "Credential"
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:405
+#: assets/admin/js/imports/home/sources/Credentials.jsx:418
 msgid "Used for"
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:436
+#: assets/admin/js/imports/home/sources/Credentials.jsx:449
 msgid "Its value can no longer be read on this site: replace it."
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:445
+#: assets/admin/js/imports/home/sources/Credentials.jsx:458
 msgid "Secret, for connectors such as SFTP"
 msgstr ""
 
 #. translators: %s: an HTTP header name, such as Authorization.
-#: assets/admin/js/imports/home/sources/Credentials.jsx:451
+#: assets/admin/js/imports/home/sources/Credentials.jsx:464
 #, js-format
 msgid "Sent in the %s header"
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:459
+#: assets/admin/js/imports/home/sources/Credentials.jsx:472
 msgid "Not used yet"
 msgstr ""
 
 #. translators: %s: a number of sources.
-#: assets/admin/js/imports/home/sources/Credentials.jsx:465
+#: assets/admin/js/imports/home/sources/Credentials.jsx:478
 #, js-format
 msgid "Used by %s source"
 msgid_plural "Used by %s sources"
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:483
+#: assets/admin/js/imports/home/sources/Credentials.jsx:496
 msgid "Value hidden"
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:513
+#: assets/admin/js/imports/home/sources/Credentials.jsx:526
 #: assets/admin/js/imports/home/sources/ProviderFields.jsx:499
 msgid "Replace"
 msgstr ""
 
-#: assets/admin/js/imports/home/sources/Credentials.jsx:552
+#: assets/admin/js/imports/home/sources/Credentials.jsx:566
 msgid "Credentials"
 msgstr ""
 
 #. translators: %s: a credential's name.
-#: assets/admin/js/imports/home/sources/Credentials.jsx:588
+#: assets/admin/js/imports/home/sources/Credentials.jsx:602
 #, js-format
 msgid "Saved the credential %s."
 msgstr ""
@@ -3179,8 +3179,8 @@ msgstr ""
 
 #: assets/admin/js/imports/wizard/fields.js:93
 #: assets/admin/js/imports/wizard/fields.js:176
-#: assets/admin/js/imports/wizard/map/Settings.jsx:835
-#: assets/admin/js/imports/wizard/map/Settings.jsx:962
+#: assets/admin/js/imports/wizard/map/Settings.jsx:847
+#: assets/admin/js/imports/wizard/map/Settings.jsx:974
 msgid "Slug"
 msgstr ""
 
@@ -3217,7 +3217,7 @@ msgid "JSON"
 msgstr ""
 
 #: assets/admin/js/imports/wizard/fields.js:177
-#: assets/admin/js/imports/wizard/map/Options.jsx:248
+#: assets/admin/js/imports/wizard/map/Options.jsx:249
 msgid "Options"
 msgstr ""
 
@@ -3336,7 +3336,7 @@ msgid "Type"
 msgstr ""
 
 #: assets/admin/js/imports/wizard/map/Fields.jsx:351
-#: assets/admin/js/imports/wizard/map/Settings.jsx:603
+#: assets/admin/js/imports/wizard/map/Settings.jsx:615
 msgid "— Choose a key —"
 msgstr ""
 
@@ -3397,7 +3397,7 @@ msgstr ""
 
 #: assets/admin/js/imports/wizard/map/MapStep.jsx:159
 #: assets/admin/js/imports/wizard/map/MapStep.jsx:222
-#: assets/admin/js/imports/wizard/map/Settings.jsx:784
+#: assets/admin/js/imports/wizard/map/Settings.jsx:796
 msgid "Leave it out"
 msgstr ""
 
@@ -3501,120 +3501,159 @@ msgstr ""
 msgid "Replace them"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:63
+#: assets/admin/js/imports/wizard/map/Options.jsx:64
 msgid "Bylines"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:79
+#: assets/admin/js/imports/wizard/map/Options.jsx:80
 msgid "Update only these fields"
 msgstr ""
 
 #. translators: %s: the most fields that can be ticked.
-#: assets/admin/js/imports/wizard/map/Options.jsx:84
+#: assets/admin/js/imports/wizard/map/Options.jsx:85
 #, js-format
 msgid "An update leaves the other fields as they are. Tick none to update every mapped field, or at most %s."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:93
+#: assets/admin/js/imports/wizard/map/Options.jsx:94
 msgid "Map a field first."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:128
+#: assets/admin/js/imports/wizard/map/Options.jsx:129
 msgid "Template name"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:133
+#: assets/admin/js/imports/wizard/map/Options.jsx:134
 msgid "A template with this name exists."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:148
+#: assets/admin/js/imports/wizard/map/Options.jsx:149
 msgid "Save as template"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:149
+#: assets/admin/js/imports/wizard/map/Options.jsx:150
 msgid "A saved template can run again, on a schedule, and find entries missing from the feed."
 msgstr ""
 
 #. translators: %s: the template's name.
-#: assets/admin/js/imports/wizard/map/Options.jsx:171
+#: assets/admin/js/imports/wizard/map/Options.jsx:172
 #, js-format
 msgid "Next saves the re-mapped template %s, then runs it."
 msgstr ""
 
 #. translators: %s: the template's name.
-#: assets/admin/js/imports/wizard/map/Options.jsx:185
+#: assets/admin/js/imports/wizard/map/Options.jsx:186
 #, js-format
 msgid "Runs the saved template %s."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:194
+#: assets/admin/js/imports/wizard/map/Options.jsx:195
 msgid "Changes to the template"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:199
+#: assets/admin/js/imports/wizard/map/Options.jsx:200
 msgid "Run with these changes without saving them"
 msgstr ""
 
 #. translators: %s: the template's name.
-#: assets/admin/js/imports/wizard/map/Options.jsx:208
+#: assets/admin/js/imports/wizard/map/Options.jsx:209
 #, js-format
 msgid "Save the changes to %s"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:214
+#: assets/admin/js/imports/wizard/map/Options.jsx:215
 msgid "Save as a new template"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:260
+#: assets/admin/js/imports/wizard/map/Options.jsx:261
 msgid "Create and update"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:267
+#: assets/admin/js/imports/wizard/map/Options.jsx:268
 msgid "Create only"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:271
+#: assets/admin/js/imports/wizard/map/Options.jsx:272
 msgid "Update only"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:288
+#: assets/admin/js/imports/wizard/map/Options.jsx:289
 msgid "Never overwrite fields edited in the admin"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:314
+#: assets/admin/js/imports/wizard/map/Options.jsx:315
 msgid "As the saved template sets it (Publish at)."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:326
+#: assets/admin/js/imports/wizard/map/Options.jsx:327
 msgid "Publish"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:330
+#: assets/admin/js/imports/wizard/map/Options.jsx:331
 msgid "Draft"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:348
+#: assets/admin/js/imports/wizard/map/Options.jsx:349
 msgid "Missing from the feed"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:357
+#: assets/admin/js/imports/wizard/map/Options.jsx:358
 msgid "Saved templates only: a one-off run has nothing to find missing."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:365
+#: assets/admin/js/imports/wizard/map/Options.jsx:366
 msgid "Leave them"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:369
+#: assets/admin/js/imports/wizard/map/Options.jsx:370
 msgid "Unpublish them"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:376
+#: assets/admin/js/imports/wizard/map/Options.jsx:377
 msgid "Move them to the trash"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Options.jsx:402
+#: assets/admin/js/imports/wizard/map/Options.jsx:403
 msgid "Stop the run if more than this share is missing (%)"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Owner.jsx:151
+#: assets/admin/js/settings/SettingsPage.jsx:14
+msgid "Advanced"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Owner.jsx:155
+msgid "Owner"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Owner.jsx:165
+msgid "Use 1 to 100 letters, digits, dots, underscores, colons or hyphens."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Owner.jsx:170
+msgid "The saved template sets no owner, so this import stamps none. Type one to set it: the import then runs with your changes."
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Owner.jsx:174
+msgid "Stamped on the entries this import creates, so a later run can tell which are missing."
+msgstr ""
+
+#. translators: %s: a template's name.
+#: assets/admin/js/imports/wizard/map/Owner.jsx:186
+#, js-format
+msgid "The template %s has the same owner and imports into the same place: the two imports behave as one, and each one’s missing entries can include the other’s."
+msgstr ""
+
+#. translators: 1: a template's name, 2: its owner until now.
+#: assets/admin/js/imports/wizard/map/Owner.jsx:198
+#, js-format
+msgid "The entries earlier imports of %1$s created keep the owner %2$s. Under a new owner this template no longer treats them as its own, so its missing entries leave them alone."
+msgstr ""
+
+#. translators: %s: an owner.
+#: assets/admin/js/imports/wizard/map/Owner.jsx:211
+#, js-format
+msgid "Owner %s already owns entries here: this template will treat them as its own (and with Missing from the feed set, may trash or unpublish the ones its feed lacks)."
 msgstr ""
 
 #: assets/admin/js/imports/wizard/map/save.js:62
@@ -3625,283 +3664,284 @@ msgstr ""
 msgid "The template changed elsewhere since it was loaded. Save as a new template, or run without saving."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:198
+#: assets/admin/js/imports/wizard/map/Settings.jsx:203
 msgid "Point (.)"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:199
+#: assets/admin/js/imports/wizard/map/Settings.jsx:204
 msgid "Comma (,)"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:200
+#: assets/admin/js/imports/wizard/map/Settings.jsx:205
 msgid "Space"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:201
+#: assets/admin/js/imports/wizard/map/Settings.jsx:206
 msgid "Apostrophe (')"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:202
+#: assets/admin/js/imports/wizard/map/Settings.jsx:207
 msgid "Underscore (_)"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:224
-msgid "Decimal separator"
-msgstr ""
-
-#: assets/admin/js/imports/wizard/map/Settings.jsx:235
-msgid "Thousands separator"
-msgstr ""
-
-#: assets/admin/js/imports/wizard/map/Settings.jsx:241
+#: assets/admin/js/imports/wizard/map/Settings.jsx:216
+#: assets/admin/js/imports/wizard/map/Settings.jsx:253
 msgid "The thousands separator must differ from the decimal separator."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:248
-#: assets/admin/js/imports/wizard/map/Settings.jsx:616
+#: assets/admin/js/imports/wizard/map/Settings.jsx:236
+msgid "Decimal separator"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Settings.jsx:247
+msgid "Thousands separator"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/map/Settings.jsx:260
+#: assets/admin/js/imports/wizard/map/Settings.jsx:628
 #: assets/admin/js/imports/wizard/source/tabs.jsx:415
 msgid "None"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:273
+#: assets/admin/js/imports/wizard/map/Settings.jsx:285
 msgid "UTC"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:274
+#: assets/admin/js/imports/wizard/map/Settings.jsx:286
 msgid "The site’s timezone"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:283
+#: assets/admin/js/imports/wizard/map/Settings.jsx:295
 msgid "Date format"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:284
+#: assets/admin/js/imports/wizard/map/Settings.jsx:296
 msgid "Luxon tokens, such as dd/MM/yyyy, or unix. Leave it empty for ISO 8601 dates."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:294
+#: assets/admin/js/imports/wizard/map/Settings.jsx:306
 msgid "Timezone"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:295
+#: assets/admin/js/imports/wizard/map/Settings.jsx:307
 msgid "The timezone of dates the source writes without an offset."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:305
+#: assets/admin/js/imports/wizard/map/Settings.jsx:317
 msgid "Output format"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:306
+#: assets/admin/js/imports/wizard/map/Settings.jsx:318
 msgid "How the date is written into this field, such as yyyyMMdd. Empty writes the time in UTC as ISO 8601."
 msgstr ""
 
 #. translators: 1: the most values, 2: the most characters in each.
-#: assets/admin/js/imports/wizard/map/Settings.jsx:363
+#: assets/admin/js/imports/wizard/map/Settings.jsx:375
 #, js-format
 msgid "At most %1$s values, each up to %2$s characters."
 msgstr ""
 
 #. translators: %s: a value such as yes.
-#: assets/admin/js/imports/wizard/map/Settings.jsx:379
+#: assets/admin/js/imports/wizard/map/Settings.jsx:391
 #, js-format
 msgid "“%s” is both a yes and a no value."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:385
+#: assets/admin/js/imports/wizard/map/Settings.jsx:397
 msgid "Separate values with commas. Empty keeps the usual ones."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:392
+#: assets/admin/js/imports/wizard/map/Settings.jsx:404
 msgid "Values read as yes"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:401
+#: assets/admin/js/imports/wizard/map/Settings.jsx:413
 msgid "Values read as no"
 msgstr ""
 
 #. translators: %s: the most characters.
-#: assets/admin/js/imports/wizard/map/Settings.jsx:501
+#: assets/admin/js/imports/wizard/map/Settings.jsx:513
 #, js-format
 msgid "At most %s characters."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:506
+#: assets/admin/js/imports/wizard/map/Settings.jsx:518
 msgid "Source values"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:508
+#: assets/admin/js/imports/wizard/map/Settings.jsx:520
 msgid "What each value is written as. Empty writes it as it is."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:525
+#: assets/admin/js/imports/wizard/map/Settings.jsx:537
 msgid "Add a value"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:534
+#: assets/admin/js/imports/wizard/map/Settings.jsx:546
 msgid "Add"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:561
+#: assets/admin/js/imports/wizard/map/Settings.jsx:573
 msgid "Ignore case"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:568
-#: assets/admin/js/imports/wizard/map/Settings.jsx:844
+#: assets/admin/js/imports/wizard/map/Settings.jsx:580
+#: assets/admin/js/imports/wizard/map/Settings.jsx:856
 msgid "Separator"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:572
+#: assets/admin/js/imports/wizard/map/Settings.jsx:584
 msgid "Splits one source value into several. Empty uses a comma."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:613
+#: assets/admin/js/imports/wizard/map/Settings.jsx:625
 msgid "Alt text"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:619
+#: assets/admin/js/imports/wizard/map/Settings.jsx:631
 msgid "Source key"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:623
+#: assets/admin/js/imports/wizard/map/Settings.jsx:635
 msgid "Expression"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:637
+#: assets/admin/js/imports/wizard/map/Settings.jsx:649
 msgid "Alt text key"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:647
+#: assets/admin/js/imports/wizard/map/Settings.jsx:659
 msgid "Alt text expression"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:670
+#: assets/admin/js/imports/wizard/map/Settings.jsx:682
 msgid "Download the file again on every run"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:674
+#: assets/admin/js/imports/wizard/map/Settings.jsx:686
 msgid "Off, a file already imported from the same address is reused."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:721
+#: assets/admin/js/imports/wizard/map/Settings.jsx:733
 msgid "Source format"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:724
+#: assets/admin/js/imports/wizard/map/Settings.jsx:736
 msgid "HTML"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:727
+#: assets/admin/js/imports/wizard/map/Settings.jsx:739
 msgid "Markdown"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:731
+#: assets/admin/js/imports/wizard/map/Settings.jsx:743
 msgid "Plain text"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:739
+#: assets/admin/js/imports/wizard/map/Settings.jsx:751
 msgid "Base URL for relative links"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:740
+#: assets/admin/js/imports/wizard/map/Settings.jsx:752
 msgid "Relative links and images are read against it, such as https://shop.example.com/."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:748
+#: assets/admin/js/imports/wizard/map/Settings.jsx:760
 msgid "Enter an absolute http or https address."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:756
+#: assets/admin/js/imports/wizard/map/Settings.jsx:768
 msgid "Images"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:764
+#: assets/admin/js/imports/wizard/map/Settings.jsx:776
 msgid "Import them"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:768
+#: assets/admin/js/imports/wizard/map/Settings.jsx:780
 msgid "Skip them"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:773
+#: assets/admin/js/imports/wizard/map/Settings.jsx:785
 msgid "When an image cannot be imported"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:788
-#: assets/admin/js/imports/wizard/map/Settings.jsx:802
+#: assets/admin/js/imports/wizard/map/Settings.jsx:800
+#: assets/admin/js/imports/wizard/map/Settings.jsx:814
 msgid "Fail the record"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:793
+#: assets/admin/js/imports/wizard/map/Settings.jsx:805
 msgid "Markup WordPress removes"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:799
+#: assets/admin/js/imports/wizard/map/Settings.jsx:811
 msgid "Warn"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:824
+#: assets/admin/js/imports/wizard/map/Settings.jsx:836
 msgid "Match by"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:825
+#: assets/admin/js/imports/wizard/map/Settings.jsx:837
 msgid "Links posts of the same post type. Import key finds the post an import created from a record with that key."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:834
+#: assets/admin/js/imports/wizard/map/Settings.jsx:846
 msgid "Post ID"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:838
+#: assets/admin/js/imports/wizard/map/Settings.jsx:850
 msgid "Import key"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:848
+#: assets/admin/js/imports/wizard/map/Settings.jsx:860
 msgid "Splits a value into several posts. Empty means a comma."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:905
+#: assets/admin/js/imports/wizard/map/Settings.jsx:917
 msgid "Parse text as JSON"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:956
+#: assets/admin/js/imports/wizard/map/Settings.jsx:968
 msgid "Match terms by"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:967
+#: assets/admin/js/imports/wizard/map/Settings.jsx:979
 msgid "Term separator"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:971
+#: assets/admin/js/imports/wizard/map/Settings.jsx:983
 msgid "Splits one source value into several terms. Empty uses a comma."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:980
+#: assets/admin/js/imports/wizard/map/Settings.jsx:992
 msgid "The term separator must differ from the path separator."
 msgstr ""
 
 #. translators: %s: the path character, such as /.
-#: assets/admin/js/imports/wizard/map/Settings.jsx:986
+#: assets/admin/js/imports/wizard/map/Settings.jsx:998
 #, js-format
 msgid "The term separator cannot be %s, the path character."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:996
+#: assets/admin/js/imports/wizard/map/Settings.jsx:1008
 msgid "Path separator"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:1000
+#: assets/admin/js/imports/wizard/map/Settings.jsx:1012
 msgid "Splits a term into its parents, as in Kitchen/Mugs. Empty uses /."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:1006
+#: assets/admin/js/imports/wizard/map/Settings.jsx:1018
 msgid "The path separator must differ from the term separator."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:1015
+#: assets/admin/js/imports/wizard/map/Settings.jsx:1027
 msgid "Create missing terms"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/map/Settings.jsx:1016
+#: assets/admin/js/imports/wizard/map/Settings.jsx:1028
 msgid "Off, a record naming a term the site doesn’t have fails."
 msgstr ""
 
@@ -4539,60 +4579,64 @@ msgstr ""
 msgid "Choose the data, then use the template."
 msgstr ""
 
-#: assets/admin/js/imports/wizard/state.js:347
+#: assets/admin/js/imports/wizard/state.js:368
 msgid "Choose what each record becomes"
 msgstr ""
 
 #. translators: %s: a field name from another platform's template.
-#: assets/admin/js/imports/wizard/state.js:354
+#: assets/admin/js/imports/wizard/state.js:375
 #, js-format
 msgid "Choose a WordPress field for %s"
 msgstr ""
 
 #. translators: %s: a taxonomy name from another platform's template.
-#: assets/admin/js/imports/wizard/state.js:365
+#: assets/admin/js/imports/wizard/state.js:386
 #, js-format
 msgid "Choose a WordPress taxonomy for %s"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/state.js:375
+#: assets/admin/js/imports/wizard/state.js:396
 msgid "Choose the source key that identifies each record"
 msgstr ""
 
 #. translators: %s: a field's label.
-#: assets/admin/js/imports/wizard/state.js:384
+#: assets/admin/js/imports/wizard/state.js:405
 #, js-format
 msgid "%s is required: map a source key to it"
 msgstr ""
 
 #. translators: %s: a field's label.
-#: assets/admin/js/imports/wizard/state.js:394
+#: assets/admin/js/imports/wizard/state.js:415
 #, js-format
 msgid "%s is rich text: choose the format of its source"
 msgstr ""
 
 #. translators: %s: a field's label.
-#: assets/admin/js/imports/wizard/state.js:404
+#: assets/admin/js/imports/wizard/state.js:425
 #, js-format
 msgid "%s: choose a block layout"
 msgstr ""
 
 #. translators: %s: a field's label.
-#: assets/admin/js/imports/wizard/state.js:415
+#: assets/admin/js/imports/wizard/state.js:436
 #, js-format
 msgid "%s: enter an expression"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/state.js:421
+#: assets/admin/js/imports/wizard/state.js:442
 msgid "Map at least one field"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/state.js:424
+#: assets/admin/js/imports/wizard/state.js:445
 msgid "Name the template to save it"
 msgstr ""
 
-#: assets/admin/js/imports/wizard/state.js:427
+#: assets/admin/js/imports/wizard/state.js:448
 msgid "Wait for the suggestions to finish"
+msgstr ""
+
+#: assets/admin/js/imports/wizard/state.js:451
+msgid "Use 1 to 100 letters, digits, dots, underscores, colons or hyphens for the owner"
 msgstr ""
 
 #: assets/admin/js/imports/wizard/StepHeader.jsx:70
@@ -4800,10 +4844,6 @@ msgstr ""
 
 #: assets/admin/js/settings/SettingsPage.jsx:12
 msgid "General"
-msgstr ""
-
-#: assets/admin/js/settings/SettingsPage.jsx:14
-msgid "Advanced"
 msgstr ""
 
 #: assets/admin/js/settings/SettingsPage.jsx:122
