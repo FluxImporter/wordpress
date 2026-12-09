@@ -7,7 +7,7 @@
 # The zip holds one folder, flux-importer/, built from the files git tracks on the paths listed below, so nothing
 # ignored, untracked or outside them slips in (an untracked file there stops the build: commit or remove it):
 #
-# - the plugin's PHP (fluximporter.php, uninstall.php, src/, includes/), readme.txt, and docs/hooks.md as HOOKS.md;
+# - the plugin's PHP (fluximporter.php, uninstall.php, src/, includes/), readme.txt, LICENSE, and docs/hooks.md as HOOKS.md;
 # - assets/ (the admin's unminified JavaScript sources, its CSS and its fonts), without __tests__ folders;
 # - build/ from `npm run build`, and languages/ when it exists;
 # - vendor/ from `composer install --no-dev --no-scripts`, with Strauss run from its phar (Strauss is a dev package,
@@ -32,7 +32,7 @@ if [ -z "$version" ]; then
 fi
 
 # Only tracked files go in the zip: stop before touching dist/ if anything untracked sits where it packs from.
-packed=(fluximporter.php uninstall.php readme.txt composer.json composer.lock package.json webpack.config.js
+packed=(fluximporter.php uninstall.php readme.txt LICENSE composer.json composer.lock package.json webpack.config.js
     src includes assets languages)
 untracked="$(git ls-files --others --exclude-standard -- "${packed[@]}")"
 if [ -n "$untracked" ]; then
