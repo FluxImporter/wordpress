@@ -2194,6 +2194,17 @@ try {
 			}
 			await page.setViewportSize( { width: 1280, height: 900 } );
 		};
+		// A dialog at each width (review Minor 4): it stays open while the window narrows.
+		const dialogPictures = async ( name ) => {
+			for ( const width of widths ) {
+				await page.setViewportSize( { width, height: 900 } );
+				await page.waitForTimeout( 400 );
+				await noSideways( `${ name } at ${ width } px` );
+				await shot( page, `${ name }-${ width }` );
+			}
+			await page.setViewportSize( { width: 1280, height: 900 } );
+		};
+		let version = '';
 		try {
 			await expectKey( values[ 0 ] );
 			const bare = await page.request.get( `${ BASE }/?flux_e2e_keyed=${ prefix }` );
@@ -2201,7 +2212,15 @@ try {
 				throw new Error( `the keyed feed answered ${ bare.status() } without its header` );
 			}
 
+			await page.setViewportSize( { width: 1280, height: 900 } );
 			await sourcesTab();
+			// The WordPress the pictures show (review Important 1), from the front page's generator tag: an older
+			// WordPress's admin footer offers the newer version instead.
+			const front = await ( await page.request.get( `${ BASE }/` ) ).text();
+			version = `WordPress ${ /<meta name="generator" content="WordPress ([^"]+)"/.exec( front )?.[ 1 ] ?? 'unknown' }`;
+			if ( process.env.FLUX_E2E_EXPECT_WP && ! version.includes( process.env.FLUX_E2E_EXPECT_WP ) ) {
+				throw new Error( `the site runs ${ version }, not WordPress ${ process.env.FLUX_E2E_EXPECT_WP }` );
+			}
 			await section().getByRole( 'button', { name: 'Add a credential' } ).click();
 			const add = page.getByRole( 'dialog', { name: 'Add a credential' } );
 			await add.getByLabel( 'Name', { exact: true } ).fill( credential );
@@ -2210,8 +2229,7 @@ try {
 			if ( 'password' !== ( await add.getByLabel( 'Value' ).getAttribute( 'type' ) ) ) {
 				throw new Error( 'the value is typed into a visible input' );
 			}
-			await page.waitForTimeout( 400 );
-			await shot( page, 'credentials-add-dialog' );
+			await dialogPictures( 'credentials-add-dialog' );
 			await add.getByRole( 'button', { name: 'Save credential' } ).click();
 			await section().getByRole( 'status' ).filter( { hasText: `Saved the credential ${ credential }.` } )
 				.waitFor( { timeout: 10000 } );
@@ -2291,8 +2309,7 @@ try {
 			await section().getByRole( 'button', { name: `Delete the credential ${ credential }` } ).click();
 			const remove = page.getByRole( 'dialog', { name: `Delete the credential ${ credential }` } );
 			await remove.getByText( `Sources that use it: ${ sourceName }.`, { exact: false } ).waitFor( { timeout: 5000 } );
-			await page.waitForTimeout( 400 );
-			await shot( page, 'credentials-delete-dialog' );
+			await dialogPictures( 'credentials-delete-dialog' );
 			await remove.getByRole( 'button', { name: 'Delete' } ).click();
 			await section().getByRole( 'status' ).filter( { hasText: `Deleted the credential ${ credential }.` } )
 				.waitFor( { timeout: 10000 } );
@@ -2302,7 +2319,7 @@ try {
 			if ( left.includes( credential ) ) {
 				throw new Error( 'the route still lists the deleted credential' );
 			}
-			return `added ${ credential } (never shown), fetched "${ sourceName }" with it, imported 1 post into the new category "${ category }" with Create missing terms, replaced it (the fetch sent the new value) and deleted it (the source named, then shown as missing)`;
+			return `${ version }: added ${ credential } (never shown), fetched "${ sourceName }" with it, imported 1 post into the new category "${ category }" with Create missing terms, replaced it (the fetch sent the new value) and deleted it (the source named, then shown as missing)`;
 		} finally {
 			await page.setViewportSize( { width: 1500, height: 1100 } );
 			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=&delete=1` );
@@ -2328,6 +2345,134 @@ try {
 				},
 				[ postIds, termId ]
 			);
+		}
+	} );
+
+	// ------------------------------------------------------------- the template owner (Task 24c fix round 1)
+	// Options → Advanced → Owner: a saved template's owner typed again warns of the clash, a malformed one holds Next,
+	// and a new one is saved as `rules.owner` and stamped on the entries the run creates. Loading that template and
+	// saving it under yet another owner then says its entries keep the old one. Pictures at 1280 and 782 px.
+	await step( page, 'wizard-owner', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-owner-${ stamp }`;
+		const owner = `e2e-owner-${ stamp }`;
+		const sourceName = `E2E Owner Feed ${ stamp }`;
+		const other = `E2E Owner Other ${ stamp }`;
+		const tplName = `E2E Owner ${ stamp }`;
+		let made = [];
+		const advanced = () => importsApp().getByRole( 'group', { name: 'Advanced' } );
+		const ownerInput = () => advanced().getByLabel( 'Owner' );
+		const pictures = async ( name ) => {
+			for ( const width of [ 1280, 782 ] ) {
+				await page.setViewportSize( { width, height: 900 } );
+				await page.waitForTimeout( 400 );
+				await advanced().scrollIntoViewIfNeeded();
+				await noSideways( `${ name } at ${ width } px` );
+				await shot( page, `${ name }-${ width }` );
+			}
+			await page.setViewportSize( { width: 1280, height: 900 } );
+		};
+		try {
+			await page.setViewportSize( { width: 1280, height: 900 } );
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=1,2` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+			const clashing = await rest( 'POST', 'templates', {
+				name: other,
+				template: {
+					version: 1,
+					source: { format: 'csv' },
+					target: { entity: 'post', postType: 'post' },
+					key: { from: 'sku' },
+					fields: { post_title: { type: 'text', from: 'name' } },
+					rules: { owner },
+				},
+			} );
+			if ( 201 !== clashing.status ) {
+				throw new Error( `the other template answered ${ clashing.status }` );
+			}
+
+			await wizard();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'tab', { name: 'From a URL' } ).click();
+			await importsApp().getByLabel( 'Address' ).fill( `${ FEED_BASE }/?flux_e2e_feed=${ prefix }` );
+			await importsApp().getByLabel( 'Name', { exact: true } ).fill( sourceName );
+			await importsApp().getByRole( 'button', { name: 'Fetch' } ).click();
+			await importsApp().getByRole( 'cell', { name: 'name', exact: true } ).waitFor( { timeout: 30000 } );
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+			if ( 'wizard-post' !== ( await ownerInput().inputValue() ) ) {
+				throw new Error( `the owner starts as "${ await ownerInput().inputValue() }"` );
+			}
+
+			await ownerInput().fill( owner );
+			await advanced().getByText( `The template ${ other } has the same owner`, { exact: false } )
+				.waitFor( { timeout: 10000 } );
+			await pictures( 'owner-clash' );
+			await ownerInput().fill( 'not an owner' );
+			await advanced().getByText( 'Use 1 to 100 letters, digits, dots, underscores, colons or hyphens.' )
+				.waitFor( { timeout: 5000 } );
+			if ( await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).isEnabled() ) {
+				throw new Error( 'Next: Preview is offered with a malformed owner' );
+			}
+			await ownerInput().fill( `${ owner }-b` );
+			await advanced().getByText( /has the same owner/ ).waitFor( { state: 'detached', timeout: 5000 } );
+			await importsApp().getByLabel( 'Save as template' ).check();
+			await importsApp().getByLabel( 'Template name' ).fill( tplName );
+			if ( `${ owner }-b` !== ( await ownerInput().inputValue() ) ) {
+				throw new Error( 'the typed owner gave way to one derived from the name' );
+			}
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			await importsApp().getByText( 'Dry run of 2 records. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+			await importsApp().getByRole( 'button', { name: 'Run import' } ).click();
+			await importsApp().getByText( 'Import complete.' ).waitFor( { timeout: 60000 } );
+
+			const tpl = ( await rest( 'GET', 'templates' ) ).body.items.find( ( t ) => t.name === tplName );
+			if ( `${ owner }-b` !== tpl?.owner ) {
+				throw new Error( `the saved template's owner is ${ JSON.stringify( tpl?.owner ) }` );
+			}
+			const dry = ( await rest( 'GET', 'jobs?dryRun=1' ) ).body.items.find( ( j ) => j.templateId === tpl.id && j.startedAs );
+			const records = await rest( 'GET', `jobs/${ dry.startedAs }/records?limit=50` );
+			made = ( records.body.items ?? [] ).map( ( r ) => r.entityId ).filter( Boolean );
+			const owned = await rest( 'GET', `owners/entries?owner=${ owner }-b&entity=post&postType=post` );
+			if ( 2 !== made.length || true !== owned.body?.owned ) {
+				throw new Error( `the run created ${ made.length } posts; owners/entries says ${ JSON.stringify( owned.body ) }` );
+			}
+
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&view=new&template=${ tpl.id }`, { waitUntil: 'networkidle' } );
+			await importsApp().getByRole( 'tab', { name: 'Saved source' } ).click();
+			await importsApp().getByRole( 'button', { name: `Use ${ sourceName }` } ).click();
+			await importsApp().getByRole( 'cell', { name: 'name', exact: true } ).waitFor( { timeout: 30000 } );
+			await importsApp().getByRole( 'button', { name: 'Load template' } ).click();
+			await importsApp().getByText( /Dry run of 2 records/ ).waitFor( { timeout: 60000 } );
+			await importsApp().getByRole( 'button', { name: 'Back to Map' } ).click();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Map' } ).waitFor( { timeout: 20000 } );
+			await ownerInput().fill( `${ owner }-c` );
+			await importsApp().getByLabel( `Save the changes to ${ tplName }` ).check();
+			await advanced()
+				.getByText( `The entries earlier imports of ${ tplName } created keep the owner ${ owner }-b.`, { exact: false } )
+				.waitFor( { timeout: 10000 } );
+			await pictures( 'owner-moved' );
+			return `the clash with "${ other }" named, a malformed owner held Next, "${ owner }-b" saved and stamped on 2 posts, and moving it warned that they keep it`;
+		} finally {
+			await page.setViewportSize( { width: 1500, height: 1100 } );
+			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=&delete=1` );
+			await page.evaluate( async ( ids ) => {
+				const { restUrl, restNonce } = window.__fluxRest();
+				const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+				for ( const id of ids ) {
+					await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+				}
+			}, made );
+			const templates = await rest( 'GET', 'templates' );
+			for ( const item of ( templates.body?.items ?? [] ).filter( ( t ) => [ tplName, other ].includes( t.name ) ) ) {
+				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
+			}
+			const sources = await rest( 'GET', 'sources' );
+			for ( const item of ( sources.body?.items ?? [] ).filter( ( i ) => i.name === sourceName ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
 		}
 	} );
 

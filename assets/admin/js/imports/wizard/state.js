@@ -15,6 +15,9 @@ export const STEPS = [ 'source', 'map', 'preview', 'run' ];
 /** `rules.owner`'s rule (`TemplateValidator::OWNER_PATTERN`): at most 100 characters. */
 const OWNER_MAX = 100;
 
+/** `rules.owner` (`TemplateValidator::OWNER_PATTERN`, EmDash `OWNER_PATTERN`). */
+export const OWNER_PATTERN = /^[A-Za-z0-9._:-]{1,100}$/;
+
 export const initialState = {
 	step: 'source',
 	template: {
@@ -47,6 +50,12 @@ export const initialState = {
 	minRecords: '',
 	/** Save as template: `none`, `new` (with `name`), or `update` (the base). */
 	save: { kind: 'none', name: '' },
+	/**
+	 * The Owner field as typed (EmDash's `ownerText`), or null when untouched. A valid one is written to
+	 * `template.rules.owner` at once, and `ownerTyped` then keeps `draftOf` from deriving another.
+	 */
+	ownerText: null,
+	ownerTyped: false,
 	/** Where each row's mapping came from, by row id: `{ origin: 'name' | 'ai' | 'template' }`. */
 	meta: {},
 	suggestion: { status: 'idle', by: '' },
@@ -293,6 +302,7 @@ export function mappingNames( template ) {
  */
 export function draftOf( state ) {
 	const { template, save, base } = state;
+	const typed = true === state.ownerTyped && Boolean( template.rules?.owner );
 	const rules = { ...( template.rules ?? {} ) };
 	if ( Array.isArray( rules.updateFields ) ) {
 		const names = mappingNames( template );
@@ -306,7 +316,9 @@ export function draftOf( state ) {
 		}
 	}
 	// A copy saved as new finds its own missing entries, not the template's it came from.
-	if ( 'new' === save.kind && base ) {
+	if ( typed ) {
+		// An owner typed in Options is the owner, whatever the template is saved as (EmDash `ownerOf`).
+	} else if ( 'new' === save.kind && base ) {
 		rules.owner = deriveOwner( save.name, template.target );
 	} else if ( ! rules.owner ) {
 		rules.owner = deriveOwner(
@@ -316,6 +328,15 @@ export function draftOf( state ) {
 	}
 	return { ...template, rules };
 }
+
+/**
+ * The owner the dry run stamps (EmDash `ownerOf`): the one typed, else one derived from the
+ * template's name or the target.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {string} The owner.
+ */
+export const ownerOf = ( state ) => draftOf( state ).rules.owner;
 
 /**
  * Whether the draft differs from the saved template it started from.
@@ -425,6 +446,12 @@ export function mapBlocker( state, names = {} ) {
 	}
 	if ( 'loading' === state.suggestion.status ) {
 		return __( 'Wait for the suggestions to finish', 'flux-importer' );
+	}
+	if ( null !== state.ownerText && ! OWNER_PATTERN.test( state.ownerText ) ) {
+		return __(
+			'Use 1 to 100 letters, digits, dots, underscores, colons or hyphens for the owner',
+			'flux-importer'
+		);
 	}
 	return minRecordsProblem( state.minRecords ?? '' );
 }
@@ -820,6 +847,8 @@ function apply( state, action ) {
 				remap,
 				meta,
 				save: { kind: 'none', name: '' },
+				ownerText: null,
+				ownerTyped: false,
 				suggestion: { status: 'done', by: 'template' },
 				sample: null,
 				sampleAsk: state.sampleAsk + 1,
@@ -929,6 +958,24 @@ function apply( state, action ) {
 				},
 			};
 		}
+		case 'ownerTyped': {
+			// Null is no owner again, on a saved template that sets none (EmDash `changeOwner`).
+			const text = action.text;
+			const rules = { ...( state.template.rules ?? {} ) };
+			let typed = state.ownerTyped;
+			if ( null === text ) {
+				delete rules.owner;
+				typed = false;
+			} else if ( OWNER_PATTERN.test( text ) ) {
+				rules.owner = text;
+				typed = true;
+			}
+			const template = { ...state.template, rules };
+			if ( 0 === Object.keys( rules ).length ) {
+				delete template.rules;
+			}
+			return { ...state, template, ownerText: text, ownerTyped: typed };
+		}
 		case 'rulesChanged': {
 			const rules = {
 				...( state.template.rules ?? {} ),
@@ -958,6 +1005,8 @@ function apply( state, action ) {
 				template: action.base.template,
 				remap: null,
 				save: { kind: 'none', name: '' },
+				ownerText: null,
+				ownerTyped: false,
 			};
 		case 'dryRunStarted':
 			return action.generation === state.generation

@@ -97,7 +97,14 @@ answers 401 without the header. The wizard imports that source with Create missi
 row's Details, and the record's category, which the site lacks, is created and set on the post (Sources tab and
 Details at 1280 and 782 px). Replace sends a new value (the feed then wants only it, and Fetch now works); Delete
 names the source that uses it, and the sources' table then reads "<name> (missing)". The posts, the category, the
-source and the credential are deleted at the end. It then schedules the walk's template on a new source
+source and the credential are deleted at the end. Both dialogs are taken at 1280 and 782 px too, and the step names
+the WordPress version the front page's generator tag reports; with `FLUX_E2E_EXPECT_WP=6.5.15` it fails on any other
+(a new install turns on major core auto-updates, so an older wp-env site updates itself once WP-Cron runs: set
+`AUTOMATIC_UPDATER_DISABLED` in its `wp-config.php` first). Then Options → Advanced → Owner (Task 24c fix round 1): a
+template saved over REST with an owner, typed again in the wizard, is named as a clash; a malformed owner holds Next;
+a new one is saved as the template's `rules.owner` and stamped on the 2 posts the run creates (`GET owners/entries`);
+and that template loaded again and saved under yet another owner says its entries keep the old one (1280 and 782 px).
+The posts, both templates and the source are deleted at the end. It then schedules the walk's template on a new source
 through the Schedules tab's New schedule dialog (daily at 06:00 UTC, as drafts),
 checks the route and the table show it, pauses it with its Active switch and
 deletes it through its menu. It then schedules the walk's feed with two addresses under Notifications and

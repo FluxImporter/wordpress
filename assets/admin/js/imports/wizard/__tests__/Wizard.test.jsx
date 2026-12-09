@@ -1977,6 +1977,83 @@ describe( 'New import wizard: Details settings', () => {
 		expect( fresh ).not.toHaveAttribute( 'aria-invalid' );
 	} );
 
+	it( 'has no axe violations in each type’s settings', async () => {
+		answer(
+			runRoutes( {
+				'POST sample': sample(
+					[
+						'sku',
+						'name',
+						'category',
+						'price',
+						'photo',
+						'body',
+						'colours',
+					],
+					[
+						[
+							'A1',
+							'Lamp',
+							'Home',
+							'1,5',
+							'https://x.test/a.png',
+							'<p>Hi</p>',
+							'red,blue',
+						],
+					]
+				),
+			} )
+		);
+		const { container } = open();
+		await toMap();
+		const audit = async () => {
+			let results;
+			await act( async () => {
+				results = await axe( container );
+			} );
+			expect( results ).toHaveNoViolations();
+		};
+		fireEvent.click( screen.getByRole( 'button', { name: 'Categories' } ) );
+		await audit();
+		fireEvent.change( rowSelect( 'Featured image' ), {
+			target: { value: 'photo' },
+		} );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Featured image' } )
+		);
+		fireEvent.click( screen.getByRole( 'radio', { name: 'Source key' } ) );
+		await audit();
+		fireEvent.change( rowSelect( 'Content' ), {
+			target: { value: 'body' },
+		} );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Content' } ) );
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Mapping type' } ),
+			{ target: { value: 'portableText' } }
+		);
+		await audit();
+		fireEvent.change(
+			screen.getByRole( 'textbox', { name: 'Custom field key' } ),
+			{ target: { value: 'colours' } }
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Add a custom field' } )
+		);
+		fireEvent.change( rowSelect( 'Custom field colours' ), {
+			target: { value: 'colours' },
+		} );
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Mapping type' } ),
+			{ target: { value: 'multiSelect' } }
+		);
+		await audit();
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Mapping type' } ),
+			{ target: { value: 'number' } }
+		);
+		await audit();
+	}, 30000 );
+
 	it( 'keeps every setting of a loaded template as it was', async () => {
 		const fields = {
 			post_title: { type: 'text', from: 'name' },
@@ -2148,5 +2225,262 @@ describe( 'New import wizard: Details settings', () => {
 		expect(
 			calls.find( ( c ) => 'POST jobs' === c.key ).data.templateId
 		).toBe( 't9' );
+	} );
+} );
+
+describe( 'New import wizard: Owner', () => {
+	const LAMPS = {
+		id: 't8',
+		name: 'Lamps',
+		owner: 'shop-feed',
+		target: { entity: 'post', postType: 'post' },
+	};
+
+	function owner() {
+		return screen.getByRole( 'textbox', { name: 'Owner' } );
+	}
+
+	// Notices also speak through the page's shared live region, so look inside Advanced only.
+	const advanced = () =>
+		within( screen.getByRole( 'group', { name: 'Advanced' } ) );
+
+	function type( text ) {
+		fireEvent.change( owner(), { target: { value: text } } );
+	}
+
+	it( 'writes a typed owner to rules.owner, refuses a malformed one and warns of a clash', async () => {
+		const calls = answer(
+			runRoutes( {
+				'GET templates': { items: [ LAMPS ], hasMore: false, total: 1 },
+			} )
+		);
+		open();
+		await toMap();
+		// Derived from the target while nothing is typed, as EmDash's `deriveOwner` does.
+		expect( owner() ).toHaveValue( 'wizard-post' );
+
+		type( 'shop feed' );
+		expect( owner() ).toHaveAttribute( 'aria-invalid', 'true' );
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Preview' } )
+		).toBeDisabled();
+
+		type( 'shop-feed' );
+		expect(
+			await advanced().findByText(
+				'The template Lamps has the same owner and imports into the same place: the two imports behave as one, and each one’s missing entries can include the other’s.'
+			)
+		).toBeInTheDocument();
+
+		// Another post type is no clash.
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Import as' } ),
+			{ target: { value: 'post:page' } }
+		);
+		expect( advanced().queryByText( /has the same owner/ ) ).toBeNull();
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Import as' } ),
+			{ target: { value: 'post:post' } }
+		);
+
+		type( 'my-feed' );
+		expect( advanced().queryByText( /has the same owner/ ) ).toBeNull();
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const create = calls.find( ( c ) => 'POST jobs' === c.key );
+		expect( create.data.template.rules.owner ).toBe( 'my-feed' );
+	} );
+
+	it( 'keeps a typed owner when the template is saved as new', async () => {
+		const calls = answer(
+			runRoutes( {
+				'POST templates': ( { data } ) =>
+					Promise.resolve( {
+						template: {
+							id: 't9',
+							name: data.name,
+							revision: 1,
+							template: data.template,
+						},
+					} ),
+			} )
+		);
+		open();
+		await toMap();
+		fireEvent.click(
+			screen.getByRole( 'checkbox', { name: 'Save as template' } )
+		);
+		fireEvent.change(
+			screen.getByRole( 'textbox', { name: 'Template name' } ),
+			{ target: { value: 'Shop lamps' } }
+		);
+		expect( owner() ).toHaveValue( 'shop-lamps' );
+		type( 'lamps-2026' );
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const saved = calls.find( ( c ) => 'POST templates' === c.key );
+		expect( saved.data.template.rules.owner ).toBe( 'lamps-2026' );
+	} );
+
+	it( 'warns that a saved template under a new owner leaves its entries with the old one', async () => {
+		const saved = {
+			id: 't3',
+			name: 'Products',
+			revision: 4,
+			needsRemap: false,
+			remap: null,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: { post_title: { type: 'text', from: 'name' } },
+				rules: { owner: 'products' },
+			},
+		};
+		const asked = [];
+		answer(
+			runRoutes( {
+				'GET templates': {
+					items: [
+						{ ...LAMPS, owner: 'lamps' },
+						{
+							id: 't3',
+							name: 'Products',
+							owner: 'products',
+							target: saved.template.target,
+						},
+					],
+					hasMore: false,
+					total: 2,
+				},
+				'GET templates/t3': saved,
+				'GET owners/entries?*': ( request ) => {
+					const query = new URLSearchParams(
+						request.path.split( '?' )[ 1 ]
+					);
+					asked.push( Object.fromEntries( query ) );
+					return Promise.resolve( {
+						owner: query.get( 'owner' ),
+						owned: true,
+					} );
+				},
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t3' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't3' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Back to Map' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		expect( owner() ).toHaveValue( 'products' );
+		// Its own owner is no clash.
+		expect( advanced().queryByText( /has the same owner/ ) ).toBeNull();
+
+		type( 'products-2' );
+		fireEvent.click(
+			screen.getByRole( 'radio', {
+				name: 'Save the changes to Products',
+			} )
+		);
+		expect(
+			await advanced().findByText(
+				'The entries earlier imports of Products created keep the owner products. Under a new owner this template no longer treats them as its own, so its missing entries leave them alone.'
+			)
+		).toBeInTheDocument();
+		expect(
+			await advanced().findByText(
+				'Owner products-2 already owns entries here: this template will treat them as its own (and with Missing from the feed set, may trash or unpublish the ones its feed lacks).'
+			)
+		).toBeInTheDocument();
+		expect( asked ).toEqual(
+			expect.arrayContaining( [
+				{ owner: 'products', entity: 'post', postType: 'post' },
+				{ owner: 'products-2', entity: 'post', postType: 'post' },
+			] )
+		);
+
+		// Back to its own owner, nothing is left behind.
+		type( 'products' );
+		await waitFor( () =>
+			expect(
+				advanced().queryByText( /keep the owner products/ )
+			).toBeNull()
+		);
+	} );
+
+	it( 'leaves a saved template without an owner without one until one is typed', async () => {
+		const saved = {
+			id: 't4',
+			name: 'Ownerless',
+			revision: 1,
+			needsRemap: false,
+			remap: null,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: { post_title: { type: 'text', from: 'name' } },
+			},
+		};
+		answer(
+			runRoutes( {
+				'GET templates': {
+					items: [ { id: 't4', name: 'Ownerless', owner: null } ],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t4': saved,
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t4' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't4' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Back to Map' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		expect( owner() ).toHaveValue( '' );
+		expect(
+			screen.getByText(
+				'The saved template sets no owner, so this import stamps none. Type one to set it: the import then runs with your changes.'
+			)
+		).toBeInTheDocument();
+		type( 'mine' );
+		expect(
+			screen.getByText( 'Changes to the template' )
+		).toBeInTheDocument();
+		// Emptied again, it is no owner, not an invalid one, and the template is as saved.
+		type( '' );
+		expect( owner() ).not.toHaveAttribute( 'aria-invalid' );
+		expect(
+			screen.getByText( 'Runs the saved template Ownerless.' )
+		).toBeInTheDocument();
 	} );
 } );

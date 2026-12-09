@@ -525,6 +525,7 @@ export function SourcesTab( { list, schedules } ) {
 					credentials={ credentials }
 					sources={ list.items }
 					onChanged={ credentials.refresh }
+					onStale={ () => list.refresh?.() }
 				/>
 			) : null }
 		</>
