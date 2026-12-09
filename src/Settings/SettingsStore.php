@@ -135,6 +135,9 @@ final class SettingsStore
     }
 
     /**
+     * The saved `general.chunk_size`. Nothing uses it (Task 24d): a job's steps are bounded by time, not by a record
+     * count. Kept with the schema key for clean-up only.
+     *
      * @return positive-int
      */
     public function chunkSize(): int

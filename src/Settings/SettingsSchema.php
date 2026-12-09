@@ -21,6 +21,9 @@ final class SettingsSchema
      * @var array<string, array<string, mixed>>
      */
     private const FIELDS = [
+        // Kept for clean-up only (Task 24d): a job's steps are bounded by time (`StepBudget`), so nothing reads it and
+        // Settings no longer offers it, but Reset and uninstall must still remove a value saved before. Remove it and
+        // SettingsStore::chunkSize() together in a later release, with the Redis keys below.
         'general.chunk_size' => [
             'type'    => 'int',
             'default' => 50,

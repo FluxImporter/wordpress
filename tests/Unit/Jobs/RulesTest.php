@@ -18,6 +18,12 @@ final class RulesTest extends TestCase
     private const FIXTURE = __DIR__ . '/../../Fixtures/shared/rules-cases.json';
 
     /**
+     * The end of EmDash's threshold refusal that WordPress leaves out (Task 24d, `template-format.md` §3): a WordPress
+     * job reads the source's last fetch and never fetches, so it has no `force`. The rest is word for word.
+     */
+    private const EMDASH_FORCE = ' (with force: true for an unchanged URL source).';
+
+    /**
      * @return array<string, array{0: string, 1: array<string, mixed>}>
      */
     public static function cases(): array
@@ -40,6 +46,23 @@ final class RulesTest extends TestCase
             ['modeSkip', 'narrowRecord', 'editedMappings', 'sameFields', 'protectPlan', 'missingLimit', 'enterMissing', 'count'],
             $fns,
         );
+    }
+
+    public function test_the_refusal_names_no_force(): void
+    {
+        $refusals = 0;
+        foreach (self::cases() as [$fn, $c]) {
+            foreach ('count' === $fn ? $c['result']['warnings'] : [] as $w) {
+                // Every EmDash refusal ends with the clause WordPress leaves out, so the cases below compare the rest.
+                $refusals += str_ends_with($w, self::EMDASH_FORCE) ? 1 : 0;
+            }
+        }
+        self::assertGreaterThan(0, $refusals);
+
+        $t = Missing::threshold(3, 4, 0, false, 25, 'shop-feed');
+        self::assertIsString($t['warning']);
+        self::assertStringEndsWith('import it again with the job option missing: { maxPercent: 75 } to apply it.', $t['warning']);
+        self::assertStringNotContainsString('force', $t['warning']);
     }
 
     /**
@@ -123,7 +146,10 @@ final class RulesTest extends TestCase
             'found' => $c['result']['found'],
             'verdict' => $c['result']['verdict'],
             'stage' => $c['result']['stage'],
-            'warnings' => $c['result']['warnings'],
+            'warnings' => array_map(
+                static fn (string $w): string => str_replace(self::EMDASH_FORCE, '.', $w),
+                $c['result']['warnings'],
+            ),
         ];
     }
 

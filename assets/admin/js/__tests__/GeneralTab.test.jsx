@@ -6,53 +6,33 @@ const DRAFT = {
 };
 
 describe( 'GeneralTab', () => {
-	it( 'renders the chunk size from the draft', () => {
+	it( 'offers no chunk size (Task 24d)', () => {
 		render(
 			<GeneralTab
 				draft={ DRAFT }
+				postTypes={ [ { name: 'post', label: 'Posts' } ] }
 				fieldErrors={ {} }
 				onChange={ () => {} }
 			/>
 		);
-		expect( screen.getByLabelText( 'Chunk size' ) ).toHaveValue( 50 );
-		// Reconciliation went with the importer runs.
-		expect( screen.queryByRole( 'checkbox' ) ).not.toBeInTheDocument();
-	} );
-
-	it( 'reports changes with section and name', () => {
-		const onChange = jest.fn();
-		render(
-			<GeneralTab
-				draft={ DRAFT }
-				fieldErrors={ {} }
-				onChange={ onChange }
-			/>
-		);
-
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '2' },
-		} );
-		expect( onChange ).toHaveBeenCalledWith( 'general', 'chunk_size', '2' );
-	} );
-
-	it( 'shows an inline error under the field it names', () => {
-		render(
-			<GeneralTab
-				draft={ DRAFT }
-				fieldErrors={ { 'general.chunk_size': 'range' } }
-				onChange={ () => {} }
-			/>
-		);
+		// Steps are bounded by time, so a record count would do nothing.
 		expect(
-			screen.getAllByText( 'This value is out of range.' ).length
-		).toBeGreaterThan( 0 );
+			screen.queryByLabelText( 'Chunk size' )
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByText( /Records processed per request/ )
+		).not.toBeInTheDocument();
 	} );
 
 	it( 'renders an empty draft without crashing', () => {
 		render(
 			<GeneralTab draft={ {} } fieldErrors={ {} } onChange={ () => {} } />
 		);
-		expect( screen.getByLabelText( 'Chunk size' ) ).toHaveValue( null );
+		expect(
+			screen.getByText(
+				'No post type has a list that can show a Last import column.'
+			)
+		).toBeInTheDocument();
 	} );
 
 	describe( 'the Last import column (WordPress Task 31)', () => {
@@ -124,7 +104,7 @@ describe( 'GeneralTab', () => {
 			);
 		} );
 
-		it( 'shows nothing for the column without post types', () => {
+		it( 'says so, with no checkboxes, without post types', () => {
 			render(
 				<GeneralTab
 					draft={ DRAFT }
@@ -137,6 +117,21 @@ describe( 'GeneralTab', () => {
 					name: 'Show a Last import column',
 				} )
 			).not.toBeInTheDocument();
+			expect( screen.queryByRole( 'checkbox' ) ).not.toBeInTheDocument();
+		} );
+
+		it( 'shows an inline error under the list', () => {
+			render(
+				<GeneralTab
+					draft={ DRAFT }
+					postTypes={ TYPES }
+					fieldErrors={ { 'general.last_import_columns': 'invalid' } }
+					onChange={ () => {} }
+				/>
+			);
+			expect(
+				screen.getAllByText( 'Enter a valid value.' ).length
+			).toBeGreaterThan( 0 );
 		} );
 	} );
 } );

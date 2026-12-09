@@ -71,12 +71,17 @@ final class BaseEndpointTest extends TestCase
         self::assertArrayHasKey('permission_callback', $calls[0]['args']);
     }
 
-    public function test_check_permission_is_filterable(): void
+    public function test_check_permission_is_manage_options_alone(): void
     {
         $GLOBALS['wp_test_current_user_can'] = true;
-        $GLOBALS['wp_test_filters']['flux-importer/user/can-manage-options'] =
-            static fn (bool $can): bool => false;
+        self::assertTrue($this->makeSubject()->callCheck());
 
+        // Task 24d: the removed filter neither widens nor narrows it.
+        $GLOBALS['wp_test_filters']['flux-importer/user/can-manage-options'] = static fn (bool $can): bool => false;
+        self::assertTrue($this->makeSubject()->callCheck());
+
+        $GLOBALS['wp_test_current_user_can'] = false;
+        $GLOBALS['wp_test_filters']['flux-importer/user/can-manage-options'] = static fn (bool $can): bool => true;
         self::assertFalse($this->makeSubject()->callCheck());
     }
 }

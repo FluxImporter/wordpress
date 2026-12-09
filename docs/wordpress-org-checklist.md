@@ -16,8 +16,8 @@ directory listing point at fluximporter.com/wordpress/):
 - [ ] **Merge the site's WordPress pull requests**: the WordPress page and docs section that replace "coming soon"
   (Task 24b) and "WordPress agent access docs" (fluximporter-site #24). Merging deploys
   https://www.fluximporter.com/wordpress/.
-- [ ] **Set the version and build the zip** as below (`bin/set-version.sh`, then `bin/build-zip.sh && bin/check-zip.sh`
-  on a clean `main`), and submit that zip at https://wordpress.org/plugins/developers/add/ asking for the slug
+- [ ] **Set the version and build the zip** as below (`bin/set-version.sh`, with the `docs/hooks.md` check, then
+  `bin/build-zip.sh && bin/check-zip.sh` on a clean `main`), and submit that zip at https://wordpress.org/plugins/developers/add/ asking for the slug
   `flux-importer`.
 
 ## Before tagging a release
@@ -29,6 +29,9 @@ directory listing point at fluximporter.com/wordpress/):
   must pass.
 - [ ] **Set the version** with `bin/set-version.sh <version>` (the Version header, `FLUX_IMPORTER_VERSION`, readme.txt's
   Stable tag and package.json), add its Changelog entry to readme.txt, and merge that by pull request.
+- [ ] **Check the version `docs/hooks.md` names.** It says the hooks are "stable from 1.0.0" and that the development
+  versions' hooks were removed "before 1.0.0", which is true once the first release is 1.0.0. If the first release
+  has another number, change both to it in the same pull request as the version.
 - [ ] **Push the tag** `v<version>`. `.github/workflows/release.yml` refuses a tag that doesn't match the version, builds
   the zip, runs `bin/check-zip.sh` on it and attaches it to the tag's GitHub release.
 
@@ -91,9 +94,9 @@ directory listing point at fluximporter.com/wordpress/):
 ## Security and the directory's rules
 
 - [x] **Every REST route has a `permission_callback`.** `BaseEndpoint::registerRoute()` is the only caller of
-  `register_rest_route()` and defaults it to `manage_options` (through the `flux-importer/user/can-manage-options`
-  filter). The only `__return_true` callbacks are the two routes that check their own token, so a crontab line or
-  another system can call them without a WordPress login:
+  `register_rest_route()` and defaults it to `manage_options`, the capability the admin screens ask for too; no
+  filter changes it (Task 24d). The only `__return_true` callbacks are the two routes that check their own token, so
+  a crontab line or another system can call them without a WordPress login:
   - the cron endpoint `POST flux-importer/v1/cron`, which needs the `X-Flux-Cron-Token` header (`CronEndpoint`);
   - the schedule trigger `POST flux-importer/v1/schedules/trigger`, which needs a schedule's `X-Flux-Trigger-Token`
     (`TriggerEndpoint`, Task 29).
@@ -187,6 +190,8 @@ wordpress.org's [plugin assets page](https://developer.wordpress.org/plugins/wor
 - **Settings `queue.redis_host`, `queue.redis_port` and `queue.redis_password`** (and the `FLUXIMPORTER_REDIS_*`
   constants) are kept for clean-up only. Nothing queues imports in Redis, so Settings no longer offers them (Task 24
   fix round 1), but Reset and uninstall still remove a password an earlier build saved. Remove them in a later release.
+- **Setting `general.chunk_size`** is kept for clean-up only, the same way (Task 24d). A job's steps are bounded by
+  time (`StepBudget`), so nothing read it; Settings > General no longer offers it. Remove it with the Redis keys.
 
 - The **"How imports work"** link of the Jobs empty state (Task 14) waits for the WordPress docs on fluximporter.com.
 - **`SiteLocked`** (Task 14) is built and tested but not wired: the WordPress plugin has no site-lock route.

@@ -1,7 +1,8 @@
 # Browser end-to-end walk
 
 `run.mjs` drives the plugin through a real WordPress admin in Chromium: the
-Settings screen (chunk size, the range error, AI agent access on the Advanced
+Settings screen (General's Last import column saved and reloaded, and no chunk
+size; the range error on the AI tab's Model; AI agent access on the Advanced
 tab, which is off until turned on, lists the 8 agent tools once on, stays on
 after a reload and is turned off again, at 1280 and 390 px; the AI tab against a
 stubbed provider, reset), then the New import wizard

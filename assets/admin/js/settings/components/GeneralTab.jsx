@@ -1,16 +1,12 @@
-import {
-	CheckboxControl,
-	Panel,
-	PanelBody,
-	PanelRow,
-	TextControl,
-} from '@wordpress/components';
+import { CheckboxControl, Panel, PanelBody } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import { FieldError } from './FieldError.jsx';
 
 /**
- * General tab: the chunk size, and the post types whose lists show a "Last import" column
- * (WordPress Task 31).
+ * General tab: the post types whose lists show a "Last import" column (WordPress Task 31).
+ *
+ * It offers no chunk size (Task 24d): a job's steps are bounded by time, so nothing read
+ * `general.chunk_size`. The key stays in the settings schema, for Reset and uninstall only.
  *
  * @param {Object}   props             Props.
  * @param {Object}   props.draft       Draft values nested by section.
@@ -19,7 +15,6 @@ import { FieldError } from './FieldError.jsx';
  * @param {Function} props.onChange    `( section, name, value )`.
  */
 export function GeneralTab( { draft, postTypes = [], fieldErrors, onChange } ) {
-	const chunkSize = draft?.general?.chunk_size;
 	const columns = draft?.general?.last_import_columns ?? [];
 	const toggle = ( name, on ) =>
 		onChange(
@@ -33,34 +28,10 @@ export function GeneralTab( { draft, postTypes = [], fieldErrors, onChange } ) {
 	return (
 		<Panel>
 			<PanelBody
-				title={ __( 'Import runs', 'flux-importer' ) }
+				title={ __( 'Post lists', 'flux-importer' ) }
 				initialOpen
 			>
-				<PanelRow>
-					<TextControl
-						label={ __( 'Chunk size', 'flux-importer' ) }
-						type="number"
-						min={ 1 }
-						max={ 1000 }
-						value={
-							undefined === chunkSize ? '' : String( chunkSize )
-						}
-						help={ __(
-							'Records processed per request. Lower it if runs pause for time or memory.',
-							'flux-importer'
-						) }
-						onChange={ ( value ) =>
-							onChange( 'general', 'chunk_size', value )
-						}
-					/>
-				</PanelRow>
-				<FieldError code={ fieldErrors[ 'general.chunk_size' ] } />
-			</PanelBody>
-			{ postTypes.length > 0 ? (
-				<PanelBody
-					title={ __( 'Post lists', 'flux-importer' ) }
-					initialOpen
-				>
+				{ postTypes.length > 0 ? (
 					<fieldset className="flux-importer-settings__columns">
 						<legend>
 							{ __(
@@ -83,11 +54,18 @@ export function GeneralTab( { draft, postTypes = [], fieldErrors, onChange } ) {
 							/>
 						) ) }
 					</fieldset>
-					<FieldError
-						code={ fieldErrors[ 'general.last_import_columns' ] }
-					/>
-				</PanelBody>
-			) : null }
+				) : (
+					<p className="description">
+						{ __(
+							'No post type has a list that can show a Last import column.',
+							'flux-importer'
+						) }
+					</p>
+				) }
+				<FieldError
+					code={ fieldErrors[ 'general.last_import_columns' ] }
+				/>
+			</PanelBody>
 		</Panel>
 	);
 }

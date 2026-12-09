@@ -1405,6 +1405,19 @@ if (! function_exists('get_current_screen')) {
     }
 }
 
+if (! function_exists('wp_check_post_lock')) {
+    /**
+     * The user holding the post's edit lock, from `$GLOBALS['wp_test_post_locks']` (post ID => user ID); false when
+     * none does.
+     */
+    function wp_check_post_lock(int|WP_Post $post): int|false
+    {
+        $id = $post instanceof WP_Post ? $post->ID : $post;
+
+        return $GLOBALS['wp_test_post_locks'][$id] ?? false;
+    }
+}
+
 if (! defined('ABSPATH')) {
     define('ABSPATH', '/tmp/wp/');
 }

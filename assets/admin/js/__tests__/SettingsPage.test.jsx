@@ -58,6 +58,21 @@ async function renderPage() {
 	return view;
 }
 
+// General offers no text field since the chunk size went (Task 24d): the AI tab's Model is the
+// field these tests edit.
+async function editModel( value ) {
+	if ( ! screen.queryByLabelText( 'Model' ) ) {
+		await act( async () => {
+			fireEvent.click( screen.getByRole( 'tab', { name: 'AI' } ) );
+		} );
+	}
+	await act( async () => {
+		fireEvent.change( screen.getByLabelText( 'Model' ), {
+			target: { value },
+		} );
+	} );
+}
+
 async function openAdvanced() {
 	await act( async () => {
 		fireEvent.click( screen.getByRole( 'tab', { name: 'Advanced' } ) );
@@ -120,9 +135,7 @@ describe( 'SettingsPage', () => {
 		const save = screen.getByRole( 'button', { name: 'Save settings' } );
 		expect( save ).toBeDisabled();
 
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '2' },
-		} );
+		await editModel( 'gpt-test' );
 		expect( save ).not.toBeDisabled();
 	} );
 
@@ -143,9 +156,7 @@ describe( 'SettingsPage', () => {
 		const hook = mockHook();
 		await renderPage();
 
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '2' },
-		} );
+		await editModel( 'gpt-test' );
 		await act( async () => {
 			fireEvent.click(
 				screen.getByRole( 'button', { name: 'Save settings' } )
@@ -153,7 +164,7 @@ describe( 'SettingsPage', () => {
 		} );
 
 		expect( hook.save ).toHaveBeenCalledWith( {
-			general: { chunk_size: '2' },
+			ai: { model: 'gpt-test' },
 		} );
 		expect(
 			screen.getAllByText( 'Settings saved.' ).length
@@ -166,14 +177,12 @@ describe( 'SettingsPage', () => {
 				code: 'validation_failed',
 				message: 'Settings are not valid',
 				status: 422,
-				data: { errors: { 'general.chunk_size': 'range' } },
+				data: { errors: { 'ai.model': 'range' } },
 			} ),
 		} );
 		await renderPage();
 
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '0' },
-		} );
+		await editModel( 'x' );
 		await act( async () => {
 			fireEvent.click(
 				screen.getByRole( 'button', { name: 'Save settings' } )
@@ -199,9 +208,7 @@ describe( 'SettingsPage', () => {
 		} );
 		await renderPage();
 
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '2' },
-		} );
+		await editModel( 'gpt-test' );
 		await act( async () => {
 			fireEvent.click(
 				screen.getByRole( 'button', { name: 'Save settings' } )
@@ -214,9 +221,7 @@ describe( 'SettingsPage', () => {
 	it( 'resyncs the draft when the hook adopts new values', async () => {
 		const hook = mockHook();
 		const view = await renderPage();
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '2' },
-		} );
+		await editModel( 'gpt-test' );
 		await act( async () => {
 			fireEvent.click(
 				screen.getByRole( 'button', { name: 'Save settings' } )
@@ -226,12 +231,12 @@ describe( 'SettingsPage', () => {
 
 		// The save resolved, so the hook has adopted the server's envelope and the
 		// page renders again with it. That render is what the draft must follow.
-		mockHook( { values: { ...VALUES, general: { chunk_size: 2 } } } );
+		mockHook( { values: { ...VALUES, ai: { model: 'gpt-test' } } } );
 		await act( async () => {
 			view.rerender( <SettingsPage /> );
 		} );
 
-		expect( screen.getByLabelText( 'Chunk size' ) ).toHaveValue( 2 );
+		expect( screen.getByLabelText( 'Model' ) ).toHaveValue( 'gpt-test' );
 		expect(
 			screen.getByRole( 'button', { name: 'Save settings' } )
 		).toBeDisabled();
@@ -241,9 +246,7 @@ describe( 'SettingsPage', () => {
 		mockHook( { save: jest.fn( () => new Promise( () => {} ) ) } );
 		await renderPage();
 
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '2' },
-		} );
+		await editModel( 'gpt-test' );
 		await act( async () => {
 			fireEvent.click(
 				screen.getByRole( 'button', { name: 'Save settings' } )
@@ -262,14 +265,12 @@ describe( 'SettingsPage', () => {
 				code: 'validation_failed',
 				message: 'Settings are not valid',
 				status: 422,
-				data: { errors: { 'general.chunk_size': 'range' } },
+				data: { errors: { 'ai.model': 'range' } },
 			} ),
 		} );
 		await renderPage();
 
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '0' },
-		} );
+		await editModel( 'x' );
 		await act( async () => {
 			fireEvent.click(
 				screen.getByRole( 'button', { name: 'Save settings' } )
@@ -279,11 +280,7 @@ describe( 'SettingsPage', () => {
 			screen.getAllByText( 'This value is out of range.' ).length
 		).toBeGreaterThan( 0 );
 
-		await act( async () => {
-			fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-				target: { value: '5' },
-			} );
-		} );
+		await editModel( 'gpt-test' );
 
 		// The a11y live region keeps whatever the Notice last spoke, so ignore it:
 		// the assertion is about the message under the field, which is gone.
@@ -305,9 +302,7 @@ describe( 'SettingsPage', () => {
 		} );
 		await renderPage();
 
-		fireEvent.change( screen.getByLabelText( 'Chunk size' ), {
-			target: { value: '2' },
-		} );
+		await editModel( 'gpt-test' );
 		await act( async () => {
 			fireEvent.click(
 				screen.getByRole( 'button', { name: 'Save settings' } )

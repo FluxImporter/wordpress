@@ -156,9 +156,10 @@ final class Missing
             $p,
             $maxPercent,
         );
+        // EmDash's sentence ends "(with force: true for an unchanged URL source)". A WordPress job reads the source's
+        // last fetch and never fetches, so there is no force to add (Task 24d; `template-format.md` §3).
         $how = sprintf(
-            'Check the feed, then import it again with the job option missing: { maxPercent: %d } to apply it (with '
-            . 'force: true for an unchanged URL source).',
+            'Check the feed, then import it again with the job option missing: { maxPercent: %d } to apply it.',
             $p,
         );
 

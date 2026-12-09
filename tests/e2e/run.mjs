@@ -241,8 +241,8 @@ try {
 	} );
 
 	// ------------------------------------------------------------------ settings
-	// Chunk size drops to 2 here so the three-record job below has to split into two
-	// chunks; that is the proof the setting reaches the job.
+	// General offers the Last import column and no chunk size (Task 24d: a job's steps are bounded by
+	// time, so a record count did nothing). The range error is the AI tab's Model, at most 128 characters.
 	await step( page, 'settings-page-renders', async () => {
 		await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
 			waitUntil: 'networkidle',
@@ -250,18 +250,27 @@ try {
 		await settingsApp().waitFor( { timeout: 20000 } );
 		await page.waitForTimeout( 2000 );
 		await shot( page, 'settings-general' );
-		const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
 		// Scoped to the app: "Settings" appears all over wp-admin, so matching the whole
 		// body would pass on a page where the app never mounted.
 		const generalTab = settingsApp().getByRole( 'tab', { name: 'General' } );
 		if ( ( await generalTab.count() ) === 0 ) {
 			throw new Error( 'no General tab' );
 		}
-		return `chunk size shows ${ value }`;
+		const columns = settingsApp().getByRole( 'group', { name: 'Show a Last import column' } );
+		if ( ( await columns.getByRole( 'checkbox', { name: 'Pages' } ).count() ) !== 1 ) {
+			throw new Error( 'no Pages checkbox under Show a Last import column' );
+		}
+		const t = await settingsApp().innerText();
+		if ( /Chunk size|Records processed per request/i.test( t ) ) {
+			throw new Error( 'the General tab still offers a chunk size' );
+		}
+		return 'General shows the Last import column and no chunk size';
 	} );
 
 	await step( page, 'settings-rejects-out-of-range', async () => {
-		await settingsApp().getByLabel( 'Chunk size' ).fill( '0' );
+		await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
+		await page.waitForTimeout( 800 );
+		await settingsApp().getByLabel( 'Model' ).fill( 'x'.repeat( 129 ) );
 		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
 		await page.waitForTimeout( 2500 );
 		await shot( page, 'settings-range-error' );
@@ -272,8 +281,14 @@ try {
 		return 'inline error shown';
 	} );
 
-	await step( page, 'settings-save-chunk-size-2', async () => {
-		await settingsApp().getByLabel( 'Chunk size' ).fill( '2' );
+	await step( page, 'settings-save-last-import-pages', async () => {
+		await settingsApp().getByLabel( 'Model' ).fill( '' );
+		await settingsApp().getByRole( 'tab', { name: 'General' } ).click();
+		await page.waitForTimeout( 800 );
+		const pages = settingsApp()
+			.getByRole( 'group', { name: 'Show a Last import column' } )
+			.getByRole( 'checkbox', { name: 'Pages' } );
+		await pages.check();
 		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
 		await page.waitForTimeout( 2500 );
 		await shot( page, 'settings-saved' );
@@ -291,10 +306,16 @@ try {
 		await page.reload( { waitUntil: 'networkidle' } );
 		await settingsApp().waitFor( { timeout: 20000 } );
 		await page.waitForTimeout( 2000 );
-		const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
-		if ( value !== '2' ) {
-			throw new Error( `chunk size did not persist: got "${ value }"` );
+		const pages = settingsApp()
+			.getByRole( 'group', { name: 'Show a Last import column' } )
+			.getByRole( 'checkbox', { name: 'Pages' } );
+		if ( ! ( await pages.isChecked() ) ) {
+			throw new Error( 'Pages did not stay ticked' );
 		}
+		// Back as it was: a later step turns the column on for posts itself.
+		await pages.uncheck();
+		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
+		await settingsApp().getByText( 'Settings saved.' ).first().waitFor( { timeout: 10000 } );
 		await settingsApp().getByRole( 'tab', { name: 'Advanced' } ).click();
 		await page.waitForTimeout( 800 );
 		await shot( page, 'settings-advanced' );
@@ -303,7 +324,7 @@ try {
 		if ( ! /Let AI agents use the import tools/.test( t ) || ! /Reset to defaults/.test( t ) || /Redis/i.test( t ) ) {
 			throw new Error( 'advanced tab incomplete: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
 		}
-		return 'chunk size 2 persisted; Advanced tab renders';
+		return 'Pages persisted (then unticked); Advanced tab renders';
 	} );
 
 	// Task 19 fix round 1 (Ruling 64): agent access is off until an administrator turns it on; on, the tab lists
@@ -4053,9 +4074,16 @@ try {
 		await settingsApp().waitFor( { timeout: 20000 } );
 		await page.waitForTimeout( 2000 );
 		await shot( page, 'settings-after-reset' );
-		const value = await settingsApp().getByLabel( 'Chunk size' ).inputValue();
-		if ( value !== '50' ) {
-			throw new Error( `chunk size after reset: got "${ value }", expected 50` );
+		const posts = settingsApp()
+			.getByRole( 'group', { name: 'Show a Last import column' } )
+			.getByRole( 'checkbox', { name: 'Posts' } );
+		if ( await posts.isChecked() ) {
+			throw new Error( 'Posts is still ticked after reset' );
+		}
+		// The hidden chunk size (Task 24d) is reset with the rest.
+		const general = ( await rest( 'GET', 'settings' ) ).body?.data?.values?.general;
+		if ( 50 !== general?.chunk_size || 0 !== general?.last_import_columns?.length ) {
+			throw new Error( 'general after reset: ' + JSON.stringify( general ) );
 		}
 		return 'defaults restored';
 	} );
