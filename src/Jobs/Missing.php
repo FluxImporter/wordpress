@@ -600,7 +600,7 @@ final class Missing
             $this->records->put($jobId, $seq, $row);
             return $row;
         }
-        if (self::lockedBy($id) > 0) {
+        if (EditLock::holder($id) > 0) {
             $row = new RecordRow(RecordRow::LOCKED, $key, $id, $action, [], [
                 ['code' => 'locked', 'message' => self::LOCKED_MESSAGE],
             ]);
@@ -784,16 +784,5 @@ final class Missing
     private static function trashOn(): bool
     {
         return ! defined('EMPTY_TRASH_DAYS') || 0 !== (int) EMPTY_TRASH_DAYS;
-    }
-
-    /**
-     * The user holding the post's edit lock, or 0.
-     */
-    private static function lockedBy(int $id): int
-    {
-        require_once ABSPATH . 'wp-admin/includes/post.php';
-        $user = wp_check_post_lock($id);
-
-        return false === $user ? 0 : (int) $user;
     }
 }
