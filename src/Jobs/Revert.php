@@ -112,7 +112,7 @@ final class Revert
             // A delete the killed step began: what it changed is no edit since (spec R9).
             return $this->delete($row, $job, $t, $mark);
         }
-        if ('post' === $entity && self::lockedBy($id) > 0) {
+        if ('post' === $entity && EditLock::holder($id) > 0) {
             return new RecordRow(RecordRow::LOCKED, $key, $id, $action, [], [[
                 'code' => 'locked',
                 'message' => 'Another user is editing it; it is kept',
@@ -640,17 +640,6 @@ final class Revert
         }
 
         return get_post($id) instanceof WP_Post ? 'trash' : 'delete';
-    }
-
-    /**
-     * The user who holds the post's edit lock, other than the current one; 0 when none does.
-     */
-    private static function lockedBy(int $id): int
-    {
-        require_once ABSPATH . 'wp-admin/includes/post.php';
-        $user = wp_check_post_lock($id);
-
-        return false === $user ? 0 : (int) $user;
     }
 
     /**

@@ -56,6 +56,7 @@ use Throwable;
  * dry run into its real run. A dry run plans every record and writes nothing.
  *
  * @phpstan-import-type Row from Journal
+ * @phpstan-import-type Decision from RecordPlanner
  * @phpstan-type CreateOptions array{
  *     dryRun?: bool,
  *     publish?: bool,
@@ -1337,23 +1338,10 @@ final class JobRunner
         }
         $parents = $this->plannedParents($job, $template, $seq);
         $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish'], $parents);
-        $locked = 'post' === $entity && 'update' === $plan['action'] && null !== $plan['entityId']
-            && self::lockedBy($plan['entityId']) > 0;
-        if ($locked) {
-            // Task 24d (EmDash's `isLocked` check, `engine/batch.ts`): someone has the post open in the editor, so it
-            // isn't written, before any download. A dry run says the same, so its plan matches what the run will do.
-            if (! $job['dryRun']) {
-                Owner::drop($entity, $plan['entityId'], $owner);
-            }
-            return $this->saved($id, $seq, new RecordRow(
-                RecordRow::LOCKED,
-                $mapped->key,
-                $plan['entityId'],
-                $plan['action'],
-                [],
-                [['code' => 'locked', 'message' => self::LOCKED_MESSAGE]],
-                array_merge($mapped->warnings, $plan['warnings']),
-            ), 'locked');
+        // Task 24d (EmDash's `isLocked`, `engine/batch.ts`): checked before any download, so a locked post costs none.
+        $locked = $this->locked($job, $entity, $owner, $mapped, $plan, $seq);
+        if (null !== $locked) {
+            return $locked;
         }
         if (! $job['dryRun'] && null !== $media && in_array($plan['action'], ['create', 'update'], true)) {
             // The provisional plan writes: download what waits, then plan again with the attachments (EmDash's
@@ -1377,6 +1365,13 @@ final class JobRunner
             }
             if ($again) {
                 $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish'], $parents);
+                // Task 24d fix round 1: and again on the plan the run writes, as EmDash's write refuses a locked entry
+                // (`engine/batch.ts`). A download takes time, in which someone may open the post, and a create may
+                // have become an update of a post written meanwhile.
+                $locked = $this->locked($job, $entity, $owner, $mapped, $plan, $seq);
+                if (null !== $locked) {
+                    return $locked;
+                }
             }
         }
         $warnings = array_merge($mapped->warnings, $plan['warnings']);
@@ -1709,23 +1704,44 @@ final class JobRunner
     }
 
     /**
+     * The `locked` row's counter when the plan would update a post someone else has open in the editor, after saving
+     * that row; null when it wouldn't (Task 24d). The dry run says the same, so its plan matches what the run will do;
+     * a real run takes the stamp of another owner away, as for any record it doesn't write.
+     *
+     * @param array<string, mixed> $job
+     * @param Decision             $plan
+     */
+    private function locked(
+        array $job,
+        string $entity,
+        ?string $owner,
+        MappedRecord $mapped,
+        array $plan,
+        int $seq
+    ): ?string {
+        $post = $plan['entityId'];
+        if ('post' !== $entity || 'update' !== $plan['action'] || null === $post || 0 === EditLock::holder($post)) {
+            return null;
+        }
+        if (! $job['dryRun']) {
+            Owner::drop($entity, $post, $owner);
+        }
+
+        return $this->saved((int) $job['id'], $seq, new RecordRow(
+            RecordRow::LOCKED,
+            $mapped->key,
+            $post,
+            $plan['action'],
+            [],
+            [['code' => 'locked', 'message' => self::LOCKED_MESSAGE]],
+            array_merge($mapped->warnings, $plan['warnings']),
+        ), 'locked');
+    }
+
+    /**
      * Writes the record's row and returns `$counter`; when the database refuses the row, the record fails with
      * `record_not_saved` instead, so the counters never count a record its row doesn't show.
      */
-    /**
-     * The user who holds the post's edit lock, other than the current one (`wp_check_post_lock()`, as EmDash's lock
-     * reader skips the job's own user); 0 when none does. A run with no user, from WP-Cron, sees every lock.
-     */
-    private static function lockedBy(int $id): int
-    {
-        if (! function_exists('wp_check_post_lock')) {
-            require_once ABSPATH . 'wp-admin/includes/post.php';
-        }
-        $user = wp_check_post_lock($id);
-
-        return false === $user ? 0 : (int) $user;
-    }
-
     private function saved(int $id, int $seq, RecordRow $row, string $counter): string
     {
         if ($this->records->put($id, $seq, $row)) {

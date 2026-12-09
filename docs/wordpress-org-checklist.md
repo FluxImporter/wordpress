@@ -192,6 +192,11 @@ wordpress.org's [plugin assets page](https://developer.wordpress.org/plugins/wor
   fix round 1), but Reset and uninstall still remove a password an earlier build saved. Remove them in a later release.
 - **Setting `general.chunk_size`** is kept for clean-up only, the same way (Task 24d). A job's steps are bounded by
   time (`StepBudget`), so nothing read it; Settings > General no longer offers it. Remove it with the Redis keys.
+- **The edit lock is read, not held** (Task 24d). An import checks `wp_check_post_lock()` on its plan before any
+  download and again on the plan it writes, then writes at once. Someone who opens the post in the moments between
+  that last check and `wp_update_post()` isn't seen; WordPress has no lock the import could take. An image downloaded
+  for a record that is then `locked` stays in the Media Library, and the next run reuses it instead of downloading it
+  again.
 
 - The **"How imports work"** link of the Jobs empty state (Task 14) waits for the WordPress docs on fluximporter.com.
 - **`SiteLocked`** (Task 14) is built and tested but not wired: the WordPress plugin has no site-lock route.
