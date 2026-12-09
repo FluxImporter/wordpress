@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Plugin Name:       Flux Importer
  * Plugin URI:        https://www.fluximporter.com/wordpress/
  * Description:       Import data from APIs, files and more into WordPress posts, users and terms.
- * Version:           0.1.0
+ * Version:           1.0.0
  * Requires at least: 6.5
  * Requires PHP:      8.1
  * Author:            Flux Importer
@@ -21,7 +21,7 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
-define('FLUX_IMPORTER_VERSION', '0.1.0');
+define('FLUX_IMPORTER_VERSION', '1.0.0');
 define('FLUX_IMPORTER_DB_VERSION', 19);
 define('FLUX_IMPORTER_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('FLUX_IMPORTER_PLUGIN_URL', plugin_dir_url(__FILE__));

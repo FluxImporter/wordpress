@@ -67,6 +67,8 @@ final class OwnersEndpoint extends BaseEndpoint
                 'meta_query' => $meta,
                 'fields' => 'ids',
                 'numberposts' => 1,
+                // Looked up by the owner meta, so other plugins' query filters must not hide or add rows.
+                // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters
                 'suppress_filters' => true,
                 'no_found_rows' => true,
             ]);
