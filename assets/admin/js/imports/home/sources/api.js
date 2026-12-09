@@ -103,13 +103,32 @@ export const setSecret = ( name, value ) =>
 	} );
 
 /**
- * Deletes a credential: `DELETE credentials/{name}`.
+ * Adds or replaces a credential: `PUT credentials/{name}` with `{header, value}` (a header a URL
+ * source sends) or `{kind: "secret", value}`. Write-only: the answer has no value.
  *
  * @param {string} name The credential's name.
- * @return {Promise<Object>} The answer.
+ * @param {Object} body `{header, value}` or `{kind: 'secret', value}`.
+ * @return {Promise<Object>} The credential, without its value.
  */
-export const deleteCredential = ( name ) =>
+export const setCredential = ( name, body ) =>
 	apiFetch( {
 		path: `${ NAMESPACE }/credentials/${ encodeURIComponent( name ) }`,
+		method: 'PUT',
+		data: body,
+	} );
+
+/**
+ * Deletes a credential: `DELETE credentials/{name}`. The route refuses one a source still uses
+ * (`credential_in_use`) unless `force` is set, which the Sources tab sets once it has named them.
+ *
+ * @param {string}  name    The credential's name.
+ * @param {boolean} [force] Delete it though sources use it.
+ * @return {Promise<Object>} The answer.
+ */
+export const deleteCredential = ( name, force = false ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/credentials/${ encodeURIComponent( name ) }${
+			force ? '?force=true' : ''
+		}`,
 		method: 'DELETE',
 	} );

@@ -16,6 +16,10 @@ use WP_REST_Response;
  * `flux-importer/v1/credentials` (spec U4-U6; EmDash `credentials/*`, `plugin/routes.ts:822-847`): list, set and
  * delete named credentials. Write-only: no answer carries a value. The list adds how many sources use each, and
  * `needsValue` when a stored value can no longer be decrypted.
+ *
+ * Deleting a credential a source still uses is refused with `credential_in_use` (409) naming those sources, unless
+ * the request sets `force`: the Sources tab names them first and then sends `force`, as EmDash's dialog warns before
+ * its delete. Their fetches fail with CREDENTIAL_MISSING until the credential is set again.
  */
 final class CredentialsEndpoint extends BaseEndpoint
 {
@@ -37,19 +41,9 @@ final class CredentialsEndpoint extends BaseEndpoint
 
     public function list(): WP_REST_Response
     {
-        $uses = [];
-        foreach ($this->sources->all() as $row) {
-            $names = is_string($row['credential']) ? [$row['credential']] : [];
-            $map = $row['config']['credentials'] ?? null;
-            foreach (is_array($map) ? $map : [] as $name) {
-                $names[] = (string) $name;
-            }
-            foreach (array_unique($names) as $name) {
-                $uses[$name] = ($uses[$name] ?? 0) + 1;
-            }
-        }
+        $users = $this->users();
         $items = array_map(
-            static fn (array $info): array => $info + ['sources' => $uses[$info['name']] ?? 0],
+            static fn (array $info): array => $info + ['sources' => count($users[$info['name']] ?? [])],
             $this->credentials->list(),
         );
 
@@ -94,10 +88,42 @@ final class CredentialsEndpoint extends BaseEndpoint
     public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $name = $this->routeParam($request, 'name');
-        if (! $this->credentials->delete($name)) {
+        if (! $this->credentials->has($name)) {
             return $this->error('credential_not_found', sprintf('Credential "%s" not found', $name), 404);
         }
+        $users = $this->users()[$name] ?? [];
+        $force = $request->get_param('force');
+        if ([] !== $users && ! rest_sanitize_boolean(is_scalar($force) ? (string) $force : '')) {
+            return $this->error('credential_in_use', sprintf(
+                'Sources use this credential: %s. Their fetches fail until it is set again; send force to delete it',
+                implode(', ', $users),
+            ), 409, ['sources' => $users]);
+        }
+        $this->credentials->delete($name);
 
         return new WP_REST_Response(['deleted' => true]);
+    }
+
+    /**
+     * The names of the sources that use each credential: a URL source's `credential`, a provider's source's
+     * `config.credentials` (EmDash `credentialsOf`).
+     *
+     * @return array<string, list<string>>
+     */
+    private function users(): array
+    {
+        $users = [];
+        foreach ($this->sources->all() as $row) {
+            $names = is_string($row['credential']) ? [$row['credential']] : [];
+            $map = $row['config']['credentials'] ?? null;
+            foreach (is_array($map) ? $map : [] as $name) {
+                $names[] = (string) $name;
+            }
+            foreach (array_unique($names) as $name) {
+                $users[$name][] = (string) $row['name'];
+            }
+        }
+
+        return $users;
     }
 }

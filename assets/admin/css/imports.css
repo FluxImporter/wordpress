@@ -422,6 +422,20 @@
 	white-space: nowrap;
 }
 
+/* A second list on a tab, under the first: the Sources tab's credentials. */
+.flux-imports-section {
+	margin-top: 32px;
+}
+
+.flux-imports-section__title {
+	margin: 0 0 4px;
+	font-size: 16px;
+}
+
+.flux-imports-section > .description {
+	margin: 0 0 12px;
+}
+
 .flux-imports-sources__actions .components-button + .components-button {
 	margin-inline-start: 8px;
 }
@@ -960,6 +974,13 @@
 	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 	gap: 12px 16px;
 	align-items: start;
+}
+
+/* Update only these fields: a box per mapped field, scrolling when long. */
+.flux-wizard-options__fields {
+	gap: 8px;
+	max-height: 24rem;
+	overflow-y: auto;
 }
 
 .flux-wizard-chosen,

@@ -90,7 +90,14 @@ credential. The table shows "E2E files · host · path" (1280 and 782 px), and E
 password as Saved with Replace, never its value (782 px). In the wizard's Saved tab it uses the source:
 the format proposed from the path's extension waits for "Yes, it is CSV" (Next: Map is held by "Confirm
 the format"), then Next reaches Map, at 1280 and 782 px with no sideways scroll. The source and its
-credential are deleted at the end. It then schedules the walk's template on a new source
+credential are deleted at the end. It then adds a header credential under the Sources tab's
+Credentials (Task 24c; the value typed into a password input, and found nowhere on the page or in the route's
+answer afterwards), adds a URL source that sends it and fetches it: `/?flux_e2e_keyed=<prefix>` in the feed mu-plugin
+answers 401 without the header. The wizard imports that source with Create missing terms ticked in the Categories
+row's Details, and the record's category, which the site lacks, is created and set on the post (Sources tab and
+Details at 1280 and 782 px). Replace sends a new value (the feed then wants only it, and Fetch now works); Delete
+names the source that uses it, and the sources' table then reads "<name> (missing)". The posts, the category, the
+source and the credential are deleted at the end. It then schedules the walk's template on a new source
 through the Schedules tab's New schedule dialog (daily at 06:00 UTC, as drafts),
 checks the route and the table show it, pauses it with its Active switch and
 deletes it through its menu. It then schedules the walk's feed with two addresses under Notifications and

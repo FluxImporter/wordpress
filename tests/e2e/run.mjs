@@ -2142,6 +2142,195 @@ try {
 		}
 	} );
 
+	// ------------------------------------------- credentials and the Map step's settings (Task 24c)
+	// The Sources tab's Credentials: a header credential added in its dialog (the value never on the page nor in an
+	// answer), then a URL source that sends it, fetched (the e2e feed answers 401 without the header). The wizard
+	// imports that source with Create missing terms ticked in the Categories row's Details, so the record's category,
+	// which the site lacks, is created. Replace sends the new value (the feed then wants only it); Delete names the
+	// source that uses it, and the sources' table then says the credential is missing. Pictures at 1280 and 782 px.
+	await step( page, 'credentials-and-term-settings', async () => {
+		const stamp = Date.now();
+		const prefix = `walk-key-${ stamp }`;
+		const credential = `e2e-key-${ stamp }`;
+		const sourceName = `E2E Keyed Feed ${ stamp }`;
+		const category = `E2E Keyed ${ prefix }`;
+		// Test values only, never printed: the walk checks they are nowhere on the page or in an answer.
+		const values = [ `k1-${ crypto.randomUUID() }`, `k2-${ crypto.randomUUID() }` ];
+		const widths = [ 1280, 782 ];
+		let postIds = [];
+		let termId = null;
+		const sourcesTab = async () => {
+			await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=sources`, { waitUntil: 'networkidle' } );
+			await importsApp().getByRole( 'region', { name: 'Credentials' } ).getByRole( 'table' )
+				.or( importsApp().getByText( 'No credentials yet' ) )
+				.waitFor( { timeout: 20000 } );
+		};
+		const section = () => importsApp().getByRole( 'region', { name: 'Credentials' } );
+		const expectKey = async ( value ) => {
+			const set = await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&key=${ value }` );
+			if ( 'set' !== ( await set.text() ) ) {
+				throw new Error( 'the keyed feed was not set: copy tests/e2e/mu-plugins/flux-e2e-feed.php to wp-content/mu-plugins/' );
+			}
+		};
+		const noValue = async ( where ) => {
+			const html = await page.content();
+			const listed = JSON.stringify( ( await rest( 'GET', 'credentials' ) ).body );
+			if ( values.some( ( v ) => html.includes( v ) || listed.includes( v ) ) ) {
+				throw new Error( `a credential's value shows ${ where }` );
+			}
+		};
+		const fetchNow = async ( said ) => {
+			const row = importsApp().getByRole( 'row' ).filter( { hasText: sourceName } );
+			await row.getByRole( 'button', { name: `Fetch ${ sourceName } now` } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: said } ).waitFor( { timeout: 60000 } );
+		};
+		const pictures = async ( name, target ) => {
+			for ( const width of widths ) {
+				await page.setViewportSize( { width, height: 900 } );
+				await page.waitForTimeout( 400 );
+				await target().scrollIntoViewIfNeeded();
+				await noSideways( `${ name } at ${ width } px` );
+				await shot( page, `${ name }-${ width }` );
+			}
+			await page.setViewportSize( { width: 1280, height: 900 } );
+		};
+		try {
+			await expectKey( values[ 0 ] );
+			const bare = await page.request.get( `${ BASE }/?flux_e2e_keyed=${ prefix }` );
+			if ( 401 !== bare.status() ) {
+				throw new Error( `the keyed feed answered ${ bare.status() } without its header` );
+			}
+
+			await sourcesTab();
+			await section().getByRole( 'button', { name: 'Add a credential' } ).click();
+			const add = page.getByRole( 'dialog', { name: 'Add a credential' } );
+			await add.getByLabel( 'Name', { exact: true } ).fill( credential );
+			await add.getByLabel( 'Header', { exact: true } ).fill( 'X-Flux-E2e-Key' );
+			await add.getByLabel( 'Value' ).fill( values[ 0 ] );
+			if ( 'password' !== ( await add.getByLabel( 'Value' ).getAttribute( 'type' ) ) ) {
+				throw new Error( 'the value is typed into a visible input' );
+			}
+			await page.waitForTimeout( 400 );
+			await shot( page, 'credentials-add-dialog' );
+			await add.getByRole( 'button', { name: 'Save credential' } ).click();
+			await section().getByRole( 'status' ).filter( { hasText: `Saved the credential ${ credential }.` } )
+				.waitFor( { timeout: 10000 } );
+			await add.waitFor( { state: 'detached', timeout: 5000 } );
+			await noValue( 'after it was added' );
+
+			await importsApp().getByRole( 'button', { name: 'Add a source' } ).click();
+			const dialog = page.getByRole( 'dialog', { name: 'Add a source' } );
+			await dialog.getByLabel( 'Name' ).fill( sourceName );
+			await dialog.getByLabel( 'Address' ).fill( `${ FEED_BASE }/?flux_e2e_keyed=${ prefix }` );
+			await dialog.getByLabel( 'Credential' ).selectOption( credential );
+			await dialog.getByRole( 'button', { name: 'Save' } ).click();
+			await importsApp().getByRole( 'status' ).filter( { hasText: `Saved ${ sourceName }.` } ).waitFor( { timeout: 10000 } );
+			await fetchNow( `Fetched ${ sourceName }: new content.` );
+			await section().getByText( 'Used by 1 source' ).waitFor( { timeout: 10000 } );
+			await pictures( 'credentials', section );
+
+			await wizard();
+			await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+			await importsApp().getByRole( 'tab', { name: 'Saved source' } ).click();
+			await importsApp().getByRole( 'button', { name: `Use ${ sourceName }` } ).click();
+			await importsApp().getByRole( 'cell', { name: 'category', exact: true } ).waitFor( { timeout: 30000 } );
+			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+			const picked = await importsApp().getByLabel( 'Value for Categories' ).inputValue();
+			if ( 'category' !== picked ) {
+				throw new Error( `name matching mapped Categories to "${ picked }"` );
+			}
+			await importsApp().getByRole( 'button', { name: 'Categories', exact: true } ).click();
+			const details = importsApp().getByRole( 'region', { name: 'Details: Categories' } );
+			await details.getByLabel( 'Create missing terms' ).check();
+			await pictures( 'map-term-settings', () => details );
+			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+			await importsApp().getByText( /^Dry run of 1 record\./ ).waitFor( { timeout: 60000 } );
+			await importsApp().getByRole( 'button', { name: 'Run import' } ).click();
+			await importsApp().getByText( 'Import complete.' ).waitFor( { timeout: 60000 } );
+
+			const made = await page.evaluate(
+				async ( [ search, name ] ) => {
+					const { restUrl, restNonce } = window.__fluxRest();
+					const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+					const get = async ( r ) =>
+						( await fetch( core + r, { headers: { 'X-WP-Nonce': restNonce } } ) ).json();
+					const terms = await get( `categories?search=${ encodeURIComponent( search ) }` );
+					const posts = await get( `posts?search=${ encodeURIComponent( search ) }&per_page=10` );
+					return {
+						term: terms.find( ( t ) => t.name === name ) ?? null,
+						posts: posts.map( ( p ) => ( { id: p.id, categories: p.categories } ) ),
+					};
+				},
+				[ prefix, category ]
+			);
+			termId = made.term?.id ?? null;
+			postIds = made.posts.map( ( p ) => p.id );
+			if ( null === termId ) {
+				throw new Error( `the category "${ category }" was not created` );
+			}
+			if ( 1 !== made.posts.length || ! made.posts[ 0 ].categories.includes( termId ) ) {
+				throw new Error( `the imported posts are ${ JSON.stringify( made.posts ) }, the new category ${ termId }` );
+			}
+
+			// Replace: the feed now wants the second value only, so a fetch that works sent it.
+			await expectKey( values[ 1 ] );
+			await sourcesTab();
+			await section().getByRole( 'button', { name: `Replace the credential ${ credential }` } ).click();
+			const replace = page.getByRole( 'dialog', { name: `Replace the credential ${ credential }` } );
+			if ( '' !== ( await replace.getByLabel( 'Value' ).inputValue() ) ) {
+				throw new Error( 'Replace shows a value' );
+			}
+			await replace.getByLabel( 'Value' ).fill( values[ 1 ] );
+			await replace.getByRole( 'button', { name: 'Save credential' } ).click();
+			await section().getByRole( 'status' ).filter( { hasText: `Saved the credential ${ credential }.` } )
+				.waitFor( { timeout: 10000 } );
+			await fetchNow( `Fetched ${ sourceName }: no change since the last fetch.` );
+			await noValue( 'after it was replaced' );
+
+			await section().getByRole( 'button', { name: `Delete the credential ${ credential }` } ).click();
+			const remove = page.getByRole( 'dialog', { name: `Delete the credential ${ credential }` } );
+			await remove.getByText( `Sources that use it: ${ sourceName }.`, { exact: false } ).waitFor( { timeout: 5000 } );
+			await page.waitForTimeout( 400 );
+			await shot( page, 'credentials-delete-dialog' );
+			await remove.getByRole( 'button', { name: 'Delete' } ).click();
+			await section().getByRole( 'status' ).filter( { hasText: `Deleted the credential ${ credential }.` } )
+				.waitFor( { timeout: 10000 } );
+			await importsApp().getByRole( 'row' ).filter( { hasText: sourceName } )
+				.getByText( `${ credential } (missing)` ).waitFor( { timeout: 10000 } );
+			const left = ( await rest( 'GET', 'credentials' ) ).body.items.map( ( c ) => c.name );
+			if ( left.includes( credential ) ) {
+				throw new Error( 'the route still lists the deleted credential' );
+			}
+			return `added ${ credential } (never shown), fetched "${ sourceName }" with it, imported 1 post into the new category "${ category }" with Create missing terms, replaced it (the fetch sent the new value) and deleted it (the source named, then shown as missing)`;
+		} finally {
+			await page.setViewportSize( { width: 1500, height: 1100 } );
+			await page.request.get( `${ BASE }/?flux_e2e_feed_set=${ prefix }&keys=&delete=1` );
+			const saved = await rest( 'GET', 'sources' );
+			for ( const item of ( saved.body?.items ?? [] ).filter( ( i ) => i.name === sourceName ) ) {
+				await rest( 'DELETE', `sources/${ item.id }` );
+			}
+			const kept = await rest( 'GET', 'credentials' );
+			if ( ( kept.body?.items ?? [] ).some( ( c ) => c.name === credential ) ) {
+				await rest( 'DELETE', `credentials/${ credential }?force=true` );
+			}
+			await page.evaluate(
+				async ( [ ids, term ] ) => {
+					const { restUrl, restNonce } = window.__fluxRest();
+					const core = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+					const headers = { 'X-WP-Nonce': restNonce };
+					for ( const id of ids ) {
+						await fetch( `${ core }posts/${ id }?force=true`, { method: 'DELETE', headers } );
+					}
+					if ( null !== term ) {
+						await fetch( `${ core }categories/${ term }?force=true`, { method: 'DELETE', headers } );
+					}
+				},
+				[ postIds, termId ]
+			);
+		}
+	} );
+
 	// ---------------------------------------------------------- create a schedule
 	// The walk's template on a source saved through the route, scheduled through the Schedules
 	// tab's dialog: daily at 06:00 UTC, so no tick is due while the walk runs. It is paused with
