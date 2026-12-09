@@ -4,7 +4,9 @@ jest.mock( '@wordpress/api-fetch', () => ( {
 } ) );
 
 import apiFetch from '@wordpress/api-fetch';
+import { axe, toHaveNoViolations } from 'jest-axe';
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -12,6 +14,16 @@ import {
 	within,
 } from '@testing-library/react';
 import { SourcesTab } from '../SourcesTab.jsx';
+
+expect.extend( toHaveNoViolations );
+
+async function audit( node ) {
+	let results;
+	await act( async () => {
+		results = await axe( node );
+	} );
+	return results;
+}
 
 /** A value that must never be on the page once it is sent. */
 const VALUE = 'sk_live_n3ver-shown';
@@ -339,5 +351,97 @@ describe( 'Credentials', () => {
 				)
 			).toEqual( [ 'No credential', 'shop-key (X-Api-Key)' ] )
 		);
+	} );
+
+	it( 'shows the in-use warning the route answers when the tab did not know, then forces the delete', async () => {
+		let refused = false;
+		const writes = answer( {
+			'DELETE credentials/sftp-key': () => {
+				if ( refused ) {
+					return Promise.reject( { code: 'unexpected' } );
+				}
+				refused = true;
+				return Promise.reject( {
+					code: 'credential_in_use',
+					message:
+						'Sources use this credential: Night SFTP. …; send force to delete it',
+					data: { status: 409, sources: [ 'Night SFTP' ] },
+				} );
+			},
+			'DELETE credentials/sftp-key?force=true': () =>
+				Promise.resolve( { deleted: true } ),
+		} );
+		const list = ready( [ FEED ] );
+		render( <SourcesTab list={ list } /> );
+		const region = await section();
+		fireEvent.click(
+			within( region ).getByRole( 'button', {
+				name: 'Delete the credential sftp-key',
+			} )
+		);
+		const dialog = screen.getByRole( 'dialog' );
+		expect(
+			within( dialog ).getByText( 'No source uses it.' )
+		).toBeInTheDocument();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+		expect(
+			await within( dialog ).findByText(
+				'Sources that use it: Night SFTP. Their fetches will fail until the credential is set again, and schedules that read them will pause.'
+			)
+		).toBeInTheDocument();
+		// No API wording, and the sources are read again.
+		expect( within( dialog ).queryByText( /send force/ ) ).toBeNull();
+		expect( list.refresh ).toHaveBeenCalled();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+		await within( region ).findByText( 'Deleted the credential sftp-key.' );
+		expect( writes.map( ( w ) => w.key ) ).toEqual( [
+			'DELETE credentials/sftp-key',
+			'DELETE credentials/sftp-key?force=true',
+		] );
+	} );
+
+	it( 'has no axe violations with rows and in both dialogs', async () => {
+		answer();
+		const { container } = render(
+			<SourcesTab list={ ready( [ FEED, FILES ] ) } />
+		);
+		await section();
+		expect( await audit( container ) ).toHaveNoViolations();
+
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Replace the credential shop-key',
+			} )
+		);
+		expect(
+			await audit( screen.getByRole( 'dialog' ) )
+		).toHaveNoViolations();
+		fireEvent.click( screen.getByRole( 'button', { name: 'Cancel' } ) );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Add a credential' } )
+		);
+		fireEvent.click(
+			within( screen.getByRole( 'dialog' ) ).getByRole( 'radio', {
+				name: 'Secret',
+			} )
+		);
+		expect(
+			await audit( screen.getByRole( 'dialog' ) )
+		).toHaveNoViolations();
+		fireEvent.click( screen.getByRole( 'button', { name: 'Cancel' } ) );
+
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Delete the credential shop-key',
+			} )
+		);
+		expect(
+			await audit( screen.getByRole( 'dialog' ) )
+		).toHaveNoViolations();
 	} );
 } );

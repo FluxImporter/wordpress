@@ -1,3 +1,6 @@
+jest.mock( '@wordpress/a11y', () => ( { speak: jest.fn() } ) );
+
+import { speak } from '@wordpress/a11y';
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
 	FieldSettings,
@@ -364,5 +367,23 @@ describe( 'Setting helpers', () => {
 		expect( isBaseUrl( '/relative' ) ).toBe( false );
 		expect( isBaseUrl( 'https://u:p@example.com/' ) ).toBe( false );
 		expect( isBaseUrl( 'ftp://example.com/' ) ).toBe( false );
+	} );
+} );
+
+describe( 'Refusals', () => {
+	it( 'are said aloud, since focus has already left the field', () => {
+		speak.mockClear();
+		render(
+			<TaxonomySettings
+				mapping={ { from: 'cats' } }
+				hierarchical
+				set={ () => {} }
+			/>
+		);
+		enter( 'Term separator', '/' );
+		expect( speak ).toHaveBeenCalledWith(
+			'The term separator must differ from the path separator.',
+			'assertive'
+		);
 	} );
 } );

@@ -8,6 +8,7 @@ import { __, sprintf } from '@wordpress/i18n';
 import { useWizard } from '../context.js';
 import { formatNumber } from '../../ui/format.js';
 import { rowLabel } from '../fields.js';
+import { OwnerField } from './Owner.jsx';
 import {
 	isEdited,
 	MAX_UPDATE_FIELDS,
@@ -458,6 +459,9 @@ export function Options() {
 				</div>
 				<div>
 					<SaveChoice />
+				</div>
+				<div className="flux-wizard-options__wide">
+					<OwnerField />
 				</div>
 			</div>
 		</fieldset>

@@ -5,6 +5,7 @@ import {
 	SelectControl,
 	TextControl,
 } from '@wordpress/components';
+import { speak } from '@wordpress/a11y';
 import { useEffect, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 
@@ -91,6 +92,10 @@ export function TextSetting( {
 				const next = '' === draft ? undefined : draft;
 				const problem = check?.( next ) ?? null;
 				setRefusal( problem );
+				// Focus has left the field by now, so the refusal is said aloud (review Minor 2).
+				if ( null !== problem ) {
+					speak( problem, 'assertive' );
+				}
 				if ( null === problem && next !== value ) {
 					onCommit( next );
 				}
@@ -207,6 +212,13 @@ export function NumberSettings( { mapping, set } ) {
 		const next = { decimal, thousands, [ key ]: value };
 		if ( '' !== next.thousands && next.thousands === next.decimal ) {
 			setRefused( true );
+			speak(
+				__(
+					'The thousands separator must differ from the decimal separator.',
+					'flux-importer'
+				),
+				'assertive'
+			);
 			return;
 		}
 		setRefused( false );

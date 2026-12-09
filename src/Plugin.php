@@ -596,6 +596,11 @@ final class Plugin
                 new \FluxImporter\Api\Endpoints\LayoutsEndpoint(),
         );
         $this->container->set(
+            \FluxImporter\Api\Endpoints\OwnersEndpoint::class,
+            static fn (): \FluxImporter\Api\Endpoints\OwnersEndpoint =>
+                new \FluxImporter\Api\Endpoints\OwnersEndpoint(),
+        );
+        $this->container->set(
             \FluxImporter\Api\Endpoints\SampleEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\SampleEndpoint =>
                 new \FluxImporter\Api\Endpoints\SampleEndpoint(
@@ -640,6 +645,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
             \FluxImporter\Api\Endpoints\SourcesEndpoint::class,
             \FluxImporter\Api\Endpoints\CredentialsEndpoint::class,
+            \FluxImporter\Api\Endpoints\OwnersEndpoint::class,
             // Before SchedulesEndpoint: its `schedules/<id>` would take `schedules/trigger` as an id.
             \FluxImporter\Schedules\TriggerEndpoint::class,
             \FluxImporter\Api\Endpoints\SchedulesEndpoint::class,

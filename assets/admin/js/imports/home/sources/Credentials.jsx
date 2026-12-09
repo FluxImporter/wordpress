@@ -336,11 +336,15 @@ function ConfirmDelete( { name, users, busy, error, onCancel, onConfirm } ) {
  * @param {Object}   props.credentials `{status, items, error, retry}` from `useCredentials`.
  * @param {Object[]} props.sources     The saved sources, to say which use each credential.
  * @param {Function} props.onChanged   Called after a save or a delete, to read the list again.
+ * @param {Function} [props.onStale]   Called when the server knows of sources the tab doesn't.
  * @return {JSX.Element} The section.
  */
-export function Credentials( { credentials, sources, onChanged } ) {
+export function Credentials( { credentials, sources, onChanged, onStale } ) {
 	const [ editing, setEditing ] = useState( null );
 	const [ deleting, setDeleting ] = useState( null );
+	// The sources the route named when it refused the delete (`credential_in_use`): the tab's list
+	// may be older than the server's, so the dialog then says what the server said.
+	const [ inUse, setInUse ] = useState( null );
 	const [ deleteError, setDeleteError ] = useState( null );
 	const [ busy, setBusy ] = useState( false );
 	const [ said, setSaid ] = useState( null );
@@ -356,7 +360,7 @@ export function Credentials( { credentials, sources, onChanged } ) {
 			// The dialog named the sources that use it: the route may delete it anyway.
 			await deleteCredential(
 				deleting,
-				usedBy( sources, deleting ).length > 0
+				( inUse ?? usedBy( sources, deleting ) ).length > 0
 			);
 			setSaid(
 				sprintf(
@@ -366,9 +370,18 @@ export function Credentials( { credentials, sources, onChanged } ) {
 				)
 			);
 			setDeleting( null );
+			setInUse( null );
 			onChanged();
 		} catch ( e ) {
-			setDeleteError( failure( e ) );
+			const named = e?.data?.sources;
+			if ( 'credential_in_use' === e?.code && Array.isArray( named ) ) {
+				// A source took it up since the tab loaded: warn with the server's list; the next
+				// Delete sends force.
+				setInUse( named.map( String ) );
+				onStale?.();
+			} else {
+				setDeleteError( failure( e ) );
+			}
 		} finally {
 			setBusy( false );
 		}
@@ -526,6 +539,7 @@ export function Credentials( { credentials, sources, onChanged } ) {
 										onClick={ () => {
 											setSaid( null );
 											setDeleteError( null );
+											setInUse( null );
 											setDeleting( c.name );
 										} }
 									>
@@ -599,10 +613,13 @@ export function Credentials( { credentials, sources, onChanged } ) {
 			{ null === deleting ? null : (
 				<ConfirmDelete
 					name={ deleting }
-					users={ usedBy( sources, deleting ) }
+					users={ inUse ?? usedBy( sources, deleting ) }
 					busy={ busy }
 					error={ deleteError }
-					onCancel={ () => setDeleting( null ) }
+					onCancel={ () => {
+						setDeleting( null );
+						setInUse( null );
+					} }
 					onConfirm={ remove }
 				/>
 			) }

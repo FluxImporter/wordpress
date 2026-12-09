@@ -124,6 +124,10 @@ final class PluginTest extends TestCase
             \FluxImporter\Api\Endpoints\LayoutsEndpoint::class,
             $c->get(\FluxImporter\Api\Endpoints\LayoutsEndpoint::class)
         );
+        self::assertInstanceOf(
+            \FluxImporter\Api\Endpoints\OwnersEndpoint::class,
+            $c->get(\FluxImporter\Api\Endpoints\OwnersEndpoint::class)
+        );
     }
 
     public function test_container_resolves_slice_d_services(): void

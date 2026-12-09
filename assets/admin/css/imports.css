@@ -976,6 +976,12 @@
 	align-items: start;
 }
 
+/* Advanced (the owner) takes a whole row, so its notices read well. */
+.flux-wizard-options__wide {
+	grid-column: 1 / -1;
+	max-width: 640px;
+}
+
 /* Update only these fields: a box per mapped field, scrolling when long. */
 .flux-wizard-options__fields {
 	gap: 8px;
