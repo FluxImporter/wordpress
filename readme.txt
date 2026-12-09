@@ -1,10 +1,10 @@
 === Flux Importer ===
-Contributors: REPLACE-WITH-WPORG-USERNAME
+Contributors: d1sabled
 Tags: import, csv, json, xml, scheduled import
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.0
+Stable tag: 1.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -135,6 +135,6 @@ The admin screens' JavaScript ships minified in `build/`. Its unminified sources
 
 == Changelog ==
 
-= 0.1.0 =
+= 1.0.0 =
 
-* First release.
+* First release. Imports CSV, JSON, XML and Excel files and URL feeds into posts, pages, users and terms, with a dry run, schedules, rollback, optional AI help and WP-CLI commands.

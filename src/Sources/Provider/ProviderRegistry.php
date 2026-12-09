@@ -59,7 +59,7 @@ final class ProviderRegistry
         foreach ($others as $provider) {
             $problem = $this->problem($provider);
             if (null !== $problem) {
-                _doing_it_wrong(esc_html(self::FILTER), esc_html($problem), '0.1.0');
+                _doing_it_wrong(esc_html(self::FILTER), esc_html($problem), '1.0.0');
                 continue;
             }
             /** @var SourceProviderInterface $provider */
@@ -145,7 +145,7 @@ final class ProviderRegistry
             _doing_it_wrong(
                 esc_html(self::SETUPS_FILTER),
                 esc_html('A listener failed, so no setup is listed'),
-                '0.1.0',
+                '1.0.0',
             );
             return $this->setups;
         }
@@ -161,13 +161,13 @@ final class ProviderRegistry
                     'Source setup %d is left out: %s',
                     $i + 1,
                     $e->getMessage(),
-                )), '0.1.0');
+                )), '1.0.0');
                 continue;
             } catch (Throwable) {
                 _doing_it_wrong(esc_html(self::SETUPS_FILTER), esc_html(sprintf(
                     'Source setup %d is left out: its form could not be read',
                     $i + 1,
-                )), '0.1.0');
+                )), '1.0.0');
                 continue;
             }
             $ids[$checked['id']] = true;
@@ -237,7 +237,7 @@ final class ProviderRegistry
             'The source provider kind "%s" has a malformed form (%s), so the admin can\'t create its sources',
             $provider->kind(),
             $problem,
-        )), '0.1.0');
+        )), '1.0.0');
 
         return null;
     }
