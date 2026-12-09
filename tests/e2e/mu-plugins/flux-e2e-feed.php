@@ -22,6 +22,9 @@ declare(strict_types=1);
 // page: `{"items": [{"sku": "<prefix>-<n>", "name": "Paged walk <n>"}, ...], "page": N}`, and no items past the last.
 // `/?flux_e2e_tick=1`, from a signed-in administrator, runs the scheduler's tick in that request, so
 // the walk need not wait for WP-Cron (whose loopback a container cannot always make).
+// `/?flux_e2e_keyed=<prefix>` (Task 24c) answers `sku,name,category` with one row, `<prefix>-1,Keyed walk <prefix>,
+// E2E Keyed <prefix>`, only when the request sends the header `X-Flux-E2e-Key` with the value last set with
+// `/?flux_e2e_feed_set=<prefix>&key=<value>`; otherwise 401. A source's header credential is what sends it.
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -117,6 +120,31 @@ add_action(
 );
 
 add_action(
+    'muplugins_loaded',
+    static function (): void {
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended
+        if ( ! isset( $_GET['flux_e2e_keyed'] ) ) {
+            return;
+        }
+        $prefix = preg_replace( '/[^A-Za-z0-9-]/', '', (string) wp_unslash( $_GET['flux_e2e_keyed'] ) );
+        // phpcs:enable
+        $expected = (string) get_option( 'flux_e2e_key_' . $prefix, '' );
+        $sent     = (string) wp_unslash( $_SERVER['HTTP_X_FLUX_E2E_KEY'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+        if ( '' === $expected || ! hash_equals( $expected, $sent ) ) {
+            http_response_code( 401 );
+            header( 'Content-Type: text/plain' );
+            echo 'key needed';
+            exit;
+        }
+        $csv = "sku,name,category\n{$prefix}-1,Keyed walk {$prefix},E2E Keyed {$prefix}\n";
+        header( 'Content-Type: text/csv' );
+        header( 'Content-Length: ' . strlen( $csv ) );
+        echo $csv; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+        exit;
+    }
+);
+
+add_action(
     'init',
     static function (): void {
         if ( ! current_user_can( 'manage_options' ) ) {
@@ -126,10 +154,14 @@ add_action(
         if ( isset( $_GET['flux_e2e_feed_set'] ) ) {
             $prefix = preg_replace( '/[^A-Za-z0-9-]/', '', (string) wp_unslash( $_GET['flux_e2e_feed_set'] ) );
             $keys   = preg_replace( '/[^0-9,]/', '', (string) wp_unslash( $_GET['keys'] ?? '' ) );
-            if ( isset( $_GET['fail'] ) ) {
+            if ( isset( $_GET['key'] ) ) {
+                $key = preg_replace( '/[^A-Za-z0-9-]/', '', (string) wp_unslash( $_GET['key'] ) );
+                update_option( 'flux_e2e_key_' . $prefix, $key, false );
+            } elseif ( isset( $_GET['fail'] ) ) {
                 update_option( 'flux_e2e_feed_' . $prefix, 'fail', false );
             } elseif ( '' === $keys && isset( $_GET['delete'] ) ) {
                 delete_option( 'flux_e2e_feed_' . $prefix );
+                delete_option( 'flux_e2e_key_' . $prefix );
             } else {
                 update_option( 'flux_e2e_feed_' . $prefix, $keys, false );
             }

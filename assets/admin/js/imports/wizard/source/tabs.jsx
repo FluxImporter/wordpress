@@ -406,13 +406,27 @@ export function UrlTab() {
 				__nextHasNoMarginBottom
 				__next40pxDefaultSize
 				label={ __( 'Credential', 'flux-importer' ) }
+				help={ __(
+					'A header sent with the request, such as an API key. Credentials are added on the Sources tab.',
+					'flux-importer'
+				) }
 				value={ credential }
 				options={ [
 					{ value: '', label: __( 'None', 'flux-importer' ) },
-					...credentials.map( ( c ) => ( {
-						value: c.name,
-						label: c.name,
-					} ) ),
+					// A URL source sends a header credential; a secret is a connector's (EmDash `UrlTab`).
+					...credentials
+						.filter( ( c ) => 'secret' !== c.kind )
+						.map( ( c ) => ( {
+							value: c.name,
+							label: c.header
+								? sprintf(
+										/* translators: 1: a credential's name, 2: the header it is sent in. */
+										__( '%1$s (%2$s)', 'flux-importer' ),
+										c.name,
+										c.header
+								  )
+								: c.name,
+						} ) ),
 				] }
 				onChange={ setCredential }
 			/>

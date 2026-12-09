@@ -1,0 +1,611 @@
+import {
+	Button,
+	Modal,
+	Notice,
+	RadioControl,
+	TextareaControl,
+	TextControl,
+} from '@wordpress/components';
+import { useEffect, useRef, useState } from '@wordpress/element';
+import { __, _n, sprintf } from '@wordpress/i18n';
+import { formatNumber } from '../../ui/format.js';
+import { LoadFailed, LoadingRows } from '../../ui/states.jsx';
+import { deleteCredential, setCredential } from './api.js';
+import { credentialsOf } from './display.js';
+
+/** A credential's name (`CredentialStore::NAME`, EmDash `CREDENTIAL_NAME`). */
+export const CREDENTIAL_NAME = /^[a-z0-9-]{1,64}$/;
+
+/** An HTTP header name (`CredentialStore::HEADER_NAME`, EmDash `HEADER_NAME`). */
+export const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}$/;
+
+/** The write-only line under the section's title and in the dialog (EmDash `credentialsHint`). */
+const hint = () =>
+	__(
+		'Write-only. Values are stored on the site and never shown again.',
+		'flux-importer'
+	);
+
+/**
+ * The names of the sources that use a credential (EmDash `usedBy`).
+ *
+ * @param {Object[]} sources The sources.
+ * @param {string}   name    The credential.
+ * @return {string[]} Their names.
+ */
+export const usedBy = ( sources, name ) =>
+	sources
+		.filter( ( s ) => credentialsOf( s ).includes( name ) )
+		.map( ( s ) => s.name );
+
+/**
+ * Why a credential request failed, in words: the server's message, else a general one.
+ *
+ * @param {Object} error apiFetch's error.
+ * @return {string} The sentence.
+ */
+const failure = ( error ) =>
+	error?.message || __( 'The request failed.', 'flux-importer' );
+
+/**
+ * Adds a credential, or replaces one (EmDash `CredentialDialog` and `CredentialForm`). Replacing,
+ * the name and kind are fixed and the value is focused; the header may change. A value is typed
+ * into a password input (a textarea for a secret), sent once and cleared whatever the answer, and
+ * never read back: no route returns it.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.editing `{name, header, secret, replacing}`.
+ * @param {string[]} props.taken   The names already saved.
+ * @param {Function} props.onClose Closes the dialog.
+ * @param {Function} props.onSaved Called with the saved name.
+ * @return {JSX.Element} The dialog.
+ */
+function CredentialDialog( { editing, taken, onClose, onSaved } ) {
+	const { replacing } = editing;
+	const [ name, setName ] = useState( editing.name );
+	const [ header, setHeader ] = useState( editing.header );
+	const [ secret, setSecret ] = useState( editing.secret );
+	const [ value, setValue ] = useState( '' );
+	const [ busy, setBusy ] = useState( false );
+	const [ error, setError ] = useState( null );
+	const sending = useRef( false );
+	const valueRef = useRef( null );
+
+	// Replacing, the name and header are known: the value is what to type.
+	useEffect( () => {
+		if ( replacing ) {
+			valueRef.current?.focus?.();
+		}
+	}, [ replacing ] );
+
+	const clash = ! replacing && taken.includes( name );
+	const ready =
+		CREDENTIAL_NAME.test( name ) &&
+		! clash &&
+		( secret || HEADER_NAME.test( header ) ) &&
+		'' !== value;
+
+	const save = async ( event ) => {
+		event.preventDefault();
+		if ( ! ready || sending.current ) {
+			return;
+		}
+		sending.current = true;
+		setBusy( true );
+		setError( null );
+		let saved = false;
+		try {
+			await setCredential(
+				name,
+				secret ? { kind: 'secret', value } : { header, value }
+			);
+			saved = true;
+		} catch ( e ) {
+			setError( failure( e ) );
+		} finally {
+			// The value is never kept after the call, whatever its outcome.
+			setValue( '' );
+			setBusy( false );
+			sending.current = false;
+		}
+		if ( saved ) {
+			onSaved( name );
+		}
+	};
+
+	let nameHelp = __(
+		'Lowercase letters, digits and hyphens, up to 64.',
+		'flux-importer'
+	);
+	if ( clash ) {
+		nameHelp = __(
+			'A credential with this name exists: use Replace on its row.',
+			'flux-importer'
+		);
+	}
+
+	return (
+		<Modal
+			title={
+				replacing
+					? sprintf(
+							/* translators: %s: a credential's name. */
+							__( 'Replace the credential %s', 'flux-importer' ),
+							editing.name
+					  )
+					: __( 'Add a credential', 'flux-importer' )
+			}
+			onRequestClose={ busy ? () => {} : onClose }
+			className="flux-admin flux-imports-dialog"
+		>
+			<form onSubmit={ save } className="flux-imports-dialog__form">
+				<p>{ hint() }</p>
+				{ error ? (
+					<Notice status="error" isDismissible={ false }>
+						{ error }
+					</Notice>
+				) : null }
+				<TextControl
+					__nextHasNoMarginBottom
+					label={ __( 'Name', 'flux-importer' ) }
+					help={ nameHelp }
+					maxLength={ 64 }
+					autoComplete="off"
+					spellCheck={ false }
+					readOnly={ replacing }
+					aria-invalid={ clash ? true : undefined }
+					className={ clash ? 'has-error' : undefined }
+					value={ name }
+					onChange={ setName }
+				/>
+				{ replacing ? null : (
+					<RadioControl
+						className="flux-imports-dialog__choices"
+						label={ __( 'Kind', 'flux-importer' ) }
+						selected={ secret ? 'secret' : 'header' }
+						options={ [
+							{
+								value: 'header',
+								label: __(
+									'Sent as a header',
+									'flux-importer'
+								),
+							},
+							{
+								value: 'secret',
+								label: __( 'Secret', 'flux-importer' ),
+							},
+						] }
+						onChange={ ( kind ) => setSecret( 'secret' === kind ) }
+					/>
+				) }
+				{ secret ? (
+					<TextareaControl
+						__nextHasNoMarginBottom
+						ref={ valueRef }
+						label={ __( 'Value', 'flux-importer' ) }
+						help={ __(
+							'Multi-line text, such as a private key. Stored on the site and never shown again.',
+							'flux-importer'
+						) }
+						rows={ 6 }
+						className="flux-imports-field__mono"
+						autoComplete="off"
+						spellCheck={ false }
+						value={ value }
+						onChange={ setValue }
+					/>
+				) : (
+					<>
+						<TextControl
+							__nextHasNoMarginBottom
+							label={ __( 'Header', 'flux-importer' ) }
+							help={ __(
+								'The header the value is sent in, such as Authorization.',
+								'flux-importer'
+							) }
+							maxLength={ 100 }
+							autoComplete="off"
+							spellCheck={ false }
+							value={ header }
+							onChange={ setHeader }
+						/>
+						<TextControl
+							__nextHasNoMarginBottom
+							ref={ valueRef }
+							label={ __( 'Value', 'flux-importer' ) }
+							help={ __(
+								'Stored on the site and never shown again.',
+								'flux-importer'
+							) }
+							type="password"
+							autoComplete="new-password"
+							spellCheck={ false }
+							value={ value }
+							onChange={ setValue }
+						/>
+					</>
+				) }
+				<div className="flux-imports-dialog__actions">
+					<Button
+						variant="tertiary"
+						disabled={ busy }
+						onClick={ onClose }
+					>
+						{ __( 'Cancel', 'flux-importer' ) }
+					</Button>
+					<Button
+						variant="primary"
+						type="submit"
+						isBusy={ busy }
+						disabled={ ! ready }
+					>
+						{ __( 'Save credential', 'flux-importer' ) }
+					</Button>
+				</div>
+			</form>
+		</Modal>
+	);
+}
+
+/**
+ * Delete the credential {name}: asked first, naming the sources that use it (EmDash's
+ * `ConfirmDialog` with `credUsedBy`). The route refuses a credential in use unless asked to force
+ * it, which this dialog does once it has said so.
+ *
+ * @param {Object}   props
+ * @param {string}   props.name      The credential.
+ * @param {string[]} props.users     The sources that use it.
+ * @param {boolean}  props.busy      Whether the delete is under way.
+ * @param {?string}  props.error     Why the last try failed.
+ * @param {Function} props.onCancel  Keeps it.
+ * @param {Function} props.onConfirm Deletes it.
+ * @return {JSX.Element} The dialog.
+ */
+function ConfirmDelete( { name, users, busy, error, onCancel, onConfirm } ) {
+	return (
+		<Modal
+			title={ sprintf(
+				/* translators: %s: a credential's name. */
+				__( 'Delete the credential %s', 'flux-importer' ),
+				name
+			) }
+			onRequestClose={ busy ? () => {} : onCancel }
+			className="flux-admin flux-imports-dialog"
+		>
+			<div className="flux-imports-dialog__form">
+				<p>
+					{ __(
+						'The credential is removed from the site. This cannot be undone.',
+						'flux-importer'
+					) }
+				</p>
+				{ 0 === users.length ? (
+					<p>{ __( 'No source uses it.', 'flux-importer' ) }</p>
+				) : (
+					<div className="notice notice-warning inline flux-imports-notice">
+						<p>
+							{ sprintf(
+								/* translators: %s: the names of the sources that use the credential. */
+								__(
+									'Sources that use it: %s. Their fetches will fail until the credential is set again, and schedules that read them will pause.',
+									'flux-importer'
+								),
+								users.join( ', ' )
+							) }
+						</p>
+					</div>
+				) }
+				{ error ? (
+					<div
+						className="notice notice-error inline flux-imports-notice"
+						role="alert"
+					>
+						<p>{ error }</p>
+					</div>
+				) : null }
+				<div className="flux-imports-dialog__actions">
+					<Button
+						variant="tertiary"
+						disabled={ busy }
+						onClick={ onCancel }
+					>
+						{ __( 'Cancel', 'flux-importer' ) }
+					</Button>
+					<Button
+						variant="primary"
+						isDestructive
+						isBusy={ busy }
+						onClick={ onConfirm }
+					>
+						{ __( 'Delete', 'flux-importer' ) }
+					</Button>
+				</div>
+			</div>
+		</Modal>
+	);
+}
+
+/**
+ * The credentials below the sources (Sources.dc.html, EmDash `home/sources/Credentials.tsx`):
+ * each one's name, how it is sent (a header's name, or Secret), how many sources use it and a
+ * masked value, with Replace and Delete. "Add a credential" and Replace open a dialog. No value
+ * ever reaches the browser: the list route has none.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.credentials `{status, items, error, retry}` from `useCredentials`.
+ * @param {Object[]} props.sources     The saved sources, to say which use each credential.
+ * @param {Function} props.onChanged   Called after a save or a delete, to read the list again.
+ * @return {JSX.Element} The section.
+ */
+export function Credentials( { credentials, sources, onChanged } ) {
+	const [ editing, setEditing ] = useState( null );
+	const [ deleting, setDeleting ] = useState( null );
+	const [ deleteError, setDeleteError ] = useState( null );
+	const [ busy, setBusy ] = useState( false );
+	const [ said, setSaid ] = useState( null );
+	const items = credentials.items ?? [];
+
+	const remove = async () => {
+		if ( null === deleting || busy ) {
+			return;
+		}
+		setBusy( true );
+		setDeleteError( null );
+		try {
+			// The dialog named the sources that use it: the route may delete it anyway.
+			await deleteCredential(
+				deleting,
+				usedBy( sources, deleting ).length > 0
+			);
+			setSaid(
+				sprintf(
+					/* translators: %s: a credential's name. */
+					__( 'Deleted the credential %s.', 'flux-importer' ),
+					deleting
+				)
+			);
+			setDeleting( null );
+			onChanged();
+		} catch ( e ) {
+			setDeleteError( failure( e ) );
+		} finally {
+			setBusy( false );
+		}
+	};
+
+	let body;
+	if ( 'loading' === credentials.status ) {
+		body = (
+			<LoadingRows
+				label={ __( 'Loading credentials', 'flux-importer' ) }
+				rows={ 2 }
+			/>
+		);
+	} else if ( 'failed' === credentials.status ) {
+		body = (
+			<LoadFailed
+				title={ __(
+					'Credentials could not be loaded.',
+					'flux-importer'
+				) }
+				error={ credentials.error }
+				onRetry={ credentials.retry }
+			/>
+		);
+	} else if ( 0 === items.length ) {
+		body = (
+			<p className="description">
+				{ __( 'No credentials yet', 'flux-importer' ) }
+			</p>
+		);
+	} else {
+		const col = {
+			name: __( 'Credential', 'flux-importer' ),
+			use: __( 'Used for', 'flux-importer' ),
+			value: __( 'Value', 'flux-importer' ),
+			actions: __( 'Actions', 'flux-importer' ),
+		};
+		body = (
+			<table className="wp-list-table widefat striped flux-imports-sources flux-imports-credentials">
+				<thead>
+					<tr>
+						<th scope="col" className="column-primary">
+							{ col.name }
+						</th>
+						<th scope="col">{ col.use }</th>
+						<th scope="col">{ col.value }</th>
+						<th scope="col">
+							<span className="screen-reader-text">
+								{ col.actions }
+							</span>
+						</th>
+					</tr>
+				</thead>
+				<tbody>
+					{ items.map( ( c ) => {
+						const count = usedBy( sources, c.name ).length;
+						return (
+							<tr key={ c.name } className="is-expanded">
+								<td className="column-primary">
+									<strong className="flux-imports-where is-address">
+										{ c.name }
+									</strong>
+									{ c.needsValue ? (
+										<span className="description flux-imports-note is-error">
+											{ __(
+												'Its value can no longer be read on this site: replace it.',
+												'flux-importer'
+											) }
+										</span>
+									) : null }
+								</td>
+								<td data-colname={ col.use }>
+									{ 'secret' === c.kind
+										? __(
+												'Secret, for connectors such as SFTP',
+												'flux-importer'
+										  )
+										: sprintf(
+												/* translators: %s: an HTTP header name, such as Authorization. */
+												__(
+													'Sent in the %s header',
+													'flux-importer'
+												),
+												c.header ?? ''
+										  ) }
+									<span className="description flux-imports-note">
+										{ 0 === count
+											? __(
+													'Not used yet',
+													'flux-importer'
+											  )
+											: sprintf(
+													/* translators: %s: a number of sources. */
+													_n(
+														'Used by %s source',
+														'Used by %s sources',
+														count,
+														'flux-importer'
+													),
+													formatNumber( count )
+											  ) }
+									</span>
+								</td>
+								<td data-colname={ col.value }>
+									<span
+										aria-hidden="true"
+										className="flux-imports-where is-address"
+									>
+										{ '•'.repeat( 8 ) }
+									</span>
+									<span className="screen-reader-text">
+										{ __(
+											'Value hidden',
+											'flux-importer'
+										) }
+									</span>
+								</td>
+								<td
+									data-colname={ col.actions }
+									className="flux-imports-sources__actions"
+								>
+									<Button
+										variant="secondary"
+										aria-label={ sprintf(
+											/* translators: %s: a credential's name. */
+											__(
+												'Replace the credential %s',
+												'flux-importer'
+											),
+											c.name
+										) }
+										onClick={ () => {
+											setSaid( null );
+											setEditing( {
+												name: c.name,
+												header: c.header ?? '',
+												secret: 'secret' === c.kind,
+												replacing: true,
+											} );
+										} }
+									>
+										{ __( 'Replace', 'flux-importer' ) }
+									</Button>
+									<Button
+										variant="tertiary"
+										isDestructive
+										aria-label={ sprintf(
+											/* translators: %s: a credential's name. */
+											__(
+												'Delete the credential %s',
+												'flux-importer'
+											),
+											c.name
+										) }
+										onClick={ () => {
+											setSaid( null );
+											setDeleteError( null );
+											setDeleting( c.name );
+										} }
+									>
+										{ __( 'Delete', 'flux-importer' ) }
+									</Button>
+								</td>
+							</tr>
+						);
+					} ) }
+				</tbody>
+			</table>
+		);
+	}
+
+	return (
+		<section
+			className="flux-imports-section"
+			aria-labelledby="flux-imports-credentials-title"
+		>
+			<h2
+				id="flux-imports-credentials-title"
+				className="flux-imports-section__title"
+			>
+				{ __( 'Credentials', 'flux-importer' ) }
+			</h2>
+			<p className="description">{ hint() }</p>
+			<div className="flux-imports-toolbar">
+				<Button
+					variant="secondary"
+					disabled={ 'ready' !== credentials.status }
+					onClick={ () => {
+						setSaid( null );
+						setEditing( {
+							name: '',
+							header: '',
+							secret: false,
+							replacing: false,
+						} );
+					} }
+				>
+					{ __( 'Add a credential', 'flux-importer' ) }
+				</Button>
+				{ said ? (
+					<p role="status" className="flux-imports-toolbar__status">
+						{ said }
+					</p>
+				) : null }
+			</div>
+			{ body }
+			{ editing ? (
+				<CredentialDialog
+					editing={ editing }
+					taken={ items.map( ( c ) => c.name ) }
+					onClose={ () => setEditing( null ) }
+					onSaved={ ( name ) => {
+						setEditing( null );
+						setSaid(
+							sprintf(
+								/* translators: %s: a credential's name. */
+								__(
+									'Saved the credential %s.',
+									'flux-importer'
+								),
+								name
+							)
+						);
+						onChanged();
+					} }
+				/>
+			) : null }
+			{ null === deleting ? null : (
+				<ConfirmDelete
+					name={ deleting }
+					users={ usedBy( sources, deleting ) }
+					busy={ busy }
+					error={ deleteError }
+					onCancel={ () => setDeleting( null ) }
+					onConfirm={ remove }
+				/>
+			) }
+		</section>
+	);
+}

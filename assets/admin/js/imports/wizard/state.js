@@ -260,9 +260,33 @@ export function deriveOwner( name, target ) {
 		.replace( /^-+|-+$/g, '' );
 }
 
+/** `rules.updateFields`' longest list (`TemplateValidator::MAX_UPDATE_FIELDS`, EmDash `MAX_UPDATE_FIELDS`). */
+export const MAX_UPDATE_FIELDS = 200;
+
+/**
+ * The names `rules.updateFields` can list (EmDash `mappingNamesOf`): each field, `slug`, and
+ * `taxonomies.<name>`, in the order the template maps them; `bylines` when a template from EmDash
+ * keeps it.
+ *
+ * @param {Object} template The draft.
+ * @return {string[]} The names.
+ */
+export function mappingNames( template ) {
+	return [
+		...Object.keys( template.fields ?? {} ),
+		...( template.slug ? [ 'slug' ] : [] ),
+		...Object.keys( template.taxonomies ?? {} ).map(
+			( name ) => `taxonomies.${ name }`
+		),
+		...( template.bylines ? [ 'bylines' ] : [] ),
+	];
+}
+
 /**
  * The template the dry run runs: the draft, with `rules.owner` named (EmDash's `rulesOf` always
- * names it) from the template name being saved, the base's name, or the target.
+ * names it) from the template name being saved, the base's name, or the target, and
+ * `rules.updateFields` left with the names the draft still maps (EmDash's `rulesOf` filters it
+ * too), so a field unmapped after it was ticked never makes the template invalid.
  *
  * @param {Object} state The wizard's state.
  * @return {Object} The template.
@@ -270,6 +294,17 @@ export function deriveOwner( name, target ) {
 export function draftOf( state ) {
 	const { template, save, base } = state;
 	const rules = { ...( template.rules ?? {} ) };
+	if ( Array.isArray( rules.updateFields ) ) {
+		const names = mappingNames( template );
+		const listed = [ ...new Set( rules.updateFields ) ].filter( ( n ) =>
+			names.includes( n )
+		);
+		if ( 0 === listed.length ) {
+			delete rules.updateFields;
+		} else {
+			rules.updateFields = listed;
+		}
+	}
 	// A copy saved as new finds its own missing entries, not the template's it came from.
 	if ( 'new' === save.kind && base ) {
 		rules.owner = deriveOwner( save.name, template.target );

@@ -62,7 +62,8 @@ describe( 'Imports home accessibility', () => {
 				`/wp-admin/admin.php?page=flux-importer&tab=${ tab }`
 			);
 			const { container, unmount } = render( <Home /> );
-			await screen.findByRole( 'heading', { level: 2 } );
+			// The empty state's heading; the Sources tab adds its Credentials heading.
+			await screen.findAllByRole( 'heading', { level: 2 } );
 			expect( await audit( container ) ).toHaveNoViolations();
 			unmount();
 		}

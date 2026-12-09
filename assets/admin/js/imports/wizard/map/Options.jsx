@@ -7,7 +7,14 @@ import {
 import { __, sprintf } from '@wordpress/i18n';
 import { useWizard } from '../context.js';
 import { formatNumber } from '../../ui/format.js';
-import { isEdited, MIN_RECORDS_MAX, minRecordsProblem } from '../state.js';
+import { rowLabel } from '../fields.js';
+import {
+	isEdited,
+	MAX_UPDATE_FIELDS,
+	mappingNames,
+	MIN_RECORDS_MAX,
+	minRecordsProblem,
+} from '../state.js';
 
 /** `rules.missing.maxPercent` when the template doesn't set it (`Rules::MAX_PERCENT_DEFAULT`). */
 const MAX_PERCENT = 25;
@@ -29,6 +36,78 @@ export function runsSaved( state ) {
 		null !== state.remap ||
 		'update' === state.save.kind ||
 		! isEdited( state )
+	);
+}
+
+/**
+ * Update only these fields (EmDash Options, `rules.updateFields`): a box for each name the draft
+ * maps. None ticked updates every mapped field, and the key is left out of the template.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.template The draft.
+ * @param {Object}   props.names    Labels by taxonomy name.
+ * @param {Function} props.change   Changes `rules`.
+ * @return {JSX.Element} The boxes.
+ */
+function UpdateFields( { template, names, change } ) {
+	const entity = template.target?.entity ?? 'post';
+	const mapped = mappingNames( template );
+	const listed = ( template.rules?.updateFields ?? [] ).filter( ( n ) =>
+		mapped.includes( n )
+	);
+	const label = ( name ) => {
+		if ( 'slug' === name ) {
+			return rowLabel( entity, 'slug', names );
+		}
+		if ( 'bylines' === name ) {
+			return __( 'Bylines', 'flux-importer' );
+		}
+		if ( name.startsWith( 'taxonomies.' ) ) {
+			return rowLabel( entity, `taxonomy:${ name.slice( 11 ) }`, names );
+		}
+		return rowLabel( entity, `field:${ name }`, names );
+	};
+	const toggle = ( name, on ) => {
+		const next = on
+			? mapped.filter( ( n ) => n === name || listed.includes( n ) )
+			: listed.filter( ( n ) => n !== name );
+		change( { updateFields: 0 === next.length ? undefined : next } );
+	};
+	return (
+		<fieldset className="flux-imports-dialog__group flux-wizard-options__fields">
+			<legend>
+				{ __( 'Update only these fields', 'flux-importer' ) }
+			</legend>
+			<p className="flux-imports-dialog__note">
+				{ sprintf(
+					/* translators: %s: the most fields that can be ticked. */
+					__(
+						'An update leaves the other fields as they are. Tick none to update every mapped field, or at most %s.',
+						'flux-importer'
+					),
+					formatNumber( MAX_UPDATE_FIELDS )
+				) }
+			</p>
+			{ 0 === mapped.length ? (
+				<p className="flux-imports-dialog__note">
+					{ __( 'Map a field first.', 'flux-importer' ) }
+				</p>
+			) : (
+				mapped.map( ( name ) => (
+					<CheckboxControl
+						key={ name }
+						__nextHasNoMarginBottom
+						label={ label( name ) }
+						checked={ listed.includes( name ) }
+						disabled={
+							listed.length >= MAX_UPDATE_FIELDS &&
+							! listed.includes( name )
+						}
+						onChange={ ( on ) => toggle( name, on ) }
+					/>
+				) )
+			) }
+		</fieldset>
 	);
 }
 
@@ -150,7 +229,7 @@ function SaveChoice() {
  * @return {JSX.Element} The options.
  */
 export function Options() {
-	const { state, dispatch } = useWizard();
+	const { state, dispatch, destinations } = useWizard();
 	const { template, publish } = state;
 	const rules = template.rules ?? {};
 	const entity = template.target?.entity;
@@ -159,6 +238,9 @@ export function Options() {
 	const missing = rules.missing?.action ?? '';
 	const change = ( patch ) => dispatch( { type: 'rulesChanged', patch } );
 	const problem = minRecordsProblem( state.minRecords ?? '' );
+	const names = Object.fromEntries(
+		( destinations?.taxonomies ?? [] ).map( ( t ) => [ t.slug, t.label ] )
+	);
 
 	return (
 		<fieldset className="flux-wizard-options">
@@ -212,6 +294,15 @@ export function Options() {
 						onChange={ ( on ) => change( { protectEdited: on } ) }
 					/>
 				</div>
+				{ 'create' === mode ? null : (
+					<div>
+						<UpdateFields
+							template={ template }
+							names={ names }
+							change={ change }
+						/>
+					</div>
+				) }
 				{ 'post' === entity ? (
 					<div>
 						{ template.publishAt ? (

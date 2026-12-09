@@ -13,8 +13,10 @@ import { When } from '../../ui/When.jsx';
 import { PRICING_URL } from '../links.js';
 import { TabContent, TabSummary } from '../TabContent.jsx';
 import { fetchSource } from '../../wizard/api.js';
-import { listKindsAndSetups } from './api.js';
+import { listCredentials, listKindsAndSetups } from './api.js';
+import { Credentials } from './Credentials.jsx';
 import {
+	credentialsOf,
 	isUnavailable,
 	isUrlKind,
 	kindInfo,
@@ -92,6 +94,79 @@ function useKinds() {
 }
 
 /**
+ * The named credentials, without their values (`GET credentials`): `{status, items, error,
+ * retry}`. Read once, and again after a credential or a source is saved.
+ *
+ * @return {Object} The credentials.
+ */
+function useCredentials() {
+	const [ asked, setAsked ] = useState( 0 );
+	const [ state, setState ] = useState( {
+		status: 'loading',
+		items: null,
+		error: null,
+	} );
+	useEffect( () => {
+		let live = true;
+		listCredentials().then(
+			( { items } ) =>
+				live && setState( { status: 'ready', items, error: null } ),
+			( error ) =>
+				live &&
+				setState( ( was ) => ( {
+					// A list already shown stays while it can't be read again.
+					status: null === was.items ? 'failed' : 'ready',
+					items: was.items,
+					error,
+				} ) )
+		);
+		return () => {
+			live = false;
+		};
+	}, [ asked ] );
+	const retry = () => {
+		setState( ( was ) => ( { ...was, status: 'loading' } ) );
+		setAsked( ( n ) => n + 1 );
+	};
+	return { ...state, retry, refresh: () => setAsked( ( n ) => n + 1 ) };
+}
+
+/**
+ * A source's credentials by name (EmDash `credentialOf`): one no longer saved says so, as its
+ * fetches fail. Names only, never a value.
+ *
+ * @param {Object}        props
+ * @param {Object}        props.row   The source.
+ * @param {Object[]|null} props.saved The saved credentials, or null while unknown.
+ * @return {JSX.Element} The names.
+ */
+function CredentialNames( { row, saved } ) {
+	const names = credentialsOf( row );
+	if ( 0 === names.length ) {
+		return (
+			<span className="description">
+				{ __( 'No credential', 'flux-importer' ) }
+			</span>
+		);
+	}
+	return names.map( ( name ) =>
+		null === saved || saved.some( ( c ) => c.name === name ) ? (
+			<span key={ name } className="flux-imports-note">
+				{ name }
+			</span>
+		) : (
+			<span key={ name } className="flux-imports-note is-error">
+				{ sprintf(
+					/* translators: %s: a credential's name. */
+					__( '%s (missing)', 'flux-importer' ),
+					name
+				) }
+			</span>
+		)
+	);
+}
+
+/**
  * A source's last fetch (EmDash `lastFetchState`): the newer of `lastFetch` and `lastError`.
  *
  * @param {Object} props
@@ -137,16 +212,18 @@ function LastFetch( { row } ) {
  * and Edit only while its kind has a provider with a form; one whose provider is gone says so.
  *
  * @param {Object}        props
- * @param {Object[]}      props.items   The sources.
- * @param {Object[]|null} props.kinds   `sources/kinds`, or null while unknown.
- * @param {?string}       props.busy    The source being fetched.
- * @param {Function}      props.onFetch Fetches a source now.
- * @param {Function}      props.onEdit  Opens a source's dialog.
+ * @param {Object[]}      props.items       The sources.
+ * @param {Object[]|null} props.kinds       `sources/kinds`, or null while unknown.
+ * @param {Object[]|null} props.credentials The saved credentials, or null while unknown.
+ * @param {?string}       props.busy        The source being fetched.
+ * @param {Function}      props.onFetch     Fetches a source now.
+ * @param {Function}      props.onEdit      Opens a source's dialog.
  * @return {JSX.Element} The table.
  */
-function SourcesTable( { items, kinds, busy, onFetch, onEdit } ) {
+function SourcesTable( { items, kinds, credentials, busy, onFetch, onEdit } ) {
 	const col = {
 		source: __( 'Source', 'flux-importer' ),
+		credential: __( 'Credential', 'flux-importer' ),
 		lastFetch: __( 'Last fetch', 'flux-importer' ),
 		actions: __( 'Actions', 'flux-importer' ),
 	};
@@ -160,6 +237,7 @@ function SourcesTable( { items, kinds, busy, onFetch, onEdit } ) {
 					<th scope="col" className="column-primary">
 						{ col.source }
 					</th>
+					<th scope="col">{ col.credential }</th>
 					<th scope="col">{ col.lastFetch }</th>
 					<th scope="col">
 						<span className="screen-reader-text">
@@ -189,6 +267,12 @@ function SourcesTable( { items, kinds, busy, onFetch, onEdit } ) {
 										{ unavailableText( row ) }
 									</span>
 								) : null }
+							</td>
+							<td data-colname={ col.credential }>
+								<CredentialNames
+									row={ row }
+									saved={ credentials }
+								/>
 							</td>
 							<td data-colname={ col.lastFetch }>
 								<LastFetch row={ row } />
@@ -233,9 +317,10 @@ function SourcesTable( { items, kinds, busy, onFetch, onEdit } ) {
 }
 
 /**
- * The Sources tab (Sources.dc.html): Add a source, then the summary line and the sources. Add
- * and Edit open the source dialog; Fetch now fetches a source to its end. The line that says
- * what was saved or fetched belongs to the tab, so the list reading again does not take it away.
+ * The Sources tab (Sources.dc.html): Add a source, then the summary line and the sources, with
+ * the credentials each one uses, then the credentials themselves (EmDash `SourcesTab`). Add and
+ * Edit open the source dialog; Fetch now fetches a source to its end. The line that says what was
+ * saved or fetched belongs to the tab, so the list reading again does not take it away.
  *
  * @param {Object} props
  * @param {Object} props.list        The sources, from `useList`.
@@ -244,6 +329,7 @@ function SourcesTable( { items, kinds, busy, onFetch, onEdit } ) {
  */
 export function SourcesTab( { list, schedules } ) {
 	const kinds = useKinds();
+	const credentials = useCredentials();
 	const [ dialog, setDialog ] = useState( null );
 	const [ said, setSaid ] = useState( null );
 	const [ fetching, setFetching ] = useState( null );
@@ -358,6 +444,8 @@ export function SourcesTab( { list, schedules } ) {
 					onClose={ () => setDialog( null ) }
 					onSaved={ ( row, message ) => {
 						setDialog( null );
+						// A provider's source may have saved its secrets as credentials.
+						credentials.refresh();
 						const saved = sprintf(
 							/* translators: %s: the saved source's name. */
 							__( 'Saved %s.', 'flux-importer' ),
@@ -419,6 +507,11 @@ export function SourcesTab( { list, schedules } ) {
 				<SourcesTable
 					items={ list.items }
 					kinds={ kinds.items }
+					credentials={
+						'ready' === credentials.status
+							? credentials.items
+							: null
+					}
 					busy={ fetching }
 					onFetch={ fetchOne }
 					onEdit={ ( row ) => {
@@ -427,6 +520,13 @@ export function SourcesTab( { list, schedules } ) {
 					} }
 				/>
 			</TabContent>
+			{ 'ready' === list.status ? (
+				<Credentials
+					credentials={ credentials }
+					sources={ list.items }
+					onChanged={ credentials.refresh }
+				/>
+			) : null }
 		</>
 	);
 }

@@ -7,6 +7,7 @@ import { REQUIRED, rowLabel, typeLabel, typesFor } from '../fields.js';
 import { mappingFor, rowOf } from '../state.js';
 import { sampleText } from '../source/HowToRead.jsx';
 import { LayoutPicker } from './LayoutPicker.jsx';
+import { FieldSettings, TaxonomySettings } from './Settings.jsx';
 
 const EXPR = '__expr';
 const LAYOUT = '__layout';
@@ -77,14 +78,34 @@ const secret = ( row ) => 'field:user_pass' === row;
  * @return {JSX.Element} The details.
  */
 function Details( { row, label, id } ) {
-	const { state, dispatch } = useWizard();
+	const { state, dispatch, destinations } = useWizard();
 	const { template, sample } = state;
 	const entity = template.target?.entity ?? 'post';
 	const mapping = rowOf( template, row );
 	const isField = row.startsWith( 'field:' );
+	const isTaxonomy = row.startsWith( 'taxonomy:' );
 	const name = row.slice( 6 );
+	const taxonomy = isTaxonomy
+		? ( destinations?.taxonomies ?? [] ).find(
+				( t ) => t.slug === row.slice( 9 )
+		  )
+		: null;
+	const keys = ( sample?.columns ?? [] ).map( ( c ) => c.key );
 	const set = ( next ) =>
 		dispatch( { type: 'rowSet', row, mapping: next, origin: 'user' } );
+	// One setting of the mapping; `undefined` removes it (EmDash `Setter`).
+	const setting = ( key, value ) => {
+		if ( ! mapping ) {
+			return;
+		}
+		const next = { ...mapping };
+		if ( undefined === value ) {
+			delete next[ key ];
+		} else {
+			next[ key ] = value;
+		}
+		set( next );
+	};
 
 	let values = [];
 	if ( mapping?.from ) {
@@ -161,93 +182,22 @@ function Details( { row, label, id } ) {
 					} }
 				/>
 			) : null }
-			{ 'portableText' === mapping?.type ? (
-				<SelectControl
-					__nextHasNoMarginBottom
-					__next40pxDefaultSize
-					label={ __( 'Source format', 'flux-importer' ) }
-					value={ mapping.format ?? '' }
-					options={ [
-						{ value: 'html', label: __( 'HTML', 'flux-importer' ) },
-						{
-							value: 'markdown',
-							label: __( 'Markdown', 'flux-importer' ),
-						},
-						{
-							value: 'text',
-							label: __( 'Plain text', 'flux-importer' ),
-						},
-					] }
-					onChange={ ( format ) => set( { ...mapping, format } ) }
+			{ isField && mapping && 'blocks' !== mapping.type ? (
+				<FieldSettings
+					type={ mapping.type }
+					name={ name }
+					entity={ entity }
+					mapping={ mapping }
+					values={ secret( row ) ? [] : values }
+					keys={ keys }
+					set={ setting }
 				/>
 			) : null }
-			{ 'date' === mapping?.type ? (
-				<TextControl
-					__nextHasNoMarginBottom
-					__next40pxDefaultSize
-					label={ __( 'Date format', 'flux-importer' ) }
-					help={ __(
-						'Luxon tokens, such as dd/MM/yyyy. Leave it empty for ISO 8601 dates.',
-						'flux-importer'
-					) }
-					value={ mapping.format ?? '' }
-					onChange={ ( format ) => {
-						const next = { ...mapping, format };
-						if ( '' === format ) {
-							delete next.format;
-						}
-						set( next );
-					} }
-				/>
-			) : null }
-			{ 'reference' === mapping?.type ? (
-				<SelectControl
-					__nextHasNoMarginBottom
-					__next40pxDefaultSize
-					label={ __( 'Match by', 'flux-importer' ) }
-					help={ __(
-						'Links posts of the same post type. Import key finds the post an import created from a record with that key.',
-						'flux-importer'
-					) }
-					value={ mapping.match ?? 'id' }
-					options={ [
-						{
-							value: 'id',
-							label: __( 'Post ID', 'flux-importer' ),
-						},
-						{ value: 'slug', label: __( 'Slug', 'flux-importer' ) },
-						{
-							value: 'key',
-							label: __( 'Import key', 'flux-importer' ),
-						},
-					] }
-					onChange={ ( match ) => {
-						const next = { ...mapping, match };
-						if ( 'id' === match ) {
-							delete next.match;
-						}
-						set( next );
-					} }
-				/>
-			) : null }
-			{ 'reference' === mapping?.type && 'post_parent' !== name ? (
-				<TextControl
-					__nextHasNoMarginBottom
-					__next40pxDefaultSize
-					label={ __( 'Separator', 'flux-importer' ) }
-					help={ __(
-						'Splits a value into several posts. Empty means a comma.',
-						'flux-importer'
-					) }
-					maxLength={ 10 }
-					value={ mapping.separator ?? '' }
-					onChange={ ( separator ) => {
-						const next = { ...mapping, separator };
-						if ( '' === separator ) {
-							delete next.separator;
-						}
-						set( next );
-					} }
+			{ isTaxonomy && mapping ? (
+				<TaxonomySettings
+					mapping={ mapping }
+					hierarchical={ true === taxonomy?.hierarchical }
+					set={ setting }
 				/>
 			) : null }
 			{ mapping?.from ? (
@@ -598,7 +548,9 @@ export function Fields( { rows, names, onAdd } ) {
 				/>
 			</div>
 			{ shownOpen ? (
+				// A new row starts with fresh controls (drafts and refusals), as EmDash keys its panel.
 				<Details
+					key={ shownOpen }
 					row={ shownOpen }
 					label={ rowLabel( entity, shownOpen, names ) }
 					id={ `flux-wizard-details-${ shownOpen.replace(

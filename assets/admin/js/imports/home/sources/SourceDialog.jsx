@@ -508,6 +508,10 @@ export function SourceDialog( {
 						<SelectControl
 							__nextHasNoMarginBottom
 							label={ __( 'Credential', 'flux-importer' ) }
+							help={ __(
+								'A header sent with each fetch, such as an API key. Add one under Credentials, below the sources.',
+								'flux-importer'
+							) }
 							value={ credential }
 							onChange={ setCredential }
 							options={ [

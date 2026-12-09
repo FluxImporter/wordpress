@@ -1850,3 +1850,303 @@ describe( 'New import wizard: Map', () => {
 		);
 	} );
 } );
+
+describe( 'New import wizard: Details settings', () => {
+	it( 'writes create, the separator, a number format and the fields to update into the template', async () => {
+		const calls = answer(
+			runRoutes( {
+				'POST sample': sample(
+					[ 'sku', 'name', 'category', 'price' ],
+					[
+						[ 'A1', 'Lamp', 'Lighting;Home', '1.234,50' ],
+						[ 'A2', 'Clock', 'Home', '9,90' ],
+					]
+				),
+			} )
+		);
+		open();
+		await toMap();
+		expect( rowSelect( 'Categories' ) ).toHaveValue( 'category' );
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Categories' } ) );
+		const categories = screen.getByRole( 'region', {
+			name: 'Details: Categories',
+		} );
+		fireEvent.click(
+			within( categories ).getByRole( 'checkbox', {
+				name: 'Create missing terms',
+			} )
+		);
+		const separator = within( categories ).getByRole( 'textbox', {
+			name: 'Term separator',
+		} );
+		fireEvent.change( separator, { target: { value: ';' } } );
+		fireEvent.blur( separator );
+
+		fireEvent.change(
+			screen.getByRole( 'textbox', { name: 'Custom field key' } ),
+			{ target: { value: 'price' } }
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Add a custom field' } )
+		);
+		fireEvent.change( rowSelect( 'Custom field price' ), {
+			target: { value: 'price' },
+		} );
+		const price = screen.getByRole( 'region', {
+			name: 'Details: Custom field price',
+		} );
+		fireEvent.change(
+			within( price ).getByRole( 'combobox', { name: 'Mapping type' } ),
+			{ target: { value: 'number' } }
+		);
+		fireEvent.change(
+			within( price ).getByRole( 'combobox', {
+				name: 'Decimal separator',
+			} ),
+			{ target: { value: ',' } }
+		);
+		fireEvent.change(
+			within( price ).getByRole( 'combobox', {
+				name: 'Thousands separator',
+			} ),
+			{ target: { value: '.' } }
+		);
+
+		const updates = screen.getByRole( 'group', {
+			name: 'Update only these fields',
+		} );
+		fireEvent.click(
+			within( updates ).getByRole( 'checkbox', {
+				name: 'Custom field price',
+			} )
+		);
+
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const { template } = calls.find( ( c ) => 'POST jobs' === c.key ).data;
+		expect( template.taxonomies ).toEqual( {
+			category: { from: 'category', separator: ';', create: true },
+		} );
+		expect( template.fields[ 'meta:price' ] ).toEqual( {
+			type: 'number',
+			from: 'price',
+			decimal: ',',
+			thousands: '.',
+		} );
+		expect( template.rules.updateFields ).toEqual( [ 'meta:price' ] );
+	} );
+
+	it( 'starts each row with fresh settings, not the refusal of the last one', async () => {
+		answer(
+			runRoutes( {
+				'GET destinations/taxonomies': {
+					success: true,
+					data: [
+						...TAXONOMIES.data,
+						{
+							slug: 'post_tag',
+							label: 'Tags',
+							hierarchical: false,
+							post_types: [ 'post' ],
+						},
+					],
+				},
+				'POST sample': sample(
+					[ 'sku', 'name', 'category', 'tags' ],
+					[ [ 'A1', 'Lamp', 'Home', 'a,b' ] ]
+				),
+			} )
+		);
+		open();
+		await toMap();
+		fireEvent.click( screen.getByRole( 'button', { name: 'Categories' } ) );
+		const term = screen.getByRole( 'textbox', { name: 'Term separator' } );
+		fireEvent.change( term, { target: { value: '/' } } );
+		fireEvent.blur( term );
+		expect( term ).toHaveAttribute( 'aria-invalid', 'true' );
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Tags' } ) );
+		const tags = screen.getByRole( 'region', { name: 'Details: Tags' } );
+		const fresh = within( tags ).getByRole( 'textbox', {
+			name: 'Term separator',
+		} );
+		expect( fresh ).toHaveValue( '' );
+		expect( fresh ).not.toHaveAttribute( 'aria-invalid' );
+	} );
+
+	it( 'keeps every setting of a loaded template as it was', async () => {
+		const fields = {
+			post_title: { type: 'text', from: 'name' },
+			post_content: {
+				type: 'portableText',
+				from: 'body',
+				format: 'markdown',
+				baseUrl: 'https://shop.example.com/',
+				images: 'skip',
+				imageErrors: 'fail',
+				unknownMarkup: 'fail',
+				allowedTags: [ 'p', 'a' ],
+			},
+			post_thumbnail: {
+				type: 'image',
+				from: 'image',
+				alt: { expr: 'name' },
+				refresh: true,
+			},
+			'meta:price': {
+				type: 'number',
+				from: 'price',
+				decimal: ',',
+				thousands: ' ',
+			},
+			'meta:when': {
+				type: 'date',
+				from: 'when',
+				format: 'dd/MM/yyyy',
+				tz: 'site',
+				output: 'yyyyMMdd',
+			},
+			'meta:active': {
+				type: 'boolean',
+				from: 'active',
+				true: [ 'ja' ],
+				false: [ 'nein' ],
+			},
+			'meta:colours': {
+				type: 'multiSelect',
+				from: 'colours',
+				map: { rot: 'Red' },
+				ignoreCase: false,
+				separator: '|',
+			},
+			'meta:data': { type: 'json', from: 'data', parse: false },
+			'meta:sheet': { type: 'file', from: 'sheet', refresh: true },
+			'meta:related': {
+				type: 'reference',
+				from: 'related',
+				match: 'slug',
+				separator: ';',
+			},
+		};
+		const saved = {
+			id: 't9',
+			name: 'Everything',
+			revision: 2,
+			needsRemap: false,
+			remap: null,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields,
+				taxonomies: {
+					category: {
+						from: 'cats',
+						match: 'label',
+						separator: ';',
+						hierarchy: '>',
+						create: true,
+					},
+				},
+				rules: {
+					owner: 'everything',
+					mode: 'update',
+					updateFields: [ 'meta:price', 'taxonomies.category' ],
+				},
+			},
+		};
+		const calls = answer(
+			runRoutes( {
+				'GET templates': {
+					items: [
+						{ id: 't9', name: 'Everything', needsRemap: false },
+					],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t9': saved,
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t9' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't9' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+
+		// Back on Map, each row's Details shows its settings; opening them changes nothing.
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Back to Map' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+		for ( const label of [
+			'Content',
+			'Featured image',
+			'Custom field price',
+			'Custom field when',
+			'Custom field active',
+			'Custom field colours',
+			'Custom field data',
+			'Custom field sheet',
+			'Custom field related',
+			'Categories',
+		] ) {
+			fireEvent.click( screen.getByRole( 'button', { name: label } ) );
+			const details = screen.getByRole( 'region', {
+				name: `Details: ${ label }`,
+			} );
+			for ( const input of within( details ).queryAllByRole(
+				'textbox'
+			) ) {
+				fireEvent.focus( input );
+				fireEvent.blur( input );
+			}
+		}
+		const categories = screen.getByRole( 'region', {
+			name: 'Details: Categories',
+		} );
+		expect(
+			within( categories ).getByRole( 'checkbox', {
+				name: 'Create missing terms',
+			} )
+		).toBeChecked();
+		expect(
+			within( categories ).getByRole( 'combobox', {
+				name: 'Match terms by',
+			} )
+		).toHaveValue( 'label' );
+		expect(
+			within( categories ).getByRole( 'textbox', {
+				name: 'Path separator',
+			} )
+		).toHaveValue( '>' );
+		const updates = screen.getByRole( 'group', {
+			name: 'Update only these fields',
+		} );
+		expect(
+			within( updates ).getByRole( 'checkbox', { name: 'Categories' } )
+		).toBeChecked();
+		expect(
+			within( updates ).getByRole( 'checkbox', { name: 'Title' } )
+		).not.toBeChecked();
+		// Nothing changed, so the saved template runs as it is.
+		expect( screen.queryByText( 'Changes to the template' ) ).toBeNull();
+		expect(
+			screen.getByText( 'Runs the saved template Everything.' )
+		).toBeInTheDocument();
+		expect(
+			calls.find( ( c ) => 'POST jobs' === c.key ).data.templateId
+		).toBe( 't9' );
+	} );
+} );
