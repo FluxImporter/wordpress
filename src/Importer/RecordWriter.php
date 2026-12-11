@@ -199,6 +199,9 @@ final class RecordWriter
                     null !== $only,
                     $keepStatus,
                     $dropped,
+                    // D15: a record publishedAt dates takes no date from a publishAt that doesn't schedule it, even
+                    // when this update doesn't send publishedAt (review I1).
+                    $mapped->hasPublishedAt && null !== $mapped->publishedAt,
                 ),
             };
             if ($dropped) {
@@ -507,7 +510,8 @@ final class RecordWriter
         array $keys,
         bool $partial = false,
         bool $keepStatus = false,
-        bool &$dropped = false
+        bool &$dropped = false,
+        bool $dated = false
     ): int|string {
         /** @var array<string, mixed> $args What the template writes, so its keys are known only at run time. */
         $args = ['post_type' => $postType];
@@ -532,10 +536,14 @@ final class RecordWriter
             if ($mapped->hasPublishAt) {
                 $args['post_status'] = 'publish';
                 if (null !== $mapped->publishAt) {
-                    $args += self::dates($mapped->publishAt);
                     $at = strtotime($mapped->publishAt);
                     $now = 0 === $ctx->nowMs ? time() : intdiv($ctx->nowMs, 1000);
-                    if (false !== $at && $at > $now) {
+                    $schedules = false !== $at && $at > $now;
+                    if ($schedules || ! $dated) {
+                        // A past time backdates the post, unless the published date dates it (D15).
+                        $args += self::dates($mapped->publishAt);
+                    }
+                    if ($schedules) {
                         $args['post_status'] = 'future';
                     }
                 }

@@ -439,7 +439,7 @@ export function Options() {
 						min={ 1 }
 						max={ MIN_RECORDS_MAX }
 						label={ __(
-							'Fail this run when the source has fewer than this many records (this run only)',
+							'Fail this run when the source has fewer than this many records',
 							'flux-importer'
 						) }
 						value={ state.minRecords }

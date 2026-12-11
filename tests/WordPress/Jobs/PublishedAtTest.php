@@ -173,10 +173,61 @@ final class PublishedAtTest extends TestCase
 
         // Two columns: publishAt's past time backdates, and the published date replaces it.
         $twoId = $this->saveTemplate('Both columns', self::dated(['from' => 'date'], ['publishAt' => ['from' => 'go']]));
-        $this->import($twoId, $this->upload("sku,name,date,go\nPB3,Board,2024-03-01T09:30:00Z,2025-01-01T00:00:00Z\n"));
+        $this->import($twoId, $this->upload(
+            "sku,name,date,go\nPB3,Board,2024-03-01T09:30:00Z,2025-01-01T00:00:00Z\nPB4,Desk,,2025-01-01T00:00:00Z\n"
+        ));
         $board = self::postFor('PB3')->ID;
         self::assertSame('publish', get_post_status($board));
         self::assertSame(['2024-03-01 09:30:00', '2024-03-01 11:30:00'], self::dates($board));
+        // An empty published date leaves the date to publishAt's own rule: on WordPress, its past time (§11.3).
+        self::assertSame('2025-01-01 00:00:00', self::dates(self::postFor('PB4')->ID)[0]);
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string}>
+     */
+    public static function publishAtUpdates(): array
+    {
+        return [
+            'every field' => [[], 'PJ1'],
+            'updateFields without publishedAt' => [['updateFields' => ['post_title']], 'PJ2'],
+            'protectEdited' => [['protectEdited' => true], 'PJ3'],
+        ];
+    }
+
+    /**
+     * D15: an update where only a past publishAt changed keeps the published date (review I1), whatever the record
+     * rules, and the next run with the same date changes nothing.
+     *
+     * @param array<string, mixed> $rules
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('publishAtUpdates')]
+    public function test_a_past_publish_at_never_replaces_the_published_date(array $rules, string $key): void
+    {
+        $template = self::dated(['from' => 'date'], ['publishAt' => ['from' => 'go']] + ([] === $rules ? [] : ['rules' => $rules]));
+        $templateId = $this->saveTemplate('Both columns ' . $key, $template);
+        $this->import($templateId, $this->upload("sku,name,date,go\n{$key},Lamp,2024-03-01T09:30:00Z,2025-01-01T00:00:00Z\n"));
+        $lamp = self::postFor($key)->ID;
+        self::assertSame(['2024-03-01 09:30:00', '2024-03-01 11:30:00'], self::dates($lamp));
+
+        $csv = "sku,name,date,go\n{$key},Lamp,2024-03-01T09:30:00Z,2025-02-01T00:00:00Z\n";
+        $dry = $this->dryRun($templateId, $this->upload($csv));
+        self::assertSame([], self::rows((int) $dry['id'])[0]->changes, 'a published post: nothing to change');
+        $job = $this->import($templateId, $this->upload($csv));
+
+        self::assertSame(0, $job['counters']['failed']);
+        self::assertSame(['2024-03-01 09:30:00', '2024-03-01 11:30:00'], self::dates($lamp), 'the published date stays');
+        self::assertSame('publish', get_post_status($lamp));
+        self::assertSame([], self::rows((int) $job['id'])[0]->warnings);
+
+        // A real change of the published date is still written (no false field_edited after the publishAt run).
+        if (isset($rules['updateFields'])) {
+            return;
+        }
+        $moved = $this->import($templateId, $this->upload("sku,name,date,go\n{$key},Lamp,2024-04-02T08:00:00Z,2025-02-01T00:00:00Z\n"));
+        self::assertSame(1, $moved['counters']['updated']);
+        self::assertSame([], self::rows((int) $moved['id'])[0]->warnings);
+        self::assertSame(['2024-04-02 08:00:00', '2024-04-02 11:00:00'], self::dates($lamp));
     }
 
     public function test_values_without_a_timezone_warn_the_job_once(): void
@@ -190,6 +241,18 @@ final class PublishedAtTest extends TestCase
         self::assertSame(3, $job['counters']['created']);
         self::assertSame([PublishedAt::NO_TIMEZONE_WARNING], $job['warnings'], 'once');
         self::assertSame('2024-03-01 09:30:00', self::dates(self::postFor('PC1')->ID)[0], 'read as UTC');
+        // §11.1 counts every date read, written or not: the same dates again, unchanged, still warn once.
+        $again = $this->import($templateId, $this->upload($csv));
+        self::assertSame([3, [PublishedAt::NO_TIMEZONE_WARNING]], [$again['counters']['unchanged'], $again['warnings']]);
+
+        // A record that fails the future rule, and one publishAt schedules, read their dates too.
+        $ahead = gmdate('Y-m-d\\TH:i:s', time() + 86400 * 30);
+        $failId = $this->saveTemplate('Zoneless ahead', self::dated());
+        $fail = $this->dryRun($failId, $this->upload("sku,name,date\nPC9,Lamp,{$ahead}\n"));
+        self::assertSame([1, [PublishedAt::NO_TIMEZONE_WARNING]], [$fail['counters']['failed'], $fail['warnings']]);
+        $schedId = $this->saveTemplate('Zoneless scheduled', self::dated(['from' => 'date'], ['publishAt' => ['from' => 'date', 'tz' => 'UTC']]));
+        $sched = $this->dryRun($schedId, $this->upload("sku,name,date\nPC8,Lamp,{$ahead}\n"));
+        self::assertSame([1, [PublishedAt::NO_TIMEZONE_WARNING]], [$sched['counters']['created'], $sched['warnings']]);
         self::assertSame(
             'Some publishedAt values had no timezone and were read as UTC. Set publishedAt.tz to the source\'s '
             . 'timezone, or to UTC if that is right.',
@@ -263,6 +326,12 @@ final class PublishedAtTest extends TestCase
         self::assertSame('future', get_post_status($lamp));
         self::assertSame($scheduled, self::dates($lamp), 'the schedule is kept');
         self::assertSame('Lamp Two', get_post($lamp)->post_title, 'the rest is written');
+
+        // An empty date warns of nothing (§11.3). A scheduled post's date is a minute or more ahead and a published
+        // date never is, so a date that is read always differs from the schedule and is warned of.
+        $empty = $this->import($templateId, $this->upload("sku,name,date\nPF1,Lamp Three,\n"), ['publish' => false]);
+        self::assertSame([], self::rows((int) $empty['id'])[0]->warnings);
+        self::assertSame($scheduled, self::dates($lamp));
 
         // A write that publishes it writes the date.
         $published = $this->import($templateId, $this->upload($csv));

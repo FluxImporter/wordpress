@@ -327,9 +327,11 @@ final class TemplateEngineTest extends TestCase
         self::assertFalse($mark(['from' => 'd', 'format' => 'unix'], 1709285400));
         // An explicit timezone, UTC included, is the template's choice.
         self::assertFalse($mark(['from' => 'd', 'tz' => 'UTC'], '2024-03-01T09:30:00'));
-        // No date written, no mark.
+        // An empty value reads no date; a date read counts even when the record fails (§11.1).
         self::assertFalse($mark(['from' => 'd'], ''));
-        self::assertFalse($mark(['from' => 'd'], '2030-01-01T00:00:00'));
+        self::assertFalse($mark(['from' => 'd'], 'not a date'));
+        self::assertTrue($mark(['from' => 'd'], '2030-01-01T00:00:00'));
+        self::assertTrue($mark(['from' => 'd'], '0999-01-01T00:00:00'));
     }
 
     public function test_published_at_with_publish_at_that_schedules_is_not_checked_or_written(): void

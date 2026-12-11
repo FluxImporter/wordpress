@@ -95,10 +95,21 @@ final class TemplateEngine
             $out->addError('publishedAt', (string) ($result['code'] ?? ''), (string) ($result['message'] ?? ''));
             return;
         }
-        $ms = is_string($result['value'] ?? null) ? PublishedAt::ms($result['value']) : null;
-        if (null === $ms) {
+        if (null === ($result['value'] ?? null)) {
             return;
         }
+        $ms = is_string($result['value']) ? PublishedAt::ms($result['value']) : null;
+        if (null === $ms) {
+            // The converter gives a UTC ISO instant: anything else is no date to write, and never silently (M4).
+            $out->addError('publishedAt', 'invalid_date', 'The published date could not be read as an instant');
+            return;
+        }
+        // §11.1: the warning counts every date read, whether or not the record writes it.
+        $out->publishedAtNoTimezone = null === $tz && PublishedAt::namesNoTimezone(
+            (string) ValueConverters::scalarText($raw),
+            $format,
+            $nowMs,
+        );
         $ms = PublishedAt::truncate($ms);
         if ($ms < PublishedAt::FLOOR_MS) {
             $out->addError('publishedAt', 'invalid_date', PublishedAt::FLOOR_MESSAGE);
@@ -113,11 +124,6 @@ final class TemplateEngine
             return;
         }
         $out->publishedAt = LuxonFormat::iso($ms);
-        $out->publishedAtNoTimezone = null === $tz && PublishedAt::namesNoTimezone(
-            (string) ValueConverters::scalarText($raw),
-            $format,
-            $nowMs,
-        );
     }
 
     /**

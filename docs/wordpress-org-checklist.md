@@ -20,6 +20,19 @@ directory listing point at fluximporter.com/wordpress/):
   `bin/build-zip.sh && bin/check-zip.sh` on a clean `main`), and submit that zip at https://wordpress.org/plugins/developers/add/ asking for the slug
   `flux-importer`.
 
+## Which commit each release is tagged at
+
+- **v1.0.0 is tagged at `2856445`** ("Merge pull request #2 from FluxImporter/security-policy"), the last commit before
+  1.0.1's work, on the line the zip submitted to wordpress.org on 2026-12-09 came from. Tag it there, never at a later
+  `main`: `git tag -a v1.0.0 2856445 -m "Flux Importer 1.0.0" && git push origin v1.0.0`. Fill SVN `trunk` and
+  `tags/1.0.0` from the submitted zip, not from `main`.
+- **1.0.1 and later are released from `main`.** Run `bin/set-version.sh 1.0.1` on a branch, check that readme.txt's
+  Changelog starts with `= 1.0.1 =` (the 1.0.1 entry is already there), merge it by pull request, then tag `v1.0.1`
+  at that merge.
+- **The release check refuses a mismatch.** `.github/workflows/release.yml` fails unless the tag, the Version header,
+  `FLUX_IMPORTER_VERSION`, readme.txt's Stable tag and readme.txt's first Changelog entry all name the same version.
+  `bin/set-version.sh` warns when the first Changelog entry is another version.
+
 ## Before tagging a release
 
 - [ ] **Turn GitHub Actions back on.** It is off in this private repo while it is developed (owner Ruling 48, it bills
@@ -27,13 +40,17 @@ directory listing point at fluximporter.com/wordpress/):
 - [ ] **Run the full CI matrix** on `main`: Actions → CI → Run workflow (`workflow_dispatch`). It runs PHP 8.1 and 8.3,
   the real-WordPress suite on 6.5, 6.9.12 and latest, the multisite suite, and the shared-fixtures check. Every job
   must pass.
+- [ ] **Check the commit you tag** against "Which commit each release is tagged at" above: v1.0.0 at `2856445`, every
+  later version at the `main` merge that set it.
 - [ ] **Set the version** with `bin/set-version.sh <version>` (the Version header, `FLUX_IMPORTER_VERSION`, readme.txt's
-  Stable tag and package.json), add its Changelog entry to readme.txt, and merge that by pull request.
+  Stable tag and package.json), make its Changelog entry the first one in readme.txt, and merge that by pull request.
+  Skip this for v1.0.0, whose commit already says 1.0.0.
 - [ ] **Check the version `docs/hooks.md` names.** It says the hooks are "stable from 1.0.0" and that the development
   versions' hooks were removed "before 1.0.0", which is true once the first release is 1.0.0. If the first release
   has another number, change both to it in the same pull request as the version.
-- [ ] **Push the tag** `v<version>`. `.github/workflows/release.yml` refuses a tag that doesn't match the version, builds
-  the zip, runs `bin/check-zip.sh` on it and attaches it to the tag's GitHub release.
+- [ ] **Push the tag** `v<version>`. `.github/workflows/release.yml` refuses a tag that doesn't match the version or
+  whose readme.txt Changelog starts with another version, builds the zip, runs `bin/check-zip.sh` on it and attaches
+  it to the tag's GitHub release.
 
 ## The zip
 

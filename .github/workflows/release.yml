@@ -44,6 +44,12 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME, Version header $version, FLUX_IMPORTER_VERSION $constant and Stable tag $stable must agree. Run bin/set-version.sh."
             exit 1
           fi
+          # The readme's newest Changelog entry is the version released, so a tag never ships another version's notes.
+          changelog="$(awk '/^== Changelog ==/ { c = 1; next } c && /^= .* =[[:space:]]*$/ { sub(/^= /, ""); sub(/ =[[:space:]]*$/, ""); print; exit }' readme.txt)"
+          if [ "$changelog" != "$version" ]; then
+            echo "::error::readme.txt's first Changelog entry is \"= $changelog =\", not \"= $version =\". Put this version's entry first."
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_ENV"
 
       # The development install gives bin/check-zip.sh its PHPUnit; the zip gets its own --no-dev install.
