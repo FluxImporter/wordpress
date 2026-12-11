@@ -900,7 +900,7 @@ describe( 'New import wizard', () => {
 		open();
 		await toMap();
 		const field = screen.getByRole( 'spinbutton', {
-			name: 'Fail this run when the source has fewer than this many records (this run only)',
+			name: 'Fail this run when the source has fewer than this many records',
 		} );
 		expect( field ).toHaveValue( null );
 		expect(

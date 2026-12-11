@@ -3228,7 +3228,7 @@ try {
 			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
 			// The wizard's field is the run's alone, and says so (follow-up e).
 			await importsApp()
-				.getByLabel( 'Fail this run when the source has fewer than this many records (this run only)' )
+				.getByLabel( 'Fail this run when the source has fewer than this many records' )
 				.fill( '50' );
 			await importsApp().getByText( /for scheduled runs, set it on the schedule/ ).waitFor( { timeout: 5000 } );
 			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();

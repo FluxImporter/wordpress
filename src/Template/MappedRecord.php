@@ -50,7 +50,7 @@ final class MappedRecord
 
     public bool $hasPublishedAt = false;
 
-    /** Whether the date written was read from a value that named no timezone, under no `tz` (D17). */
+    /** Whether a date was read from a value that named no timezone, under no `tz` (D17), written or not. */
     public bool $publishedAtNoTimezone = false;
 
     public bool $filtered = false;

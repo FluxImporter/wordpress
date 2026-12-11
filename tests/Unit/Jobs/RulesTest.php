@@ -90,7 +90,17 @@ final class RulesTest extends TestCase
             'sameFields' => self::assertSame($c['same'], Rules::sameFields($c['a'], $c['b'])),
             'protectPlan' => self::assertSame($c['result'], Rules::protect(
                 $c['plan'],
-                ['post_title', 'meta:price', 'post_excerpt', 'slug', 'taxonomies.category', 'taxonomies.post_tag'],
+                // The fixture's record (README `protectPlan`): `publishAt` is no mapping a change can be guarded by.
+                [
+                    'slug',
+                    'post_title',
+                    'meta:price',
+                    'post_excerpt',
+                    'taxonomies.category',
+                    'taxonomies.post_tag',
+                    'publishAt',
+                    'publishedAt',
+                ],
                 $c['guarded'],
             )),
             'missingLimit' => self::assertSame($c['limit'], Rules::missingLimit($c['missing'], $c['option'])),

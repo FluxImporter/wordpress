@@ -1299,7 +1299,8 @@ final class JobRunner
             ]), 'failed');
         }
         $mapped = $this->engine->map($template, $value, $ctx);
-        $this->zoneless = $mapped->publishedAtNoTimezone && ! $mapped->failed();
+        // §11.1: the job is told when a date read named no timezone, whether or not the record writes it.
+        $this->zoneless = $mapped->publishedAtNoTimezone;
         if ($mapped->filtered) {
             return $this->saved($id, $seq, new RecordRow(RecordRow::FILTERED), 'filtered');
         }

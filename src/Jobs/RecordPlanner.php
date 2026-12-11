@@ -162,11 +162,7 @@ final class RecordPlanner
         $listed = $t->rules()['updateFields'] ?? null;
         $listed = is_array($listed) ? array_values(array_map('strval', $listed)) : null;
         if ($scheduled && [] !== Rules::narrow(['publishedAt'], $listed)) {
-            $decision['warnings'][] = [
-                'field' => 'publishedAt',
-                'code' => PublishedAt::SCHEDULED_CODE,
-                'message' => PublishedAt::SCHEDULED_MESSAGE,
-            ];
+            $decision['warnings'][] = self::scheduledWarning();
         }
 
         $newTerms = [];
@@ -255,7 +251,11 @@ final class RecordPlanner
                 $decision['changes'][] = ['field' => $name, 'before' => $before, 'after' => self::mediaShown($after)];
                 continue;
             }
-            [$before, $after, $how] = $this->current($t, $entity, $existing, $name, $value);
+            [$before, $after, $how] = 'publishAt' === $name && null !== $mapped->publishedAt
+                // D15 (review I1): the record is dated by publishedAt, so a publishAt that doesn't schedule it only
+                // publishes it: compared by status, never by date.
+                ? [get_post_status($existing), 'publish', Diff::PLAIN]
+                : $this->current($t, $entity, $existing, $name, $value);
             $current[$name] = Fingerprints::fingerprint($before);
             if (! isset($newTerms[substr($name, 11)]) || [] === $newTerms[substr($name, 11)]) {
                 if (Diff::same($before, $after, $how)) {
@@ -655,12 +655,24 @@ final class RecordPlanner
     }
 
     /**
+     * @return array{field: string, code: string, message: string}
+     */
+    private static function scheduledWarning(): array
+    {
+        return [
+            'field' => 'publishedAt',
+            'code' => PublishedAt::SCHEDULED_CODE,
+            'message' => PublishedAt::SCHEDULED_MESSAGE,
+        ];
+    }
+
+    /**
      * Whether the update leaves a `future` post scheduled (template-format.md §11.3), so its date, which is its
      * schedule, is not written: `publishAt` doesn't publish or reschedule it, and the status it ends with is still
      * `future`. The post keeps its status (`publish: false`, or a mapped status the update doesn't send), or a mapped
      * status is `future`; and its date is still a minute or more ahead, as WordPress requires of a `future` post. Any
-     * other write publishes it, or makes it a draft, and writes the date. `RecordWriter::leavesScheduled()` makes the
-     * same test on what the write sends.
+     * other write publishes it, or makes it a draft, and writes the date. `RecordWriter::writePost()` makes the same
+     * test on what the write sends (with `RecordWriter::scheduledAhead()`).
      *
      * @param array<string, mixed> $values
      */
