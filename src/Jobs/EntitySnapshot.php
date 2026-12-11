@@ -118,6 +118,10 @@ final class EntitySnapshot
         if (null !== $t->publishAt()) {
             array_push($core, 'post_date', 'post_date_gmt', 'post_status');
         }
+        if (null !== $t->publishedAt()) {
+            // The published date (template-format.md §11.5): both columns; the status is the job's, not the date's.
+            array_push($core, 'post_date', 'post_date_gmt');
+        }
         foreach (array_keys($t->fields()) as $field) {
             $parsed = FieldTarget::parse((string) $field, $entity, $prefixes);
             if (! $parsed instanceof FieldTarget) {
@@ -252,18 +256,32 @@ final class EntitySnapshot
 
     /**
      * What putting `$prior` back changes, for the record row and the hook: each part that differs, with the value now
-     * (`before`) and the value put back (`after`). The importer's own meta isn't listed.
+     * (`before`) and the value put back (`after`). The importer's own meta isn't listed. With `$publishedAt` (the
+     * template maps it), a post's date is one change named `publishedAt`, with UTC instants, as the dry run names it
+     * (template-format.md §11.5).
      *
      * @param  Snapshot $now
      * @param  Snapshot $prior
      * @return list<Change>
      */
-    public static function changes(array $now, array $prior): array
+    public static function changes(array $now, array $prior, bool $publishedAt = false): array
     {
         $changes = [];
+        $dates = $publishedAt ? ['post_date', 'post_date_gmt'] : [];
         foreach ($prior['core'] as $field => $value) {
+            if (in_array($field, $dates, true)) {
+                continue;
+            }
             if (($now['core'][$field] ?? null) !== $value) {
                 $changes[] = ['field' => (string) $field, 'before' => $now['core'][$field] ?? null, 'after' => $value];
+            }
+        }
+        if ($publishedAt && array_key_exists('post_date_gmt', $prior['core'])) {
+            $before = self::instant($now['core']['post_date_gmt'] ?? null);
+            $after = self::instant($prior['core']['post_date_gmt']);
+            $local = ($now['core']['post_date'] ?? null) !== ($prior['core']['post_date'] ?? null);
+            if ($before !== $after || $local) {
+                $changes[] = ['field' => 'publishedAt', 'before' => $before, 'after' => $after];
             }
         }
         foreach (self::metaKeys($now, $prior) as $key) {
@@ -289,6 +307,19 @@ final class EntitySnapshot
         }
 
         return $changes;
+    }
+
+    /**
+     * A stored `post_date_gmt` as a UTC instant, as the dry run shows the published date; null for none.
+     */
+    private static function instant(mixed $gmt): ?string
+    {
+        if (! is_string($gmt) || '' === $gmt || str_starts_with($gmt, '0000')) {
+            return null;
+        }
+        $at = strtotime($gmt . ' UTC');
+
+        return false === $at ? null : gmdate('Y-m-d\TH:i:s.000\Z', $at);
     }
 
     /**

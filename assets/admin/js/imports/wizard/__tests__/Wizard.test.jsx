@@ -900,12 +900,12 @@ describe( 'New import wizard', () => {
 		open();
 		await toMap();
 		const field = screen.getByRole( 'spinbutton', {
-			name: 'Fail the run when the source has fewer than this many records',
+			name: 'Fail this run when the source has fewer than this many records (this run only)',
 		} );
 		expect( field ).toHaveValue( null );
 		expect(
 			screen.getByText(
-				'Optional, from 1 to 1,000,000. Below it the run imports and removes nothing.'
+				"Optional, from 1 to 1,000,000. Below it the run imports and removes nothing. It isn't saved with the template: for scheduled runs, set it on the schedule."
 			)
 		).toBeInTheDocument();
 		fireEvent.change( field, { target: { value: '0' } } );
@@ -937,6 +937,142 @@ describe( 'New import wizard', () => {
 		expect(
 			screen.getByRole( 'button', { name: 'Run import' } )
 		).toBeDisabled();
+	} );
+
+	it( 'maps the Published date from a UTC column, never a bare date, and lists no Date', async () => {
+		const dated = sample(
+			[ 'sku', 'name', 'date', 'date_gmt' ],
+			[ [ 'A1', 'Lamp', '2024-03-01 11:30:00', '2024-03-01T09:30:00' ] ]
+		);
+		const calls = answer( runRoutes( { 'POST sample': dated } ) );
+		open();
+		await toMap();
+
+		expect(
+			screen.queryByRole( 'combobox', { name: 'Value for Date' } )
+		).not.toBeInTheDocument();
+		expect( rowSelect( 'Published date' ) ).toHaveValue( 'date_gmt' );
+		const used = screen
+			.getAllByRole( 'combobox', { name: /^Value for / } )
+			.map( ( select ) => select.value );
+		expect( used ).not.toContain( 'date' );
+
+		// Its details: a date's format and timezone, no output, and the hint for a zoneless value.
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Published date' } )
+		);
+		expect(
+			screen.queryByRole( 'textbox', { name: 'Output format' } )
+		).not.toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'These dates have no timezone; they are read as UTC. Choose the source’s timezone.'
+			)
+		).toBeInTheDocument();
+		fireEvent.change(
+			screen.getByRole( 'combobox', { name: 'Timezone' } ),
+			{ target: { value: 'UTC' } }
+		);
+		expect(
+			screen.queryByText(
+				'These dates have no timezone; they are read as UTC. Choose the source’s timezone.'
+			)
+		).not.toBeInTheDocument();
+
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		const create = calls.find( ( c ) => 'POST jobs' === c.key );
+		expect( create.data.template.publishedAt ).toEqual( {
+			from: 'date_gmt',
+			tz: 'UTC',
+		} );
+		expect( create.data.template.fields.post_date ).toBeUndefined();
+	} );
+
+	it( 'keeps a loaded template’s Date with a note, and blocks it with the Published date', async () => {
+		const saved = {
+			id: 't9',
+			name: 'Dated',
+			revision: 1,
+			needsRemap: false,
+			remap: null,
+			template: {
+				version: 1,
+				source: { format: 'csv' },
+				target: { entity: 'post', postType: 'post' },
+				key: { from: 'sku' },
+				fields: {
+					post_title: { type: 'text', from: 'name' },
+					post_date: { type: 'date', from: 'name' },
+				},
+				rules: { owner: 'dated' },
+			},
+		};
+		answer(
+			runRoutes( {
+				'GET templates': {
+					items: [ { id: 't9', name: 'Dated', needsRemap: false } ],
+					hasMore: false,
+					total: 1,
+				},
+				'GET templates/t9': saved,
+			} )
+		);
+		open( '?page=flux-importer&view=new&template=t9' );
+		await upload();
+		await screen.findByRole( 'cell', { name: 'sku' } );
+		const picker = await screen.findByRole( 'combobox', {
+			name: 'Saved template',
+		} );
+		await waitFor( () => expect( picker ).toHaveValue( 't9' ) );
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Load template' } )
+		);
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Back to Map' } )
+		);
+		await screen.findByRole( 'heading', { level: 2, name: 'Map' } );
+
+		expect( rowSelect( 'Date' ) ).toHaveValue( 'name' );
+		expect(
+			screen.getByText(
+				'This template writes post_date, which schedules future dates. Published date doesn’t, and it carries over to EmDash.'
+			)
+		).toBeInTheDocument();
+		fireEvent.change( rowSelect( 'Published date' ), {
+			target: { value: 'sku' },
+		} );
+		expect(
+			screen.getAllByText(
+				'Published date and Date both write the post’s date: map only one of them'
+			).length
+		).toBeGreaterThan( 0 );
+		expect(
+			screen.getByRole( 'button', { name: 'Next: Preview' } )
+		).toBeDisabled();
+	} );
+
+	it( 'suggests no Published date for a column named date', async () => {
+		answer(
+			runRoutes( {
+				'POST sample': sample(
+					[ 'sku', 'name', 'date' ],
+					[ [ 'A1', 'Lamp', '2024-03-01' ] ]
+				),
+			} )
+		);
+		open();
+		await toMap();
+
+		expect( rowSelect( 'Published date' ) ).toHaveValue( '' );
+		expect(
+			screen.queryByRole( 'combobox', { name: 'Value for Date' } )
+		).not.toBeInTheDocument();
 	} );
 
 	it( 'makes a new dry run for a cancelled one', async () => {

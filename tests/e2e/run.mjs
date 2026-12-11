@@ -3226,7 +3226,11 @@ try {
 			await chooseFile( CSV_FIXTURE );
 			await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
 			await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
-			await importsApp().getByLabel( label ).fill( '50' );
+			// The wizard's field is the run's alone, and says so (follow-up e).
+			await importsApp()
+				.getByLabel( 'Fail this run when the source has fewer than this many records (this run only)' )
+				.fill( '50' );
+			await importsApp().getByText( /for scheduled runs, set it on the schedule/ ).waitFor( { timeout: 5000 } );
 			await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
 			await importsApp().getByText( tooFew ).waitFor( { timeout: 60000 } );
 			await importsApp()
@@ -4367,6 +4371,123 @@ try {
 				await rest( 'DELETE', `templates/${ item.id }?revision=${ item.revision }` );
 			}
 		}
+	} );
+
+	// ------------------------------------------------------------ published date
+	// Map the Published date from a CSV date column, check it in the dry run and in the post
+	// editor, then roll the import back (template-format.md §11).
+	await step( page, 'published-date', async () => {
+		await page.setViewportSize( { width: 1280, height: 900 } );
+		const stamp = Date.now();
+		const csv = `${ SHOTS }/published-date-${ stamp }.csv`;
+		writeFileSync(
+			csv,
+			`sku;name;price;date_gmt\nwalk-dated-${ stamp };Dated walk lamp;12;2024-03-01T09:30:00\n`
+		);
+		await wizard();
+		await importsApp().getByRole( 'heading', { level: 2, name: 'Source' } ).waitFor( { timeout: 20000 } );
+		await chooseFile( csv );
+		await importsApp().getByRole( 'button', { name: 'Next: Map' } ).click();
+		await importsApp().getByText( /Suggestions by name matching/ ).waitFor( { timeout: 20000 } );
+		const mapped = await importsApp().getByLabel( 'Value for Published date' ).inputValue();
+		if ( 'date_gmt' !== mapped ) {
+			throw new Error( `name matching chose "${ mapped }" for the Published date` );
+		}
+		if ( ( await importsApp().getByLabel( 'Value for Date', { exact: true } ).count() ) > 0 ) {
+			throw new Error( 'a new template lists the Date (post_date) row' );
+		}
+		await importsApp().getByRole( 'button', { name: 'Published date', exact: true } ).click();
+		const details = importsApp().getByRole( 'region', { name: 'Details: Published date' } );
+		const hint = 'These dates have no timezone; they are read as UTC. Choose the source’s timezone.';
+		await details.getByText( hint ).waitFor( { timeout: 5000 } );
+		await bothWidths( 'published-date-map' );
+		await details.getByLabel( 'Timezone' ).selectOption( 'UTC' );
+		if ( ( await details.getByText( hint ).count() ) > 0 ) {
+			throw new Error( 'the timezone hint stays once UTC is chosen' );
+		}
+
+		await importsApp().getByRole( 'button', { name: 'Next: Preview' } ).click();
+		await importsApp().getByText( 'Dry run of 1 record. Nothing is written yet.' ).waitFor( { timeout: 60000 } );
+		await importsApp()
+			.getByText( 'Published date: — → 2024-03-01T09:30:00.000Z' )
+			.waitFor( { timeout: 10000 } );
+		await bothWidths( 'published-date-preview' );
+		await importsApp().getByRole( 'button', { name: 'Run import' } ).click();
+		await importsApp().getByText( 'Import complete.' ).waitFor( { timeout: 60000 } );
+
+		// Jobs list newest first: the wizard's dry run, and the import it started.
+		const dry = await rest( 'GET', 'jobs?dryRun=1' );
+		const started = ( dry.body.items ?? [] ).find( ( j ) => j.startedAs );
+		const real = started ? ( await rest( 'GET', `jobs/${ started.startedAs }` ) ).body : null;
+		if ( 'wizard' !== real?.origin || 1 !== real?.counters?.created ) {
+			throw new Error( `the wizard's import: ${ JSON.stringify( real ).slice( 0, 200 ) }` );
+		}
+		if ( ( real.warnings ?? [] ).length > 0 ) {
+			throw new Error( `the import warned: ${ real.warnings.join( ' ' ) }` );
+		}
+		const rows = await rest( 'GET', `jobs/${ real.id }/records?limit=10` );
+		const post = rows.body.items[ 0 ]?.entityId;
+		const core = await page.evaluate( async ( id ) => {
+			const { restUrl, restNonce } = window.__fluxRest();
+			const base = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+			const res = await fetch( `${ base }posts/${ id }?context=edit`, { headers: { 'X-WP-Nonce': restNonce } } );
+			return res.json();
+		}, post );
+		if ( '2024-03-01T09:30:00' !== core.date_gmt || 'publish' !== core.status ) {
+			throw new Error( `the post is ${ core.status }, dated ${ core.date_gmt } UTC` );
+		}
+
+		// The classic editor's Publish box shows the date in the site's timezone.
+		await page.goto( `${ ADMIN }/post.php?post=${ post }&action=edit&flux_e2e_classic=1`, { waitUntil: 'load' } );
+		const shown = {
+			year: await page.locator( '#aa' ).inputValue(),
+			month: await page.locator( '#mm' ).inputValue(),
+			day: await page.locator( '#jj' ).inputValue(),
+			hour: await page.locator( '#hh' ).inputValue(),
+			minute: await page.locator( '#mn' ).inputValue(),
+		};
+		const local = core.date; // `yyyy-MM-ddTHH:mm:ss` in the site's timezone.
+		const expected = {
+			year: local.slice( 0, 4 ),
+			month: local.slice( 5, 7 ),
+			day: local.slice( 8, 10 ),
+			hour: local.slice( 11, 13 ),
+			minute: local.slice( 14, 16 ),
+		};
+		if ( JSON.stringify( shown ) !== JSON.stringify( expected ) ) {
+			throw new Error( `the editor shows ${ JSON.stringify( shown ) }, not ${ JSON.stringify( expected ) }` );
+		}
+		const published = await page.locator( '#timestamp' ).innerText();
+		if ( ! /Published on/.test( published ) ) {
+			throw new Error( `the Publish box says "${ published }"` );
+		}
+		await shot( page, 'published-date-editor' );
+
+		await page.goto( `${ ADMIN }/admin.php?page=flux-importer&tab=jobs`, { waitUntil: 'networkidle' } );
+		const rollback = await rest( 'POST', `jobs/${ real.id }/rollback` );
+		if ( 201 !== rollback.status ) {
+			throw new Error( `the rollback answered ${ rollback.status }` );
+		}
+		let done = null;
+		for ( let i = 0; i < 50 && null === done; i++ ) {
+			const ran = await rest( 'POST', `jobs/${ rollback.body.id }/run` );
+			done = ran.body.more ? null : ran.body;
+		}
+		if ( 'completed' !== done?.status || 1 !== done?.plan?.toDelete ) {
+			throw new Error( `the rollback: ${ JSON.stringify( done ).slice( 0, 300 ) }` );
+		}
+		const gone = await page.evaluate( async ( id ) => {
+			const { restUrl, restNonce } = window.__fluxRest();
+			const base = restUrl.replace( /flux-importer\/v1\/?$/, 'wp/v2/' );
+			const trashed = await fetch( `${ base }posts/${ id }?context=edit`, { headers: { 'X-WP-Nonce': restNonce } } );
+			const status = ( await trashed.json() ).status;
+			await fetch( `${ base }posts/${ id }?force=true`, { method: 'DELETE', headers: { 'X-WP-Nonce': restNonce } } );
+			return status;
+		}, post );
+		if ( 'trash' !== gone ) {
+			throw new Error( `after the rollback the post is ${ gone }` );
+		}
+		return `post ${ post } dated 2024-03-01 09:30 UTC (${ local } on the site), rolled back by job ${ rollback.body.id }`;
 	} );
 
 	// ---------------------------------------------------------- retired screens

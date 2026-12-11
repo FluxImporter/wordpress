@@ -1,6 +1,7 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
 import {
 	CORE,
+	PUBLISHED_AT,
 	coreLabel,
 	namesFor,
 	normalise,
@@ -9,8 +10,20 @@ import {
 import { mappingFor, rowOf, withRow } from '../state.js';
 
 /**
+ * Whether the Map step lists a post's Date (`post_date`): only for a template that maps it. New
+ * templates map the Published date instead (template-format.md §11), which never schedules and
+ * carries over to EmDash.
+ *
+ * @param {Object} template The draft.
+ * @return {boolean} Whether it does.
+ */
+export const listsPostDate = ( template ) =>
+	undefined !== template.fields?.post_date;
+
+/**
  * The rows the Map step lists for the draft's target (spec §4.2): Key, Slug, the entity's core
- * fields, the post type's taxonomies, and the custom fields the draft maps.
+ * fields (a post's Published date where its Date was, and the Date only when the draft maps it),
+ * the post type's taxonomies, and the custom fields the draft maps.
  *
  * @param {Object}   template   The draft.
  * @param {Object[]} taxonomies The site's taxonomies (`{slug, label, post_types}`).
@@ -20,6 +33,12 @@ export function rowsOf( template, taxonomies ) {
 	const entity = template.target?.entity ?? 'post';
 	const rows = [ 'key', 'slug' ];
 	for ( const name of CORE[ entity ] ?? [] ) {
+		if ( 'post' === entity && 'post_date' === name ) {
+			rows.push( PUBLISHED_AT );
+			if ( ! listsPostDate( template ) ) {
+				continue;
+			}
+		}
 		rows.push( `field:${ name }` );
 	}
 	if ( 'post' === entity ) {
@@ -61,7 +80,11 @@ export function byName( template, keys, taxonomies ) {
 		}
 	}
 	const used = new Set(
-		[ template.key?.from, template.slug?.from ].filter( Boolean )
+		[
+			template.key?.from,
+			template.slug?.from,
+			template.publishedAt?.from,
+		].filter( Boolean )
 	);
 	for ( const m of Object.values( template.fields ?? {} ) ) {
 		if ( m?.from ) {
@@ -194,6 +217,14 @@ export function fromAi( answer, template, meta, keys, taxonomies ) {
 	for ( const item of answer?.fields ?? [] ) {
 		// The server never sends a lookup to the AI (Ruling 58); an answer for one is not applied.
 		if ( ! suggestable( entity, String( item?.field ?? '' ) ) ) {
+			continue;
+		}
+		// A post's Date isn't listed for a new template: the Published date takes its place.
+		if (
+			'post' === entity &&
+			'post_date' === item?.field &&
+			! listsPostDate( template )
+		) {
 			continue;
 		}
 		add(

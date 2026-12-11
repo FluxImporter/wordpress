@@ -139,6 +139,56 @@ final class TemplateRoundTripTest extends TestCase
         self::assertSame(['tag'], array_keys($chosen->get_data()['template']['template']['taxonomies']));
     }
 
+    public function test_published_at_carries_over_both_ways(): void
+    {
+        $emdash = self::emdashFile();
+        $publishedAt = ['from' => 'date_gmt', 'format' => 'yyyy-MM-dd HH:mm:ss', 'tz' => 'UTC'];
+        $emdash['template']['publishedAt'] = $publishedAt;
+        $emdash['template']['rules']['updateFields'][] = 'publishedAt';
+        $renames = [
+            'title'           => 'post_title',
+            'excerpt'         => 'post_excerpt',
+            'reading_minutes' => 'meta:reading_minutes',
+            'featured'        => 'meta:featured',
+            'content'         => 'post_content',
+        ];
+
+        // EmDash to WordPress: nothing is asked about it, and it stays as written.
+        $imported = $this->call('POST', '/templates/import', [
+            'file'  => $emdash,
+            'name'  => 'Dated posts',
+            'remap' => ['target' => ['entity' => 'post', 'postType' => 'post'], 'fields' => $renames],
+        ]);
+        self::assertSame(201, $imported->get_status(), (string) wp_json_encode($imported->get_data()));
+        $template = $imported->get_data()['template'];
+        self::assertSame($publishedAt, $template['template']['publishedAt']);
+        self::assertContains('publishedAt', $template['template']['rules']['updateFields']);
+
+        // WordPress to EmDash: the file keeps it as written.
+        $exported = $this->call('GET', '/templates/' . $template['id'] . '/export');
+        $file = self::decoded($exported->get_data()['file']);
+        self::assertSame($publishedAt, $file['template']['publishedAt']);
+        self::assertContains('publishedAt', $file['template']['rules']['updateFields']);
+
+        // A user target can't take it (template-format.md §11.2): the re-map offers to drop it, entry and all.
+        $users = ['title' => 'user_login', 'excerpt' => 'description', 'reading_minutes' => 'meta:minutes', 'featured' => null, 'content' => null];
+        $remap = ['target' => ['entity' => 'user'], 'fields' => $users, 'taxonomies' => ['category' => null, 'tag' => null]];
+        $refused = $this->call('POST', '/templates/import', ['file' => $emdash, 'name' => 'Dated users', 'remap' => $remap]);
+        self::assertSame(400, $refused->get_status());
+        self::assertSame(
+            ['remap.publishedAt: publishedAt applies only to a post target; answer null to drop it'],
+            $refused->get_data()['data']['problems'],
+        );
+        $dropped = $this->call('POST', '/templates/import', [
+            'file'  => $emdash,
+            'name'  => 'Dated users',
+            'remap' => $remap + ['publishedAt' => null],
+        ]);
+        self::assertSame(201, $dropped->get_status(), (string) wp_json_encode($dropped->get_data()));
+        self::assertArrayNotHasKey('publishedAt', $dropped->get_data()['template']['template']);
+        self::assertNotContains('publishedAt', $dropped->get_data()['template']['template']['rules']['updateFields']);
+    }
+
     public function test_wordpress_export_fixture_written(): void
     {
         $emdash = self::emdashFile();

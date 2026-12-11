@@ -15,8 +15,8 @@ use WeakMap;
 
 /**
  * EmDash's `filterRecord` and `applyTemplate` (engine/template.ts) for one record (spec S3): the filter, then the
- * key, the slug, `publishAt`, each field and each taxonomy, every error collected in that order. `bylines` and
- * `translationOf` are not read: WordPress ignores them (template-format.md §5). Records arrive in
+ * key, the slug, `publishAt`, `publishedAt`, each field and each taxonomy, every error collected in that order.
+ * `bylines` and `translationOf` are not read: WordPress ignores them (template-format.md §5). Records arrive in
  * `JsonValue::decode` form.
  */
 final class TemplateEngine
@@ -66,6 +66,58 @@ final class TemplateEngine
         }
 
         return $out;
+    }
+
+    /**
+     * `publishedAt` (template-format.md §11.1), in its order: WordPress's zero dates are empty; the value is read as
+     * `publishAt` is; the instant is truncated to its second; then the year floor and the future rule. A record that
+     * `publishAt` schedules skips the future rule and writes no date (D15).
+     *
+     * @param array<string, mixed> $mapping
+     */
+    private static function publishedAt(array $mapping, mixed $raw, MappedRecord $out, MapContext $ctx): void
+    {
+        if (PublishedAt::isZeroDate($raw)) {
+            return;
+        }
+        $format = is_string($mapping['format'] ?? null) ? $mapping['format'] : null;
+        $tz = is_string($mapping['tz'] ?? null) ? $mapping['tz'] : null;
+        $nowMs = 0 === $ctx->nowMs ? time() * 1000 : $ctx->nowMs;
+        $convert = ValueConverters::date(
+            $format,
+            ValueConverters::zoneName($tz ?? 'UTC', $ctx->timezone),
+            null,
+            'datetime',
+            0 === $ctx->nowMs ? null : $ctx->nowMs,
+        );
+        $result = $convert($raw);
+        if (! $result['ok']) {
+            $out->addError('publishedAt', (string) ($result['code'] ?? ''), (string) ($result['message'] ?? ''));
+            return;
+        }
+        $ms = is_string($result['value'] ?? null) ? PublishedAt::ms($result['value']) : null;
+        if (null === $ms) {
+            return;
+        }
+        $ms = PublishedAt::truncate($ms);
+        if ($ms < PublishedAt::FLOOR_MS) {
+            $out->addError('publishedAt', 'invalid_date', PublishedAt::FLOOR_MESSAGE);
+            return;
+        }
+        if ($out->hasPublishAt && PublishedAt::scheduledBy($out->publishAt, $nowMs)) {
+            // The schedule is the post's date: this one is neither checked against the future rule nor written.
+            return;
+        }
+        if (PublishedAt::inFuture($ms, $nowMs)) {
+            $out->addError('publishedAt', 'published_in_future', PublishedAt::FUTURE_MESSAGE);
+            return;
+        }
+        $out->publishedAt = LuxonFormat::iso($ms);
+        $out->publishedAtNoTimezone = null === $tz && PublishedAt::namesNoTimezone(
+            (string) ValueConverters::scalarText($raw),
+            $format,
+            $nowMs,
+        );
     }
 
     /**
@@ -198,6 +250,15 @@ final class TemplateEngine
                 } else {
                     $out->addError('publishAt', (string) ($result['code'] ?? ''), (string) ($result['message'] ?? ''));
                 }
+            }
+        }
+
+        $publishedAt = $t->publishedAt();
+        if (null !== $publishedAt) {
+            $out->hasPublishedAt = true;
+            $raw = $read('publishedAt', $publishedAt, 'publishedAt.expr');
+            if ($raw !== $failed) {
+                self::publishedAt($publishedAt, $raw, $out, $ctx);
             }
         }
 

@@ -261,7 +261,7 @@ final class Revert
         $id = (int) $row['objectId'];
         $key = $row['sourceKey'];
         $entity = $row['entity'];
-        $changes = EntitySnapshot::changes($now, $prior);
+        $changes = EntitySnapshot::changes($now, $prior, 'post' === $entity && null !== $t->publishedAt());
         if ($job['dryRun']) {
             return new RecordRow(RecordRow::PLANNED, $key, $id, $action, $changes);
         }

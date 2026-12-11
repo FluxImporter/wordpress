@@ -240,6 +240,16 @@ function Remap( { targets, onTarget } ) {
 						);
 				  } )
 				: null }
+			{ 'post' !== entity &&
+			false !== remap.targetAnswered &&
+			state.base?.template?.publishedAt ? (
+				<p className="description">
+					{ __(
+						'The template’s published date applies only to posts, so it is left out for this target.',
+						'flux-importer'
+					) }
+				</p>
+			) : null }
 		</fieldset>
 	);
 }
@@ -270,6 +280,7 @@ function useSuggestions( extra ) {
 					...now.template,
 					key: undefined,
 					slug: undefined,
+					publishedAt: undefined,
 					fields: {},
 					taxonomies: undefined,
 			  }

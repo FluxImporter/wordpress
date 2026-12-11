@@ -328,6 +328,98 @@ export function DateSettings( { mapping, set, output } ) {
 	);
 }
 
+/** An ISO 8601 date or date-time as the engine reads it, with its offset or `Z` captured last. */
+const ISO_DATE =
+	/^([+-]\d{6}|\d{4})(?:-?\d\d(?:-?\d\d)?)?(?:[Tt]\d\d(?::?\d\d(?::?\d\d(?:[.,]\d+)?)?)?(Z|[+-]\d\d(?::?\d\d)?)?)?$/;
+
+/**
+ * Whether a value read for the Published date names no timezone (template-format.md §11.1, D17):
+ * ISO 8601 text with no `Z` or offset after its time, a date-only value, or text read with a
+ * format that has no unquoted `Z` or `z` token. Unix times name an instant, and text the format
+ * can't read, or one of WordPress's zero dates, says nothing.
+ *
+ * @param {*}       value  A sample value.
+ * @param {?string} format The mapping's `format`.
+ * @return {boolean} Whether it names no timezone.
+ */
+export function namesNoTimezone( value, format ) {
+	const text = 'string' === typeof value ? value.trim() : '';
+	if ( '' === text || text.startsWith( '0000-00-00' ) ) {
+		return false;
+	}
+	if ( 'unix' === format || 'unixMs' === format ) {
+		return false;
+	}
+	if ( format ) {
+		// Quoted text is literal; every other Z or z is a timezone token.
+		return ! /[Zz]/.test( format.replace( /'[^']*'?/g, '' ) );
+	}
+	const match = ISO_DATE.exec( text );
+	return null !== match && undefined === match[ 2 ];
+}
+
+/**
+ * The Published date's settings (template-format.md §11): the `date` mapping's format and
+ * timezone, without an output format. An unset timezone reads dates as UTC and is kept apart from
+ * an explicit UTC, which says the template chose it; while it is unset, sample values that name no
+ * timezone get a hint (D17).
+ *
+ * @param {Object}   props
+ * @param {Object}   props.mapping The mapping.
+ * @param {*[]}      props.values  The sample's values for the mapped key.
+ * @param {Function} props.set     Sets a key.
+ * @return {JSX.Element} The settings.
+ */
+export function PublishedAtSettings( { mapping, values, set } ) {
+	const tz = str( mapping.tz );
+	const zones = [
+		{ value: '', label: __( 'Not set (read as UTC)', 'flux-importer' ) },
+		{ value: 'UTC', label: __( 'UTC', 'flux-importer' ) },
+		{ value: 'site', label: __( 'The site’s timezone', 'flux-importer' ) },
+	];
+	if ( tz && ! zones.some( ( z ) => z.value === tz ) ) {
+		zones.push( { value: tz, label: tz } );
+	}
+	const zoneless =
+		undefined === tz &&
+		( values ?? [] )
+			.slice( 0, 5 )
+			.some( ( v ) => namesNoTimezone( v, str( mapping.format ) ) );
+	return (
+		<>
+			<TextSetting
+				label={ __( 'Date format', 'flux-importer' ) }
+				help={ __(
+					'Luxon tokens, such as yyyy-MM-dd HH:mm:ss, or unix. Leave it empty for ISO 8601 dates.',
+					'flux-importer'
+				) }
+				value={ str( mapping.format ) }
+				onCommit={ ( v ) => set( 'format', v ) }
+			/>
+			<SelectControl
+				__nextHasNoMarginBottom
+				__next40pxDefaultSize
+				label={ __( 'Timezone', 'flux-importer' ) }
+				help={ __(
+					'The timezone of dates the source writes without an offset. The site’s timezone is this site’s, not the source’s.',
+					'flux-importer'
+				) }
+				value={ tz ?? '' }
+				options={ zones }
+				onChange={ ( v ) => set( 'tz', '' === v ? undefined : v ) }
+			/>
+			{ zoneless ? (
+				<p className="flux-imports-dialog__note">
+					{ __(
+						'These dates have no timezone; they are read as UTC. Choose the source’s timezone.',
+						'flux-importer'
+					) }
+				</p>
+			) : null }
+		</>
+	);
+}
+
 /**
  * Comma-separated values; blank ones are dropped, and none at all removes the list.
  *

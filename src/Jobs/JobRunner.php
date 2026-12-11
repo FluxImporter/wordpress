@@ -38,6 +38,7 @@ use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\MapContext;
 use FluxImporter\Template\MappedRecord;
 use FluxImporter\Template\Problem;
+use FluxImporter\Template\PublishedAt;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateEngine;
 use FluxImporter\Template\TemplateValidator;
@@ -139,6 +140,9 @@ final class JobRunner
 
     /** @var array<int, list<array<string, mixed>>> Each job's block layout, parsed once (parity slice 10, spec B3). */
     private array $layouts = [];
+
+    /** Whether the record just decided read a published date that named no timezone (template-format.md §11.1). */
+    private bool $zoneless = false;
 
     /**
      * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
@@ -880,6 +884,7 @@ final class JobRunner
                 continue;
             }
             $passed = null;
+            $this->zoneless = false;
             try {
                 $counter = $this->record($job, $template, $ctx, (int) $seq, $value, $media);
             } catch (MediaDeferred $e) {
@@ -903,11 +908,17 @@ final class JobRunner
             }
             $at = $reader->position();
             $read = (int) $at['seq'];
-            $saved = $this->jobs->update($id, [
+            $patch = [
                 'cursor_offset' => $at['offset'],
                 'cursor_seq' => $at['seq'],
                 'counters' => $counters,
-            ], $holder, ['running']);
+            ];
+            if ($this->zoneless && ! in_array(PublishedAt::NO_TIMEZONE_WARNING, (array) $job['warnings'], true)) {
+                // D17: the job is told once, in a dry run too.
+                $job['warnings'] = array_merge((array) $job['warnings'], [PublishedAt::NO_TIMEZONE_WARNING]);
+                $patch['warnings'] = $job['warnings'];
+            }
+            $saved = $this->jobs->update($id, $patch, $holder, ['running']);
             if (! $saved) {
                 // Paused, cancelled or taken over meanwhile: the row is final, and the next step counts it.
                 return self::progress((array) $this->jobs->find($id), false);
@@ -1229,8 +1240,10 @@ final class JobRunner
     }
 
     /**
-     * One record (spec J8, J10): its row, and the counter it counts toward.
+     * One record (spec J8, J10): its row, and the counter it counts toward. It sets `zoneless` for the job warning
+     * of template-format.md §11.1.
      *
+     * @phpstan-impure
      * @param  array<string, mixed> $job
      * @throws MediaDeferred    When the step has no time left for a download (parity slice 9).
      * @throws MediaConfigError When the site can't store media.
@@ -1286,6 +1299,7 @@ final class JobRunner
             ]), 'failed');
         }
         $mapped = $this->engine->map($template, $value, $ctx);
+        $this->zoneless = $mapped->publishedAtNoTimezone && ! $mapped->failed();
         if ($mapped->filtered) {
             return $this->saved($id, $seq, new RecordRow(RecordRow::FILTERED), 'filtered');
         }

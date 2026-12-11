@@ -135,6 +135,12 @@ The admin screens' JavaScript ships minified in `build/`. Its unminified sources
 
 == Changelog ==
 
+= 1.0.1 =
+
+* New: Published date keeps each post's original published date on import (the template key `publishedAt`). It never schedules a post, works with drafts and with Publish at, and carries over to Flux Importer for EmDash.
+* Changed: the Map step offers Published date for new templates in place of Date. Templates that map Date keep it.
+* Changed: the wizard's "fewer than this many records" field says it applies to this run only, and points to the schedule's own setting.
+
 = 1.0.0 =
 
 * First release. Imports CSV, JSON, XML and Excel files and URL feeds into posts, pages, users and terms, with a dry run, schedules, rollback, optional AI help and WP-CLI commands.

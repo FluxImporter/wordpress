@@ -6,8 +6,8 @@ namespace FluxImporter\Template;
 
 /**
  * One record after the template (EmDash's `applyTemplate` result): the key, the slug, each field's converted value
- * by target, the term paths by taxonomy (`null` clears the taxonomy), the publication time as UTC ISO, and what went
- * wrong. A record with `errors` is not written; one that is `filtered` is skipped.
+ * by target, the term paths by taxonomy (`null` clears the taxonomy), the publication time and the published date as
+ * UTC ISO, and what went wrong. A record with `errors` is not written; one that is `filtered` is skipped.
  */
 final class MappedRecord
 {
@@ -41,6 +41,17 @@ final class MappedRecord
     public ?string $publishAt = null;
 
     public bool $hasPublishAt = false;
+
+    /**
+     * The original published date as a UTC ISO instant truncated to its second (template-format.md §11); null when
+     * the value is empty or `publishAt` schedules the record. `hasPublishedAt` is false when the template maps none.
+     */
+    public ?string $publishedAt = null;
+
+    public bool $hasPublishedAt = false;
+
+    /** Whether the date written was read from a value that named no timezone, under no `tz` (D17). */
+    public bool $publishedAtNoTimezone = false;
 
     public bool $filtered = false;
 

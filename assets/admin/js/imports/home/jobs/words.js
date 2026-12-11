@@ -104,6 +104,19 @@ export function actionLabel( row ) {
 	}
 }
 
+/**
+ * A plan's field name in words where it has some: `publishedAt` is the Published date
+ * (template-format.md §11.4). Other names are shown as the template writes them.
+ *
+ * @param {string} field The field.
+ * @return {string} The words.
+ */
+export function fieldLabel( field ) {
+	return 'publishedAt' === field
+		? __( 'Published date', 'flux-importer' )
+		: field;
+}
+
 /** Longer values are cut, with an ellipsis: the plan shows what changes, not whole documents. */
 const MAX_SHOWN = 120;
 

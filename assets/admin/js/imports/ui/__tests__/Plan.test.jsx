@@ -56,6 +56,85 @@ describe( 'Plan', () => {
 		).toBeInTheDocument();
 	} );
 
+	it( 'names the published date in words', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [
+				{
+					seq: 0,
+					sourceKey: 'A1',
+					action: 'update',
+					status: 'planned',
+					changes: [
+						{
+							field: 'publishedAt',
+							before: '2024-03-01T09:30:00.000Z',
+							after: '2024-04-02T08:00:00.000Z',
+						},
+					],
+					warnings: [],
+				},
+				{
+					seq: 1,
+					sourceKey: 'A2',
+					action: null,
+					status: 'failed',
+					errors: [
+						{
+							field: 'publishedAt',
+							code: 'published_in_future',
+							message:
+								'The published date is in the future; use publishAt to schedule',
+						},
+					],
+				},
+				{
+					seq: 2,
+					sourceKey: 'A3',
+					action: 'unchanged',
+					status: 'planned',
+					changes: [],
+					warnings: [
+						{
+							field: 'publishedAt',
+							code: 'published_date_scheduled',
+							message:
+								'The entry is scheduled, so its date was left as it is',
+						},
+					],
+				},
+			],
+			hasMore: false,
+			total: 3,
+		} );
+		render(
+			<Plan
+				job={ {
+					id: 4,
+					status: 'completed',
+					read: 3,
+					counters: { updated: 1, failed: 1, unchanged: 1 },
+				} }
+				name="Posts"
+			/>
+		);
+
+		expect(
+			await screen.findByText(
+				'Published date: 2024-03-01T09:30:00.000Z → 2024-04-02T08:00:00.000Z'
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'Published date: The published date is in the future; use publishAt to schedule'
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'Published date: The entry is scheduled, so its date was left as it is'
+			)
+		).toBeInTheDocument();
+	} );
+
 	it( 'says No changes when every record is unchanged', async () => {
 		apiFetch.mockResolvedValue( { items: [], hasMore: false, total: 0 } );
 		render(

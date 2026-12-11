@@ -71,6 +71,73 @@ final class RemapTest extends TestCase
         self::assertSame(['from' => 'source_id', 'locale' => 'fr'], $applied['translationOf']);
     }
 
+    public function test_published_at_carries_over_to_a_post_target(): void
+    {
+        $body = TemplateFilesTest::emdashFile()['template'];
+        $body['publishedAt'] = ['from' => 'date_gmt', 'tz' => 'UTC'];
+        $body['rules']['updateFields'][] = 'publishedAt';
+        $needs = Remap::needs($body, true, self::validator());
+
+        $applied = Remap::apply($body, TemplateFilesTest::answers(), $needs);
+
+        self::assertSame(['from' => 'date_gmt', 'tz' => 'UTC'], $applied['publishedAt']);
+        self::assertContains('publishedAt', $applied['rules']['updateFields']);
+    }
+
+    public function test_published_at_is_offered_to_drop_for_a_user_or_term_target(): void
+    {
+        $body = TemplateFilesTest::emdashFile()['template'];
+        $body['publishedAt'] = ['from' => 'date_gmt'];
+        $body['rules']['updateFields'][] = 'publishedAt';
+        $needs = Remap::needs($body, true, self::validator());
+        $answers = [
+            'target' => ['entity' => 'user'],
+            'fields' => [
+                'title'           => 'user_login',
+                'excerpt'         => 'description',
+                'reading_minutes' => 'meta:reading_minutes',
+                'featured'        => 'meta:featured',
+                'content'         => null,
+            ],
+            'taxonomies' => ['category' => null, 'tag' => null],
+        ];
+
+        $error = self::refusal(static fn () => Remap::apply($body, $answers, $needs));
+        self::assertSame(['validation_error', 400], [$error->errorCode(), $error->status()]);
+        self::assertSame(
+            ['remap.publishedAt: publishedAt applies only to a post target; answer null to drop it'],
+            $error->data()['problems'],
+        );
+
+        $answers['publishedAt'] = null;
+        $applied = Remap::apply($body, $answers, $needs);
+        self::assertArrayNotHasKey('publishedAt', $applied);
+        self::assertSame(['user_login', 'description', 'meta:reading_minutes'], $applied['rules']['updateFields']);
+
+        $error = self::refusal(static fn () => Remap::apply($body, ['publishedAt' => 'drop'] + $answers, $needs));
+        self::assertSame(
+            ['remap.publishedAt: Invalid input: expected null, to drop publishedAt'],
+            $error->data()['problems'],
+        );
+    }
+
+    public function test_dropping_published_at_asks_which_fields_to_update_when_none_are_left(): void
+    {
+        $body = TemplateFilesTest::emdashFile()['template'];
+        $body['publishedAt'] = ['from' => 'date_gmt'];
+        $body['rules']['updateFields'] = ['publishedAt'];
+        $answers = ['target' => ['entity' => 'term', 'taxonomy' => 'category'], 'publishedAt' => null]
+            + TemplateFilesTest::answers();
+
+        $error = self::refusal(static fn () => Remap::apply($body, $answers, null));
+
+        self::assertSame(['remap_update_fields', 400], [$error->errorCode(), $error->status()]);
+        $answers['updateFields'] = ['name'];
+        $applied = Remap::apply($body, $answers, null);
+        self::assertArrayNotHasKey('publishedAt', $applied);
+        self::assertSame(['name'], $applied['rules']['updateFields']);
+    }
+
     public function test_a_wordpress_template_with_its_target_asks_nothing(): void
     {
         $body = self::wordpressBody();
