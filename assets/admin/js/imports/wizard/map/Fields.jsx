@@ -3,11 +3,21 @@ import { Fragment, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { useWizard } from '../context.js';
 import { pageData } from '../api.js';
-import { REQUIRED, rowLabel, typeLabel, typesFor } from '../fields.js';
+import {
+	PUBLISHED_AT,
+	REQUIRED,
+	rowLabel,
+	typeLabel,
+	typesFor,
+} from '../fields.js';
 import { mappingFor, rowOf } from '../state.js';
 import { sampleText } from '../source/HowToRead.jsx';
 import { LayoutPicker } from './LayoutPicker.jsx';
-import { FieldSettings, TaxonomySettings } from './Settings.jsx';
+import {
+	FieldSettings,
+	PublishedAtSettings,
+	TaxonomySettings,
+} from './Settings.jsx';
 
 const EXPR = '__expr';
 const LAYOUT = '__layout';
@@ -193,6 +203,13 @@ function Details( { row, label, id } ) {
 					set={ setting }
 				/>
 			) : null }
+			{ PUBLISHED_AT === row && mapping ? (
+				<PublishedAtSettings
+					mapping={ mapping }
+					values={ values }
+					set={ setting }
+				/>
+			) : null }
 			{ isTaxonomy && mapping ? (
 				<TaxonomySettings
 					mapping={ mapping }
@@ -321,6 +338,14 @@ export function Fields( { rows, names, onAdd } ) {
 	return (
 		<div className="flux-wizard-map">
 			<div className="flux-wizard-map__table">
+				{ 'post' === entity && template.fields?.post_date ? (
+					<p className="description flux-wizard-map__note">
+						{ __(
+							'This template writes post_date, which schedules future dates. Published date doesn’t, and it carries over to EmDash.',
+							'flux-importer'
+						) }
+					</p>
+				) : null }
 				<table className="wp-list-table widefat striped flux-wizard-fields">
 					<thead>
 						<tr>
@@ -383,6 +408,13 @@ export function Fields( { rows, names, onAdd } ) {
 										'flux-importer'
 									),
 								} );
+							}
+							let typeText = '—';
+							if ( mapping?.type ) {
+								typeText = typeLabel( mapping.type );
+							} else if ( mapping && PUBLISHED_AT === row ) {
+								// The Published date is read as a date mapping.
+								typeText = typeLabel( 'date' );
 							}
 							const origin = meta[ row ]?.origin;
 							const detailsId = `flux-wizard-details-${ row.replace(
@@ -466,9 +498,7 @@ export function Fields( { rows, names, onAdd } ) {
 												'flux-importer'
 											) }
 										>
-											{ mapping?.type
-												? typeLabel( mapping.type )
-												: '—' }
+											{ typeText }
 										</td>
 									</tr>
 									{ EXPR === value ? (

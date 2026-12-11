@@ -2,7 +2,12 @@ import { Button, SelectControl } from '@wordpress/components';
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { listRecords } from '../home/jobs/api.js';
-import { actionLabel, refusal, shownValue } from '../home/jobs/words.js';
+import {
+	actionLabel,
+	fieldLabel,
+	refusal,
+	shownValue,
+} from '../home/jobs/words.js';
 import { formatNumber } from './format.js';
 
 /**
@@ -91,7 +96,7 @@ function Changes( { row } ) {
 				? sprintf(
 						/* translators: 1: a field, 2: why it failed. */
 						__( '%1$s: %2$s', 'flux-importer' ),
-						e.field,
+						fieldLabel( e.field ),
 						e.message
 				  )
 				: e.message,
@@ -102,7 +107,7 @@ function Changes( { row } ) {
 			text: sprintf(
 				/* translators: 1: a field, 2: its value now, 3: the value the import writes. */
 				__( '%1$s: %2$s → %3$s', 'flux-importer' ),
-				c.field,
+				fieldLabel( c.field ),
 				null === c.before ? '—' : changeValue( c.field, c.before ),
 				changeValue( c.field, c.after )
 			),
@@ -114,7 +119,7 @@ function Changes( { row } ) {
 				? sprintf(
 						/* translators: 1: a field, 2: the warning. */
 						__( '%1$s: %2$s', 'flux-importer' ),
-						w.field,
+						fieldLabel( w.field ),
 						w.message
 				  )
 				: w.message,

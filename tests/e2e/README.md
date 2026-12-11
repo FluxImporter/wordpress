@@ -149,8 +149,12 @@ template through Import a template and checks the row says Needs re-mapping.
 template, Fields to re-map asks Import as first (nothing chosen, Next held by
 "Choose what each record becomes"), then Map is blocked until each field and
 taxonomy is re-mapped to a WordPress target; Preview then runs a dry run of 1 record, and the route says
-the template no longer needs re-mapping. The walk deletes it through its menu. The retired Create, Run and
-Edit screens must no longer mount. However the walk ends, a `finally` deletes the
+the template no longer needs re-mapping. The walk deletes it through its menu. It then maps the Published date
+(`publishedAt`) from a CSV's `date_gmt` column: name matching picks it, the Date (`post_date`) row isn't listed, and
+the value's lack of a timezone shows the hint until Timezone is UTC (at 1280 and 390 px). The dry run shows
+"Published date: — → 2024-03-01T09:30:00.000Z", the post is published with that `date_gmt`, the classic editor's
+Publish box shows the same date in the site's timezone, and the rollback moves the post to the Trash. The retired
+Create, Run and Edit screens must no longer mount. However the walk ends, a `finally` deletes the
 posts its import created (its real job's `created` rows, through the core REST
 API), so it runs again on the same site.
 

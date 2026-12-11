@@ -1,6 +1,12 @@
 import { __, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../ui/format.js';
-import { CORE, REQUIRED, defaultType, rowLabel } from './fields.js';
+import {
+	CORE,
+	PUBLISHED_AT,
+	REQUIRED,
+	defaultType,
+	rowLabel,
+} from './fields.js';
 
 /**
  * The wizard's state (spec §1): a template plus a source reference. `template` is the draft in the
@@ -98,7 +104,17 @@ export function pagingProblemsOf( problems, fields ) {
 }
 
 /**
- * The row ids a template maps: `key`, `slug`, `field:<name>`, `taxonomy:<name>`.
+ * Whether a row is one of the template's top-level mappings: the Key, the Slug or the Published
+ * date.
+ *
+ * @param {string} row The row id.
+ * @return {boolean} Whether it is.
+ */
+const topLevel = ( row ) =>
+	'key' === row || 'slug' === row || PUBLISHED_AT === row;
+
+/**
+ * The row ids a template maps: `key`, `slug`, `publishedAt`, `field:<name>`, `taxonomy:<name>`.
  *
  * @param {Object} template The draft.
  * @return {string[]} The row ids.
@@ -110,6 +126,9 @@ export function mappedRows( template ) {
 	}
 	if ( template.slug ) {
 		rows.push( 'slug' );
+	}
+	if ( template.publishedAt ) {
+		rows.push( PUBLISHED_AT );
 	}
 	for ( const name of Object.keys( template.fields ?? {} ) ) {
 		rows.push( `field:${ name }` );
@@ -128,7 +147,7 @@ export function mappedRows( template ) {
  * @return {?Object} The mapping.
  */
 export function rowOf( template, row ) {
-	if ( 'key' === row || 'slug' === row ) {
+	if ( topLevel( row ) ) {
 		return template[ row ] ?? null;
 	}
 	if ( row.startsWith( 'taxonomy:' ) ) {
@@ -147,7 +166,7 @@ export function rowOf( template, row ) {
  */
 export function withRow( template, row, mapping ) {
 	const next = { ...template };
-	if ( 'key' === row || 'slug' === row ) {
+	if ( topLevel( row ) ) {
 		if ( null === mapping ) {
 			delete next[ row ];
 		} else {
@@ -173,8 +192,9 @@ export function withRow( template, row, mapping ) {
 }
 
 /**
- * A row's mapping for a source key: the key alone for Key, Slug and taxonomies, otherwise the
- * field's default type, or the type it already has.
+ * A row's mapping for a source key: the key alone for Key and Slug, the key with the settings it has
+ * for the Published date and taxonomies, otherwise the field's default type, or the type it already
+ * has.
  *
  * @param {Object}  template The draft.
  * @param {string}  row      The row id.
@@ -185,6 +205,11 @@ export function withRow( template, row, mapping ) {
 export function mappingFor( template, row, key, current = null ) {
 	if ( 'key' === row || 'slug' === row ) {
 		return { from: key };
+	}
+	if ( PUBLISHED_AT === row ) {
+		// Its date settings stay with it: `format` and `tz`, never `output`.
+		const { from, expr, ...settings } = current ?? {};
+		return { ...settings, from: key };
 	}
 	if ( row.startsWith( 'taxonomy:' ) ) {
 		const { expr, ...rest } = current ?? {};
@@ -204,8 +229,8 @@ export function mappingFor( template, row, key, current = null ) {
 }
 
 /**
- * The draft with a new target: the fields the new entity can't write, and the taxonomies of
- * another post type, are dropped.
+ * The draft with a new target: the fields the new entity can't write, the taxonomies of another
+ * post type, and the Published date of a user or term (template-format.md §11.2), are dropped.
  *
  * @param {Object} template    The draft.
  * @param {Object} target      `{ entity, postType? , taxonomy? }`.
@@ -226,6 +251,7 @@ export function withTarget( template, target, postTypesOf = {} ) {
 	next.fields = fields;
 	if ( 'post' !== target.entity ) {
 		delete next.taxonomies;
+		delete next.publishedAt;
 	} else if ( next.taxonomies ) {
 		const kept = Object.fromEntries(
 			Object.entries( next.taxonomies ).filter( ( [ name ] ) =>
@@ -273,9 +299,9 @@ export function deriveOwner( name, target ) {
 export const MAX_UPDATE_FIELDS = 200;
 
 /**
- * The names `rules.updateFields` can list (EmDash `mappingNamesOf`): each field, `slug`, and
- * `taxonomies.<name>`, in the order the template maps them; `bylines` when a template from EmDash
- * keeps it.
+ * The names `rules.updateFields` can list (EmDash `mappingNamesOf`): each field, `slug`,
+ * `publishedAt`, and `taxonomies.<name>`, in the order the template maps them; `bylines` when a
+ * template from EmDash keeps it.
  *
  * @param {Object} template The draft.
  * @return {string[]} The names.
@@ -284,6 +310,7 @@ export function mappingNames( template ) {
 	return [
 		...Object.keys( template.fields ?? {} ),
 		...( template.slug ? [ 'slug' ] : [] ),
+		...( template.publishedAt ? [ PUBLISHED_AT ] : [] ),
 		...Object.keys( template.taxonomies ?? {} ).map(
 			( name ) => `taxonomies.${ name }`
 		),
@@ -437,6 +464,23 @@ export function mapBlocker( state, names = {} ) {
 				label
 			);
 		}
+	}
+	if ( template.publishedAt && template.fields?.post_date ) {
+		return __(
+			'Published date and Date both write the post’s date: map only one of them',
+			'flux-importer'
+		);
+	}
+	if (
+		template.publishedAt &&
+		'' === ( template.publishedAt.from ?? '' ) &&
+		'' === ( template.publishedAt.expr ?? '' )
+	) {
+		return sprintf(
+			/* translators: %s: a field's label. */
+			__( '%s: enter an expression', 'flux-importer' ),
+			rowLabel( entity, PUBLISHED_AT )
+		);
 	}
 	if ( 0 === Object.keys( template.fields ?? {} ).length ) {
 		return __( 'Map at least one field', 'flux-importer' );

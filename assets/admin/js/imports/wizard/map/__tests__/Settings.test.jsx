@@ -5,7 +5,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import {
 	FieldSettings,
 	isBaseUrl,
+	namesNoTimezone,
 	parseTokens,
+	PublishedAtSettings,
 	sampleTexts,
 	TaxonomySettings,
 } from '../Settings.jsx';
@@ -385,5 +387,98 @@ describe( 'Refusals', () => {
 			'The term separator must differ from the path separator.',
 			'assertive'
 		);
+	} );
+} );
+
+describe( 'Published date settings', () => {
+	const HINT =
+		'These dates have no timezone; they are read as UTC. Choose the source’s timezone.';
+
+	function publishedAt( mapping = {}, values = [] ) {
+		const calls = [];
+		render(
+			<PublishedAtSettings
+				mapping={ { from: 'date', ...mapping } }
+				values={ values }
+				set={ ( key, value ) => calls.push( [ key, value ] ) }
+			/>
+		);
+		return calls;
+	}
+
+	it( 'has the date format and timezone, and no output format', () => {
+		publishedAt();
+		expect(
+			screen.getByRole( 'textbox', { name: 'Date format' } )
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole( 'combobox', { name: 'Timezone' } )
+		).toHaveValue( '' );
+		expect(
+			screen.queryByRole( 'textbox', { name: 'Output format' } )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'writes an explicit UTC, and unset removes tz', () => {
+		const calls = publishedAt();
+		choose( 'Timezone', 'UTC' );
+		choose( 'Timezone', 'site' );
+		choose( 'Timezone', '' );
+		expect( calls ).toEqual( [
+			[ 'tz', 'UTC' ],
+			[ 'tz', 'site' ],
+			[ 'tz', undefined ],
+		] );
+	} );
+
+	it( 'hints when the sample names no timezone and the timezone is unset', () => {
+		publishedAt( {}, [ '2024-03-01T09:30:00', '2024-03-02T10:00:00Z' ] );
+		expect( screen.getByText( HINT ) ).toBeInTheDocument();
+	} );
+
+	it( 'gives no hint for values with a timezone, or with a timezone chosen', () => {
+		publishedAt( {}, [
+			'2024-03-01T09:30:00Z',
+			'2024-03-01T10:30:00+01:00',
+		] );
+		expect( screen.queryByText( HINT ) ).not.toBeInTheDocument();
+	} );
+
+	it( 'gives no hint once UTC is chosen', () => {
+		publishedAt( { tz: 'UTC' }, [ '2024-03-01T09:30:00' ] );
+		expect( screen.queryByText( HINT ) ).not.toBeInTheDocument();
+		expect(
+			screen.getByRole( 'combobox', { name: 'Timezone' } )
+		).toHaveValue( 'UTC' );
+	} );
+
+	it( 'reads timezones as the job warning does', () => {
+		expect( namesNoTimezone( '2024-03-01T09:30:00', undefined ) ).toBe(
+			true
+		);
+		expect( namesNoTimezone( '2024-03-01', undefined ) ).toBe( true );
+		expect( namesNoTimezone( '2024-03-01T09:30:00Z', undefined ) ).toBe(
+			false
+		);
+		expect(
+			namesNoTimezone( '2024-03-01T09:30:00-05:00', undefined )
+		).toBe( false );
+		expect(
+			namesNoTimezone( '2024-03-01 09:30:00', 'yyyy-MM-dd HH:mm:ss' )
+		).toBe( true );
+		expect(
+			namesNoTimezone(
+				'Fri, 01 Mar 2024 09:30:00 +0000',
+				'EEE, dd MMM yyyy HH:mm:ss ZZZ'
+			)
+		).toBe( false );
+		expect( namesNoTimezone( '2024-03-01 Z', "yyyy-MM-dd 'Z'" ) ).toBe(
+			true
+		);
+		expect( namesNoTimezone( '1709285400', 'unix' ) ).toBe( false );
+		expect( namesNoTimezone( '0000-00-00 00:00:00', undefined ) ).toBe(
+			false
+		);
+		expect( namesNoTimezone( '', undefined ) ).toBe( false );
 	} );
 } );

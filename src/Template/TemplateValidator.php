@@ -18,7 +18,8 @@ use stdClass;
 /**
  * Template v1 as EmDash checks it (`templateShapeProblems`, engine/shape.ts), with WordPress's additions
  * (template-format.md §2-§5): `target`, the WordPress field targets, the `blocks` mapping, the WordPress taxonomy
- * name rule, `publishAt` against `post_date` and `post_status`, and the date tokens WordPress implements. Problems
+ * name rule, `publishAt` against `post_date` and `post_status`, `publishedAt` against `post_date` and non-post targets
+ * (§11.2), and the date tokens WordPress implements. Problems
  * carry EmDash's paths and zod 4's messages.
  */
 final class TemplateValidator
@@ -241,6 +242,13 @@ final class TemplateValidator
                 $this->site->timezone(),
             ));
         }
+        $publishedAt = $t->publishedAt();
+        if (null !== $publishedAt && 'site' === ($publishedAt['tz'] ?? null) && ! $this->siteZoneValid()) {
+            $problems[] = new Problem('publishedAt', sprintf(
+                'publishedAt reads dates in the site timezone, but "%s" is not a valid IANA timezone',
+                $this->site->timezone(),
+            ));
+        }
 
         return $problems;
     }
@@ -434,6 +442,10 @@ final class TemplateValidator
                 'separator' => fn (mixed $x, string $q) => $this->string($x, $q, 1, 10),
             ]),
             'publishAt' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, [
+                'format' => fn (mixed $x, string $q) => $this->string($x, $q, 1),
+                'tz' => fn (mixed $x, string $q) => $this->timezone($x, $q),
+            ]),
+            'publishedAt' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, [
                 'format' => fn (mixed $x, string $q) => $this->string($x, $q, 1),
                 'tz' => fn (mixed $x, string $q) => $this->timezone($x, $q),
             ]),
@@ -1165,6 +1177,18 @@ final class TemplateValidator
             }
             $this->dateFormat($publishAt['format'] ?? null, 'publishAt.format');
         }
+        // template-format.md §11.2: publishedAt is the portable post date, so it can't share a template with
+        // post_date, and it applies to posts only. Together with publishAt it is allowed (D15).
+        $publishedAt = $t->publishedAt();
+        if (null !== $publishedAt) {
+            if (array_key_exists('post_date', $fields)) {
+                $this->problem('publishedAt', 'A template with publishedAt can\'t also map post_date');
+            }
+            if (! in_array($t->entity(), ['post', null], true)) {
+                $this->problem('publishedAt', 'publishedAt applies only to a post target');
+            }
+            $this->dateFormat($publishedAt['format'] ?? null, 'publishedAt.format');
+        }
         if ([] !== $t->taxonomies() && ! in_array($t->entity(), ['post', null], true)) {
             $this->problem('taxonomies', 'taxonomies apply only to a post target');
         }
@@ -1213,6 +1237,7 @@ final class TemplateValidator
             null === $t->slug() ? [] : ['slug'],
             array_map(static fn (int|string $n): string => 'taxonomies.' . $n, array_keys($t->taxonomies())),
             $t->has('bylines') ? ['bylines'] : [],
+            null === $t->publishedAt() ? [] : ['publishedAt'],
         );
         $seen = [];
         foreach (is_array($rules['updateFields'] ?? null) ? $rules['updateFields'] : [] as $name) {
@@ -1251,6 +1276,7 @@ final class TemplateValidator
         $add('translationOf', $raw['translationOf'] ?? null);
         $add('slug', $raw['slug'] ?? null);
         $add('publishAt', $raw['publishAt'] ?? null);
+        $add('publishedAt', $raw['publishedAt'] ?? null);
         foreach ($t->fields() as $name => $mapping) {
             $add('fields.' . $name, $mapping);
             if ('image' === ($mapping['type'] ?? null)) {
@@ -1289,6 +1315,7 @@ final class TemplateValidator
         $compile('slug.expr', $raw['slug'] ?? null);
         $compile('translationOf.expr', $raw['translationOf'] ?? null);
         $compile('publishAt.expr', $raw['publishAt'] ?? null);
+        $compile('publishedAt.expr', $raw['publishedAt'] ?? null);
         foreach ($t->fields() as $name => $mapping) {
             $compile('fields.' . $name . '.expr', $mapping);
             if ('image' === ($mapping['type'] ?? null)) {

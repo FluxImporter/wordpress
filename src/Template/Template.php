@@ -116,6 +116,16 @@ final class Template
     }
 
     /**
+     * The entry's original published date (template-format.md §11).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function publishedAt(): ?array
+    {
+        return isset($this->template['publishedAt']) ? self::map($this->template['publishedAt']) : null;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function rules(): array

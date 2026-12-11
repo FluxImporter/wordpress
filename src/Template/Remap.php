@@ -122,8 +122,9 @@ final class Remap
 
     /**
      * `$body` with the answers (EmDash `applyRemap`): `target` set, each field and taxonomy renamed, replaced or
-     * dropped in order, and `rules.updateFields` rewritten to match. The other keys carry over. The result still has
-     * to pass the template checks.
+     * dropped in order, `publishedAt` dropped when the answers say so (it applies only to a post target,
+     * template-format.md §11.2), and `rules.updateFields` rewritten to match. The other keys, `publishedAt` included,
+     * carry over. The result still has to pass the template checks.
      *
      * @param  array<int|string, mixed>  $body
      * @param  array<string, mixed>|null $needs What `needs()` asked, so an unanswered need is refused.
@@ -168,6 +169,10 @@ final class Remap
         $out = $body;
         $out['target'] = $answers['target'];
         $out['fields'] = $fields;
+        $dropPublishedAt = $answers['dropPublishedAt'] && array_key_exists('publishedAt', $body);
+        if ($dropPublishedAt) {
+            unset($out['publishedAt']);
+        }
         if (array_key_exists('taxonomies', $body)) {
             $out['taxonomies'] = self::renamed('taxonomies', $body['taxonomies'], static function (
                 string $name,
@@ -194,6 +199,8 @@ final class Remap
                     if (null !== $to) {
                         $updateFields[] = 'taxonomies.' . $to;
                     }
+                } elseif ('publishedAt' === $entry && $dropPublishedAt) {
+                    continue;
                 } elseif (! array_key_exists($entry, $fieldAnswers)) {
                     $updateFields[] = $entry;
                 } elseif (null !== $fieldAnswers[$entry]) {
@@ -220,7 +227,8 @@ final class Remap
      *
      * @return array{target: array<int|string, mixed>|stdClass,
      *               fields: array<string, string|null|array{to: string, mapping: mixed}>,
-     *               taxonomies: array<string, string|null>, updateFields: list<string>|null}
+     *               taxonomies: array<string, string|null>, updateFields: list<string>|null,
+     *               dropPublishedAt: bool}
      */
     private static function answers(mixed $remap): array
     {
@@ -271,6 +279,9 @@ final class Remap
                 }
             }
         }
+        if (array_key_exists('publishedAt', $r) && null !== $r['publishedAt']) {
+            $problems[] = 'remap.publishedAt: Invalid input: expected null, to drop publishedAt';
+        }
         $updateFields = null;
         if (array_key_exists('updateFields', $r) && null !== $r['updateFields']) {
             $list = $r['updateFields'];
@@ -296,15 +307,17 @@ final class Remap
             'fields'       => $fields,
             'taxonomies'   => $taxonomies,
             'updateFields' => $updateFields,
+            'dropPublishedAt' => array_key_exists('publishedAt', $r),
         ];
     }
 
     /**
      * EmDash's `answerProblems`: answers for keys the template doesn't map, and needs left unanswered.
      *
-     * @param  array<int|string, mixed>                                              $body
-     * @param  array{fields: array<string, mixed>, taxonomies: array<string, mixed>} $answers
-     * @param  array<string, mixed>|null                                             $needs
+     * @param  array<int|string, mixed>                                                       $body
+     * @param  array{target: array<int|string, mixed>|stdClass, fields: array<string, mixed>,
+     *               taxonomies: array<string, mixed>, dropPublishedAt: bool} $answers
+     * @param  array<string, mixed>|null                                                      $needs
      * @return list<string>
      */
     private static function answerProblems(array $body, array $answers, ?array $needs): array
@@ -337,6 +350,15 @@ final class Remap
                     $name,
                 );
             }
+        }
+        $target = $answers['target'] instanceof stdClass ? get_object_vars($answers['target']) : $answers['target'];
+        $entity = is_array($target) ? ($target['entity'] ?? null) : null;
+        if (
+            array_key_exists('publishedAt', $body) && ! $answers['dropPublishedAt']
+            && in_array($entity, ['user', 'term'], true)
+        ) {
+            // template-format.md §11.2: publishedAt applies only to a post target, so the step offers to drop it.
+            $problems[] = 'remap.publishedAt: publishedAt applies only to a post target; answer null to drop it';
         }
 
         return $problems;

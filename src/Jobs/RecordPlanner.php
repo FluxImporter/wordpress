@@ -10,6 +10,7 @@ use FluxImporter\Importer\TermResolver;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MappedRecord;
+use FluxImporter\Template\PublishedAt;
 use FluxImporter\Template\Template;
 use WP_Post;
 use WP_Term;
@@ -94,6 +95,12 @@ final class RecordPlanner
         $own = $writing || (null !== $prior && null !== $existing && $prior->entityId === $existing);
         $mode = (string) ($t->rules()['mode'] ?? 'upsert');
         $values = self::mappedValues($t, $mapped);
+        // A scheduled post the write leaves scheduled keeps its date, which is its schedule (§11.3).
+        $scheduled = 'post' === $entity && null !== $existing && array_key_exists('publishedAt', $values)
+            && self::leavesScheduled($t, $mapped, $existing, $values, $publish);
+        if ($scheduled) {
+            unset($values['publishedAt']);
+        }
         $password = null;
         if ('user' === $entity && array_key_exists('user_pass', $values)) {
             // Any type the template gives it is a password all the same (Ruling 29): read as text.
@@ -152,6 +159,15 @@ final class RecordPlanner
             $decision['warnings'][] = $skip;
             return $decision;
         }
+        $listed = $t->rules()['updateFields'] ?? null;
+        $listed = is_array($listed) ? array_values(array_map('strval', $listed)) : null;
+        if ($scheduled && [] !== Rules::narrow(['publishedAt'], $listed)) {
+            $decision['warnings'][] = [
+                'field' => 'publishedAt',
+                'code' => PublishedAt::SCHEDULED_CODE,
+                'message' => PublishedAt::SCHEDULED_MESSAGE,
+            ];
+        }
 
         $newTerms = [];
         foreach ($mapped->taxonomies as $taxonomy => $paths) {
@@ -196,11 +212,11 @@ final class RecordPlanner
 
         $stored = get_metadata($entity, $existing, Fingerprints::META_KEY, true);
         $stored = is_array($stored) ? $stored : [];
-        $listed = $t->rules()['updateFields'] ?? null;
-        $names = Rules::narrow(
-            $decision['names'],
-            is_array($listed) ? array_values(array_map('strval', $listed)) : null,
-        );
+        if ($scheduled && is_string($stored['publishedAt'] ?? null)) {
+            // Not written, so the fingerprint it has stays.
+            $decision['fingerprints']['publishedAt'] = $stored['publishedAt'];
+        }
+        $names = Rules::narrow($decision['names'], $listed);
         $decision['names'] = $names;
         $loop = self::parentLoop($t, $entity, $existing, $values, $names, $parents);
         if (null !== $loop) {
@@ -444,8 +460,8 @@ final class RecordPlanner
     }
 
     /**
-     * Each mapping name and the value the template mapped for it: the fields by target, `slug`, `publishAt`, and
-     * `taxonomies.<name>`.
+     * Each mapping name and the value the template mapped for it: the fields by target, `slug`, `publishAt`,
+     * `publishedAt` when it has a date, and `taxonomies.<name>`.
      *
      * @return array<string, mixed>
      */
@@ -460,6 +476,10 @@ final class RecordPlanner
         }
         if ($mapped->hasPublishAt) {
             $values['publishAt'] = $mapped->publishAt;
+        }
+        if (is_string($mapped->publishedAt)) {
+            // An empty date writes nothing, so it is no mapping to compare (template-format.md §11.1).
+            $values['publishedAt'] = $mapped->publishedAt;
         }
         foreach ($mapped->taxonomies as $taxonomy => $paths) {
             $values['taxonomies.' . $taxonomy] = $paths;
@@ -522,7 +542,8 @@ final class RecordPlanner
         if ('slug' === $name) {
             return [self::core($entity, $id, FieldTarget::SLUG_FIELD[$entity] ?? 'post_name'), $value, Diff::PLAIN];
         }
-        if ('publishAt' === $name) {
+        if ('publishAt' === $name || 'publishedAt' === $name) {
+            // Both sides are whole seconds: `post_date_gmt`, and the truncated published date (D16).
             return [self::postDate($id), $value, Diff::INSTANT];
         }
         $mapping = $t->fields()[$name] ?? [];
@@ -631,6 +652,45 @@ final class RecordPlanner
         }
 
         return null;
+    }
+
+    /**
+     * Whether the update leaves a `future` post scheduled (template-format.md §11.3), so its date, which is its
+     * schedule, is not written: `publishAt` doesn't publish or reschedule it, and the status it ends with is still
+     * `future`. The post keeps its status (`publish: false`, or a mapped status the update doesn't send), or a mapped
+     * status is `future`; and its date is still a minute or more ahead, as WordPress requires of a `future` post. Any
+     * other write publishes it, or makes it a draft, and writes the date. `RecordWriter::leavesScheduled()` makes the
+     * same test on what the write sends.
+     *
+     * @param array<string, mixed> $values
+     */
+    private static function leavesScheduled(
+        Template $t,
+        MappedRecord $mapped,
+        int $existing,
+        array $values,
+        bool $publish
+    ): bool {
+        if ($mapped->hasPublishAt || ! RecordWriter::scheduledAhead($existing)) {
+            return false;
+        }
+        $status = $values['post_status'] ?? null;
+        $status = null === $status ? '' : RecordWriter::text($status);
+        if ('' === $status) {
+            return ! $publish;
+        }
+
+        return 'future' === $status || ! self::listed($t, 'post_status');
+    }
+
+    /**
+     * Whether an update writes the mapping: `rules.updateFields` lists it, or lists nothing.
+     */
+    private static function listed(Template $t, string $name): bool
+    {
+        $listed = $t->rules()['updateFields'] ?? null;
+
+        return ! is_array($listed) || in_array($name, $listed, true);
     }
 
     private static function postDate(int $id): ?string

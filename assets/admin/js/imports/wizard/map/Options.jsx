@@ -7,7 +7,7 @@ import {
 import { __, sprintf } from '@wordpress/i18n';
 import { useWizard } from '../context.js';
 import { formatNumber } from '../../ui/format.js';
-import { rowLabel } from '../fields.js';
+import { PUBLISHED_AT, rowLabel } from '../fields.js';
 import { OwnerField } from './Owner.jsx';
 import {
 	isEdited,
@@ -57,8 +57,8 @@ function UpdateFields( { template, names, change } ) {
 		mapped.includes( n )
 	);
 	const label = ( name ) => {
-		if ( 'slug' === name ) {
-			return rowLabel( entity, 'slug', names );
+		if ( 'slug' === name || PUBLISHED_AT === name ) {
+			return rowLabel( entity, name, names );
 		}
 		if ( 'bylines' === name ) {
 			return __( 'Bylines', 'flux-importer' );
@@ -316,6 +316,13 @@ export function Options() {
 									'As the saved template sets it (Publish at).',
 									'flux-importer'
 								) }
+								{ template.publishedAt
+									? ' ' +
+									  __(
+											'Scheduled posts take their date from the schedule; the others take the published date.',
+											'flux-importer'
+									  )
+									: null }
 							</p>
 						) : (
 							<RadioControl
@@ -432,7 +439,7 @@ export function Options() {
 						min={ 1 }
 						max={ MIN_RECORDS_MAX }
 						label={ __(
-							'Fail the run when the source has fewer than this many records',
+							'Fail this run when the source has fewer than this many records (this run only)',
 							'flux-importer'
 						) }
 						value={ state.minRecords }
@@ -443,7 +450,7 @@ export function Options() {
 							sprintf(
 								/* translators: %s: the largest number allowed. */
 								__(
-									'Optional, from 1 to %s. Below it the run imports and removes nothing.',
+									"Optional, from 1 to %s. Below it the run imports and removes nothing. It isn't saved with the template: for scheduled runs, set it on the schedule.",
 									'flux-importer'
 								),
 								formatNumber( MIN_RECORDS_MAX )

@@ -139,3 +139,95 @@ describe( 'rules.owner', () => {
 		expect( state.ownerTyped ).toBe( false );
 	} );
 } );
+
+describe( 'the Published date', () => {
+	const at = { from: 'date_gmt', format: 'yyyy-MM-dd HH:mm:ss', tz: 'UTC' };
+
+	it( 'saves the row as the top-level publishedAt and loads it back, keeping tz UTC', () => {
+		let state = { ...initialState, save: { kind: 'none', name: '' } };
+		state = reducer( state, {
+			type: 'rowSet',
+			row: 'publishedAt',
+			mapping: at,
+		} );
+		const saved = draftOf( state );
+		expect( saved.publishedAt ).toEqual( at );
+		expect( saved.fields ).toEqual( {} );
+
+		const loaded = reducer( initialState, {
+			type: 'templateLoaded',
+			base: {
+				id: 't1',
+				name: 'Dated',
+				revision: 1,
+				template: { ...TEMPLATE, publishedAt: at },
+				needsRemap: false,
+			},
+		} );
+		expect( loaded.template.publishedAt ).toEqual( at );
+		expect( loaded.meta.publishedAt ).toEqual( { origin: 'template' } );
+		expect( draftOf( loaded ).publishedAt.tz ).toBe( 'UTC' );
+	} );
+
+	it( 'is a mapping name rules.updateFields can list', () => {
+		expect( mappingNames( { ...TEMPLATE, publishedAt: at } ) ).toEqual( [
+			'post_title',
+			'meta:price',
+			'slug',
+			'publishedAt',
+			'taxonomies.category',
+		] );
+	} );
+
+	it( 'keeps its settings when another key is chosen, and is dropped for a user or term', () => {
+		let state = {
+			...initialState,
+			template: { ...TEMPLATE, publishedAt: at },
+		};
+		state = reducer( state, {
+			type: 'rowSet',
+			row: 'publishedAt',
+			mapping: { ...at, from: 'pubDate' },
+		} );
+		expect( state.template.publishedAt ).toEqual( {
+			...at,
+			from: 'pubDate',
+		} );
+		const user = reducer( state, {
+			type: 'targetChanged',
+			target: { entity: 'user' },
+		} );
+		expect( user.template.publishedAt ).toBeUndefined();
+	} );
+
+	it( 'blocks Next with Date mapped too, and not with a schedule', () => {
+		const base = {
+			...initialState,
+			save: { kind: 'none', name: '' },
+			suggestion: { status: 'done', by: '' },
+		};
+		const both = {
+			...base,
+			template: {
+				...TEMPLATE,
+				publishedAt: at,
+				fields: {
+					...TEMPLATE.fields,
+					post_date: { type: 'date', from: 'date' },
+				},
+			},
+		};
+		expect( mapBlocker( both ) ).toBe(
+			'Published date and Date both write the post’s date: map only one of them'
+		);
+		const scheduled = {
+			...base,
+			template: {
+				...TEMPLATE,
+				publishedAt: at,
+				publishAt: { from: 'go' },
+			},
+		};
+		expect( mapBlocker( scheduled ) ).toBeNull();
+	} );
+} );

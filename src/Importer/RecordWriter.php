@@ -15,6 +15,7 @@ use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MapContext;
 use FluxImporter\Template\MappedRecord;
+use FluxImporter\Template\PublishedAt;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\WordPressSite;
 use FluxImporter\Vendor\Jsonata\JsNumber;
@@ -170,22 +171,46 @@ final class RecordWriter
         }
         $sendSlug = null !== $mapped->slug && $sends('slug');
         $sendDate = $mapped->hasPublishAt && $sends('publishAt');
-        if (null !== $existing && null !== $only && [] === $core && ! $sendSlug && ! $sendDate) {
+        $sendPublished = $mapped->hasPublishedAt && null !== $mapped->publishedAt && $sends('publishedAt');
+        if (null !== $existing && null !== $only && [] === $core && ! $sendSlug && ! $sendDate && ! $sendPublished) {
             // Nothing the entity's own row holds changed: it isn't saved again.
             $written = $existing;
         } else {
             $send = $mapped;
-            if (! $sendSlug || ! $sendDate) {
+            if (! $sendSlug || ! $sendDate || ! $sendPublished) {
                 $send = clone $mapped;
                 $send->slug = $sendSlug ? $mapped->slug : null;
                 $send->hasPublishAt = $sendDate;
                 $send->publishAt = $sendDate ? $mapped->publishAt : null;
+                $send->hasPublishedAt = $sendPublished;
+                $send->publishedAt = $sendPublished ? $mapped->publishedAt : null;
             }
+            $dropped = false;
             $written = match ($entity) {
                 'user' => $this->writeUser($core, $send, $existing, $keys),
                 'term' => $this->writeTerm($core, $send, $existing, $hint, $keys),
-                default => $this->writePost($core, $send, $existing, $hint, $ctx, $keys, null !== $only, $keepStatus),
+                default => $this->writePost(
+                    $core,
+                    $send,
+                    $existing,
+                    $hint,
+                    $ctx,
+                    $keys,
+                    null !== $only,
+                    $keepStatus,
+                    $dropped,
+                ),
             };
+            if ($dropped) {
+                $warnings[] = 'publishedAt: ' . PublishedAt::SCHEDULED_CODE . ': ' . PublishedAt::SCHEDULED_MESSAGE;
+                // Not written, so the fingerprint it has stays.
+                $stored = null === $existing ? null : get_post_meta($existing, Fingerprints::META_KEY, true);
+                if (is_array($stored) && is_string($stored['publishedAt'] ?? null)) {
+                    $fingerprints['publishedAt'] = $stored['publishedAt'];
+                } else {
+                    unset($fingerprints['publishedAt']);
+                }
+            }
         }
         if (is_string($written)) {
             if ($added && null !== $existing) {
@@ -481,7 +506,8 @@ final class RecordWriter
         MapContext $ctx,
         array $keys,
         bool $partial = false,
-        bool $keepStatus = false
+        bool $keepStatus = false,
+        bool &$dropped = false
     ): int|string {
         /** @var array<string, mixed> $args What the template writes, so its keys are known only at run time. */
         $args = ['post_type' => $postType];
@@ -519,6 +545,18 @@ final class RecordWriter
                 }
             } else {
                 $args['post_status'] = 'publish';
+            }
+        }
+        if ($mapped->hasPublishedAt && null !== $mapped->publishedAt) {
+            // D15: a post publishAt schedules takes the schedule as its date. Otherwise the published date replaces
+            // the one publishAt's past time added (template-format.md §11.3); the status is left as decided.
+            $status = $args['post_status'] ?? null;
+            $rescheduled = $mapped->hasPublishAt && 'future' === $status;
+            // A scheduled post the write leaves scheduled keeps its date, its schedule (§11.3).
+            $dropped = ! $rescheduled && null !== $existing && (null === $status || 'future' === $status)
+                && self::scheduledAhead($existing);
+            if (! $rescheduled && ! $dropped) {
+                $args = array_merge($args, self::dates($mapped->publishedAt));
             }
         }
         if (isset($args['post_date_gmt'])) {
@@ -714,6 +752,21 @@ final class RecordWriter
         }
 
         return self::plain($value);
+    }
+
+    /**
+     * Whether the post is `future` with its date a minute or more ahead, so a write that leaves its status `future`
+     * leaves it scheduled (WordPress publishes a `future` post whose date is less than a minute ahead).
+     */
+    public static function scheduledAhead(int $id): bool
+    {
+        $post = get_post($id);
+        if (! $post instanceof \WP_Post || 'future' !== $post->post_status) {
+            return false;
+        }
+        $at = strtotime($post->post_date_gmt . ' UTC');
+
+        return false !== $at && $at - time() >= MINUTE_IN_SECONDS;
     }
 
     /**

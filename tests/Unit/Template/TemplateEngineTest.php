@@ -203,6 +203,157 @@ final class TemplateEngineTest extends TestCase
         self::assertSame(['publishAt', 'invalid_date'], [$bad->errors[0]['field'], $bad->errors[0]['code']]);
     }
 
+    /**
+     * @param array<string, mixed> $publishedAt
+     * @param array<string, mixed> $more
+     */
+    private static function dated(array $publishedAt, array $more = []): Template
+    {
+        return self::template([
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'id']],
+            'publishedAt' => $publishedAt,
+        ] + $more);
+    }
+
+    private static function ms(string $iso): int
+    {
+        return (int) (new \DateTimeImmutable($iso))->format('Uv');
+    }
+
+    public function test_published_at_empty_and_zero_dates_write_nothing(): void
+    {
+        $t = self::dated(['from' => 'd', 'format' => 'yyyy-MM-dd HH:mm:ss']);
+        $ctx = new MapContext(nowMs: self::ms('2026-11-30T12:00:00Z'));
+
+        foreach (['', '  ', null, '0000-00-00 00:00:00', '0000-00-00T00:00:00', ' 0000-00-00 '] as $empty) {
+            $out = $this->engine->map($t, self::record(['id' => '1', 'd' => $empty]), $ctx);
+            self::assertSame([], $out->errors, (string) $empty);
+            self::assertTrue($out->hasPublishedAt);
+            self::assertNull($out->publishedAt);
+            self::assertFalse($out->publishedAtNoTimezone);
+        }
+        $missing = $this->engine->map($t, self::record(['id' => '1']), $ctx);
+        self::assertSame([[], null], [$missing->errors, $missing->publishedAt]);
+    }
+
+    public function test_published_at_floor_is_the_year_1000(): void
+    {
+        $t = self::dated(['from' => 'd']);
+        $ctx = new MapContext(nowMs: self::ms('2026-11-30T12:00:00Z'));
+
+        $floor = $this->engine->map($t, self::record(['id' => '1', 'd' => '1000-01-01T00:00:00Z']), $ctx);
+        self::assertSame('1000-01-01T00:00:00.000Z', $floor->publishedAt);
+
+        $before = $this->engine->map($t, self::record(['id' => '1', 'd' => '0999-12-31T23:59:59.999Z']), $ctx);
+        self::assertNull($before->publishedAt);
+        self::assertSame(
+            [['field' => 'publishedAt', 'code' => 'invalid_date', 'message' => 'The published date is before the year 1000']],
+            $before->errors,
+        );
+        $go = $this->engine->map($t, self::record(['id' => '1', 'd' => '0001-01-01T00:00:00Z']), $ctx);
+        self::assertSame('invalid_date', $go->errors[0]['code']);
+    }
+
+    public function test_published_at_future_rule_compares_whole_seconds(): void
+    {
+        $t = self::dated(['from' => 'd']);
+        $at = fn (string $now, string $date) => $this->engine->map(
+            $t,
+            self::record(['id' => '1', 'd' => $date]),
+            new MapContext(nowMs: self::ms($now)),
+        );
+
+        self::assertSame('2026-11-30T12:00:59.000Z', $at('2026-11-30T12:00:00Z', '2026-11-30T12:00:59.999Z')->publishedAt);
+        $ahead = $at('2026-11-30T12:00:00Z', '2026-11-30T12:01:00Z');
+        self::assertNull($ahead->publishedAt);
+        self::assertSame(
+            [[
+                'field' => 'publishedAt',
+                'code' => 'published_in_future',
+                'message' => 'The published date is in the future; use publishAt to schedule',
+            ]],
+            $ahead->errors,
+        );
+        // Now has milliseconds: both sides are whole seconds, so 12:00:59.900 is 59 s ahead and 12:01:00.100 is 60 s.
+        self::assertSame('2026-11-30T12:00:59.000Z', $at('2026-11-30T12:00:00.500Z', '2026-11-30T12:00:59.900Z')->publishedAt);
+        self::assertSame('published_in_future', $at('2026-11-30T12:00:00.500Z', '2026-11-30T12:01:00.100Z')->errors[0]['code']);
+        self::assertSame('published_in_future', $at('2026-11-30T12:00:00Z', '2026-12-01')->errors[0]['code']);
+    }
+
+    public function test_published_at_is_truncated_to_its_second(): void
+    {
+        $t = self::dated(['from' => 'd']);
+        $ctx = new MapContext(nowMs: self::ms('2026-11-30T12:00:00Z'));
+
+        $out = $this->engine->map($t, self::record(['id' => '1', 'd' => '2024-03-01T09:30:00.250Z']), $ctx);
+        self::assertSame('2024-03-01T09:30:00.000Z', $out->publishedAt);
+
+        $unix = $this->engine->map(self::dated(['from' => 'd', 'format' => 'unix']), self::record(['id' => '1', 'd' => '-1.5']), $ctx);
+        self::assertSame('1969-12-31T23:59:58.000Z', $unix->publishedAt);
+    }
+
+    public function test_published_at_reads_the_site_timezone(): void
+    {
+        $t = self::dated(['from' => 'd', 'tz' => 'site']);
+
+        $out = $this->engine->map(
+            $t,
+            self::record(['id' => '1', 'd' => '2024-07-01T12:00']),
+            new MapContext('America/New_York', self::ms('2026-11-30T12:00:00Z')),
+        );
+
+        self::assertSame('2024-07-01T16:00:00.000Z', $out->publishedAt);
+        self::assertFalse($out->publishedAtNoTimezone);
+    }
+
+    public function test_published_at_marks_values_without_a_timezone(): void
+    {
+        $ctx = new MapContext(nowMs: self::ms('2026-11-30T12:00:00Z'));
+        $mark = fn (array $publishedAt, mixed $value): bool => $this->engine->map(
+            self::dated($publishedAt),
+            self::record(['id' => '1', 'd' => $value]),
+            $ctx,
+        )->publishedAtNoTimezone;
+
+        self::assertTrue($mark(['from' => 'd'], '2024-03-01T09:30:00'));
+        self::assertTrue($mark(['from' => 'd'], '2024-03-01'));
+        self::assertTrue($mark(['from' => 'd', 'format' => 'yyyy-MM-dd HH:mm:ss'], '2024-03-01 09:30:00'));
+        self::assertTrue($mark(['from' => 'd', 'format' => "yyyy-MM-dd HH:mm:ss 'Z'"], '2024-03-01 09:30:00 Z'));
+        self::assertFalse($mark(['from' => 'd'], '2024-03-01T09:30:00Z'));
+        self::assertFalse($mark(['from' => 'd'], '2024-03-01T09:30:00+02:00'));
+        self::assertFalse($mark(['from' => 'd', 'format' => 'EEE, dd MMM yyyy HH:mm:ss ZZZ'], 'Fri, 01 Mar 2024 09:30:00 +0000'));
+        self::assertFalse($mark(['from' => 'd', 'format' => 'unix'], 1709285400));
+        // An explicit timezone, UTC included, is the template's choice.
+        self::assertFalse($mark(['from' => 'd', 'tz' => 'UTC'], '2024-03-01T09:30:00'));
+        // No date written, no mark.
+        self::assertFalse($mark(['from' => 'd'], ''));
+        self::assertFalse($mark(['from' => 'd'], '2030-01-01T00:00:00'));
+    }
+
+    public function test_published_at_with_publish_at_that_schedules_is_not_checked_or_written(): void
+    {
+        $ctx = new MapContext(nowMs: self::ms('2026-11-30T12:00:00Z'));
+        $t = self::dated(['from' => 'd'], ['publishAt' => ['from' => 'd']]);
+
+        $future = $this->engine->map($t, self::record(['id' => '1', 'd' => '2027-01-01T00:00:00Z']), $ctx);
+        self::assertSame([], $future->errors);
+        self::assertSame('2027-01-01T00:00:00.000Z', $future->publishAt);
+        self::assertNull($future->publishedAt);
+
+        $past = $this->engine->map($t, self::record(['id' => '1', 'd' => '2024-03-01T09:30:00Z']), $ctx);
+        self::assertSame('2024-03-01T09:30:00.000Z', $past->publishedAt);
+
+        // Its other errors still fail the record.
+        $bad = $this->engine->map(
+            self::dated(['from' => 'x'], ['publishAt' => ['from' => 'd']]),
+            self::record(['id' => '1', 'd' => '2027-01-01T00:00:00Z', 'x' => '0999-01-01T00:00:00Z']),
+            $ctx,
+        );
+        self::assertSame([['publishedAt', 'invalid_date']], array_map(static fn (array $e): array => [$e['field'], $e['code']], $bad->errors));
+    }
+
     public function test_portable_text_is_sanitised_html(): void
     {
         $t = self::template([

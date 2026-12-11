@@ -78,10 +78,18 @@ export function coreLabel( entity, name ) {
 }
 
 /**
- * The label of any row: the Key, the Slug, a core field, a taxonomy, or a custom field.
+ * The row of the top-level `publishedAt` (template-format.md §11): a post's original published date,
+ * which never schedules and carries over to EmDash. New templates map it in place of `post_date`.
+ */
+export const PUBLISHED_AT = 'publishedAt';
+
+/**
+ * The label of any row: the Key, the Slug, the Published date, a core field, a taxonomy, or a
+ * custom field.
  *
  * @param {string} entity     The target's entity.
- * @param {string} row        The row id (`key`, `slug`, `field:<name>`, `taxonomy:<name>`).
+ * @param {string} row        The row id (`key`, `slug`, `publishedAt`, `field:<name>`,
+ *                            `taxonomy:<name>`).
  * @param {Object} taxonomies Labels by taxonomy name.
  * @return {string} The label.
  */
@@ -91,6 +99,9 @@ export function rowLabel( entity, row, taxonomies = {} ) {
 	}
 	if ( 'slug' === row ) {
 		return __( 'Slug', 'flux-importer' );
+	}
+	if ( PUBLISHED_AT === row ) {
+		return __( 'Published date', 'flux-importer' );
 	}
 	if ( row.startsWith( 'taxonomy:' ) ) {
 		const name = row.slice( 9 );
@@ -246,13 +257,9 @@ const NAMES = {
 	post_content: [ 'content', 'body', 'html', 'text', 'postcontent' ],
 	post_excerpt: [ 'excerpt', 'summary', 'postexcerpt' ],
 	post_status: [ 'status', 'poststatus' ],
-	post_date: [
-		'date',
-		'published',
-		'publishdate',
-		'publishedat',
-		'postdate',
-	],
+	// A bare `date` or `post_date` is a local time (D17): only UTC names lead to the Published date.
+	post_date: [],
+	publishedAt: [ 'dategmt', 'postdategmt', 'pubdate', 'publishedat' ],
 	menu_order: [ 'order', 'menuorder', 'position' ],
 	post_thumbnail: [
 		'image',

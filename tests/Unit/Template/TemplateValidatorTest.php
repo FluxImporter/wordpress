@@ -314,6 +314,145 @@ final class TemplateValidatorTest extends TestCase
         );
     }
 
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function acceptedPublishedAt(): array
+    {
+        return [
+            'from' => [['publishedAt' => ['from' => 'date_gmt']]],
+            'expr' => [['publishedAt' => ['expr' => "status in ['publish', 'private'] ? date_gmt : null"]]],
+            'format and tz' => [['publishedAt' => ['from' => 'd', 'format' => 'yyyy-MM-dd HH:mm:ss', 'tz' => 'UTC']]],
+            'tz site' => [['publishedAt' => ['from' => 'd', 'tz' => 'site']]],
+            'unix' => [['publishedAt' => ['from' => 'd', 'format' => 'unix']]],
+            'with publishAt (D15)' => [['publishAt' => ['from' => 'd'], 'publishedAt' => ['from' => 'd']]],
+            'listed in updateFields' => [[
+                'publishedAt' => ['from' => 'd'],
+                'rules' => ['updateFields' => ['post_title', 'publishedAt']],
+            ]],
+        ];
+    }
+
+    /**
+     * publishedAt (template-format.md §11.2) is valid on a post target, with or without publishAt, and needs no job
+     * option, so `publish: false` is the job's business.
+     *
+     * @param array<string, mixed> $extra
+     */
+    #[DataProvider('acceptedPublishedAt')]
+    public function test_accepts_published_at(array $extra): void
+    {
+        $template = [
+            'version' => 1,
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 't']],
+        ] + $extra;
+
+        self::assertSame([], self::strings((new TemplateValidator())->validate($template)));
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: list<string>}>
+     */
+    public static function refusedPublishedAt(): array
+    {
+        $post = ['entity' => 'post', 'postType' => 'post'];
+        $title = ['post_title' => ['type' => 'text', 'from' => 't']];
+
+        return [
+            'both sources' => [
+                ['target' => $post, 'fields' => $title, 'publishedAt' => ['from' => 'd', 'expr' => 'd']],
+                ['publishedAt: Set exactly one of "from" and "expr"'],
+            ],
+            'neither source' => [
+                ['target' => $post, 'fields' => $title, 'publishedAt' => ['tz' => 'UTC']],
+                ['publishedAt: Set exactly one of "from" and "expr"'],
+            ],
+            // zod reports an unknown key at its object, with the key in the message, as for publishAt.
+            'an unknown key' => [
+                ['target' => $post, 'fields' => $title, 'publishedAt' => ['from' => 'd', 'output' => 'yyyy']],
+                ['publishedAt: Unrecognized key: "output"'],
+            ],
+            'an unknown timezone' => [
+                ['target' => $post, 'fields' => $title, 'publishedAt' => ['from' => 'd', 'tz' => 'Mars/Base']],
+                ['publishedAt.tz: Unknown timezone'],
+            ],
+            'with post_date' => [
+                [
+                    'target' => $post,
+                    'fields' => $title + ['post_date' => ['type' => 'date', 'from' => 'd']],
+                    'publishedAt' => ['from' => 'd'],
+                ],
+                ['publishedAt: A template with publishedAt can\'t also map post_date'],
+            ],
+            'a user target' => [
+                [
+                    'target' => ['entity' => 'user'],
+                    'fields' => ['user_login' => ['type' => 'text', 'from' => 'l']],
+                    'publishedAt' => ['from' => 'd'],
+                ],
+                ['publishedAt applies only to a post target'],
+            ],
+            'a term target' => [
+                [
+                    'target' => ['entity' => 'term', 'taxonomy' => 'category'],
+                    'fields' => ['name' => ['type' => 'text', 'from' => 'n']],
+                    'publishedAt' => ['from' => 'd'],
+                ],
+                ['publishedAt applies only to a post target'],
+            ],
+            'updateFields without the key' => [
+                ['target' => $post, 'fields' => $title, 'rules' => ['updateFields' => ['publishedAt']]],
+                ['rules: rules.updateFields lists "publishedAt", which the template does not map'],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $extra
+     * @param list<string>         $problems
+     */
+    #[DataProvider('refusedPublishedAt')]
+    public function test_refuses_published_at(array $extra, array $problems): void
+    {
+        $template = ['version' => 1, 'key' => ['from' => 'id']] + $extra;
+
+        self::assertSame($problems, self::strings((new TemplateValidator())->validate($template)));
+    }
+
+    public function test_refuses_an_unsupported_published_at_token(): void
+    {
+        $template = [
+            'version' => 1,
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 't']],
+            'publishedAt' => ['from' => 'd', 'format' => 'DD'],
+        ];
+
+        $problems = (new TemplateValidator())->validate($template);
+
+        self::assertCount(1, $problems);
+        self::assertSame(['publishedAt.format', 'unsupported_date_format'], [$problems[0]->path, $problems[0]->code]);
+    }
+
+    public function test_compiles_the_published_at_expression(): void
+    {
+        $template = [
+            'version' => 1,
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 't']],
+            'publishedAt' => ['expr' => 'date_gmt +'],
+        ];
+
+        $problems = (new TemplateValidator())->validate($template);
+
+        self::assertCount(1, $problems);
+        self::assertSame('publishedAt.expr', $problems[0]->path);
+    }
+
     public function test_refuses_an_empty_json_array_where_an_object_is_expected(): void
     {
         // Decoded JSON keeps `{}` (stdClass) apart from `[]`, as zod does.
