@@ -36,7 +36,7 @@ export function AdvancedTab( {
 			<PanelBody title={ __( 'Reset', 'flux-importer' ) } initialOpen>
 				<p className="description">
 					{ __(
-						'Restore every setting to its default. A saved AI API key is removed.',
+						'Restore every setting to its default.',
 						'flux-importer'
 					) }
 				</p>

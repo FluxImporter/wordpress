@@ -21,11 +21,6 @@ final class FakeAiClient implements AiClientInterface
     /** @var list<float> How long each call takes, in order; a call past the list takes no time. */
     public array $takes = [];
 
-    /** @var list<string> */
-    public array $models = [];
-
-    public string $modelName = 'fake-model';
-
     public function complete(string $system, string $user, ?int $timeout = null): string
     {
         $this->calls[] = ['system' => $system, 'user' => $user, 'timeout' => $timeout];
@@ -34,15 +29,5 @@ final class FakeAiClient implements AiClientInterface
             throw new AiRequestException('The AI provider answered 500.');
         }
         return (string) array_shift($this->answers);
-    }
-
-    public function listModels(): array
-    {
-        return $this->models;
-    }
-
-    public function model(): string
-    {
-        return $this->modelName;
     }
 }

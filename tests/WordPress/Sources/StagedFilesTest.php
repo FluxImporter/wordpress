@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Sources;
 
+use FluxImporter\Api\Endpoints\FileUploadEndpoint;
 use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Storage\PrivateFolder;
 use FluxImporter\Tests\WordPress\TestCase;
 
 /**
@@ -64,6 +66,27 @@ final class StagedFilesTest extends TestCase
             self::assertSame(403, wp_remote_retrieve_response_code($answer), $file);
             self::assertStringNotContainsString('do-not-serve', wp_remote_retrieve_body($answer));
             self::assertStringNotContainsString('partial', wp_remote_retrieve_body($answer));
+        }
+    }
+
+    public function test_uploaded_sources_folder_not_web_readable(): void
+    {
+        $folder = PrivateFolder::forSite()->dir(FileUploadEndpoint::FOLDER);
+        $file = $folder . '/' . PrivateFolder::randomName('csv');
+        file_put_contents($file, "sku,secret\nA-1,do-not-serve\n");
+        $this->cleanup[] = $file;
+        $base = wp_upload_dir()['basedir'] . '/flux-importer';
+
+        self::assertSame($base . '/uploads', $folder);
+        foreach ([$base, $folder] as $dir) {
+            self::assertFileExists($dir . '/index.php');
+            self::assertStringContainsString('Require all denied', (string) file_get_contents($dir . '/.htaccess'));
+            self::assertStringContainsString('<deny users="*" />', (string) file_get_contents($dir . '/web.config'));
+        }
+        foreach ([$file, $folder . '/', $folder . '/web.config'] as $url) {
+            $answer = wp_remote_get(self::url($url));
+            self::assertSame(403, wp_remote_retrieve_response_code($answer), $url);
+            self::assertStringNotContainsString('do-not-serve', wp_remote_retrieve_body($answer));
         }
     }
 

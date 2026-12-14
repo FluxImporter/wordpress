@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Ai;
 
-use FluxImporter\Ai\AiSettings;
 use FluxImporter\Ai\MappingProvider;
 use FluxImporter\Ai\SuggestPayload;
 use FluxImporter\Ai\SuggestReply;
@@ -68,8 +67,8 @@ final class SuggestParityTest extends TestCase
         self::assertSame($file['schema'], SuggestReply::schema());
         self::assertSame($file['payloadMaxBytes'], SuggestPayload::PAYLOAD_MAX_BYTES);
         self::assertSame($file['maxTokens'], MappingProvider::MAX_TOKENS);
-        self::assertSame($file['defaultModel'], AiSettings::DEFAULT_MODEL);
-        self::assertSame($file['fallbackBeta'], MappingProvider::FALLBACK_BETA);
+        // The model, the provider's request and its envelope are WordPress's AI Client's (WordPress.org review,
+        // round 1), so EmDash's Anthropic and OpenAI request cases no longer apply here.
     }
 
     /**
@@ -142,51 +141,6 @@ final class SuggestParityTest extends TestCase
         );
 
         self::assertSame($case['expected'], $validated);
-    }
-
-    public function test_anthropic_request_matches_emdash(): void
-    {
-        $request = [
-            'system' => SuggestReply::SYSTEM_PROMPT,
-            'user' => "<import_data>\n{}\n</import_data>",
-            'schema' => SuggestReply::schema(),
-            'timeoutMs' => 20000,
-        ];
-        foreach (self::assoc()['anthropic']['params'] as $case) {
-            $expected = $case['params'];
-            $betas = $expected['betas'] ?? [];
-            unset($expected['betas']);
-
-            $params = MappingProvider::anthropicParams($case['model'], $request);
-
-            self::assertSame($expected, $params['body'], $case['model']);
-            self::assertSame($betas, $params['betas'], $case['model']);
-        }
-    }
-
-    public function test_anthropic_envelopes_read_as_emdash_reads_them(): void
-    {
-        foreach (self::objects()->anthropic->messages as $i => $case) {
-            $expected = self::assoc()['anthropic']['messages'][$i]['outcome'];
-
-            self::assertSame($expected, self::plain(MappingProvider::readMessage($case->body)), $case->name);
-        }
-    }
-
-    public function test_openai_envelopes_read_as_emdash_reads_them(): void
-    {
-        foreach (self::objects()->openai->completions as $i => $case) {
-            $expected = self::assoc()['openai']['completions'][$i]['outcome'];
-
-            self::assertSame(
-                $expected,
-                self::plain(MappingProvider::readCompletion($case->body, 'model-x', 200)),
-                $case->name,
-            );
-        }
-        foreach (self::assoc()['openai']['tokenField'] as $case) {
-            self::assertSame($case['field'], MappingProvider::tokenField($case['baseUrl']), $case['baseUrl']);
-        }
     }
 
     public function test_timeouts_and_status_codes_are_emdash_s(): void

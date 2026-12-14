@@ -18,6 +18,13 @@ final class SettingsSchema
     public const POST_TYPE_PATTERN = '/^[a-z0-9_-]{1,20}$/';
 
     /**
+     * Keys the plugin no longer has, removed from the stored option on upgrade (`Migrator::RETIRED_AI_KEYS_VERSION`),
+     * by Reset and on uninstall. WordPress.org review, round 1: the AI goes through WordPress's AI Client, whose
+     * providers the site connects under Settings → Connectors, so the plugin keeps no AI provider, key or model.
+     */
+    public const RETIRED = ['ai.provider', 'ai.api_key', 'ai.model'];
+
+    /**
      * @var array<string, array<string, mixed>>
      */
     private const FIELDS = [
@@ -59,23 +66,6 @@ final class SettingsSchema
             'max_length' => 255,
             'secret'     => true,
             'constant'   => 'FLUXIMPORTER_REDIS_PASSWORD',
-        ],
-        'ai.provider' => [
-            'type'    => 'enum',
-            'default' => '',
-            'values'  => ['', 'openai', 'anthropic'],
-        ],
-        'ai.api_key' => [
-            'type'       => 'string',
-            'default'    => '',
-            'max_length' => 512,
-            'secret'     => true,
-            'constant'   => 'FLUXIMPORTER_AI_API_KEY',
-        ],
-        'ai.model' => [
-            'type'       => 'string',
-            'default'    => '',
-            'max_length' => 128,
         ],
         'ai.instructions' => [
             'type'       => 'text',

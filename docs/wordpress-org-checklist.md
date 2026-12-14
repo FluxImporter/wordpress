@@ -11,8 +11,10 @@ directory listing point at fluximporter.com/wordpress/):
 
 - [ ] **Put your wordpress.org username in `readme.txt`'s `Contributors`** (it is the placeholder
   `REPLACE-WITH-WPORG-USERNAME`), and the author name you want in the plugin header, by pull request.
-- [ ] **Make one real call to each AI provider you have a key for** (Settings > AI > Test connection, then Detect with
-  AI and the Map step's suggestions): the suites and the walk only ever talk to a local stub.
+- [ ] **Make one real AI call through WordPress's AI Client** on WordPress 7.0 or later: connect a provider under
+  Settings > Connectors, then run Detect with AI and the Map step's suggestions. The WordPress suite and the browser
+  walk check the calls against the real AI Client with no provider connected and with a stub provider registered in
+  it (`tests/Support/StubAiProvider.php`), and the unit suite with a stand-in builder; none reaches a real provider.
 - [ ] **Merge the site's WordPress pull requests**: the WordPress page and docs section that replace "coming soon"
   (Task 24b) and "WordPress agent access docs" (fluximporter-site #24). Merging deploys
   https://www.fluximporter.com/wordpress/.
@@ -22,13 +24,12 @@ directory listing point at fluximporter.com/wordpress/):
 
 ## Which commit each release is tagged at
 
-- **v1.0.0 is tagged at `2856445`** ("Merge pull request #2 from FluxImporter/security-policy"), the last commit before
-  1.0.1's work, on the line the zip submitted to wordpress.org on 2026-12-09 came from. Tag it there, never at a later
-  `main`: `git tag -a v1.0.0 2856445 -m "Flux Importer 1.0.0" && git push origin v1.0.0`. Fill SVN `trunk` and
-  `tags/1.0.0` from the submitted zip, not from `main`.
-- **1.0.1 and later are released from `main`.** Run `bin/set-version.sh 1.0.1` on a branch, check that readme.txt's
-  Changelog starts with `= 1.0.1 =` (the 1.0.1 entry is already there), merge it by pull request, then tag `v1.0.1`
-  at that merge.
+- **v1.0.0 is tagged at the commit whose zip is resubmitted to wordpress.org.** The first submission (2026-12-09) came
+  back from review; the fixes for it and the published-date work (once planned as 1.0.1) are all in 1.0.0, whose
+  readme.txt has a single `= 1.0.0 =` Changelog entry. Tag `v1.0.0` at the `main` merge the resubmitted zip was built
+  from, and fill SVN `trunk` and `tags/1.0.0` from that zip. The earlier plan to tag `2856445` is dropped.
+- **1.0.1 and later are released from `main`.** Run `bin/set-version.sh 1.0.1` on a branch, add a `= 1.0.1 =` entry at
+  the top of readme.txt's Changelog, merge it by pull request, then tag `v1.0.1` at that merge.
 - **The release check refuses a mismatch.** `.github/workflows/release.yml` fails unless the tag, the Version header,
   `FLUX_IMPORTER_VERSION`, readme.txt's Stable tag and readme.txt's first Changelog entry all name the same version.
   `bin/set-version.sh` warns when the first Changelog entry is another version.
@@ -40,8 +41,8 @@ directory listing point at fluximporter.com/wordpress/):
 - [ ] **Run the full CI matrix** on `main`: Actions → CI → Run workflow (`workflow_dispatch`). It runs PHP 8.1 and 8.3,
   the real-WordPress suite on 6.5, 6.9.12 and latest, the multisite suite, and the shared-fixtures check. Every job
   must pass.
-- [ ] **Check the commit you tag** against "Which commit each release is tagged at" above: v1.0.0 at `2856445`, every
-  later version at the `main` merge that set it.
+- [ ] **Check the commit you tag** against "Which commit each release is tagged at" above: v1.0.0 at the merge the
+  resubmitted zip was built from, every later version at the `main` merge that set it.
 - [ ] **Set the version** with `bin/set-version.sh <version>` (the Version header, `FLUX_IMPORTER_VERSION`, readme.txt's
   Stable tag and package.json), make its Changelog entry the first one in readme.txt, and merge that by pull request.
   Skip this for v1.0.0, whose commit already says 1.0.0.
@@ -61,8 +62,8 @@ directory listing point at fluximporter.com/wordpress/):
   `FluxImporter\`, the scoped copies declare only prefixed names) and converts Markdown through the scoped
   league/commonmark with no unscoped copy reachable. Result: passed, 964 entries, 1.7 MiB (1,774,748 bytes).
 - [x] **Nothing that mustn't ship.** `unzip -l dist/flux-importer-*.zip | grep -cE 'tests/|node_modules/|spikes/'`
-  gives `0`. `tests/` holds the browser walk's mu-plugins, among them the AI stub that answers the provider hosts
-  locally. `docs/` and dotfiles are out too (`bin/check-zip.sh` fails on any).
+  gives `0`. `tests/` holds the browser walk's mu-plugins, among them the AI stub that connects a stub provider to
+  WordPress's AI Client. `docs/` and dotfiles are out too (`bin/check-zip.sh` fails on any).
 - [x] **`docs/hooks.md` ships as `HOOKS.md`.** Plugin Check warns `unexpected_markdown_file` for it; the warning is
   accepted because the hooks reference is meant to ship with the plugin.
 

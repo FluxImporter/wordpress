@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace FluxImporter\Destination;
 
-use FluxImporter\Importer\ImportResult;
-
+/**
+ * An import target as the destinations list shows it (`flux_importer/destinations`). Records are written by
+ * `RecordWriter`, never by a destination.
+ */
 interface DestinationInterface
 {
     public function getId(): string;
@@ -15,6 +17,4 @@ interface DestinationInterface
     public function getEntityType(): string;
 
     public function getPriority(): int;
-
-    public function upsert(DestinationPayload $payload): ImportResult;
 }

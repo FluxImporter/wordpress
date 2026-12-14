@@ -7,6 +7,7 @@ namespace FluxImporter\Jobs;
 use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\TermResolver;
+use FluxImporter\Importer\UserPermissions;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MappedRecord;
@@ -59,8 +60,10 @@ final class RecordPlanner
      * a write inserted before it kept the key is adopted (`RecordWriter::adopt`), but only one created after that write
      * began (a user also within that write's step); any other fails the record with `adopt()`'s refusal code.
      *
-     * A mapped `user_pass` is write-only (Ruling 28): it is not fingerprinted and shows as `PASSWORD_SET`. A new user
-     * gets it; an existing one only when `rules.updateFields` names `user_pass` and it isn't already the password.
+     * A mapped `user_pass` is write-only (Ruling 28): it is not fingerprinted and shows as `PASSWORD_SET`. Only a new
+     * user gets it (WordPress.org review, round 1): an import never changes an existing user's password.
+     *
+     * A user record the user running the import may not write (`UserPermissions`) fails with `user_not_allowed`.
      *
      * Parity slice 8 (spec M1, M2, M4, M18): `rules.mode` skips as EmDash's `modeSkip`; an update plans only the
      * mappings `rules.updateFields` lists (`names`), keeping the others' fingerprints; `rules.protectEdited` drops the
@@ -157,6 +160,13 @@ final class RecordPlanner
         $skip = Rules::modeSkip($mode, $existing, $own ? RecordRow::WRITING : null, null);
         if (null !== $skip) {
             $decision['warnings'][] = $skip;
+            return $decision;
+        }
+        $denied = 'user' === $entity ? UserPermissions::problem($existing, $values) : null;
+        if (null !== $denied) {
+            // WordPress.org review, round 1: the user running the import must be allowed this user's write.
+            $decision['action'] = 'failed';
+            $decision['errors'][] = $denied;
             return $decision;
         }
         $listed = $t->rules()['updateFields'] ?? null;
@@ -269,9 +279,6 @@ final class RecordPlanner
                 'before' => self::shownBefore($before),
                 'after' => self::shown($name, $value, $newTerms),
             ];
-        }
-        if (null !== $password && self::updates($t, 'user_pass') && ! self::isPassword($existing, $password)) {
-            $decision['changes'][] = ['field' => 'user_pass', 'before' => null, 'after' => self::PASSWORD_SET];
         }
         $decision['action'] = [] === $decision['changes'] ? 'unchanged' : 'update';
         if ($protect) {
@@ -436,27 +443,6 @@ final class RecordPlanner
         }
 
         return null;
-    }
-
-    /**
-     * Whether `rules.updateFields` names the field.
-     */
-    private static function updates(Template $t, string $field): bool
-    {
-        $listed = $t->rules()['updateFields'] ?? null;
-
-        return is_array($listed) && in_array($field, $listed, true);
-    }
-
-    /**
-     * Whether `$password` is the user's password now, checked against the stored hash without writing (no rehash: no
-     * user id is passed).
-     */
-    private static function isPassword(int $userId, string $password): bool
-    {
-        $user = get_userdata($userId);
-
-        return $user instanceof WP_User && wp_check_password($password, $user->user_pass);
     }
 
     /**

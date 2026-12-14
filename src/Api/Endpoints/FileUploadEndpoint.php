@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Storage\PrivateFolder;
 use FluxImporter\Storage\Repositories\FileRepository;
+use RuntimeException;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
 
 final class FileUploadEndpoint extends BaseEndpoint
 {
+    /** The plugin's folder (`PrivateFolder`) the uploaded source files go in. */
+    public const FOLDER = 'uploads';
+
     private const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
     private const ALLOWED_MIMES = [
@@ -151,43 +156,48 @@ final class FileUploadEndpoint extends BaseEndpoint
             return $this->error('file_too_large', 'File exceeds maximum upload size', 413);
         }
 
-        // wp_handle_upload() lives in wp-admin/includes/file.php, which WordPress does not
-        // load for REST requests — without this the endpoint fatals on every upload.
-        if (! function_exists('wp_handle_upload')) {
-            require_once ABSPATH . 'wp-admin/includes/file.php';
+        try {
+            $folder = PrivateFolder::forSite()->dir(self::FOLDER);
+        } catch (RuntimeException) {
+            return $this->error('upload_failed', 'The import files folder could not be created', 500);
         }
+        // The upload goes in the plugin's own protected folder, under a random name, never in the public month folder.
+        $toFolder = static function (array $uploads) use ($folder): array {
+            $uploads['path'] = $folder;
+            $uploads['subdir'] = '/' . PrivateFolder::NAME . '/' . self::FOLDER;
+            $uploads['url'] = rtrim((string) ($uploads['baseurl'] ?? ''), '/') . $uploads['subdir'];
+            $uploads['error'] = false;
 
-        $uploaded = wp_handle_upload($file, ['test_form' => false]);
+            return $uploads;
+        };
+        $overrides = [
+            'test_form' => false,
+            'unique_filename_callback' => static fn (string $dir, string $name, string $ext): string =>
+                PrivateFolder::randomName($ext),
+        ];
+        add_filter('upload_dir', $toFolder, PHP_INT_MAX);
+        try {
+            // wp_handle_upload() lives in wp-admin/includes/file.php, which WordPress does not load for REST requests.
+            if (! function_exists('wp_handle_upload')) {
+                require_once ABSPATH . 'wp-admin/includes/file.php';
+            }
+            $uploaded = wp_handle_upload($file, $overrides);
+        } finally {
+            remove_filter('upload_dir', $toFolder, PHP_INT_MAX);
+        }
         if (! isset($uploaded['file']) || isset($uploaded['error'])) {
             $msg = isset($uploaded['error']) ? (string) $uploaded['error'] : 'Upload failed';
             return $this->error('upload_failed', $msg, 500);
         }
 
-        $uploadedPath = (string) $uploaded['file'];
-        $sha = substr((string) hash_file('sha256', $uploadedPath), 0, 12);
-
+        $path = (string) $uploaded['file'];
         $id = $this->files->create([
             'name'     => $originalName,
-            'filename' => basename($uploadedPath),
-            'path'     => $uploadedPath,
+            'filename' => basename($path),
+            'path'     => $path,
             'type'     => (string) $mime,
             'size'     => $fileSize,
         ]);
-
-        $hashedName = sprintf('%d-%s.%s', $id, $sha, $ext);
-        $finalPath = dirname($uploadedPath) . '/' . $hashedName;
-        if ($uploadedPath !== $finalPath) {
-            // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename -- the staged upload, in the same folder
-            @rename($uploadedPath, $finalPath);
-            $this->files->delete($id);
-            $id = $this->files->create([
-                'name'     => $originalName,
-                'filename' => $hashedName,
-                'path'     => $finalPath,
-                'type'     => (string) $mime,
-                'size'     => $fileSize,
-            ]);
-        }
 
         return $this->success($this->files->find($id), 201);
     }

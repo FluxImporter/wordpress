@@ -73,16 +73,35 @@ final class SettingsStore
     }
 
     /**
-     * Removes the keys this schema declares, one key at a time, and drops a declared
+     * Removes the keys this schema declares and the ones it retired, one key at a time, and drops a declared
      * section once removing them left it empty. A declared section that is not an array
      * is corrupt and goes whole. Everything else under the option belongs to someone
      * else and survives; the option is deleted only when nothing remains.
      */
     public function reset(): void
     {
-        $remaining = $this->raw();
+        $this->remove([...array_keys($this->schema->fields()), ...SettingsSchema::RETIRED]);
+    }
+
+    /**
+     * Removes the keys the plugin no longer has (`SettingsSchema::RETIRED`) from the stored option, leaving the rest.
+     */
+    public function forgetRetired(): void
+    {
+        $this->remove(SettingsSchema::RETIRED);
+    }
+
+    /**
+     * Removes `$keys` from the stored option, and a section left empty; the option itself when nothing is left.
+     *
+     * @param list<string> $keys Dotted keys.
+     */
+    private function remove(array $keys): void
+    {
+        $stored = $this->raw();
+        $remaining = $stored;
         $sections = [];
-        foreach (array_keys($this->schema->fields()) as $key) {
+        foreach ($keys as $key) {
             [$section, $name] = SettingsSchema::parts($key);
             $sections[$section] = true;
             if (! array_key_exists($section, $remaining)) {
@@ -98,6 +117,9 @@ final class SettingsStore
             if ([] === ($remaining[$section] ?? null)) {
                 unset($remaining[$section]);
             }
+        }
+        if ($remaining === $stored && [] !== $remaining) {
+            return;
         }
         if ([] === $remaining) {
             delete_option(SettingsSchema::OPTION_NAME);
@@ -180,23 +202,14 @@ final class SettingsStore
     }
 
     /**
-     * @return array{provider: string, api_key: string, model: string, instructions: string}
+     * @return array{instructions: string}
      */
     public function ai(): array
     {
         $ai = $this->all()['ai'] ?? [];
         return [
-            'provider'     => (string) ($ai['provider'] ?? ''),
-            'api_key'      => (string) ($ai['api_key'] ?? ''),
-            'model'        => (string) ($ai['model'] ?? ''),
             'instructions' => (string) ($ai['instructions'] ?? ''),
         ];
-    }
-
-    public function aiConfigured(): bool
-    {
-        $ai = $this->ai();
-        return '' !== $ai['provider'] && '' !== $ai['api_key'];
     }
 
     /**

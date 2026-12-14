@@ -14,6 +14,7 @@ final class MenuRegistrar
 
     public function register(): void
     {
+        // No position: WordPress lists the menu after its own items (WordPress.org's rule for a top-level menu).
         add_menu_page(
             __('Imports', 'flux-importer'),
             __('Flux Importer', 'flux-importer'),
@@ -21,7 +22,6 @@ final class MenuRegistrar
             'flux-importer',
             [$this->importsController, 'render'],
             'dashicons-download',
-            25,
         );
 
         // The first submenu item repeats the top-level slug, so the menu reads "Imports"

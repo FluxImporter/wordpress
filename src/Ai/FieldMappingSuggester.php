@@ -74,11 +74,17 @@ final class FieldMappingSuggester
         ],
     ];
 
+    /** Who answers: WordPress's AI Client, with the provider the site connected (`CoreAi`). */
+    public const PROVIDER = 'wordpress';
+
+    /** A model id shown with the answer (EmDash `MODEL_RE`); another is not shown. */
+    public const MODEL_RE = '/^[A-Za-z0-9][A-Za-z0-9._:\/@-]{0,199}$/D';
+
     /** The lookups name matching and the AI leave to the user, by entity (Ruling 58). */
     public const LOOKUPS = ['post' => ['post_author', 'post_parent'], 'user' => ['role']];
 
     public function __construct(
-        private readonly AiSettings $settings,
+        private readonly CoreAi $ai,
         private readonly MappingProviderInterface $provider,
         private readonly CallLimitInterface $limit,
         private readonly DestinationFields $destinations
@@ -101,11 +107,8 @@ final class FieldMappingSuggester
     public function suggest(array $target, array $draft, array $custom, ?string $keyColumn, array $sample): array
     {
         $entity = $target['entity'];
-        $read = $this->settings->read();
-        $ai = $read['available']
-            ? ['available' => true, 'provider' => $read['ready']['provider']]
-            : (isset($read['provider']) ? ['available' => false, 'provider' => $read['provider']]
-                : ['available' => false]);
+        $unavailable = $this->ai->unavailable();
+        $ai = null === $unavailable ? ['available' => true, 'provider' => self::PROVIDER] : ['available' => false];
         $warnings = [];
         $lookups = self::LOOKUPS[$entity] ?? [];
         if ([] !== $lookups) {
@@ -136,13 +139,13 @@ final class FieldMappingSuggester
             'warnings' => $warnings,
             'sent' => null,
         ];
-        if (! $read['available']) {
-            return self::stop($answer, AiSettings::warningFor($read['reason']));
+        if (null !== $unavailable) {
+            return self::stop($answer, self::warningFor($unavailable));
         }
         if ([] === $fields || [] === $keys) {
             return $answer;
         }
-        $ready = $read['ready'];
+        $ready = ['provider' => self::PROVIDER, 'model' => ''];
 
         $built = SuggestPayload::build($this->collection($target), $fields, $rows, $keys);
         foreach ($built['warnings'] as $w) {
@@ -162,16 +165,16 @@ final class FieldMappingSuggester
             'schema' => SuggestReply::schema(),
             'timeoutMs' => MappingProvider::timeoutMs($built['sent']['fields']),
         ]);
-        $sent = $outcome['ok'] || 'ai_url_blocked' !== $outcome['code'] ? $built['sent'] : null;
+        $sent = $outcome['ok'] || 'ai_not_configured' !== $outcome['code'] ? $built['sent'] : null;
         if (null !== $sent && [] !== $built['steps']) {
             $answer['warnings'][] = ['code' => 'sample_trimmed'];
         }
         if (! $outcome['ok']) {
             return self::stop($answer, $outcome['code'], $sent);
         }
-        $answer['ai']['model'] = 1 === preg_match(AiSettings::MODEL_RE, $outcome['model'])
-            ? $outcome['model']
-            : $ready['model'];
+        if (1 === preg_match(self::MODEL_RE, $outcome['model'])) {
+            $answer['ai']['model'] = $outcome['model'];
+        }
         $reply = SuggestReply::validate(
             $outcome['value'],
             $built['fieldsSent'],
@@ -187,6 +190,15 @@ final class FieldMappingSuggester
         array_push($answer['warnings'], ...$reply['warnings']);
 
         return $this->answer($answer, $reply, $sent);
+    }
+
+    /**
+     * The warning for why the AI can't be used: none when the site has no AI Client or turned AI off (the Map step
+     * doesn't offer it then), `ai_not_configured` when no provider is connected.
+     */
+    public static function warningFor(string $reason): ?string
+    {
+        return CoreAi::NO_PROVIDER === $reason ? 'ai_not_configured' : null;
     }
 
     /**

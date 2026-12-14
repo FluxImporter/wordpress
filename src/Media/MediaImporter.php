@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace FluxImporter\Media;
 
 use Closure;
+use FluxImporter\Importer\ImportedHtml;
 use FluxImporter\Jobs\Journal;
 use FluxImporter\Security\UrlGuard;
 use FluxImporter\Sources\Url\HttpTransport;
@@ -418,7 +419,6 @@ final class MediaImporter
      */
     private function store(string $path, string $filename, string $sha, int $parent): int|MediaError
     {
-        self::admin();
         $uploads = wp_upload_dir();
         if (false !== $uploads['error'] && '' !== (string) $uploads['error']) {
             throw new MediaConfigError('WordPress cannot store media: ' . $uploads['error']);
@@ -433,6 +433,10 @@ final class MediaImporter
         // As `media_handle_sideload()`: the upload goes in the month folder of the post it belongs to.
         $post = $parent > 0 ? get_post($parent) : null;
         $time = $post instanceof WP_Post && (int) substr($post->post_date, 0, 4) > 0 ? $post->post_date : null;
+        if (! function_exists('wp_handle_sideload')) {
+            // Only wp-admin loads it; a REST request, WP-Cron and WP-CLI don't.
+            require_once ABSPATH . 'wp-admin/includes/file.php';
+        }
         $file = wp_handle_sideload($upload, ['test_form' => false], $time);
         if (is_file($copy)) {
             wp_delete_file($copy);
@@ -443,6 +447,7 @@ final class MediaImporter
         // As `media_handle_sideload()`: the title and caption a photo carries (IPTC, EXIF), else the file's name.
         $title = (string) preg_replace('/\.[^.]+$/', '', wp_basename($file['file']));
         $caption = '';
+        self::imageFunctions();
         $embedded = wp_read_image_metadata($file['file']);
         if (is_array($embedded)) {
             $named = trim((string) ($embedded['title'] ?? ''));
@@ -453,7 +458,8 @@ final class MediaImporter
             'post_mime_type' => $file['type'],
             'guid' => $file['url'],
             'post_title' => sanitize_text_field($title),
-            'post_content' => $caption,
+            // The photo's caption is text from the feed's file: never trusted with scripts.
+            'post_content' => ImportedHtml::content($caption),
             'post_status' => 'inherit',
             'post_author' => $this->authorId,
         ], $file['file'], max(0, $parent), true);
@@ -478,9 +484,9 @@ final class MediaImporter
      */
     private function sizes(int $id): void
     {
-        self::admin();
         update_post_meta($id, self::META_SIZES, 'running');
         $file = (string) get_attached_file($id);
+        self::metadataFunctions($id);
         wp_update_attachment_metadata($id, wp_generate_attachment_metadata($id, $file));
         delete_post_meta($id, self::META_SIZES);
     }
@@ -510,8 +516,8 @@ final class MediaImporter
             $this->sizes($id);
             return null;
         }
-        self::admin();
         update_post_meta($id, self::META_SIZES, 'retrying');
+        self::metadataFunctions($id);
         if (wp_attachment_is_image($id)) {
             // Core's own resume: it makes only the sizes the saved metadata lacks.
             $resumed = wp_update_image_subsizes($id);
@@ -527,13 +533,26 @@ final class MediaImporter
     }
 
     /**
-     * WordPress's upload and image functions, which only wp-admin loads.
+     * WordPress's image functions (`wp_read_image_metadata()`, `wp_generate_attachment_metadata()`,
+     * `wp_update_image_subsizes()`), which only wp-admin loads; the caller calls one straight after.
      */
-    private static function admin(): void
+    private static function imageFunctions(): void
     {
-        if (! function_exists('wp_handle_sideload') || ! function_exists('wp_generate_attachment_metadata')) {
-            require_once ABSPATH . 'wp-admin/includes/file.php';
+        if (! function_exists('wp_generate_attachment_metadata')) {
             require_once ABSPATH . 'wp-admin/includes/image.php';
+        }
+    }
+
+    /**
+     * What `wp_generate_attachment_metadata()` needs for the attachment, which the caller calls straight after: the
+     * image functions, and for a video or an audio file `wp_read_video_metadata()` or `wp_read_audio_metadata()`,
+     * which it calls and only wp-admin's media functions define.
+     */
+    private static function metadataFunctions(int $id): void
+    {
+        self::imageFunctions();
+        $media = wp_attachment_is('video', $id) || wp_attachment_is('audio', $id);
+        if ($media && ! function_exists('wp_read_video_metadata')) {
             require_once ABSPATH . 'wp-admin/includes/media.php';
         }
     }

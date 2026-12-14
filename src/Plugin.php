@@ -395,13 +395,6 @@ final class Plugin
             static fn (): \FluxImporter\Destination\DestinationRegistry =>
                 \FluxImporter\Destination\DestinationRegistry::getInstance(),
         );
-        $this->container->set(
-            \FluxImporter\Destination\DestinationFactory::class,
-            static fn (Container $c): \FluxImporter\Destination\DestinationFactory =>
-                new \FluxImporter\Destination\DestinationFactory(
-                    $c->get(\FluxImporter\Destination\DestinationRegistry::class),
-                ),
-        );
 
         $this->container->set(
             \FluxImporter\Api\Endpoints\DestinationEndpoint::class,
@@ -441,8 +434,8 @@ final class Plugin
         );
 
         $this->container->set(
-            \FluxImporter\Ai\ProviderRegistry::class,
-            static fn (): \FluxImporter\Ai\ProviderRegistry => new \FluxImporter\Ai\ProviderRegistry(),
+            \FluxImporter\Ai\CoreAi::class,
+            static fn (): \FluxImporter\Ai\CoreAi => new \FluxImporter\Ai\CoreAi(),
         );
         $this->container->set(
             \FluxImporter\Destination\DestinationFields::class,
@@ -450,22 +443,11 @@ final class Plugin
                 new \FluxImporter\Destination\DestinationFields(),
         );
         $this->container->set(
-            \FluxImporter\Ai\AiClientFactory::class,
-            static fn (Container $c): \FluxImporter\Ai\AiClientFactory =>
-                new \FluxImporter\Ai\AiClientFactory(
-                    $c->get(\FluxImporter\Settings\SettingsStore::class),
-                    $c->get(\FluxImporter\Ai\ProviderRegistry::class),
-                ),
-        );
-        $this->container->set(
             \FluxImporter\Ai\FieldMappingSuggester::class,
             static fn (Container $c): \FluxImporter\Ai\FieldMappingSuggester =>
                 new \FluxImporter\Ai\FieldMappingSuggester(
-                    new \FluxImporter\Ai\AiSettings(
-                        $c->get(\FluxImporter\Settings\SettingsStore::class),
-                        $c->get(\FluxImporter\Ai\ProviderRegistry::class),
-                    ),
-                    new \FluxImporter\Ai\MappingProvider(),
+                    $c->get(\FluxImporter\Ai\CoreAi::class),
+                    new \FluxImporter\Ai\MappingProvider($c->get(\FluxImporter\Ai\CoreAi::class)),
                     new \FluxImporter\Ai\AiRateLimit($wpdbRef),
                     $c->get(\FluxImporter\Destination\DestinationFields::class),
                 ),
@@ -483,8 +465,7 @@ final class Plugin
             \FluxImporter\Api\Endpoints\AiEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\AiEndpoint =>
                 new \FluxImporter\Api\Endpoints\AiEndpoint(
-                    $c->get(\FluxImporter\Ai\ProviderRegistry::class),
-                    $c->get(\FluxImporter\Ai\AiClientFactory::class),
+                    $c->get(\FluxImporter\Ai\CoreAi::class),
                     $c->get(\FluxImporter\Ai\FieldMappingSuggester::class),
                     $c->get(\FluxImporter\Settings\SettingsStore::class),
                     $c->get(SourceFactory::class),
@@ -548,7 +529,7 @@ final class Plugin
                     null,
                     new \FluxImporter\Media\MediaImporter(
                         \FluxImporter\Security\UrlGuard::forSite(),
-                        new \FluxImporter\Sources\Url\CurlTransport(),
+                        new \FluxImporter\Sources\Url\WpHttpTransport(),
                         $c->get(\FluxImporter\Jobs\Journal::class),
                     ),
                 );
@@ -692,11 +673,11 @@ final class Plugin
             static fn (Container $c): \FluxImporter\Admin\AssetEnqueuer => new \FluxImporter\Admin\AssetEnqueuer(
                 buildDir: defined('FLUX_IMPORTER_BUILD_DIR') ? FLUX_IMPORTER_BUILD_DIR : __DIR__ . '/../build/',
                 buildUrl: defined('FLUX_IMPORTER_BUILD_URL') ? FLUX_IMPORTER_BUILD_URL : '',
-                settings: $c->get(\FluxImporter\Settings\SettingsStore::class),
                 themeUrl: defined('FLUX_IMPORTER_PLUGIN_URL')
                     ? FLUX_IMPORTER_PLUGIN_URL . 'assets/admin/css/theme.css'
                     : '',
                 themeVersion: self::themeVersion(),
+                ai: $c->get(\FluxImporter\Ai\CoreAi::class),
             ),
         );
         // WordPress Task 31: import info on posts.
@@ -788,7 +769,7 @@ final class Plugin
             static fn (): \FluxImporter\Sources\Provider\ProviderRegistry =>
                 \FluxImporter\Sources\Provider\ProviderRegistry::forSite(new \FluxImporter\Sources\Url\UrlProvider(
                     \FluxImporter\Security\UrlGuard::forSite(),
-                    new \FluxImporter\Sources\Url\CurlTransport(),
+                    new \FluxImporter\Sources\Url\WpHttpTransport(),
                 )),
         );
         $this->container->set(

@@ -11,7 +11,7 @@ use FluxImporter\Jobs\Rollback;
 use FluxImporter\Media\MediaImporter;
 use FluxImporter\Plugin;
 use FluxImporter\Security\UrlGuard;
-use FluxImporter\Sources\Url\CurlTransport;
+use FluxImporter\Sources\Url\WpHttpTransport;
 use FluxImporter\Template\TemplateValidator;
 use FluxImporter\Tests\Support\MediaServer;
 use FluxImporter\Tests\WordPress\Jobs\JobFixtures;
@@ -468,7 +468,7 @@ final class ThumbnailTest extends TestCase
         }
         $journal = Plugin::getInstance()->container()->get(Journal::class);
 
-        return new JobRunner(...[...$args, null, new MediaImporter(new UrlGuard(true), new CurlTransport(), $journal, $clock)]);
+        return new JobRunner(...[...$args, null, new MediaImporter(new UrlGuard(true), new WpHttpTransport(), $journal, $clock)]);
     }
 
     private static function factoryPost(string $title): int

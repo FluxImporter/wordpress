@@ -2,19 +2,19 @@
 
 declare(strict_types=1);
 
-namespace FluxImporter\Tests\Unit\Sources\Url;
+namespace FluxImporter\Tests\WordPress\Sources;
 
 use FluxImporter\Security\ResolvedUrl;
-use FluxImporter\Sources\Url\CurlTransport;
 use FluxImporter\Sources\Url\TransportResult;
+use FluxImporter\Sources\Url\WpHttpTransport;
 use FluxImporter\Tests\Support\LocalHttpServer;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The cURL transport against PHP's built-in server (spec U10, U12): what it hands over, and how each deadline ends
- * an exchange.
+ * The transport through the WordPress HTTP API against PHP's built-in server (spec U10, U12): what it hands over, how
+ * each deadline ends an exchange, the address it is pinned to, and that its hooks touch no other request.
  */
-final class CurlTransportTest extends TestCase
+final class WpHttpTransportTest extends TestCase
 {
     private ?LocalHttpServer $server = null;
 
@@ -124,7 +124,7 @@ final class CurlTransportTest extends TestCase
         $port = (int) substr($name, (int) strrpos($name, ':') + 1);
         $target = new ResolvedUrl(sprintf('http://127.0.0.1:%d/', $port), '127.0.0.1', '127.0.0.1', $port, 'http');
 
-        $result = (new CurlTransport())->get(
+        $result = (new WpHttpTransport())->get(
             $target,
             [],
             microtime(true) + 5,
@@ -153,6 +153,90 @@ final class CurlTransportTest extends TestCase
         self::assertSame('direct', $body);
     }
 
+    public function test_the_pinned_address_is_used_without_asking_dns(): void
+    {
+        // `feed.invalid` resolves nowhere, yet the request reaches the local server it is pinned to.
+        $this->server = LocalHttpServer::start("pinned\n");
+        $body = '';
+
+        $result = $this->get([], 5.0, 5.0, static fn (): bool => true, static function (string $c) use (&$body): bool {
+            $body .= $c;
+            return true;
+        });
+
+        self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
+        self::assertSame("pinned\n", $body);
+    }
+
+    public function test_the_request_goes_through_the_wordpress_http_api(): void
+    {
+        $this->server = LocalHttpServer::start('real');
+        $seen = [];
+        $spy = static function ($pre, array $args, string $url) use (&$seen) {
+            $seen[] = [$url, $args['redirection'], $args['user-agent']];
+            return $pre;
+        };
+        add_filter('pre_http_request', $spy, 10, 3);
+        try {
+            $result = $this->get([], 5.0, 5.0, static fn (): bool => true, static fn (): bool => true);
+        } finally {
+            remove_filter('pre_http_request', $spy, 10);
+        }
+
+        self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
+        self::assertCount(1, $seen);
+        self::assertSame(0, $seen[0][1], 'redirects are left to the caller, which checks each hop');
+        self::assertStringStartsWith('FluxImporter/', $seen[0][2]);
+    }
+
+    public function test_an_answer_a_filter_gives_is_handed_over(): void
+    {
+        $answer = static fn (): array => [
+            'headers'  => ['ETag' => '"f"'],
+            'body'     => 'from a filter',
+            'response' => ['code' => 200, 'message' => 'OK'],
+            'cookies'  => [],
+            'filename' => null,
+        ];
+        add_filter('pre_http_request', $answer);
+        $status = 0;
+        $head = [];
+        $body = '';
+        try {
+            $target = new ResolvedUrl('http://feed.invalid/x', 'feed.invalid', '127.0.0.1', 80, 'http');
+            $result = (new WpHttpTransport())->get(
+                $target,
+                [],
+                microtime(true) + 5,
+                microtime(true) + 5,
+                static function (int $s, array $h) use (&$status, &$head): bool {
+                    $status = $s;
+                    $head = $h;
+                    return true;
+                },
+                static function (string $c) use (&$body): bool {
+                    $body .= $c;
+                    return true;
+                },
+            );
+        } finally {
+            remove_filter('pre_http_request', $answer);
+        }
+
+        self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
+        self::assertSame([200, '"f"', 'from a filter'], [$status, $head['etag'] ?? null, $body]);
+    }
+
+    public function test_its_hooks_are_gone_after_the_request(): void
+    {
+        $this->server = LocalHttpServer::start('once');
+        $before = [has_action('http_api_curl'), has_action('requests-requests.before_request')];
+
+        $this->get([], 5.0, 5.0, static fn (): bool => true, static fn (): bool => true);
+
+        self::assertSame($before, [has_action('http_api_curl'), has_action('requests-requests.before_request')]);
+    }
+
     /**
      * @param array<string, string> $headers
      */
@@ -163,6 +247,6 @@ final class CurlTransportTest extends TestCase
         $target = new ResolvedUrl(sprintf('http://feed.invalid:%d/x', $port), 'feed.invalid', '127.0.0.1', $port, 'http');
         $now = microtime(true);
 
-        return (new CurlTransport())->get($target, $headers, $now + $headersIn, $now + $deadlineIn, $onHead, $onBody);
+        return (new WpHttpTransport())->get($target, $headers, $now + $headersIn, $now + $deadlineIn, $onHead, $onBody);
     }
 }

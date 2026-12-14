@@ -4,15 +4,13 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Ai;
 
-use FluxImporter\Ai\AiSettings;
+use FluxImporter\Ai\CoreAi;
 use FluxImporter\Ai\FieldMappingSuggester;
-use FluxImporter\Ai\ProviderRegistry;
 use FluxImporter\Ai\SuggestReply;
 use FluxImporter\Destination\DestinationFields;
-use FluxImporter\Settings\SettingsSchema;
-use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Template\TemplateValidator;
 use FluxImporter\Tests\Support\FakeMappingProvider;
+use FluxImporter\Tests\Support\FakePromptBuilder;
 use FluxImporter\Tests\Support\MemoryCallLimit;
 use PHPUnit\Framework\TestCase;
 
@@ -37,12 +35,17 @@ final class FieldMappingSuggesterTest extends TestCase
 
     private MemoryCallLimit $limit;
 
+    protected function tearDown(): void
+    {
+        unset($GLOBALS['wp_test_ai_prompt']);
+    }
+
     protected function setUp(): void
     {
-        $GLOBALS['wp_test_options'] = [
-            'flux_importer_settings' => ['ai' => ['provider' => 'anthropic', 'api_key' => 'sk-ant-test-key']],
-        ];
+        $GLOBALS['wp_test_options'] = [];
         $GLOBALS['wp_test_filters'] = [];
+        // WordPress's AI Client with a connected provider that can generate text.
+        FakePromptBuilder::install(new FakePromptBuilder(true));
         $GLOBALS['wp_test_post_types'] = [['name' => 'post', 'label' => 'Posts', 'public' => true]];
         $this->limit = new MemoryCallLimit();
     }
@@ -50,7 +53,7 @@ final class FieldMappingSuggesterTest extends TestCase
     private function suggester(FakeMappingProvider $provider): FieldMappingSuggester
     {
         return new FieldMappingSuggester(
-            new AiSettings(new SettingsStore(new SettingsSchema()), new ProviderRegistry()),
+            new CoreAi(),
             $provider,
             $this->limit,
             new DestinationFields(),
@@ -126,7 +129,7 @@ final class FieldMappingSuggesterTest extends TestCase
         $answer = $this->suggest($provider);
 
         self::assertSame('ai', $answer['method']);
-        self::assertSame(['available' => true, 'provider' => 'anthropic', 'model' => 'claude-opus-5-5'], $answer['ai']);
+        self::assertSame(['available' => true, 'provider' => 'wordpress', 'model' => 'claude-opus-5-5'], $answer['ai']);
         self::assertSame(
             [
                 'fields' => [
@@ -216,11 +219,7 @@ final class FieldMappingSuggesterTest extends TestCase
             'the reply schema is EmDash\'s, property for property and in its order',
         );
         self::assertSame(20000 + 600 * 8, $request['timeoutMs']);
-        self::assertSame(
-            ['provider' => 'anthropic', 'model' => 'claude-opus-5-5', 'key' => 'sk-ant-test-key',
-                'baseUrl' => 'https://api.anthropic.com/v1'],
-            $provider->calls[0]['ai'],
-        );
+        self::assertSame(['provider' => 'wordpress', 'model' => ''], $provider->calls[0]['ai'], 'no key, no model');
 
         $payload = self::payload($provider);
         self::assertSame(['collection', 'fields', 'source', 'records'], array_keys($payload));
@@ -269,7 +268,6 @@ final class FieldMappingSuggesterTest extends TestCase
         self::assertSame([], $answer['template']['fields']);
         self::assertContains(['code' => 'ai_auth_failed'], $answer['warnings']);
         self::assertNotNull($answer['sent'], 'the request reached the provider');
-        self::assertStringNotContainsString('sk-ant-test-key', (string) json_encode($answer));
     }
 
     public function test_a_reply_that_breaks_the_schema_is_invalid_output(): void
@@ -282,9 +280,9 @@ final class FieldMappingSuggesterTest extends TestCase
         self::assertSame([], $answer['fields']);
     }
 
-    public function test_no_provider_makes_no_call_and_warns_nothing(): void
+    public function test_ai_turned_off_makes_no_call_and_warns_nothing(): void
     {
-        $GLOBALS['wp_test_options'] = [];
+        add_filter('wp_supports_ai', static fn (): bool => false);
         $provider = FakeMappingProvider::replying([]);
 
         $answer = $this->suggest($provider);
@@ -295,15 +293,15 @@ final class FieldMappingSuggesterTest extends TestCase
         self::assertNull($answer['sent']);
     }
 
-    public function test_a_provider_without_a_key_is_not_configured(): void
+    public function test_no_connected_provider_is_not_configured(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_settings']['ai']['api_key'] = '';
+        FakePromptBuilder::install(new FakePromptBuilder(false));
         $provider = FakeMappingProvider::replying([]);
 
         $answer = $this->suggest($provider);
 
         self::assertSame([], $provider->calls);
-        self::assertSame(['available' => false, 'provider' => 'anthropic'], $answer['ai']);
+        self::assertSame(['available' => false], $answer['ai']);
         self::assertContains(['code' => 'ai_not_configured'], $answer['warnings']);
     }
 
@@ -337,13 +335,13 @@ final class FieldMappingSuggesterTest extends TestCase
         self::assertContains(['code' => 'ai_payload_too_large'], $answer['warnings']);
     }
 
-    public function test_a_model_name_that_is_not_one_reads_as_the_configured_model(): void
+    public function test_a_model_name_that_is_not_one_is_not_shown(): void
     {
         $provider = FakeMappingProvider::replying(['key' => null, 'slug' => null, 'fields' => []], 'bad model!');
 
         $answer = $this->suggest($provider);
 
-        self::assertSame('claude-opus-5-5', $answer['ai']['model']);
+        self::assertSame(['available' => true, 'provider' => 'wordpress'], $answer['ai']);
     }
 
     public function test_user_and_term_targets(): void

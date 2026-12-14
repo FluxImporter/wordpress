@@ -18,8 +18,8 @@ use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\Provider\ProviderRegistry;
 use FluxImporter\Sources\Provider\SourceProviderInterface;
 use FluxImporter\Sources\StagedFiles;
-use FluxImporter\Sources\Url\CurlTransport;
 use FluxImporter\Sources\Url\UrlProvider;
+use FluxImporter\Sources\Url\WpHttpTransport;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Template\TemplateValidator;
 use FluxImporter\Tests\WordPress\TestCase;
@@ -77,7 +77,7 @@ final class SourcePinsTest extends TestCase
         ]));
         $c = Plugin::getInstance()->container();
         $sources = $c->get(SourceRepository::class);
-        $registry = ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new CurlTransport()));
+        $registry = ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new WpHttpTransport()));
         $runner = new FetchRunner($sources, $registry, $c->get(CredentialStore::class), $c->get(StagedFiles::class));
         $endpoint = new SourcesEndpoint(
             $sources,

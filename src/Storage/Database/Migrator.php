@@ -6,6 +6,8 @@ namespace FluxImporter\Storage\Database;
 
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Schedules\OptionLock;
+use FluxImporter\Settings\SettingsSchema;
+use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use wpdb;
 
@@ -94,6 +96,12 @@ final class Migrator
      * key, which a schedule's source pin leaves out.
      */
     public const SOURCE_PINS_VERSION = 19;
+
+    /**
+     * Version 20 (WordPress.org review, round 1): the AI provider, key and model a site saved before the AI went
+     * through WordPress's AI Client are removed from the settings option (`SettingsSchema::RETIRED`).
+     */
+    public const RETIRED_AI_KEYS_VERSION = 20;
 
     /** Jobs read per query while version 18 fills `entity` from their templates. */
     private const ENTITY_FILL_BATCH = 100;
@@ -357,6 +365,9 @@ final class Migrator
         }
         if ($stored >= self::JOBS_VERSION && $stored < self::ENTITY_INFO_VERSION) {
             $this->fillJobEntities($wpdb);
+        }
+        if ($stored < self::RETIRED_AI_KEYS_VERSION) {
+            (new SettingsStore(new SettingsSchema()))->forgetRetired();
         }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the plugin's own table
         $wpdb->query("DROP TABLE IF EXISTS {$prefix}fluximporter_logs");

@@ -163,7 +163,7 @@ final class DryRunTest extends TestCase
             self::assertSame(['completed', 2, 0], [$first['status'], $first['counters']['created'], $first['counters']['failed']]);
             $lamp = self::postFor($prefix . '-1');
             self::assertNotSame($prefix, $lamp->post_name, 'WordPress renamed the clashing slug');
-            self::assertStringContainsString('<iframe', $lamp->post_content, 'the administrator may post an iframe');
+            self::assertSame('<p>Hi</p>', $lamp->post_content, 'kses takes the iframe out of every import');
             self::assertIsArray(get_post_meta($lamp->ID, Fingerprints::META_KEY, true));
 
             // The same file from a schedule: WP-Cron, with no user, in a process of its own.

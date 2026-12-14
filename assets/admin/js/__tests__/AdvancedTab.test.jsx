@@ -32,13 +32,12 @@ describe( 'AdvancedTab', () => {
 		expect( screen.queryByText( /Redis/ ) ).not.toBeInTheDocument();
 	} );
 
-	it( 'says Reset removes a saved AI API key', () => {
+	it( 'says what Reset does, with no AI key to remove', () => {
 		renderTab();
 		expect(
-			screen.getByText(
-				'Restore every setting to its default. A saved AI API key is removed.'
-			)
+			screen.getByText( 'Restore every setting to its default.' )
 		).toBeInTheDocument();
+		expect( screen.queryByText( /API key/ ) ).not.toBeInTheDocument();
 	} );
 
 	it( 'asks the page to open the reset dialog', () => {

@@ -5,14 +5,13 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use Error;
-use FluxImporter\Ai\AiClientFactory;
 use FluxImporter\Ai\AiClientInterface;
+use FluxImporter\Ai\CoreAi;
+use FluxImporter\Ai\CoreAiClient;
 use FluxImporter\Ai\Exceptions\AiBadResponseException;
-use FluxImporter\Ai\Exceptions\AiNotConfiguredException;
 use FluxImporter\Ai\Exceptions\AiRequestException;
 use FluxImporter\Ai\Exceptions\AiSampleException;
 use FluxImporter\Ai\FieldMappingSuggester;
-use FluxImporter\Ai\ProviderRegistry;
 use FluxImporter\Ai\SetupDetector;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Core\Exceptions\FileResolverException;
@@ -44,8 +43,7 @@ final class AiEndpoint extends BaseEndpoint
     private const FORMATS = ['csv', 'json', 'jsonl', 'xml', 'xlsx'];
 
     public function __construct(
-        private readonly ProviderRegistry $registry,
-        private readonly AiClientFactory $factory,
+        private readonly CoreAi $ai,
         private readonly FieldMappingSuggester $suggester,
         private readonly SettingsStore $settings,
         private readonly SourceFactory $sources,
@@ -58,47 +56,19 @@ final class AiEndpoint extends BaseEndpoint
 
     public function register(): void
     {
-        $this->registerRoute('ai/providers', ['methods' => 'GET', 'callback' => [$this, 'providers']]);
-        $this->registerRoute('settings/ai/test', ['methods' => 'POST', 'callback' => [$this, 'testConnection']]);
+        $this->registerRoute('ai/status', ['methods' => 'GET', 'callback' => [$this, 'status']]);
         $this->registerRoute('ai/suggest-mappings', ['methods' => 'POST', 'callback' => [$this, 'suggestMappings']]);
         $this->registerRoute('ai/detect-setup', ['methods' => 'POST', 'callback' => [$this, 'detectSetup']]);
     }
 
-    public function providers(WP_REST_Request $request): WP_REST_Response
+    /**
+     * `ai/status`: whether the AI can be used, through WordPress's AI Client (`CoreAi`), and why not when it can't.
+     */
+    public function status(WP_REST_Request $request): WP_REST_Response
     {
         unset($request);
-        return $this->success([
-            'providers'  => $this->registry->describe(),
-            'configured' => $this->factory->isConfigured(),
-            'provider'   => $this->settings->ai()['provider'],
-        ]);
-    }
 
-    public function testConnection(WP_REST_Request $request): WP_REST_Response|WP_Error
-    {
-        $body     = $this->jsonBody($request);
-        $override = [];
-        foreach (['provider', 'api_key', 'model'] as $key) {
-            if (is_string($body[$key] ?? null) && '' !== $body[$key]) {
-                $override[$key] = $body[$key];
-            }
-        }
-
-        try {
-            $client = $this->factory->create($override);
-            $models = $client->listModels();
-        } catch (AiNotConfiguredException $e) {
-            return $this->error('ai_not_configured', $e->getMessage(), 409);
-        } catch (AiRequestException $e) {
-            return $this->error('ai_request_failed', $e->getMessage(), 502);
-        }
-
-        return $this->success([
-            'ok'           => true,
-            'models_count' => count($models),
-            'model_listed' => in_array($client->model(), $models, true),
-            'model'        => $client->model(),
-        ]);
+        return $this->success($this->ai->status());
     }
 
     /**
@@ -187,10 +157,9 @@ final class AiEndpoint extends BaseEndpoint
             return $this->error('invalid_request', 'Choose a source type first.', 400);
         }
 
-        try {
-            $client = $this->factory->create();
-        } catch (AiNotConfiguredException $e) {
-            return $this->error('ai_not_configured', $e->getMessage(), 409);
+        $client = $this->client();
+        if ($client instanceof WP_Error) {
+            return $client;
         }
 
         try {
@@ -233,12 +202,9 @@ final class AiEndpoint extends BaseEndpoint
         float $deadline,
         ?AiClientInterface $client = null
     ): WP_REST_Response|WP_Error {
-        if (null === $client) {
-            try {
-                $client = $this->factory->create();
-            } catch (AiNotConfiguredException $e) {
-                return $this->error('ai_not_configured', $e->getMessage(), 409);
-            }
+        $client ??= $this->client();
+        if ($client instanceof WP_Error) {
+            return $client;
         }
 
         try {
@@ -262,6 +228,19 @@ final class AiEndpoint extends BaseEndpoint
         }
 
         return $this->success($result);
+    }
+
+    /**
+     * The client for WordPress's AI Client, or the error saying why the AI can't be used.
+     */
+    private function client(): AiClientInterface|WP_Error
+    {
+        $reason = $this->ai->unavailable();
+        if (null !== $reason) {
+            return $this->error('ai_not_configured', CoreAi::MESSAGES[$reason], 409);
+        }
+
+        return new CoreAiClient($this->ai);
     }
 
     /**

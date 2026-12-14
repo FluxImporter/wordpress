@@ -6,10 +6,7 @@ namespace FluxImporter\Tests\Unit\Security;
 
 use FluxImporter\Security\UrlGuard;
 use FluxImporter\Sources\Provider\ProviderError;
-use FluxImporter\Sources\Url\CurlTransport;
-use FluxImporter\Sources\Url\TransportResult;
 use FluxImporter\Tests\Support\FakeResponse;
-use FluxImporter\Tests\Support\LocalHttpServer;
 use FluxImporter\Tests\Support\SourcesHarness;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -169,35 +166,7 @@ final class UrlGuardTest extends TestCase
             self::assertSame('URL_BLOCKED', $e->errorCode);
         }
         self::assertNull($again, 'a later private answer is refused');
-
-        // cURL connects to the pinned address and never asks DNS: `rebind.invalid` resolves nowhere, yet the request
-        // reaches the local server the guard pinned it to.
-        $server = LocalHttpServer::start("pinned\n");
-        try {
-            $local = new UrlGuard(true, static fn (): array => ['127.0.0.1']);
-            $target = $local->check(sprintf('http://rebind.invalid:%d/feed.csv', $server->port));
-            $body = '';
-            $status = 0;
-            $result = (new CurlTransport())->get(
-                $target,
-                [],
-                microtime(true) + 10,
-                microtime(true) + 10,
-                static function (int $s) use (&$status): bool {
-                    $status = $s;
-                    return true;
-                },
-                static function (string $chunk) use (&$body): bool {
-                    $body .= $chunk;
-                    return true;
-                },
-            );
-            self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
-            self::assertSame(200, $status);
-            self::assertSame("pinned\n", $body);
-        } finally {
-            $server->stop();
-        }
+        // That the request goes to the pinned address: WpHttpTransportTest.
     }
 
     public function test_each_redirect_rechecked(): void

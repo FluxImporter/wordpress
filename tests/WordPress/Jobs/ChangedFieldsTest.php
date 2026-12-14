@@ -70,7 +70,11 @@ final class ChangedFieldsTest extends TestCase
         self::assertArrayNotHasKey('user_pass', $fingerprints, 'no hash of it is kept');
     }
 
-    public function test_an_update_sets_the_password_only_when_update_fields_names_it(): void
+    /**
+     * An import sets a password only on the user it creates (WordPress.org review): an existing user's password is
+     * theirs, so an update never changes it, even when `updateFields` names it.
+     */
+    public function test_an_update_never_sets_the_password(): void
     {
         $template = self::usersTemplate();
         $templateId = $this->saveTemplate('Password updates', $template);
@@ -87,7 +91,7 @@ final class ChangedFieldsTest extends TestCase
         $this->import($listed, $this->upload("sku,email,pass,price\npw-2,pw-2@example.test,second-Pass-2,4\n"));
         $user = get_user_by('login', 'pw-2');
         self::assertInstanceOf(WP_User::class, $user);
-        self::assertTrue(wp_check_password('second-Pass-2', $user->user_pass, $user->ID), 'listed: set');
+        self::assertTrue(wp_check_password('first-Pass-1', $user->user_pass, $user->ID), 'listed: kept too');
     }
 
     public function test_an_unchanged_password_sends_no_password_change_email(): void
@@ -121,10 +125,14 @@ final class ChangedFieldsTest extends TestCase
         $template = self::postsTemplate();
         $template['fields']['post_content'] = ['type' => 'text', 'from' => 'body'];
         $templateId = $this->saveTemplate('Kept content', $template);
-        $body = "<iframe src='https://example.com/embed'></iframe>";
-        $csv = static fn (string $name): string => "sku,name,price,body\nKC1,{$name},3,{$body}\n";
+        $body = "<p>Hi</p><iframe src='https://example.com/embed'></iframe>";
+        $csv = static fn (string $name): string => "sku,name,price,body\nKC1,{$name},3,\"{$body}\"\n";
         $this->import($templateId, $this->upload($csv('Lamp')));
-        self::assertStringContainsString('<iframe', self::postFor('KC1')->post_content, 'an administrator keeps it');
+        self::assertSame('<p>Hi</p>', self::postFor('KC1')->post_content, 'kses takes the iframe out for anyone');
+
+        // An administrator adds an embed by hand, in WordPress.
+        wp_update_post(['ID' => self::postFor('KC1')->ID, 'post_content' => $body]);
+        self::assertStringContainsString('<iframe', self::postFor('KC1')->post_content);
 
         // An author has no unfiltered_html: what they save goes through kses.
         $author = wp_insert_user(['user_login' => 'kses-author-' . wp_rand(), 'user_pass' => 'x', 'role' => 'author']);
@@ -219,7 +227,7 @@ final class ChangedFieldsTest extends TestCase
 
         $user = get_user_by('login', 'np-2');
         self::assertInstanceOf(WP_User::class, $user);
-        self::assertTrue(wp_check_password('11223344', $user->user_pass, $user->ID), 'named in updateFields: updated');
+        self::assertTrue(wp_check_password('90817263', $user->user_pass, $user->ID), 'named in updateFields: kept');
         $leaked = (int) $wpdb->get_var($wpdb->prepare(
             "SELECT COUNT(*) FROM {$wpdb->prefix}fluximporter_records WHERE changes LIKE %s OR errors LIKE %s"
             . ' OR changes LIKE %s OR changes LIKE %s',

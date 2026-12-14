@@ -102,6 +102,9 @@ function SettingsForm( { values, locked, secrets, agent, onSave, onReset } ) {
 		draft,
 		// The post types a list can show the Last import column for (WordPress Task 31).
 		postTypes: window.fluxImporterMain?.postTypes ?? [],
+		// Whether WordPress's AI Client can be used, and why not (WordPress.org review, round 1).
+		ai: window.fluxImporterMain?.ai ?? null,
+		connectorsUrl: window.fluxImporterMain?.connectorsUrl ?? '',
 		locked,
 		secrets,
 		agent,

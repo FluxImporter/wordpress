@@ -149,14 +149,14 @@ final class SettingsStoreTest extends TestCase
 
     public function test_secrets_set_reflects_stored_and_constant_values(): void
     {
-        self::assertSame(['queue.redis_password' => false, 'ai.api_key' => false], $this->store()->secretsSet());
+        self::assertSame(['queue.redis_password' => false], $this->store()->secretsSet());
 
         $GLOBALS['wp_test_options']['flux_importer_settings'] = ['queue' => ['redis_password' => 'hunter2']];
-        self::assertSame(['queue.redis_password' => true, 'ai.api_key' => false], $this->store()->secretsSet());
+        self::assertSame(['queue.redis_password' => true], $this->store()->secretsSet());
 
         $GLOBALS['wp_test_options'] = [];
         self::assertSame(
-            ['queue.redis_password' => true, 'ai.api_key' => false],
+            ['queue.redis_password' => true],
             $this->store(['FLUXIMPORTER_REDIS_PASSWORD' => 'from-config'])->secretsSet(),
         );
     }
@@ -228,7 +228,7 @@ final class SettingsStoreTest extends TestCase
 
         self::assertSame(['legacy' => ['provider' => 'openai']], $GLOBALS['wp_test_options']['flux_importer_settings']);
         self::assertSame(50, $this->store()->chunkSize());
-        self::assertSame(['queue.redis_password' => false, 'ai.api_key' => false], $this->store()->secretsSet());
+        self::assertSame(['queue.redis_password' => false], $this->store()->secretsSet());
     }
 
     public function test_reset_keeps_undeclared_keys_inside_a_declared_section(): void
@@ -263,29 +263,40 @@ final class SettingsStoreTest extends TestCase
         self::assertSame(['legacy' => ['provider' => 'openai']], $GLOBALS['wp_test_options']['flux_importer_settings']);
     }
 
-    public function test_ai_getter_and_configured(): void
+    public function test_ai_getter_reads_only_the_instructions(): void
     {
-        self::assertSame(
-            ['provider' => '', 'api_key' => '', 'model' => '', 'instructions' => ''],
-            $this->store()->ai(),
-        );
-        self::assertFalse($this->store()->aiConfigured());
+        self::assertSame(['instructions' => ''], $this->store()->ai());
 
-        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['ai' => ['provider' => 'anthropic', 'model' => 'claude-opus-5']];
-        self::assertFalse($this->store()->aiConfigured(), 'a provider without a key is not configured');
-
-        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['ai' => ['provider' => 'anthropic', 'api_key' => 'sk-ant']];
-        self::assertTrue($this->store()->aiConfigured());
-        self::assertSame('sk-ant', $this->store()->ai()['api_key']);
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = [
+            'ai' => ['provider' => 'anthropic', 'api_key' => 'sk-ant', 'instructions' => 'Prefer SKU.'],
+        ];
+        self::assertSame(['instructions' => 'Prefer SKU.'], $this->store()->ai());
+        self::assertStringNotContainsString('sk-ant', (string) json_encode($this->store()->all()));
     }
 
-    public function test_ai_key_constant_locks_and_configures(): void
+    public function test_the_retired_ai_provider_key_and_model_are_forgotten(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['ai' => ['provider' => 'openai']];
-        $store = $this->store(['FLUXIMPORTER_AI_API_KEY' => 'sk-config']);
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = [
+            'ai'     => ['provider' => 'openai', 'api_key' => 'sk-old', 'model' => 'gpt-x', 'instructions' => 'Keep'],
+            'legacy' => ['provider' => 'openai'],
+        ];
 
-        self::assertTrue($store->aiConfigured());
-        self::assertSame(['ai.api_key'], $store->locked());
-        self::assertSame(['queue.redis_password' => false, 'ai.api_key' => true], $store->secretsSet());
+        $this->store()->forgetRetired();
+
+        self::assertSame(
+            ['ai' => ['instructions' => 'Keep'], 'legacy' => ['provider' => 'openai']],
+            $GLOBALS['wp_test_options']['flux_importer_settings'],
+        );
+    }
+
+    public function test_reset_removes_the_retired_ai_keys_too(): void
+    {
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = [
+            'ai' => ['provider' => 'openai', 'api_key' => 'sk-old', 'model' => 'gpt-x'],
+        ];
+
+        $this->store()->reset();
+
+        self::assertArrayNotHasKey('flux_importer_settings', $GLOBALS['wp_test_options']);
     }
 }

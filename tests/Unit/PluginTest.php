@@ -70,63 +70,63 @@ final class PluginTest extends TestCase
 
         self::assertInstanceOf(
             \FluxImporter\Storage\Repositories\TemplateRepository::class,
-            $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class)
+            $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Storage\Repositories\FileRepository::class,
-            $c->get(\FluxImporter\Storage\Repositories\FileRepository::class)
+            $c->get(\FluxImporter\Storage\Repositories\FileRepository::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Storage\FileResolver::class,
-            $c->get(\FluxImporter\Storage\FileResolver::class)
+            $c->get(\FluxImporter\Storage\FileResolver::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Template\TemplateValidator::class,
-            $c->get(\FluxImporter\Template\TemplateValidator::class)
+            $c->get(\FluxImporter\Template\TemplateValidator::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Detectors\DetectorRegistry::class,
-            $c->get(\FluxImporter\Detectors\DetectorRegistry::class)
+            $c->get(\FluxImporter\Detectors\DetectorRegistry::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Detectors\DetectorFactory::class,
-            $c->get(\FluxImporter\Detectors\DetectorFactory::class)
+            $c->get(\FluxImporter\Detectors\DetectorFactory::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\TemplatesEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\TemplatesEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\TemplatesEndpoint::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\FileUploadEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\FileUploadEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\FileUploadEndpoint::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\FileDeleteEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\FileDeleteEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\FileDeleteEndpoint::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\DetectRecordPathEndpoint::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\PreviewRecordsEndpoint::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Services\RecordFilter::class,
-            $c->get(\FluxImporter\Api\Services\RecordFilter::class)
+            $c->get(\FluxImporter\Api\Services\RecordFilter::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\FilterRecordsEndpoint::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\LayoutsEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\LayoutsEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\LayoutsEndpoint::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\OwnersEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\OwnersEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\OwnersEndpoint::class),
         );
     }
 
@@ -136,35 +136,35 @@ final class PluginTest extends TestCase
 
         self::assertInstanceOf(
             \FluxImporter\Importer\ImportBudget::class,
-            $c->get(\FluxImporter\Importer\ImportBudget::class)
+            $c->get(\FluxImporter\Importer\ImportBudget::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Importer\MappingTransforms::class,
-            $c->get(\FluxImporter\Importer\MappingTransforms::class)
+            $c->get(\FluxImporter\Importer\MappingTransforms::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Destination\PostDestination::class,
-            $c->get(\FluxImporter\Destination\PostDestination::class)
+            $c->get(\FluxImporter\Destination\PostDestination::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Jobs\JobRunner::class,
-            $c->get(\FluxImporter\Jobs\JobRunner::class)
+            $c->get(\FluxImporter\Jobs\JobRunner::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Cli\ImportCommand::class,
-            $c->get(\FluxImporter\Cli\ImportCommand::class)
+            $c->get(\FluxImporter\Cli\ImportCommand::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Jobs\JobRepository::class,
-            $c->get(\FluxImporter\Jobs\JobRepository::class)
+            $c->get(\FluxImporter\Jobs\JobRepository::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Jobs\RecordRepository::class,
-            $c->get(\FluxImporter\Jobs\RecordRepository::class)
+            $c->get(\FluxImporter\Jobs\RecordRepository::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
-            $c->get(\FluxImporter\Api\Endpoints\JobsEndpoint::class)
+            $c->get(\FluxImporter\Api\Endpoints\JobsEndpoint::class),
         );
     }
 
@@ -175,10 +175,6 @@ final class PluginTest extends TestCase
         self::assertInstanceOf(
             \FluxImporter\Destination\DestinationRegistry::class,
             $container->get(\FluxImporter\Destination\DestinationRegistry::class),
-        );
-        self::assertInstanceOf(
-            \FluxImporter\Destination\DestinationFactory::class,
-            $container->get(\FluxImporter\Destination\DestinationFactory::class),
         );
         self::assertInstanceOf(
             \FluxImporter\Destination\UserDestination::class,
@@ -333,8 +329,7 @@ final class PluginTest extends TestCase
     {
         $c = Plugin::getInstance()->container();
 
-        self::assertInstanceOf(\FluxImporter\Ai\ProviderRegistry::class, $c->get(\FluxImporter\Ai\ProviderRegistry::class));
-        self::assertInstanceOf(\FluxImporter\Ai\AiClientFactory::class, $c->get(\FluxImporter\Ai\AiClientFactory::class));
+        self::assertInstanceOf(\FluxImporter\Ai\CoreAi::class, $c->get(\FluxImporter\Ai\CoreAi::class));
         self::assertInstanceOf(
             \FluxImporter\Ai\FieldMappingSuggester::class,
             $c->get(\FluxImporter\Ai\FieldMappingSuggester::class),
@@ -359,10 +354,11 @@ final class PluginTest extends TestCase
         Plugin::getInstance()->container()->get(RestController::class)->registerEndpoints();
 
         $routes = array_column($GLOBALS['wp_test_calls']['register_rest_route'] ?? [], 'route');
-        self::assertContains('/ai/providers', $routes);
+        self::assertContains('/ai/status', $routes);
         self::assertContains('/ai/suggest-mappings', $routes);
-        self::assertContains('/settings/ai/test', $routes);
         self::assertContains('/ai/detect-setup', $routes);
+        self::assertNotContains('/ai/providers', $routes);
+        self::assertNotContains('/settings/ai/test', $routes);
     }
 
     public function test_rest_controller_registers_the_template_and_job_routes(): void

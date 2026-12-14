@@ -43,7 +43,7 @@ Flux Importer brings data from files and APIs into WordPress. A wizard maps the 
 
 **More**
 
-* Optional AI help, with your own OpenAI or Anthropic key: suggested field mappings, and Detect with AI for what a source should import into.
+* Optional AI help through WordPress's AI Client (WordPress 7.0 or later), with the provider you connect under Settings > Connectors: suggested field mappings, and Detect with AI for what a source should import into. On older WordPress versions the AI help is off; everything else works the same.
 * Optional Agent access: AI agents can list templates and run imports through the WordPress Abilities API (WordPress 6.9 or later), always with a dry run first. It is off until an administrator turns it on.
 * Templates export as JSON and import on another site, including EmDash sites running Flux Importer for EmDash.
 * WP-CLI commands, and REST routes for administrators.
@@ -56,7 +56,7 @@ Flux Importer brings data from files and APIs into WordPress. A wizard maps the 
 2. Activate it. On a network, it can be activated for the whole network or site by site.
 3. Open Flux Importer > Imports and choose New import.
 
-Only administrators (users who can `manage_options`) see the plugin's screens and use its routes and commands.
+Only administrators (users who can `manage_options`) see the plugin's screens and use its routes and commands. Importing users also needs WordPress's own user capabilities: creating a user takes `create_users`, updating one takes `edit_user` for that user, and giving a role takes `promote_users`. On a network, only a super admin (or a site admin, where the network lets site admins add users) can create users. A scheduled import runs as the administrator who scheduled it; a WP-CLI import of users needs `--user=<administrator>`. A record the user running the import may not write fails with a message that says so. A password from the source is set only on a user the import creates; an existing user's password is never changed.
 
 It needs PHP 8.1 or later with the mbstring extension, and the cURL extension for URL sources; almost every host has both.
 
@@ -104,17 +104,9 @@ Flux Importer Pro adds FTP, FTPS and SFTP sources, and SQL Server through Flux R
 
 Flux Importer calls no service on its own: it sends no telemetry, checks no licence, and makes no request when it is activated. It connects only to the services below, and only once an administrator has set them up.
 
-= OpenAI =
+= The AI provider connected to WordPress =
 
-Used for AI field mapping suggestions, Detect with AI and Settings > AI > Test connection, and only after an administrator chooses OpenAI and adds an API key. A suggestion sends the source's field names, up to five sample records (values cut short), and the fields the import can fill on this site with their labels, types and choices. Detect with AI sends up to ten sample records with the source's field paths, the site's post types and taxonomies, and the AI instructions an administrator wrote in Settings. Test connection sends only the key, to list the provider's models. The request goes to `https://api.openai.com/v1`. Terms: https://openai.com/policies/services-agreement/ Privacy policy: https://openai.com/policies/privacy-policy/
-
-= Anthropic =
-
-The same calls and data as OpenAI, to `https://api.anthropic.com/v1`, and only after an administrator chooses Anthropic and adds an API key. Terms: https://www.anthropic.com/legal/commercial-terms Privacy policy: https://www.anthropic.com/legal/privacy
-
-= OpenAI-compatible endpoints =
-
-A developer can point the OpenAI provider at another OpenAI-compatible endpoint (for example a self-hosted model or a cloud provider's deployment) with the `flux_importer_ai_providers` filter. The calls and data above then go to that address instead, under that provider's terms and privacy policy.
+AI field mapping suggestions and Detect with AI go through WordPress's own AI Client (WordPress 7.0 or later), to the AI provider an administrator connected under Settings > Connectors. The plugin keeps no AI key and calls no AI service itself; with no provider connected, or on an older WordPress, it sends nothing. A suggestion sends the source's field names, up to five sample records (values cut short), and the fields the import can fill on this site with their labels, types and choices. Detect with AI sends up to ten sample records with the source's field paths, the site's post types and taxonomies, and the AI instructions an administrator wrote in Settings. The terms and privacy policy are those of the provider you connect.
 
 = URL sources and media URLs =
 
@@ -135,12 +127,7 @@ The admin screens' JavaScript ships minified in `build/`. Its unminified sources
 
 == Changelog ==
 
-= 1.0.1 =
-
-* New: Published date keeps each post's original published date on import (the template key `publishedAt`). It never schedules a post, works with drafts and with Publish at, and carries over to Flux Importer for EmDash.
-* Changed: the Map step offers Published date for new templates in place of Date. Templates that map Date keep it.
-* Changed: the wizard's "fewer than this many records" field says it applies to this run only, and points to the schedule's own setting.
-
 = 1.0.0 =
 
-* First release. Imports CSV, JSON, XML and Excel files and URL feeds into posts, pages, users and terms, with a dry run, schedules, rollback, optional AI help and WP-CLI commands.
+* First release. Imports CSV, JSON, XML and Excel files and URL feeds into posts, pages, users and terms, with a dry run, schedules, rollback, optional AI help through WordPress's AI Client and WP-CLI commands.
+* Published date keeps each post's original published date on import (the template key `publishedAt`). It never schedules a post, works with drafts and with Publish at, and carries over to Flux Importer for EmDash.

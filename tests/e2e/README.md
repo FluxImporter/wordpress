@@ -2,10 +2,11 @@
 
 `run.mjs` drives the plugin through a real WordPress admin in Chromium: the
 Settings screen (General's Last import column saved and reloaded, and no chunk
-size; the range error on the AI tab's Model; AI agent access on the Advanced
+size; the range error on the AI tab's Instructions; AI agent access on the Advanced
 tab, which is off until turned on, lists the 8 agent tools once on, stays on
-after a reload and is turned off again, at 1280 and 390 px; the AI tab against a
-stubbed provider, reset), then the New import wizard
+after a reload and is turned off again, at 1280 and 390 px; the AI tab with no
+provider connected to WordPress (it points to Settings → Connectors and offers no
+key) and with the walk's stub provider connected; reset), then the New import wizard
 (`admin.php?page=flux-importer&view=new`). The Imports screen has no
 `fluxImporterMain`, so the walk reads the REST root and nonce from the Settings
 page and adds `window.__fluxRest()` to every page for its own REST calls.
@@ -20,16 +21,26 @@ file and loads the template: Preview and Run both say "No changes" (3 unchanged,
 (named after `FLUX_E2E_SCHEME`) with no sideways scroll, and every form control
 shown at 1280 px must still show at 390 px. It then holds the AI provider's
 answer (`page.route`), goes Back to Source and to Map again, and expects the
-suggestions by name with Next: Preview enabled. With the AI key
-`sk-ant-e2e-mapping`, which the AI stub answers only when the request is EmDash's
-(its system prompt, the JSON-schema output, the payload between `<import_data>`
-tags, `anthropic-version: 2026-10-21`), Map says "Suggestions by AI and name
-matching.": Key `sku`, Title `name` and Order `price` (a number) carry the AI
-badge, Author stays empty, and the note says 2 suggestions named fields that do
-not exist and 1 option was dropped (screenshots at 1280 and 390 px); the key goes
-back to the invalid one afterwards. Saving that key also clears the plugin's hourly
-AI call count (the stub does it, for the walk only), since every walk spends several calls
-and a few walks in one hour would reach the limit of 30. It pauses a dry run over
+suggestions by name with Next: Preview enabled.
+
+The AI goes through WordPress 7.0's AI Client only. The must-use
+`flux-e2e-ai-stub.php` registers the suite's stub provider
+(`tests/Support/StubAiProvider.php`) with it, so prompts go through core's real
+builder and nothing leaves the site; the walk sets its mode over
+`POST flux-e2e/v1/ai`: `off` (not connected), `fail` (connected, every prompt
+answers 503, so the wizard falls back to name matching) or `map`. In `map`, the
+stub answers a mapping suggestion when the prompt is EmDash's (its system
+instruction, a JSON schema, the payload between `<import_data>` tags), and Map
+says "Suggestions by AI and name matching.": Key `sku`, Title `name` and Order
+`price` (a number) carry the AI badge, Author stays empty, and the note says 2
+suggestions named fields that do not exist and 1 option was dropped (screenshots
+at 1280 and 390 px); the route names the provider `wordpress` and the model
+`flux-stub-model`. The stub goes back to `fail` afterwards and `off` at the end.
+Setting a mode also clears the plugin's hourly AI call count (the stub does it,
+for the walk only), since every walk spends several calls and a few walks in one
+hour would reach the limit of 30. The stub needs WordPress 7.0 or later.
+
+It pauses a dry run over
 REST while holding its first step, expects the "paused" lead with no "No
 changes" and Run import held, then Try again to finish it. Over REST it then checks the rules
 the wizard relies on: a template of format version 2 and a taken name are
@@ -186,7 +197,8 @@ wp plugin activate flux-importer-dev
 wp user create e2ebot e2ebot@example.test --role=administrator \
    --user_pass='E2eBot!Pass123'
 
-# 3. The AI stub, so Test connection makes no outbound call; the feed; the mail
+# 3. The AI stub (a provider for WordPress 7.0's AI Client that answers on the
+#    site; it loads tests/Support/StubAiProvider.php from this plugin); the feed; the mail
 #    catcher, so the run emails are kept, never sent; the classic-editor switch;
 #    and the fake connector kind.
 cp tests/e2e/mu-plugins/flux-e2e-*.php /path/to/wordpress/wp-content/mu-plugins/

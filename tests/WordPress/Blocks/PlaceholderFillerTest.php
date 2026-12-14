@@ -11,7 +11,7 @@ use FluxImporter\Blocks\PlaceholderFiller;
 use FluxImporter\Jobs\Journal;
 use FluxImporter\Media\MediaImporter;
 use FluxImporter\Security\UrlGuard;
-use FluxImporter\Sources\Url\CurlTransport;
+use FluxImporter\Sources\Url\WpHttpTransport;
 use FluxImporter\Tests\Support\MediaServer;
 use FluxImporter\Tests\WordPress\Media\MediaImporterTest;
 use FluxImporter\Tests\WordPress\TestCase;
@@ -78,7 +78,7 @@ final class PlaceholderFillerTest extends TestCase
     {
         global $wpdb;
 
-        return (new MediaImporter(new UrlGuard(true), new CurlTransport(), new Journal($wpdb)))
+        return (new MediaImporter(new UrlGuard(true), new WpHttpTransport(), new Journal($wpdb)))
             ->session(0, false, 1, (int) wp_max_upload_size(), microtime(true) + 60);
     }
 
