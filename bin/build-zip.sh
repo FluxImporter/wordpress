@@ -8,7 +8,8 @@
 # ignored, untracked or outside them slips in (an untracked file there stops the build: commit or remove it):
 #
 # - the plugin's PHP (fluximporter.php, uninstall.php, src/, includes/), readme.txt, LICENSE, and docs/hooks.md as HOOKS.md;
-# - assets/ (the admin's unminified JavaScript sources, its CSS and its fonts), without __tests__ folders;
+# - assets/ (the admin's unminified JavaScript sources, its CSS and its fonts), without __tests__ folders or the
+#   developers' notes (Markdown);
 # - build/ from `npm run build`, and languages/ when it exists;
 # - vendor/ from `composer install --no-dev --no-scripts`, with Strauss run from its phar (Strauss is a dev package,
 #   so the Composer script that runs it in development can't run here) and the autoloader dumped classmap-
@@ -56,6 +57,7 @@ npm run build
 # 2. The files the plugin needs at runtime, the sources of its bundles and how they are built.
 git ls-files -z -- "${packed[@]}" \
     | grep -zv '/__tests__/' \
+    | grep -zv '^assets/.*\.md$' \
     | xargs -0 -I{} cp --parents {} "$pkg/"
 cp -R build "$pkg/build"
 cp docs/hooks.md "$pkg/HOOKS.md"

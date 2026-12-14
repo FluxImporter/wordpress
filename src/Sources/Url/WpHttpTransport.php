@@ -10,27 +10,26 @@ use FluxImporter\Security\ResolvedUrl;
 use WP_Error;
 use WpOrg\Requests\Transport\Curl;
 
-// The cURL handle is the one the WordPress HTTP API made; these options are set on it through `http_api_curl`.
-// phpcs:disable WordPress.WP.AlternativeFunctions.curl_curl_setopt, WordPress.WP.AlternativeFunctions.curl_curl_setopt_array
-
 /**
  * One GET through the WordPress HTTP API (`wp_remote_get()`; spec U10, U12), so the site's own HTTP settings and
  * filters apply to it (`pre_http_request`, `http_request_args`, `WP_HTTP_BLOCK_EXTERNAL`, `http_api_debug`). What
  * the fetch needs on top, the API's own hooks add, for this request only (they are added before the call, check that
  * the request is this one, and are removed after it):
  *
- * - `requests-requests.before_request` makes the request use the API's cURL transport, so the next hook can apply;
- * - `http_api_curl`, on that request's handle:
- *   - pins the address the guard checked (`CURLOPT_RESOLVE`), so a DNS answer that changes after the check can't
- *     send it elsewhere, and turns off a proxy, which would resolve the name itself;
- *   - hands the response headers to `$onHead` as soon as they are complete, before the body;
- *   - hands each piece of the body to `$onBody` instead of keeping it in memory;
- *   - keeps the two deadlines, for the headers and for the whole exchange;
- *   - asks for no compression, so the body is the file's bytes and an offset into it can be resumed.
+ * - `requests-requests.before_request` makes the request use the API's cURL transport, so the address can be pinned,
+ *   and bounds the connection by the headers' deadline (the API's `connect_timeout`);
+ * - `pre_http_send_through_proxy` keeps the site's proxy out of it, since a proxy would resolve the name itself;
+ * - `requests-request.progress`, the API's action for each piece of the body as it arrives, hands the response
+ *   headers to `$onHead` before the first piece and each piece to `$onBody`, keeps the exchange's deadline, and ends
+ *   the exchange when either asks to stop. The API keeps no copy of the body (`limit_response_size`);
+ * - `http_api_curl` pins the address the guard checked (`CURLOPT_RESOLVE`), so a DNS answer that changes after the
+ *   check can't send the request elsewhere, and turns off a proxy from the environment (`CURLOPT_NOPROXY`). These two
+ *   options are the only cURL the plugin sets: the HTTP API offers no way to connect to a given address.
  *
- * Redirects aren't followed (`redirection` 0): the caller checks each hop with the guard. TLS is verified with
- * WordPress's CA bundle. Private and loopback hosts are allowed when the guard allows them (Decision D7), so the
- * request isn't made with `wp_safe_remote_get()`.
+ * The whole exchange is bounded by `timeout`. Redirects aren't followed (`redirection` 0): the caller checks each hop
+ * with the guard. TLS is verified with WordPress's CA bundle. The body is asked for uncompressed, so the bytes counted
+ * and resumed from are the file's. Private and loopback hosts are allowed when the guard allows them (Decision D7), so
+ * the request isn't made with `wp_safe_remote_get()`.
  */
 final class WpHttpTransport implements HttpTransport
 {
@@ -52,22 +51,49 @@ final class WpHttpTransport implements HttpTransport
             $name = str_replace(["\r", "\n"], '', (string) $name);
             $sent[$name] = str_replace(["\r", "\n"], '', $value);
         }
+        $named = array_map('strtolower', array_keys($sent));
+        if (! in_array('accept-encoding', $named, true)) {
+            $sent['Accept-Encoding'] = 'identity';
+        }
         $version = defined('FLUX_IMPORTER_VERSION') ? FLUX_IMPORTER_VERSION : '0';
         $now = microtime(true);
         $transport = new Curl();
 
-        $useCurl = static function (&$url, &$headers, &$data, &$type, &$options) use ($target, $transport): void {
+        $useCurl = static function (
+            &$url,
+            &$headers,
+            &$data,
+            &$type,
+            &$options
+        ) use (
+            $target,
+            $transport,
+            $headersDeadline,
+        ): void {
             unset($headers, $data, $type);
             if ($url === $target->url) {
                 $options['transport'] = $transport;
+                $options['connect_timeout'] = max(0.001, $headersDeadline - microtime(true));
             }
         };
-        $onHandle = static function (
-            $handle,
-            array $args,
-            string $url
-        ) use (
-            $target,
+        $noProxy = static fn ($send, string $uri) => $uri === $target->url ? false : $send;
+        $pin = static function ($handle, array $args, string $url) use ($target, $state): void {
+            unset($args);
+            $state->handled = $url === $target->url && $handle instanceof CurlHandle;
+            if (! $state->handled) {
+                return;
+            }
+            $options = [CURLOPT_NOPROXY => '*'];
+            if (1 !== preg_match('/^[\d.]+$|:/', $target->host)) {
+                $options[CURLOPT_RESOLVE] = [$target->curlResolve()];
+            }
+            // The HTTP API's own handle, through its `http_api_curl` hook: the API has no way to pin an address.
+            curl_setopt_array($handle, $options); // phpcs:ignore WordPress.WP.AlternativeFunctions
+        };
+        $sentDone = static function () use ($state): void {
+            $state->handled = false;
+        };
+        $onProgress = static function ($chunk) use (
             $transport,
             $state,
             $headersDeadline,
@@ -75,30 +101,56 @@ final class WpHttpTransport implements HttpTransport
             $onHead,
             $onBody,
         ): void {
-            if ($state->handled || $url !== $target->url || ! $handle instanceof CurlHandle) {
+            if (! $state->handled) {
                 return;
             }
-            unset($args);
-            $state->handled = true;
-            self::configure($handle, $target, $transport, $state, $headersDeadline, $deadline, $onHead, $onBody);
+            if (! $state->head) {
+                $state->head = true;
+                self::readHead((string) $transport->headers, $state);
+                if (microtime(true) > $headersDeadline) {
+                    $state->headLate = true;
+                    throw new TransferStopped();
+                }
+                if (! $onHead($state->status, $state->headers)) {
+                    $state->stopped = true;
+                    throw new TransferStopped();
+                }
+            }
+            if (microtime(true) > $deadline) {
+                $state->late = true;
+                throw new TransferStopped();
+            }
+            if (! $onBody((string) $chunk)) {
+                $state->stopped = true;
+                throw new TransferStopped();
+            }
         };
 
         add_action('requests-requests.before_request', $useCurl, 10, 5);
-        add_action('http_api_curl', $onHandle, PHP_INT_MAX, 3);
+        add_filter('pre_http_send_through_proxy', $noProxy, PHP_INT_MAX, 2);
+        add_action('http_api_curl', $pin, PHP_INT_MAX, 3);
+        add_action('requests-curl.after_send', $sentDone);
+        add_action('requests-request.progress', $onProgress);
         try {
             $response = wp_remote_get($target->url, [
-                'headers'     => $sent,
-                'user-agent'  => 'FluxImporter/' . $version,
-                'redirection' => 0,
-                'httpversion' => '1.1',
-                'sslverify'   => true,
-                'decompress'  => false,
-                // A backstop: the progress callback keeps both deadlines to the second.
-                'timeout'     => max(1.0, $deadline - $now + 2.0),
+                'headers'             => $sent,
+                'user-agent'          => 'FluxImporter/' . $version,
+                'redirection'         => 0,
+                'httpversion'         => '1.1',
+                'sslverify'           => true,
+                'decompress'          => false,
+                'timeout'             => max(0.001, $deadline - $now),
+                // `$onBody` gets the body as it arrives (above); the API keeps no more than a byte of it.
+                'limit_response_size' => 1,
             ]);
+        } catch (TransferStopped) {
+            $response = null;
         } finally {
             remove_action('requests-requests.before_request', $useCurl, 10);
-            remove_action('http_api_curl', $onHandle, PHP_INT_MAX);
+            remove_filter('pre_http_send_through_proxy', $noProxy, PHP_INT_MAX);
+            remove_action('http_api_curl', $pin, PHP_INT_MAX);
+            remove_action('requests-curl.after_send', $sentDone);
+            remove_action('requests-request.progress', $onProgress);
         }
 
         if ($state->stopped) {
@@ -118,8 +170,12 @@ final class WpHttpTransport implements HttpTransport
 
             return new TransportResult(TransportResult::FAILED, $message);
         }
-        if (! $state->handled) {
-            // Answered without this request reaching cURL, by a `pre_http_request` filter: its answer is handed over.
+        if (! is_array($response)) {
+            return new TransportResult(TransportResult::FAILED, 'the request ended without an answer');
+        }
+        if (! $state->head) {
+            // No body came through the API's progress action: an empty one, or an answer a `pre_http_request` filter
+            // gave without the request leaving the site. Its head and body are handed over now.
             return self::handOver($response, $onHead, $onBody);
         }
 
@@ -127,106 +183,32 @@ final class WpHttpTransport implements HttpTransport
     }
 
     /**
-     * Sets the fetch's options on the API's cURL handle for this request.
-     *
-     * @param Closure(int, array<string, string>): bool $onHead
-     * @param Closure(string): bool                     $onBody
+     * The final response's status and headers from the raw header block the API's transport kept (the last block,
+     * after any interim `100 Continue`), names lower-cased and repeated ones joined by ", ".
      */
-    private static function configure(
-        CurlHandle $handle,
-        ResolvedUrl $target,
-        Curl $transport,
-        TransferState $state,
-        float $headersDeadline,
-        float $deadline,
-        Closure $onHead,
-        Closure $onBody
-    ): void {
-        $now = microtime(true);
-        $options = [
-            CURLOPT_PROXY             => '',
-            CURLOPT_NOPROXY           => '*',
-            CURLOPT_PROTOCOLS         => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_FOLLOWLOCATION    => false,
-            CURLOPT_ENCODING          => null,
-            CURLOPT_NOSIGNAL          => true,
-            CURLOPT_CONNECTTIMEOUT_MS => max(1, (int) ceil(($headersDeadline - $now) * 1000)),
-            CURLOPT_TIMEOUT_MS        => max(1, (int) ceil(($deadline - $now) * 1000) + 2000),
-            CURLOPT_NOPROGRESS        => false,
-            // A stop asked by `$onHead` or `$onBody` aborts the transfer here, never as a write error, which the
-            // API's transport would answer by sending the request again.
-            CURLOPT_PROGRESSFUNCTION  => static function () use ($state, $headersDeadline, $deadline): int {
-                if ($state->stopped) {
-                    return 1;
-                }
-                $at = microtime(true);
-                if (! $state->head && $at > $headersDeadline) {
-                    $state->headLate = true;
-                    return 1;
-                }
-                if ($at > $deadline) {
-                    $state->late = true;
-                    return 1;
-                }
-                return 0;
-            },
-            CURLOPT_HEADERFUNCTION    => static function ($ch, string $line) use ($transport, $state, $onHead): int {
-                self::header($line, $state, $onHead);
-
-                // The API's transport still reads the headers, to build its response.
-                return $transport->stream_headers($ch, $line);
-            },
-            CURLOPT_WRITEFUNCTION     => static function ($ch, string $chunk) use ($state, $onBody): int {
-                unset($ch);
-                if (! $state->stopped && ! $onBody($chunk)) {
-                    $state->stopped = true;
-                }
-
-                return strlen($chunk);
-            },
-        ];
-        if (1 !== preg_match('/^[\d.]+$|:/', $target->host)) {
-            $options[CURLOPT_RESOLVE] = [$target->curlResolve()];
-        }
-        curl_setopt_array($handle, $options);
-    }
-
-    /**
-     * Reads one header line; once the final response's headers are complete, asks `$onHead` whether to read the body.
-     *
-     * @param Closure(int, array<string, string>): bool $onHead
-     */
-    private static function header(string $line, TransferState $state, Closure $onHead): void
+    private static function readHead(string $raw, TransferState $state): void
     {
-        if ($state->stopped) {
-            return;
-        }
-        if (1 === preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $m)) {
-            $state->status = (int) $m[1];
-            $state->headers = [];
-            return;
-        }
-        $trimmed = rtrim($line, "\r\n");
-        if ('' === $trimmed) {
-            if ($state->status < 200) {
-                return;
+        $blocks = preg_split('/\r?\n\r?\n/', trim($raw));
+        $last = is_array($blocks) ? (string) end($blocks) : '';
+        foreach (preg_split('/\r?\n/', $last) ?: [] as $line) {
+            if (1 === preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $m)) {
+                $state->status = (int) $m[1];
+                $state->headers = [];
+                continue;
             }
-            $state->head = true;
-            if (! $onHead($state->status, $state->headers)) {
-                $state->stopped = true;
+            $colon = strpos($line, ':');
+            if (false !== $colon) {
+                $name = strtolower(trim(substr($line, 0, $colon)));
+                $value = trim(substr($line, $colon + 1));
+                $before = $state->headers[$name] ?? null;
+                $state->headers[$name] = null === $before ? $value : $before . ', ' . $value;
             }
-            return;
-        }
-        $colon = strpos($trimmed, ':');
-        if (false !== $colon) {
-            $name = strtolower(trim(substr($trimmed, 0, $colon)));
-            $value = trim(substr($trimmed, $colon + 1));
-            $state->headers[$name] = isset($state->headers[$name]) ? $state->headers[$name] . ', ' . $value : $value;
         }
     }
 
     /**
-     * A response a `pre_http_request` filter gave: its status and headers to `$onHead`, then its body to `$onBody`.
+     * A response with no body read yet (an empty one, or one a `pre_http_request` filter gave): its status and headers
+     * to `$onHead`, then its body, if any, to `$onBody`.
      *
      * @param array<string, mixed>                      $response
      * @param Closure(int, array<string, string>): bool $onHead
@@ -235,7 +217,9 @@ final class WpHttpTransport implements HttpTransport
     private static function handOver(array $response, Closure $onHead, Closure $onBody): TransportResult
     {
         $headers = [];
-        foreach ((array) wp_remote_retrieve_headers($response) as $name => $value) {
+        $all = wp_remote_retrieve_headers($response);
+        // A real response's headers are the API's case-insensitive dictionary, which an `(array)` cast would empty.
+        foreach (is_iterable($all) ? $all : [] as $name => $value) {
             $headers[strtolower((string) $name)] = is_array($value) ? implode(', ', $value) : (string) $value;
         }
         if (! $onHead((int) wp_remote_retrieve_response_code($response), $headers)) {

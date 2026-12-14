@@ -17,6 +17,9 @@ final class UserPermissions
 {
     public const CODE = 'user_not_allowed';
 
+    /** A new user a network's sign-up rules refuse (`wpmu_validate_user_signup()`). */
+    public const SIGNUP_CODE = 'user_signup_refused';
+
     /**
      * The refusal for writing the record into `$existing` (null: a new user), with the core fields it maps; null when
      * it may be written.
@@ -35,6 +38,12 @@ final class UserPermissions
             }
             if ('' !== $role && ! current_user_can('promote_users')) {
                 return self::refusal('give users a role (promote_users)');
+            }
+            if (is_multisite()) {
+                $signup = self::signupProblem($fields);
+                if (null !== $signup) {
+                    return $signup;
+                }
             }
         } else {
             $offSite = is_multisite() && ! is_user_member_of_blog($existing);
@@ -56,6 +65,39 @@ final class UserPermissions
         }
 
         return null;
+    }
+
+    /**
+     * On a network, a new user meets the network's sign-up rules, as WordPress checks them when an administrator adds
+     * one on the Add New User screen or through the REST API (`wpmu_validate_user_signup()`): the username's form and
+     * length, the network's banned names, banned and limited email domains, and names and addresses already taken or
+     * waiting for activation. The first reason WordPress gives refuses the record. As in the REST API, a user who
+     * meets them is created at once, with no confirmation email: an import writes, links and can roll back each user
+     * in the same step, which a sign-up waiting for its confirmation can't be.
+     *
+     * @param  array<string, mixed> $fields
+     * @return array{field: string, code: string, message: string}|null
+     */
+    private static function signupProblem(array $fields): ?array
+    {
+        $login = is_scalar($fields['user_login'] ?? null) ? (string) $fields['user_login'] : '';
+        if ('' === $login) {
+            // The write says that a new user needs a user_login.
+            return null;
+        }
+        $email = is_scalar($fields['user_email'] ?? null) ? (string) $fields['user_email'] : '';
+        $result = wpmu_validate_user_signup($login, $email);
+        $errors = $result['errors'] ?? null;
+        if (! $errors instanceof \WP_Error || ! $errors->has_errors()) {
+            return null;
+        }
+        $code = (string) $errors->get_error_code();
+
+        return [
+            'field'   => 'user_email' === $code ? 'user_email' : 'user_login',
+            'code'    => self::SIGNUP_CODE,
+            'message' => wp_strip_all_tags($errors->get_error_message($code)),
+        ];
     }
 
     /**

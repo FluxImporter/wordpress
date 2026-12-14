@@ -70,10 +70,12 @@ final class WpHttpTransportTest extends TestCase
 
     public function test_no_head_before_its_deadline_is_a_headers_timeout(): void
     {
+        // The headers' own deadline bounds the connection (the HTTP API's connect timeout); headers that are still
+        // missing when the exchange's deadline ends it make it a headers timeout.
         $this->server = LocalHttpServer::start('late', [], 3000);
         $started = microtime(true);
 
-        $result = $this->get([], 1.0, 10.0, static fn (): bool => true, static fn (): bool => true);
+        $result = $this->get([], 1.0, 1.5, static fn (): bool => true, static fn (): bool => true);
 
         self::assertSame(TransportResult::HEADERS_TIMEOUT, $result->outcome);
         self::assertLessThan(2.9, microtime(true) - $started);
@@ -92,6 +94,61 @@ final class WpHttpTransportTest extends TestCase
         self::assertSame(TransportResult::DEADLINE, $result->outcome);
         self::assertGreaterThan(0, $received);
         self::assertLessThan(200, $received);
+    }
+
+    public function test_an_empty_answer_still_hands_over_its_head(): void
+    {
+        $this->server = LocalHttpServer::start('', ['ETag' => '"empty"']);
+        $head = [];
+
+        $result = $this->get([], 5.0, 5.0, static function (int $s, array $h) use (&$head): bool {
+            $head = $h;
+            return true;
+        }, static fn (): bool => true);
+
+        self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
+        self::assertSame('"empty"', $head['etag'] ?? null);
+    }
+
+    public function test_a_body_it_stops_is_not_fetched_again(): void
+    {
+        $this->server = LocalHttpServer::start(str_repeat('z', 4000), [], 0, 1);
+        $calls = 0;
+
+        $result = $this->get([], 5.0, 5.0, static fn (): bool => true, static function () use (&$calls): bool {
+            $calls++;
+            return false;
+        });
+
+        self::assertSame(TransportResult::STOPPED, $result->outcome);
+        self::assertSame(1, $calls);
+        self::assertSame(1, $this->server?->hits(), 'the stop is not answered by sending the request again');
+    }
+
+    public function test_it_asks_for_the_body_as_it_is_stored(): void
+    {
+        // Uncompressed, so the bytes counted and resumed from are the file's.
+        $this->server = LocalHttpServer::start('plain', [], 0, 0, ['Accept-Encoding', 'identity']);
+        $status = 0;
+
+        $result = $this->get([], 5.0, 5.0, static function (int $s) use (&$status): bool {
+            $status = $s;
+            return true;
+        }, static fn (): bool => true);
+
+        self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
+        self::assertSame(200, $status);
+    }
+
+    public function test_the_only_curl_option_it_sets_is_the_pin(): void
+    {
+        // The review (WordPress.org, round 1) asked for as little cURL as possible: the head, the body, the deadlines
+        // and the stop all go through the HTTP API and its Requests hooks; only the pinned address (and, with it, no
+        // proxy, which would resolve the name itself) is set on the API's own cURL handle.
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/src/Sources/Url/WpHttpTransport.php');
+
+        self::assertSame(1, preg_match_all('/\bcurl_\w+\(/', $source));
+        self::assertSame(0, preg_match('/CURLOPT_(?!RESOLVE\b|NOPROXY\b)\w+/', $source));
     }
 
     public function test_a_line_break_in_a_header_name_cannot_add_a_header(): void
@@ -230,11 +287,18 @@ final class WpHttpTransportTest extends TestCase
     public function test_its_hooks_are_gone_after_the_request(): void
     {
         $this->server = LocalHttpServer::start('once');
-        $before = [has_action('http_api_curl'), has_action('requests-requests.before_request')];
+        $hooks = [
+            'http_api_curl',
+            'requests-requests.before_request',
+            'requests-request.progress',
+            'requests-curl.after_send',
+            'pre_http_send_through_proxy',
+        ];
+        $before = array_map(static fn (string $hook) => has_action($hook), $hooks);
 
         $this->get([], 5.0, 5.0, static fn (): bool => true, static fn (): bool => true);
 
-        self::assertSame($before, [has_action('http_api_curl'), has_action('requests-requests.before_request')]);
+        self::assertSame($before, array_map(static fn (string $hook) => has_action($hook), $hooks));
     }
 
     /**

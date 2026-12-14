@@ -83,7 +83,7 @@ final class FileUploadEndpointTest extends TestCase
         foreach ([$this->uploadDir . '/flux-importer', $folder] as $dir) {
             self::assertFileExists($dir . '/index.php');
             self::assertStringContainsString('Require all denied', (string) file_get_contents($dir . '/.htaccess'));
-            self::assertStringContainsString('<deny users="*" />', (string) file_get_contents($dir . '/web.config'));
+            self::assertStringContainsString('<fileExtensions allowUnlisted="false" />', (string) file_get_contents($dir . '/web.config'));
         }
         self::assertSame([], glob($this->uploadDir . '/*.json') ?: [], 'nothing is left in the uploads folder itself');
         self::assertSame([], $GLOBALS['wp_test_filters']['upload_dir'] ?? [], 'the folder is redirected for this upload only');

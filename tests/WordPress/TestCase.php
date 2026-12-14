@@ -27,11 +27,29 @@ abstract class TestCase extends PHPUnitTestCase
 
         wp_cache_flush();
         wp_set_current_user(0);
+        if (is_multisite() && ! str_starts_with(static::class, __NAMESPACE__ . '\\Multisite\\')) {
+            // The single-site suite, run on a network's main site, checks what a single site does. A network's
+            // sign-up rules (usernames of lowercase letters and digits, an email address) would refuse its users'
+            // logins; the multisite suite checks those rules (`Multisite\NetworkUsersTest`).
+            add_filter('wpmu_validate_user_signup', [self::class, 'signupAsOnASingleSite']);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed> $result
+     * @return array<string, mixed>
+     */
+    public static function signupAsOnASingleSite(array $result): array
+    {
+        $result['errors'] = new \WP_Error();
+
+        return $result;
     }
 
     protected function tearDown(): void
     {
         global $wpdb;
+        remove_filter('wpmu_validate_user_signup', [self::class, 'signupAsOnASingleSite']);
         $wpdb->query('ROLLBACK');
         $wpdb->query('SET autocommit = 1');
 

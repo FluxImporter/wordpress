@@ -61,7 +61,7 @@ final class NetworkUsersTest extends TestCase
             }
         }
         require_once ABSPATH . 'wp-admin/includes/ms.php';
-        foreach (get_users(['blog_id' => 0, 'search' => $this->run . '-*', 'fields' => 'ID']) as $user) {
+        foreach (get_users(['blog_id' => 0, 'search' => $this->run . 'x*', 'fields' => 'ID']) as $user) {
             wpmu_delete_user((int) $user);
         }
         parent::tearDown();
@@ -70,9 +70,9 @@ final class NetworkUsersTest extends TestCase
     public function test_rollback_removes_a_created_user_from_this_site_only(): void
     {
         $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
-        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,editor\n"));
+        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Ann,editor\n"));
         self::assertSame(1, $job['counters']['created']);
-        $user = get_user_by('login', $this->run . '-1');
+        $user = get_user_by('login', $this->run . 'x1');
         self::assertInstanceOf(\WP_User::class, $user);
         self::assertTrue(is_user_member_of_blog($user->ID, $this->site));
         $actions = [];
@@ -106,28 +106,70 @@ final class NetworkUsersTest extends TestCase
         try {
             wp_set_current_user($admin);
             self::assertFalse(current_user_can('create_users'));
-            $job = $this->dryRun($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,author\n"));
+            $job = $this->dryRun($templateId, $this->upload("sku,name,role\n{$this->run}x1,Ann,author\n"));
             self::assertSame(1, $job['counters']['failed'], (string) wp_json_encode($job));
             self::assertSame('user_not_allowed', self::rows((int) $job['id'])[0]->errors[0]['code'] ?? null);
 
             update_site_option('add_new_users', 1);
-            $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,author\n"));
+            $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Ann,author\n"));
             self::assertSame(1, $job['counters']['created'], (string) wp_json_encode($job));
         } finally {
             update_site_option('add_new_users', $before);
         }
     }
 
+    /**
+     * A new user on a network meets the network's sign-up rules, as core's Add New User screen and REST API check them
+     * (`wpmu_validate_user_signup()`): a refused record fails with WordPress's first reason and nothing is created.
+     */
+    public function test_a_new_user_meets_the_network_sign_up_rules(): void
+    {
+        $template = $this->members('members-' . $this->run);
+        $template['fields']['user_email'] = ['type' => 'text', 'from' => 'email'];
+        $templateId = $this->saveTemplate('Members by email', $template);
+        $banned = get_site_option('banned_email_domains');
+        update_site_option('banned_email_domains', ['banned.test']);
+        try {
+            $job = $this->import($templateId, $this->upload(
+                "sku,name,role,email\n"
+                . "{$this->run}x1,Ann,author,{$this->run}x1@banned.test\n"
+                . "{$this->run}-2,Bob,author,{$this->run}x2@example.com\n"
+                . "{$this->run}x3,Cy,author,{$this->run}x3@example.com\n",
+            ));
+        } finally {
+            update_site_option('banned_email_domains', $banned);
+        }
+
+        self::assertSame([1, 2], [$job['counters']['created'], $job['counters']['failed']], (string) wp_json_encode($job));
+        $rows = self::rows((int) $job['id']);
+        self::assertSame(
+            ['field' => 'user_email', 'code' => 'user_signup_refused'],
+            array_intersect_key($rows[0]->errors[0] ?? [], ['field' => 1, 'code' => 1]),
+        );
+        self::assertStringContainsString('email address', $rows[0]->errors[0]['message'] ?? '');
+        self::assertSame(
+            ['field' => 'user_login', 'code' => 'user_signup_refused'],
+            array_intersect_key($rows[1]->errors[0] ?? [], ['field' => 1, 'code' => 1]),
+        );
+        self::assertSame(
+            'Usernames can only contain lowercase letters (a-z) and numbers.',
+            $rows[1]->errors[0]['message'] ?? null,
+        );
+        self::assertFalse(get_user_by('login', $this->run . 'x1'));
+        self::assertFalse(get_user_by('email', $this->run . 'x2@example.com'));
+        self::assertInstanceOf(\WP_User::class, get_user_by('login', $this->run . 'x3'));
+    }
+
     public function test_a_site_admin_never_updates_a_network_account(): void
     {
         $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
-        $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,author\n"));
-        $user = get_user_by('login', $this->run . '-1');
+        $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Ann,author\n"));
+        $user = get_user_by('login', $this->run . 'x1');
         self::assertInstanceOf(\WP_User::class, $user);
         wp_set_current_user($this->siteAdmin());
         self::assertFalse(current_user_can('edit_user', $user->ID), 'editing a network account needs manage_network_users');
 
-        $job = $this->dryRun($templateId, $this->upload("sku,name,role\n{$this->run}-1,Changed,author\n"));
+        $job = $this->dryRun($templateId, $this->upload("sku,name,role\n{$this->run}x1,Changed,author\n"));
 
         self::assertSame(1, $job['counters']['failed'], (string) wp_json_encode($job));
         self::assertSame(
@@ -140,13 +182,13 @@ final class NetworkUsersTest extends TestCase
     public function test_reimport_adds_a_removed_network_user_back_to_the_site(): void
     {
         $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
-        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,author\n"));
-        $user = get_user_by('login', $this->run . '-1');
+        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Ann,author\n"));
+        $user = get_user_by('login', $this->run . 'x1');
         self::assertInstanceOf(\WP_User::class, $user);
         self::runner()->runToEnd(self::rollback()->start((int) $job['id']));
         self::assertFalse(is_user_member_of_blog($user->ID, $this->site));
 
-        $again = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Anna,editor\n"));
+        $again = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Anna,editor\n"));
 
         self::assertSame('completed', $again['status'], (string) wp_json_encode($again));
         self::assertSame(1, $again['counters']['updated'] ?? 0, (string) wp_json_encode($again['counters']));
@@ -157,7 +199,7 @@ final class NetworkUsersTest extends TestCase
         $back = new \WP_User($user->ID, '', $this->site);
         self::assertSame(['editor'], $back->roles, 'with the mapped role');
         self::assertSame('Anna', get_user_meta($user->ID, 'first_name', true), 'and updated');
-        self::assertCount(1, get_users(['blog_id' => 0, 'login' => $this->run . '-1', 'fields' => 'ID']));
+        self::assertCount(1, get_users(['blog_id' => 0, 'login' => $this->run . 'x1', 'fields' => 'ID']));
     }
 
     public function test_a_failed_update_leaves_the_user_off_the_site(): void
@@ -165,15 +207,15 @@ final class NetworkUsersTest extends TestCase
         $template = $this->members('members-' . $this->run);
         $template['fields']['user_email'] = ['type' => 'text', 'from' => 'email'];
         $templateId = $this->saveTemplate('Members', $template);
-        $job = $this->import($templateId, $this->upload("sku,name,role,email\n{$this->run}-1,Ann,author,{$this->run}-1@example.com\n"));
-        $user = get_user_by('login', $this->run . '-1');
+        $job = $this->import($templateId, $this->upload("sku,name,role,email\n{$this->run}x1,Ann,author,{$this->run}x1@example.com\n"));
+        $user = get_user_by('login', $this->run . 'x1');
         self::assertInstanceOf(\WP_User::class, $user);
         self::runner()->runToEnd(self::rollback()->start((int) $job['id']));
         // Another account has the address the record now gives: WordPress refuses the update.
-        $taken = (int) wpmu_create_user($this->run . '-2', wp_generate_password(), $this->run . '-taken@example.com');
+        $taken = (int) wpmu_create_user($this->run . 'x2', wp_generate_password(), $this->run . 'xtaken@example.com');
         self::assertGreaterThan(0, $taken);
 
-        $again = $this->import($templateId, $this->upload("sku,name,role,email\n{$this->run}-1,Anna,editor,{$this->run}-taken@example.com\n"));
+        $again = $this->import($templateId, $this->upload("sku,name,role,email\n{$this->run}x1,Anna,editor,{$this->run}xtaken@example.com\n"));
 
         self::assertSame(1, $again['counters']['failed'] ?? 0, (string) wp_json_encode($again['counters']));
         clean_user_cache($user->ID);
@@ -185,8 +227,8 @@ final class NetworkUsersTest extends TestCase
         // Site A (this test's site) imports a member under the owner `members-<run>`.
         $owner = 'members-' . $this->run;
         $templateId = $this->saveTemplate('Members', $this->members($owner));
-        $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,editor\n"));
-        $user = get_user_by('login', $this->run . '-1');
+        $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Ann,editor\n"));
+        $user = get_user_by('login', $this->run . 'x1');
         self::assertInstanceOf(\WP_User::class, $user);
 
         // Site B has a clone of the template (the same owner string) and the same record.
@@ -194,7 +236,7 @@ final class NetworkUsersTest extends TestCase
         switch_to_blog($this->other);
         (new Migrator(FLUX_IMPORTER_DB_VERSION))->run();
         $cloneId = $this->saveTemplate('Members', $this->members($owner));
-        $job = $this->import($cloneId, $this->upload("sku,name,role\n{$this->run}-1,Mallory,administrator\n"));
+        $job = $this->import($cloneId, $this->upload("sku,name,role\n{$this->run}x1,Mallory,administrator\n"));
         restore_current_blog();
 
         self::assertSame(1, $job['counters']['failed'] ?? 0, (string) wp_json_encode($job['counters']));
@@ -208,13 +250,13 @@ final class NetworkUsersTest extends TestCase
     public function test_a_network_user_another_owner_wrote_is_never_taken(): void
     {
         // Another site's import wrote a user with the same key under its own owner.
-        $other = (int) wpmu_create_user($this->run . '-1', wp_generate_password(), $this->run . '-1@example.com');
+        $other = (int) wpmu_create_user($this->run . 'x1', wp_generate_password(), $this->run . 'x1@example.com');
         self::assertGreaterThan(0, $other);
-        update_user_meta($other, Migrator::META_KEY, $this->run . '-1');
+        update_user_meta($other, Migrator::META_KEY, $this->run . 'x1');
         update_user_meta($other, Migrator::META_OWNER, 'someone-else');
         $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
 
-        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,editor\n"));
+        $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Ann,editor\n"));
 
         self::assertSame(1, $job['counters']['failed'] ?? 0, (string) wp_json_encode($job['counters']));
         self::assertFalse(is_user_member_of_blog($other, $this->site), 'the other owner\'s user is not added');
@@ -239,7 +281,7 @@ final class NetworkUsersTest extends TestCase
         ];
         self::assertSame($wpdb->base_prefix . $this->site . '_capabilities', $keys[0]);
         foreach ($keys as $i => $key) {
-            $template = $this->members('caps-' . $this->run . '-' . $i);
+            $template = $this->members('caps-' . $this->run . 'x' . $i);
             $template['fields']['meta:' . $key] = ['type' => 'json', 'expr' => '{"administrator": true}'];
             $created = $this->call('POST', '/templates', ['name' => 'Caps ' . $this->run . ' ' . $i, 'template' => $template]);
             self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
@@ -249,7 +291,7 @@ final class NetworkUsersTest extends TestCase
             );
             $job = $this->call('POST', '/jobs', [
                 'templateId' => $created->get_data()['template']['id'],
-                'fileId' => $this->upload("sku,name,role\n{$this->run}-c{$i},Cap,editor\n"),
+                'fileId' => $this->upload("sku,name,role\n{$this->run}xc{$i},Cap,editor\n"),
                 'dryRun' => true,
             ]);
             self::assertSame([422, 'template_not_runnable'], [$job->get_status(), $job->get_data()['code'] ?? null]);
@@ -259,10 +301,10 @@ final class NetworkUsersTest extends TestCase
         $template = $this->members('caps-' . $this->run);
         $template['fields']['meta:' . $keys[0]] = ['type' => 'json', 'expr' => '{"administrator": true}'];
         $mapped = new \FluxImporter\Template\MappedRecord();
-        $mapped->key = $this->run . '-w';
+        $mapped->key = $this->run . 'xw';
         $mapped->fields = [
-            'user_login' => $this->run . '-w',
-            'user_email' => $this->run . '-w@example.com',
+            'user_login' => $this->run . 'xw',
+            'user_email' => $this->run . 'xw@example.com',
             'meta:' . $keys[0] => ['administrator' => true],
         ];
         $result = (new \FluxImporter\Importer\RecordWriter(new \FluxImporter\Importer\TermResolver(), []))->write(
@@ -273,7 +315,7 @@ final class NetworkUsersTest extends TestCase
         );
         self::assertSame('failed', $result->status);
         self::assertStringContainsString(': capability_meta: ', (string) $result->error);
-        self::assertFalse(get_user_by('login', $this->run . '-w'), 'no user is created');
+        self::assertFalse(get_user_by('login', $this->run . 'xw'), 'no user is created');
     }
 
     public function test_look_alike_site_keys_never_reach_a_member_of_the_site(): void
@@ -281,13 +323,13 @@ final class NetworkUsersTest extends TestCase
         global $wpdb;
         // An existing member of this site, so its capability row is there for a look-alike key to collate with.
         $member = wp_insert_user([
-            'user_login' => $this->run . '-m',
-            'user_email' => $this->run . '-m@example.com',
+            'user_login' => $this->run . 'xm',
+            'user_email' => $this->run . 'xm@example.com',
             'user_pass' => wp_generate_password(),
             'role' => 'subscriber',
         ]);
         self::assertIsInt($member);
-        update_user_meta($member, Migrator::META_KEY, $this->run . '-m');
+        update_user_meta($member, Migrator::META_KEY, $this->run . 'xm');
         $real = $wpdb->get_blog_prefix($this->site) . 'capabilities';
         self::assertSame(['subscriber' => true], get_user_meta($member, $real, true));
         $arabic = strtr((string) $this->site, array_combine(
@@ -301,7 +343,7 @@ final class NetworkUsersTest extends TestCase
         foreach ($keys as $i => $key) {
             self::assertTrue(\FluxImporter\Template\WordPressSite::capabilityMeta($key), 'the database backstop: ' . $key);
 
-            $template = $this->members('alike-' . $this->run . '-' . $i);
+            $template = $this->members('alike-' . $this->run . 'x' . $i);
             $template['fields']['meta:' . $key] = ['type' => 'json', 'expr' => '{"administrator": true}'];
             $created = $this->call('POST', '/templates', ['name' => 'Alike ' . $this->run . ' ' . $i, 'template' => $template]);
             self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
@@ -312,7 +354,7 @@ final class NetworkUsersTest extends TestCase
 
             // A stored template that predates the check, updating the member: refused before any write.
             $mapped = new \FluxImporter\Template\MappedRecord();
-            $mapped->key = $this->run . '-m';
+            $mapped->key = $this->run . 'xm';
             $mapped->fields = ['meta:' . $key => ['administrator' => true]];
             $result = (new \FluxImporter\Importer\RecordWriter(new \FluxImporter\Importer\TermResolver(), []))->write(
                 \FluxImporter\Template\Template::fromValidated(\FluxImporter\Expressions\JsonValue::decode((string) wp_json_encode($template))),
@@ -350,7 +392,7 @@ final class NetworkUsersTest extends TestCase
      */
     private function siteAdmin(): int
     {
-        $id = wpmu_create_user($this->run . '-admin', wp_generate_password(), $this->run . '-admin@example.com');
+        $id = wpmu_create_user($this->run . 'xadmin', wp_generate_password(), $this->run . 'xadmin@example.com');
         self::assertIsInt($id);
         add_user_to_blog($this->site, $id, 'administrator');
 
