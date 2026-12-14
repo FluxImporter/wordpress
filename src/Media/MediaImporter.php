@@ -485,9 +485,7 @@ final class MediaImporter
     private function sizes(int $id): void
     {
         update_post_meta($id, self::META_SIZES, 'running');
-        $file = (string) get_attached_file($id);
-        self::metadataFunctions($id);
-        wp_update_attachment_metadata($id, wp_generate_attachment_metadata($id, $file));
+        wp_update_attachment_metadata($id, self::generateMetadata($id, (string) get_attached_file($id)));
         delete_post_meta($id, self::META_SIZES);
     }
 
@@ -517,15 +515,15 @@ final class MediaImporter
             return null;
         }
         update_post_meta($id, self::META_SIZES, 'retrying');
-        self::metadataFunctions($id);
         if (wp_attachment_is_image($id)) {
             // Core's own resume: it makes only the sizes the saved metadata lacks.
+            self::imageFunctions();
             $resumed = wp_update_image_subsizes($id);
             if ($resumed instanceof WP_Error) {
                 $this->dimensions($id);
             }
         } else {
-            wp_update_attachment_metadata($id, wp_generate_attachment_metadata($id, (string) get_attached_file($id)));
+            wp_update_attachment_metadata($id, self::generateMetadata($id, (string) get_attached_file($id)));
         }
         delete_post_meta($id, self::META_SIZES);
 
@@ -544,17 +542,22 @@ final class MediaImporter
     }
 
     /**
-     * What `wp_generate_attachment_metadata()` needs for the attachment, which the caller calls straight after: the
-     * image functions, and for a video or an audio file `wp_read_video_metadata()` or `wp_read_audio_metadata()`,
-     * which it calls and only wp-admin's media functions define.
+     * WordPress's metadata for the attachment, from `wp_generate_attachment_metadata()` (wp-admin's `image.php`).
+     * For a video or an audio file that function reads the file's metadata with `wp_read_video_metadata()` or
+     * `wp_read_audio_metadata()`, which only wp-admin's `media.php` defines: a REST request, WP-Cron and WP-CLI don't
+     * load it, so it is loaded here, right before the call that uses it.
+     *
+     * @return array<string, mixed>
      */
-    private static function metadataFunctions(int $id): void
+    private static function generateMetadata(int $id, string $file): array
     {
         self::imageFunctions();
         $media = wp_attachment_is('video', $id) || wp_attachment_is('audio', $id);
         if ($media && ! function_exists('wp_read_video_metadata')) {
             require_once ABSPATH . 'wp-admin/includes/media.php';
         }
+
+        return wp_generate_attachment_metadata($id, $file);
     }
 
     /**

@@ -14,6 +14,10 @@ use FluxImporter\Tests\WordPress\TestCase;
  */
 final class RepairTest extends TestCase
 {
+    /** On a network's main site, as `TestCase` does for this process: the single-site suite's logins. */
+    private const SINGLE_SITE_SIGNUP = 'add_filter("wpmu_validate_user_signup", function ($r) {'
+        . ' $r["errors"] = new WP_Error(); return $r; });';
+
     use JobFixtures;
 
     /** @var list<callable(): void> */
@@ -74,7 +78,7 @@ final class RepairTest extends TestCase
         // capabilities.
         $out = self::child(sprintf(
             '$n = 0; add_action("user_register", function () use (&$n) { if (2 === ++$n) { echo "killed"; exit(1); } });'
-            . ' wp_set_current_user(1); \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            . ' wp_set_current_user(1); ' . self::SINGLE_SITE_SIGNUP . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
         self::assertStringEndsWith('killed', $out);
@@ -99,7 +103,7 @@ final class RepairTest extends TestCase
         // The process dies after the user row is inserted and before any of its meta is.
         $out = self::child(sprintf(
             'add_filter("insert_custom_user_meta", function ($meta, $user, $update) { if (! $update && str_ends_with($user->user_login, "-2")) { echo "killed"; exit(1); } return $meta; }, 10, 3);'
-            . ' wp_set_current_user(1); \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            . ' wp_set_current_user(1); ' . self::SINGLE_SITE_SIGNUP . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
         self::assertStringEndsWith('killed', $out);
@@ -184,7 +188,7 @@ final class RepairTest extends TestCase
         // The process dies inside wp_insert_user(), before it looked the login up: nothing was inserted.
         $out = self::child(sprintf(
             'add_filter("pre_user_login", function ($login) { echo "killed"; exit(1); });'
-            . ' wp_set_current_user(1); \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            . ' wp_set_current_user(1); ' . self::SINGLE_SITE_SIGNUP . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
         self::assertStringEndsWith('killed', $out);
@@ -212,7 +216,7 @@ final class RepairTest extends TestCase
         // Killed before the insert; the job then sits while someone signs up with the feed's login an hour later.
         $out = self::child(sprintf(
             'add_filter("pre_user_login", function ($login) { echo "killed"; exit(1); });'
-            . ' wp_set_current_user(1); \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            . ' wp_set_current_user(1); ' . self::SINGLE_SITE_SIGNUP . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
         self::assertStringEndsWith('killed', $out);

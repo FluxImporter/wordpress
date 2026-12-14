@@ -56,7 +56,7 @@ Flux Importer brings data from files and APIs into WordPress. A wizard maps the 
 2. Activate it. On a network, it can be activated for the whole network or site by site.
 3. Open Flux Importer > Imports and choose New import.
 
-Only administrators (users who can `manage_options`) see the plugin's screens and use its routes and commands. Importing users also needs WordPress's own user capabilities: creating a user takes `create_users`, updating one takes `edit_user` for that user, and giving a role takes `promote_users`. On a network, only a super admin (or a site admin, where the network lets site admins add users) can create users. A scheduled import runs as the administrator who scheduled it; a WP-CLI import of users needs `--user=<administrator>`. A record the user running the import may not write fails with a message that says so. A password from the source is set only on a user the import creates; an existing user's password is never changed.
+Only administrators (users who can `manage_options`) see the plugin's screens and use its routes and commands. Importing users also needs WordPress's own user capabilities: creating a user takes `create_users`, updating one takes `edit_user` for that user, and giving a role takes `promote_users`. On a network, only a super admin (or a site admin, where the network lets site admins add users) can create users, and each new user must meet the network's sign-up rules, as on the Add New User screen: a username of lowercase letters and numbers, and an email address the network allows. A scheduled import runs as the administrator who scheduled it; a WP-CLI import of users needs `--user=<administrator>`. A record the user running the import may not write fails with a message that says so. A password from the source is set only on a user the import creates; an existing user's password is never changed.
 
 It needs PHP 8.1 or later with the mbstring extension, and the cURL extension for URL sources; almost every host has both.
 
@@ -110,7 +110,7 @@ AI field mapping suggestions and Detect with AI go through WordPress's own AI Cl
 
 = URL sources and media URLs =
 
-The plugin fetches only the addresses an administrator enters: a URL source's address (and its next pages, on the same host, when paging is set up), and the image and file URLs a template maps from the imported records. The terms and privacy policy are those of the site you point it at. Credentials saved for a source are sent only to that source's host.
+The plugin fetches only the addresses an administrator enters: a URL source's address (and its next pages, on the same host, when paging is set up), and the image and file URLs a template maps from the imported records. The terms and privacy policy are those of the site you point it at. Credentials saved for a source are sent only to that source's host. These fetches go through the WordPress HTTP API, connect straight to the address the plugin checked, and don't use the site's HTTP proxy, which would look the address up again.
 
 == Source code ==
 

@@ -72,7 +72,8 @@ directory listing point at fluximporter.com/wordpress/):
 - [x] **No errors.** `wp plugin check flux-importer` (Plugin Check 2.2.0) on the zip installed in a fresh site:
   0 errors on WordPress 6.5.15 with PHP 8.1, and 0 errors on WordPress 7.2 with PHP 8.3. After the first review
   (2026-12-14), the resubmitted zip again: 0 errors on WordPress 7.2 and on 6.5.15, both with PHP 8.1 (wp-env), with
-  the same warnings on both, listed below.
+  the same warnings on both, listed below. After the review's fix round 1 (URL fetches through the HTTP API's own
+  hooks, one cURL option call left), the same: 0 errors and the same warnings on 7.2 and on 6.5.15.
 
   Fixed (they were errors):
 
@@ -164,7 +165,9 @@ directory listing point at fluximporter.com/wordpress/):
   uninstall on a network. `npm run test:wp:multisite` on WordPress 7.2: OK, 22 tests, 293 assertions; the whole
   single-site suite on the network's main site: OK, 573 tests, 6,020 assertions. After the first review (user
   imports checked against the network's rules): OK, 24 tests, 322 assertions, and the whole single-site suite on the
-  network's main site OK, 647 tests, 6,829 assertions.
+  network's main site OK, 647 tests, 6,829 assertions. After fix round 1 (a new user must also pass the network's
+  sign-up rules, `wpmu_validate_user_signup()`): OK, 25 tests, 337 assertions; the single-site suite on the network's
+  main site OK, 651 tests, 6,838 assertions.
 
 ## Fresh installs and the browser walk
 

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Storage;
 
+use FluxImporter\Utils\FilesystemReader;
 use RuntimeException;
 
 /**
@@ -30,9 +31,9 @@ final class PrivateFolder
 
     public const WEB_CONFIG = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         . "<!-- Flux Importer: import files are never served. -->\n"
-        . "<configuration>\n\t<system.webServer>\n\t\t<authorization>\n"
-        . "\t\t\t<deny users=\"*\" />\n"
-        . "\t\t</authorization>\n\t</system.webServer>\n</configuration>\n";
+        . "<configuration>\n\t<system.webServer>\n\t\t<security>\n\t\t\t<requestFiltering>\n"
+        . "\t\t\t\t<fileExtensions allowUnlisted=\"false\" />\n"
+        . "\t\t\t</requestFiltering>\n\t\t</security>\n\t</system.webServer>\n</configuration>\n";
 
     public const INDEX = "<?php\n// Silence is golden.\n";
 
@@ -83,9 +84,12 @@ final class PrivateFolder
         }
         $guards = ['index.php' => self::INDEX, '.htaccess' => self::HTACCESS, 'web.config' => self::WEB_CONFIG];
         foreach ($guards as $file => $content) {
-            if (! is_file($dir . '/' . $file)) {
+            $path = $dir . '/' . $file;
+            $now = is_file($path) ? (new FilesystemReader())->read($path) : null;
+            // One the plugin wrote in an earlier form (its comment) is brought up to date; anyone else's is kept.
+            if (null === $now || ($now !== $content && str_contains($now, 'Flux Importer: import files'))) {
                 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_file_put_contents -- in uploads, no WP_Filesystem
-                file_put_contents($dir . '/' . $file, $content);
+                file_put_contents($path, $content);
             }
         }
 

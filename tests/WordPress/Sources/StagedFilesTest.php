@@ -81,7 +81,7 @@ final class StagedFilesTest extends TestCase
         foreach ([$base, $folder] as $dir) {
             self::assertFileExists($dir . '/index.php');
             self::assertStringContainsString('Require all denied', (string) file_get_contents($dir . '/.htaccess'));
-            self::assertStringContainsString('<deny users="*" />', (string) file_get_contents($dir . '/web.config'));
+            self::assertStringContainsString('<fileExtensions allowUnlisted="false" />', (string) file_get_contents($dir . '/web.config'));
         }
         foreach ([$file, $folder . '/', $folder . '/web.config'] as $url) {
             $answer = wp_remote_get(self::url($url));

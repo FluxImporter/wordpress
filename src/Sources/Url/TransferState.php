@@ -21,12 +21,12 @@ final class TransferState
     /** Whether `$onHead` or `$onBody` asked to stop. */
     public bool $stopped = false;
 
-    /** Whether the headers didn't come before their deadline. */
+    /** Whether the headers came after their deadline. */
     public bool $headLate = false;
 
     /** Whether the exchange ran past its deadline. */
     public bool $late = false;
 
-    /** Whether the request reached cURL (a `pre_http_request` filter can answer it before). */
+    /** Whether the request on the wire is this one (set by `http_api_curl`, cleared once it is sent). */
     public bool $handled = false;
 }

@@ -178,6 +178,8 @@ final class FileUploadEndpoint extends BaseEndpoint
         add_filter('upload_dir', $toFolder, PHP_INT_MAX);
         try {
             // wp_handle_upload() lives in wp-admin/includes/file.php, which WordPress does not load for REST requests.
+            // Its checks (type, size, the `upload_dir` above) are core's; a plugin hooked on its `wp_handle_upload`
+            // filter, such as a media offloader, sees the private file too, as with any upload it handles.
             if (! function_exists('wp_handle_upload')) {
                 require_once ABSPATH . 'wp-admin/includes/file.php';
             }

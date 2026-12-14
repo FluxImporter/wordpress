@@ -166,10 +166,6 @@ final class Migrator
      */
     private function migrate(int $stored): void
     {
-        if (! function_exists('dbDelta')) {
-            require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-        }
-
         /** @var wpdb $wpdb */
         global $wpdb;
         $prefix = $wpdb->prefix;
@@ -359,6 +355,9 @@ final class Migrator
             KEY idx_schedule (schedule_id, job_id, sent_at)
         ) {$charsetCollate};";
 
+        if (! function_exists('dbDelta')) {
+            require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        }
         dbDelta([$templates, $files, $sources, $schedules, $jobs, $records, $journal, $notifications]);
         if ($stored >= self::SCHEDULES_VERSION && $stored < self::JOBS_VERSION) {
             $this->forgetLogIds($wpdb);
