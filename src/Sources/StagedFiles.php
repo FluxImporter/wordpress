@@ -8,13 +8,14 @@ declare(strict_types=1);
 
 namespace FluxImporter\Sources;
 
+use FluxImporter\Storage\PrivateFolder;
 use RuntimeException;
 
 /**
  * Where fetched files live (spec U17-U18): `wp-content/uploads/flux-importer/staged/` holds complete files under
  * random 32-hex names; `…/parts/` holds the files fetches are writing. A part file moves into `staged/` only once
- * its fetch is complete and checked. Both directories get an `index.php` and a deny-all `.htaccess` before their
- * first file; the names are 128 random bits, so a server that ignores `.htaccess` still can't be asked for one.
+ * its fetch is complete and checked. Both are `PrivateFolder`s: protected before their first file, and the names are
+ * 128 random bits, so a server that ignores the deny rules still can't be asked for one.
  */
 final class StagedFiles
 {
@@ -22,17 +23,13 @@ final class StagedFiles
 
     private const PART = '/^[0-9a-f]{32}\.part$/D';
 
-    private const HTACCESS = "# Flux Importer: fetched source files are never served.\n"
-        . "<IfModule mod_authz_core.c>\n\tRequire all denied\n</IfModule>\n"
-        . "<IfModule !mod_authz_core.c>\n\tOrder allow,deny\n\tDeny from all\n</IfModule>\n";
-
     public function __construct(private readonly string $baseDir)
     {
     }
 
     public static function forSite(): self
     {
-        return new self(rtrim((string) wp_upload_dir()['basedir'], '/') . '/flux-importer');
+        return new self(PrivateFolder::forSite()->baseDir());
     }
 
     public function newPartName(): string
@@ -145,18 +142,6 @@ final class StagedFiles
      */
     private function dir(string $name): string
     {
-        $dir = $this->baseDir . '/' . $name;
-        if (! is_dir($dir) && ! wp_mkdir_p($dir)) {
-            throw new RuntimeException('Could not create ' . $dir);
-        }
-        $guards = ['index.php' => "<?php\n// Silence is golden.\n", '.htaccess' => self::HTACCESS];
-        foreach ($guards as $file => $content) {
-            if (! is_file($dir . '/' . $file)) {
-                // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_file_put_contents
-                file_put_contents($dir . '/' . $file, $content);
-            }
-        }
-
-        return $dir;
+        return (new PrivateFolder($this->baseDir))->dir($name);
     }
 }

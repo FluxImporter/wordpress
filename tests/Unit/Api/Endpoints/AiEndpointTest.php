@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Api\Endpoints;
 
-use FluxImporter\Ai\AiClientFactory;
-use FluxImporter\Ai\AiSettings;
-use FluxImporter\Ai\MappingProvider;
+use FluxImporter\Ai\CoreAi;
 use FluxImporter\Ai\FieldMappingSuggester;
-use FluxImporter\Ai\ProviderRegistry;
+use FluxImporter\Ai\MappingProvider;
 use FluxImporter\Ai\SetupDetector;
 use FluxImporter\Api\Endpoints\AiEndpoint;
 use FluxImporter\Core\SourceFactory;
@@ -21,6 +19,8 @@ use FluxImporter\Storage\FileResolver;
 use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Template\SiteInterface;
 use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Tests\Support\FakeAiResult;
+use FluxImporter\Tests\Support\FakePromptBuilder;
 use FluxImporter\Tests\Support\MemoryCallLimit;
 use PHPUnit\Framework\TestCase;
 use WP_Error;
@@ -32,6 +32,9 @@ final class AiEndpointTest extends TestCase
 {
     private wpdb $db;
     private FileRepository $files;
+
+    /** WordPress's AI Client: no provider connected until `configure()`. */
+    private FakePromptBuilder $ai;
 
     /** @var list<string> Temp files to remove after the test. */
     private array $tempFiles = [];
@@ -47,6 +50,7 @@ final class AiEndpointTest extends TestCase
         $GLOBALS['wp_test_http_calls'] = [];
         $GLOBALS['wp_test_http_queue'] = [];
         $GLOBALS['wp_test_current_user_can'] = true;
+        $this->ai = FakePromptBuilder::install(new FakePromptBuilder(false));
         $GLOBALS['wp_test_taxonomies'] = [
             ['name' => 'category', 'label' => 'Categories', 'public' => true, 'object_type' => ['post']],
         ];
@@ -60,18 +64,18 @@ final class AiEndpointTest extends TestCase
             }
         }
         $this->tempFiles = [];
+        unset($GLOBALS['wp_test_ai_prompt']);
     }
 
     private function endpoint(): AiEndpoint
     {
-        $store    = new SettingsStore(new SettingsSchema());
-        $registry = new ProviderRegistry();
+        $store = new SettingsStore(new SettingsSchema());
+        $ai    = new CoreAi();
         return new AiEndpoint(
-            $registry,
-            new AiClientFactory($store, $registry),
+            $ai,
             new FieldMappingSuggester(
-                new AiSettings($store, $registry),
-                new MappingProvider(),
+                $ai,
+                new MappingProvider($ai),
                 new MemoryCallLimit(),
                 new DestinationFields(),
             ),
@@ -171,17 +175,39 @@ final class AiEndpointTest extends TestCase
      */
     private function detectAnswer(string $recordPath = '', array $uniqueFields = ['sku']): string
     {
-        return (string) json_encode(['choices' => [['message' => ['content' => json_encode([
+        return (string) json_encode([
             'entity_type' => 'post', 'post_type' => '', 'taxonomy' => '', 'record_path' => $recordPath,
             'unique_fields' => $uniqueFields, 'confidence' => 0.8, 'reasoning' => 'ok',
-        ])]]]]);
+        ]);
     }
 
+    /**
+     * A provider connected to WordPress (Settings → Connectors), and Detect's instructions saved.
+     */
     private function configure(): void
     {
-        $GLOBALS['wp_test_options']['flux_importer_settings'] = [
-            'ai' => ['provider' => 'openai', 'api_key' => 'sk-live', 'model' => 'gpt-4o-mini', 'instructions' => 'Prefer SKU.'],
-        ];
+        $this->ai->supported = true;
+        $GLOBALS['wp_test_options']['flux_importer_settings'] = ['ai' => ['instructions' => 'Prefer SKU.']];
+    }
+
+    /**
+     * The user message and the instruction of the `$i`th prompt sent, as one text.
+     */
+    private function sent(int $i = 0): string
+    {
+        $prompt = $this->ai->generated[$i] ?? ['user' => '', 'system' => ''];
+
+        return (string) $prompt['system'] . "\n" . (string) $prompt['user'];
+    }
+
+    /**
+     * The mapping payload of the first suggestion prompt sent.
+     *
+     * @return array<string, mixed>
+     */
+    private function payload(): array
+    {
+        return (array) json_decode(substr((string) $this->ai->generated[0]['user'], 14, -15), true);
     }
 
     /**
@@ -197,9 +223,9 @@ final class AiEndpointTest extends TestCase
     }
 
     /**
-     * A Chat Completions answer holding the mapping reply.
+     * The AI Client's result holding the mapping reply.
      */
-    private function goodAnswer(): string
+    private function goodAnswer(): FakeAiResult
     {
         $item = static fn (string $field, ?string $from): array => [
             'field' => $field, 'from' => $from, 'confidence' => 'high', 'rationale' => 'Fits.',
@@ -207,7 +233,7 @@ final class AiEndpointTest extends TestCase
         ];
         $reply = ['key' => 'sku', 'slug' => null, 'fields' => [$item('post_title', 'name'), $item('meta:price', 'cost')]];
 
-        return (string) json_encode(['choices' => [['message' => ['content' => json_encode($reply)], 'finish_reason' => 'stop']]]);
+        return FakeAiResult::json($reply);
     }
 
     /**
@@ -229,88 +255,36 @@ final class AiEndpointTest extends TestCase
         ];
     }
 
-    public function test_register_wires_four_routes(): void
+    public function test_register_wires_three_routes(): void
     {
         $this->endpoint()->register();
         $routes = array_column($GLOBALS['wp_test_calls']['register_rest_route'] ?? [], 'route');
 
-        self::assertContains('/ai/providers', $routes);
-        self::assertContains('/settings/ai/test', $routes);
-        self::assertContains('/ai/suggest-mappings', $routes);
-        self::assertContains('/ai/detect-setup', $routes);
+        self::assertSame(['/ai/status', '/ai/suggest-mappings', '/ai/detect-setup'], $routes);
     }
 
-    public function test_providers_describe_the_registry_and_the_configured_state(): void
+    public function test_status_says_whether_wordpress_has_a_provider_connected(): void
     {
-        $data = $this->endpoint()->providers(new WP_REST_Request('GET', ''))->get_data()['data'];
-
-        self::assertSame(['openai', 'anthropic'], array_column($data['providers'], 'id'));
-        self::assertArrayNotHasKey('base_url', $data['providers'][0]);
-        self::assertFalse($data['configured']);
-        self::assertSame('', $data['provider']);
-
-        $this->configure();
-        $data = $this->endpoint()->providers(new WP_REST_Request('GET', ''))->get_data()['data'];
-        self::assertTrue($data['configured']);
-        self::assertSame('openai', $data['provider']);
-        self::assertStringNotContainsString('sk-live', (string) json_encode($data));
-    }
-
-    public function test_test_connection_is_409_when_nothing_is_configured(): void
-    {
-        $response = $this->endpoint()->testConnection($this->post([]));
-
-        self::assertInstanceOf(WP_Error::class, $response);
-        self::assertSame('ai_not_configured', $response->get_error_code());
-        self::assertSame(409, $response->get_error_data()['status']);
-    }
-
-    public function test_test_connection_reports_models_and_whether_the_model_is_listed(): void
-    {
-        $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [
-            ['body' => json_encode(['data' => [['id' => 'gpt-4o'], ['id' => 'gpt-4o-mini']]]), 'status' => 200],
-        ];
-
-        $response = $this->endpoint()->testConnection($this->post([]));
-
-        self::assertInstanceOf(WP_REST_Response::class, $response);
+        $data = $this->endpoint()->status(new WP_REST_Request('GET', ''))->get_data()['data'];
         self::assertSame(
-            ['ok' => true, 'models_count' => 2, 'model_listed' => true, 'model' => 'gpt-4o-mini'],
-            $response->get_data()['data'],
+            ['available' => false, 'reason' => 'no_provider', 'message' => CoreAi::MESSAGES['no_provider']],
+            $data,
         );
-        self::assertSame('Bearer sk-live', $GLOBALS['wp_test_http_calls'][0]['args']['headers']['Authorization']);
+
+        $this->configure();
+        $data = $this->endpoint()->status(new WP_REST_Request('GET', ''))->get_data()['data'];
+        self::assertSame(['available' => true, 'reason' => null, 'message' => null], $data);
     }
 
-    public function test_test_connection_uses_draft_values_and_warns_on_an_unlisted_model(): void
+    public function test_status_says_when_the_site_turned_ai_off(): void
     {
         $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [['body' => json_encode(['data' => [['id' => 'claude-opus-5']]]), 'status' => 200]];
+        add_filter('wp_supports_ai', static fn (): bool => false);
 
-        $data = $this->endpoint()->testConnection($this->post([
-            'provider' => 'anthropic', 'api_key' => 'sk-ant-draft', 'model' => 'claude-nope',
-        ]))->get_data()['data'];
+        $data = $this->endpoint()->status(new WP_REST_Request('GET', ''))->get_data()['data'];
 
-        self::assertFalse($data['model_listed']);
-        self::assertSame('claude-nope', $data['model']);
-        self::assertSame('sk-ant-draft', $GLOBALS['wp_test_http_calls'][0]['args']['headers']['x-api-key']);
-        self::assertSame('https://api.anthropic.com/v1/models', $GLOBALS['wp_test_http_calls'][0]['url']);
-    }
-
-    public function test_test_connection_surfaces_a_rejected_key_as_502_without_the_key(): void
-    {
-        $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [
-            ['body' => json_encode(['error' => ['message' => 'Incorrect API key provided: sk-live']]), 'status' => 401],
-        ];
-
-        $response = $this->endpoint()->testConnection($this->post([]));
-
-        self::assertInstanceOf(WP_Error::class, $response);
-        self::assertSame('ai_request_failed', $response->get_error_code());
-        self::assertSame(502, $response->get_error_data()['status']);
-        self::assertStringContainsString('401', $response->get_error_message());
-        self::assertStringNotContainsString('sk-live', $response->get_error_message());
+        self::assertSame('off', $data['reason']);
+        self::assertFalse($data['available']);
     }
 
     public function test_suggest_requires_the_sample_keys(): void
@@ -334,13 +308,13 @@ final class AiEndpointTest extends TestCase
         $data = $response->get_data()['data'];
         self::assertSame('fallback', $data['method']);
         self::assertSame(['available' => false], $data['ai']);
-        self::assertSame([], $GLOBALS['wp_test_http_calls'], 'nothing is sent when nothing is configured');
+        self::assertSame([], $this->ai->generated, 'nothing is sent when nothing is configured');
     }
 
     public function test_suggest_returns_template_field_mappings(): void
     {
         $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->goodAnswer(), 'status' => 200]];
+        $this->ai->results = [$this->goodAnswer()];
 
         $data = $this->endpoint()->suggestMappings($this->post($this->suggestBody([
             'custom' => ['meta:price', 'post_title', 'nope:x', 'meta:'],
@@ -355,28 +329,26 @@ final class AiEndpointTest extends TestCase
             $data['template']['fields'],
         );
         self::assertSame(['from' => 'sku'], $data['template']['key']);
-        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
-        self::assertSame('https://api.openai.com/v1/chat/completions', $GLOBALS['wp_test_http_calls'][0]['url']);
-        $payload = json_decode(substr($sent['messages'][1]['content'], 14, -15), true);
+        self::assertSame([], $GLOBALS['wp_test_http_calls'], 'the plugin makes no request of its own');
+        $payload = $this->payload();
         $slugs = array_column($payload['fields'], 'slug');
         self::assertContains('meta:price', $slugs, 'a custom field the Map step lists is sent');
         self::assertNotContains('nope:x', $slugs, 'a target the site has no destination for is not');
         self::assertSame(1, count(array_keys($slugs, 'post_title')));
-        self::assertStringNotContainsString('Prefer SKU.', (string) $GLOBALS['wp_test_http_calls'][0]['args']['body']);
+        self::assertStringNotContainsString('Prefer SKU.', $this->sent());
     }
 
     public function test_suggest_never_sends_a_custom_target_an_import_may_not_write(): void
     {
         $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->goodAnswer(), 'status' => 200]];
+        $this->ai->results = [$this->goodAnswer()];
 
         $this->endpoint()->suggestMappings($this->post($this->suggestBody([
             'target' => ['entity' => 'user'],
             'custom' => ['meta:wp_capabilities', "meta:caf\u{e9}", 'meta:nickname'],
         ])));
 
-        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
-        $payload = json_decode(substr($sent['messages'][1]['content'], 14, -15), true);
+        $payload = $this->payload();
         $slugs = array_column($payload['fields'], 'slug');
         self::assertContains('meta:nickname', $slugs);
         self::assertNotContains('meta:wp_capabilities', $slugs, 'capability meta (Ruling 59)');
@@ -386,7 +358,7 @@ final class AiEndpointTest extends TestCase
     public function test_suggest_leaves_out_a_key_starting_with_nul_instead_of_failing(): void
     {
         $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->goodAnswer(), 'status' => 200]];
+        $this->ai->results = [$this->goodAnswer()];
 
         $response = $this->endpoint()->suggestMappings($this->post($this->suggestBody([
             'sample' => ['format' => 'json', 'keys' => ["\0x", 'sku', 'name'], 'records' => [
@@ -395,8 +367,7 @@ final class AiEndpointTest extends TestCase
         ])));
 
         self::assertInstanceOf(WP_REST_Response::class, $response);
-        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
-        $payload = json_decode(substr($sent['messages'][1]['content'], 14, -15), true);
+        $payload = $this->payload();
         self::assertSame(['sku', 'name'], $payload['source']['keys']);
     }
 
@@ -424,8 +395,8 @@ final class AiEndpointTest extends TestCase
     public function test_suggest_turns_a_provider_failure_into_a_warning_without_its_words(): void
     {
         $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [
-            ['body' => json_encode(['error' => ['message' => 'overloaded, key sk-live']]), 'status' => 529],
+        $this->ai->results = [
+            new WP_Error('prompt_upstream_server_error', 'overloaded, key sk-live', ['status' => 529]),
         ];
 
         $response = $this->endpoint()->suggestMappings($this->post($this->suggestBody()));
@@ -441,7 +412,7 @@ final class AiEndpointTest extends TestCase
     public function test_detect_setup_reads_the_sample_records_the_wizard_sends(): void
     {
         $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer('', ['sku']), 'status' => 200]];
+        $this->ai->results = [$this->detectAnswer('', ['sku'])];
 
         $response = $this->endpoint()->detectSetup($this->post([
             'sample_records' => [['sku' => 'WIZ-1', 'name' => 'Lamp'], ['sku' => 'WIZ-2', 'name' => 'Clock']],
@@ -449,24 +420,20 @@ final class AiEndpointTest extends TestCase
 
         self::assertInstanceOf(WP_REST_Response::class, $response);
         self::assertSame(['sku'], $response->get_data()['data']['unique_fields']);
-        $sent = (string) $GLOBALS['wp_test_http_calls'][0]['args']['body'];
-        self::assertStringContainsString('WIZ-2', $sent);
+        self::assertStringContainsString('WIZ-2', $this->sent());
     }
 
     public function test_detect_setup_asks_no_records_path_when_the_wizard_has_one(): void
     {
         $this->configure();
-        $GLOBALS['wp_test_http_queue'] = [
-            ['body' => $this->detectAnswer('', ['sku']), 'status' => 200],
-            ['body' => $this->detectAnswer('', ['sku']), 'status' => 200],
-        ];
+        $this->ai->results = [$this->detectAnswer('', ['sku']), $this->detectAnswer('', ['sku'])];
         $records = [['sku' => 'WIZ-1', 'name' => 'Lamp']];
 
         $this->endpoint()->detectSetup($this->post(['sample_records' => $records]));
         $this->endpoint()->detectSetup($this->post(['sample_records' => $records, 'record_path_set' => true]));
 
-        $asked = (string) $GLOBALS['wp_test_http_calls'][0]['args']['body'];
-        $told  = (string) $GLOBALS['wp_test_http_calls'][1]['args']['body'];
+        $asked = $this->sent(0);
+        $told  = $this->sent(1);
         self::assertStringContainsString('is the dot path to where the records live', $asked);
         self::assertStringNotContainsString('is the dot path to where the records live', $told);
     }
@@ -519,7 +486,7 @@ final class AiEndpointTest extends TestCase
     {
         $this->configure();
         $secret = $this->jsonFile("id,secret\n1,SENTINEL-TOPSECRET-9f3a\n");
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer(), 'status' => 200]];
+        $this->ai->results = [$this->detectAnswer()];
 
         $response = $this->endpoint()->detectSetup($this->post([
             'type' => 'file', 'config' => ['path' => $secret, 'file_type' => 'csv'],
@@ -528,7 +495,7 @@ final class AiEndpointTest extends TestCase
         self::assertInstanceOf(WP_Error::class, $response);
         self::assertSame('invalid_request', $response->get_error_code());
         self::assertSame(400, $response->get_error_data()['status']);
-        self::assertSame([], $GLOBALS['wp_test_http_calls'], 'the provider is never called');
+        self::assertSame([], $this->ai->generated, 'the provider is never called');
         $rendered = (string) json_encode([
             $response->get_error_code(),
             $response->get_error_message(),
@@ -550,7 +517,7 @@ final class AiEndpointTest extends TestCase
 
         foreach (['file', 'csv', 'xml'] as $type) {
             $GLOBALS['wp_test_http_calls'] = [];
-            $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer(), 'status' => 200]];
+            $this->ai->results = [$this->detectAnswer()];
 
             $response = $this->endpoint()->detectSetup($this->post([
                 'type' => $type, 'config' => ['path' => $secret, 'file_type' => 'csv'],
@@ -558,7 +525,7 @@ final class AiEndpointTest extends TestCase
 
             self::assertInstanceOf(WP_Error::class, $response, "{$type} must not succeed");
             self::assertSame(400, $response->get_error_data()['status'], "{$type} must be a 400");
-            self::assertSame([], $GLOBALS['wp_test_http_calls'], "{$type} must send nothing to the provider");
+            self::assertSame([], $this->ai->generated, "{$type} must send nothing to the provider");
             self::assertStringNotContainsString('SENTINEL-TOPSECRET-9f3a', $response->get_error_message());
         }
     }
@@ -568,7 +535,7 @@ final class AiEndpointTest extends TestCase
         $this->configure();
         $secret = $this->jsonFile("id,secret\n1,SENTINEL-TOPSECRET-9f3a\n");
         $id     = $this->uploadedFile((string) json_encode([['sku' => 'A1', 'name' => 'Widget']]));
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer(), 'status' => 200]];
+        $this->ai->results = [$this->detectAnswer()];
 
         $response = $this->endpoint()->detectSetup($this->post([
             'type'   => 'file',
@@ -576,8 +543,8 @@ final class AiEndpointTest extends TestCase
         ]));
 
         self::assertInstanceOf(WP_REST_Response::class, $response);
-        self::assertCount(1, $GLOBALS['wp_test_http_calls']);
-        $sent = (string) $GLOBALS['wp_test_http_calls'][0]['args']['body'];
+        self::assertCount(1, $this->ai->generated);
+        $sent = $this->sent();
         self::assertStringContainsString('A1', $sent, 'the stored file is what was read');
         self::assertStringNotContainsString('SENTINEL-TOPSECRET-9f3a', $sent, 'the request path was never read');
     }
@@ -664,7 +631,7 @@ final class AiEndpointTest extends TestCase
         self::assertInstanceOf(WP_Error::class, $response);
         self::assertSame('invalid_request', $response->get_error_code());
         self::assertSame(400, $response->get_error_data()['status']);
-        self::assertSame([], $GLOBALS['wp_test_http_calls'], 'nothing is sent when there is nothing to read');
+        self::assertSame([], $this->ai->generated, 'nothing is sent when there is nothing to read');
     }
 
     public function test_detect_setup_returns_400_on_a_ragged_csv_instead_of_a_fatal(): void
@@ -721,7 +688,7 @@ final class AiEndpointTest extends TestCase
         };
         $GLOBALS['wp_test_filters']['flux_importer/source_class'] =
             static fn (string $class, string $type, array $config): string => get_class($source);
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer(), 'status' => 200]];
+        $this->ai->results = [$this->detectAnswer()];
 
         $response = $this->endpoint()->detectSetup($this->post(['type' => 'api', 'config' => ['url' => 'x']]));
 
@@ -729,7 +696,7 @@ final class AiEndpointTest extends TestCase
         self::assertSame('invalid_request', $response->get_error_code());
         self::assertSame(400, $response->get_error_data()['status']);
         self::assertSame('That source could not be summarized for the model.', $response->get_error_message());
-        self::assertSame([], $GLOBALS['wp_test_http_calls'], 'a starved prompt must never be sent');
+        self::assertSame([], $this->ai->generated, 'a starved prompt must never be sent');
     }
 
     public function test_detect_setup_is_409_when_not_configured(): void
@@ -749,7 +716,7 @@ final class AiEndpointTest extends TestCase
     {
         $this->configure();
         $id = $this->uploadedFile((string) json_encode([['sku' => 'A1', 'name' => 'Widget']]));
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer(), 'status' => 200]];
+        $this->ai->results = [$this->detectAnswer()];
 
         $data = $this->endpoint()->detectSetup($this->post([
             'type' => 'file', 'config' => ['file_id' => $id, 'file_type' => 'json'],
@@ -764,18 +731,17 @@ final class AiEndpointTest extends TestCase
     {
         $this->configure();
         $id = $this->uploadedFile((string) json_encode(['products' => [['sku' => 'A1', 'name' => 'Widget']]]));
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer('products'), 'status' => 200]];
+        $this->ai->results = [$this->detectAnswer('products')];
 
         $data = $this->endpoint()->detectSetup($this->post([
             'type'   => 'file',
             'config' => ['file_id' => $id, 'file_type' => 'json', 'data_path' => 'products'],
         ]))->get_data()['data'];
 
-        $sent   = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
-        $system = (string) $sent['messages'][0]['content'];
+        $system = (string) $this->ai->generated[0]['system'];
         self::assertStringNotContainsString('is the dot path to where the records live', $system);
         // The sample really is the unwrapped list, which is exactly why asking would be pointless.
-        self::assertStringNotContainsString('products', (string) $sent['messages'][1]['content']);
+        self::assertStringNotContainsString('products', (string) $this->ai->generated[0]['user']);
         self::assertSame('', $data['record_path']);
         self::assertSame(
             [['field' => 'record_path', 'value' => 'products', 'reason' => 'path_already_set']],
@@ -787,7 +753,7 @@ final class AiEndpointTest extends TestCase
     {
         $this->configure();
         $id = $this->uploadedFile((string) json_encode([['sku' => 'A1', 'tags' => ['x', 'y']]]));
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer('', ['tags', 'sku']), 'status' => 200]];
+        $this->ai->results = [$this->detectAnswer('', ['tags', 'sku'])];
 
         $data = $this->endpoint()->detectSetup($this->post([
             'type' => 'file', 'config' => ['file_id' => $id, 'file_type' => 'json'],
@@ -798,19 +764,18 @@ final class AiEndpointTest extends TestCase
             [['field' => 'unique_fields', 'value' => 'tags', 'reason' => 'non_scalar_source']],
             $data['dropped'],
         );
-        self::assertStringContainsString('- tags', (string) json_decode(
-            (string) $GLOBALS['wp_test_http_calls'][0]['args']['body'],
-            true,
-        )['messages'][1]['content'], 'the field list still offers it to map from');
+        self::assertStringContainsString(
+            '- tags',
+            (string) $this->ai->generated[0]['user'],
+            'the field list still offers it to map from',
+        );
     }
 
     public function test_detect_setup_maps_a_provider_failure_to_502(): void
     {
         $this->configure();
         $id = $this->uploadedFile((string) json_encode([['sku' => 'A1', 'name' => 'Widget']]));
-        $GLOBALS['wp_test_http_queue'] = [
-            ['body' => json_encode(['error' => ['message' => 'overloaded']]), 'status' => 529],
-        ];
+        $this->ai->results = [new WP_Error('prompt_upstream_server_error', 'overloaded', ['status' => 529])];
 
         $response = $this->endpoint()->detectSetup($this->post([
             'type' => 'file', 'config' => ['file_id' => $id, 'file_type' => 'json'],
@@ -825,8 +790,8 @@ final class AiEndpointTest extends TestCase
     {
         $this->configure();
         $id = $this->uploadedFile((string) json_encode([['sku' => 'A1', 'name' => 'Widget']]));
-        $prose = json_encode(['choices' => [['message' => ['content' => 'I would rather chat.']]]]);
-        $GLOBALS['wp_test_http_queue'] = [['body' => $prose, 'status' => 200], ['body' => $prose, 'status' => 200]];
+        $prose = 'I would rather chat.';
+        $this->ai->results = [$prose, $prose];
 
         $response = $this->endpoint()->detectSetup($this->post([
             'type' => 'file', 'config' => ['file_id' => $id, 'file_type' => 'json'],
@@ -845,14 +810,13 @@ final class AiEndpointTest extends TestCase
             $records[] = ['field_' . $i => 'value'];
         }
         $id = $this->uploadedFile((string) json_encode($records));
-        $GLOBALS['wp_test_http_queue'] = [['body' => $this->detectAnswer(), 'status' => 200]];
+        $this->ai->results = [$this->detectAnswer()];
 
         $this->endpoint()->detectSetup($this->post([
             'type' => 'file', 'config' => ['file_id' => $id, 'file_type' => 'json'],
         ]));
 
-        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][0]['args']['body'], true);
-        $userMessage = $sent['messages'][1]['content'];
+        $userMessage = (string) $this->ai->generated[0]['user'];
         self::assertStringContainsString('- field_' . (SetupDetector::MAX_RECORDS - 1), $userMessage);
         self::assertStringNotContainsString('- field_' . SetupDetector::MAX_RECORDS, $userMessage);
     }
@@ -869,8 +833,8 @@ final class AiEndpointTest extends TestCase
         $this->configure();
         $GLOBALS['wp_test_http_queue'] = [
             ['body' => json_encode([['sku' => 'A1', 'name' => 'Widget']]), 'status' => 200],
-            ['body' => $this->detectAnswer(), 'status' => 200],
         ];
+        $this->ai->results = [$this->detectAnswer()];
 
         $response = $this->endpoint()->detectSetup($this->post([
             'type'   => 'api',
@@ -881,7 +845,8 @@ final class AiEndpointTest extends TestCase
         ]));
 
         self::assertInstanceOf(WP_REST_Response::class, $response);
-        self::assertCount(2, $GLOBALS['wp_test_http_calls']);
+        self::assertCount(1, $GLOBALS['wp_test_http_calls'], 'the source fetch');
+        self::assertCount(1, $this->ai->generated, 'and one prompt');
         self::assertSame('https://api.example.com/products', $GLOBALS['wp_test_http_calls'][0]['url']);
         self::assertSame(
             'Bearer sk-secret-value-12345',
@@ -889,17 +854,11 @@ final class AiEndpointTest extends TestCase
             'the header is real work for the source fetch, so it must reach that request',
         );
 
-        $sent = json_decode((string) $GLOBALS['wp_test_http_calls'][1]['args']['body'], true);
-        $prompt = $sent['messages'][0]['content'] . "\n" . $sent['messages'][1]['content'];
+        $prompt = $this->sent();
         self::assertStringNotContainsString('Authorization', $prompt);
         self::assertStringNotContainsString('Bearer', $prompt);
         self::assertStringNotContainsString('sk-secret-value-12345', $prompt);
-        // The whole serialized request, not just the two message contents: the provider's own API key
-        // legitimately rides in this same request's headers, so this pins the secret out of the body only.
-        self::assertStringNotContainsString(
-            'sk-secret-value-12345',
-            (string) $GLOBALS['wp_test_http_calls'][1]['args']['body'],
-        );
+        self::assertStringNotContainsString('sk-secret-value-12345', (string) json_encode($this->ai->calls));
     }
 
     public function test_routes_require_manage_options(): void

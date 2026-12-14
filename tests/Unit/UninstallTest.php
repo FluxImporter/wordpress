@@ -43,7 +43,9 @@ final class UninstallTest extends TestCase
         ];
         $uploads = sys_get_temp_dir() . '/flux-uninstall-' . bin2hex(random_bytes(4));
         $GLOBALS['wp_test_uploads_base'] = $uploads;
-        foreach (['staged/0123456789abcdef0123456789abcdef', 'staged/.htaccess', 'parts/index.php'] as $file) {
+        $files = ['staged/0123456789abcdef0123456789abcdef', 'staged/.htaccess', 'parts/index.php', 'uploads/web.config'];
+        $files[] = 'uploads/0123456789abcdef0123456789abcdef.csv';
+        foreach ($files as $file) {
             @mkdir(dirname($uploads . '/flux-importer/' . $file), 0700, true);
             file_put_contents($uploads . '/flux-importer/' . $file, 'x');
         }

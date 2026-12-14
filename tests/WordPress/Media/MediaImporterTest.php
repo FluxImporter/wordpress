@@ -7,7 +7,7 @@ namespace FluxImporter\Tests\WordPress\Media;
 use FluxImporter\Jobs\Journal;
 use FluxImporter\Media\MediaImporter;
 use FluxImporter\Security\UrlGuard;
-use FluxImporter\Sources\Url\CurlTransport;
+use FluxImporter\Sources\Url\WpHttpTransport;
 use FluxImporter\Tests\Support\MediaServer;
 use FluxImporter\Tests\WordPress\TestCase;
 
@@ -57,7 +57,7 @@ final class MediaImporterTest extends TestCase
     {
         global $wpdb;
 
-        return new MediaImporter(new UrlGuard($allowPrivate), new CurlTransport(), new Journal($wpdb));
+        return new MediaImporter(new UrlGuard($allowPrivate), new WpHttpTransport(), new Journal($wpdb));
     }
 
     private static function session(MediaImporter $importer, int $jobId = 0, ?int $maxBytes = null): MediaImporter

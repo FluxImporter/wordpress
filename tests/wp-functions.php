@@ -640,14 +640,25 @@ if (! function_exists('wp_handle_upload')) {
         if (! empty($GLOBALS['wp_test_upload_override'])) {
             return $GLOBALS['wp_test_upload_override'];
         }
-        $base = $GLOBALS['wp_test_uploads_base'] ?? sys_get_temp_dir();
-        $dest = $base . '/' . basename($file['name']);
+        // As core: the folder is `upload_dir`'s filtered `path`, the name the `unique_filename_callback` gives.
+        $uploads = apply_filters('upload_dir', wp_upload_dir());
+        $name = basename($file['name']);
+        $callback = $overrides['unique_filename_callback'] ?? null;
+        if (is_callable($callback)) {
+            $ext = pathinfo($name, PATHINFO_EXTENSION);
+            $ext = '' === $ext ? '' : '.' . strtolower($ext);
+            $name = $callback($uploads['path'], $name, $ext);
+        }
+        if (! is_dir($uploads['path'])) {
+            mkdir($uploads['path'], 0755, true);
+        }
+        $dest = $uploads['path'] . '/' . $name;
         if (! @copy($file['tmp_name'], $dest)) {
             return ['error' => 'copy failed'];
         }
         return [
             'file' => $dest,
-            'url'  => 'https://example.test/uploads/' . basename($file['name']),
+            'url'  => $uploads['url'] . '/' . $name,
             'type' => (string) ($file['type'] ?? 'application/octet-stream'),
         ];
     }
@@ -1743,5 +1754,33 @@ if (! function_exists('wp_check_invalid_utf8')) {
         }
 
         return $strip ? (string) mb_convert_encoding($text, 'UTF-8', 'UTF-8') : '';
+    }
+}
+
+// WordPress 7.0's AI Client (`CoreAi`): AI is supported unless a test filters `wp_supports_ai`, and a prompt is the
+// test's `FakePromptBuilder` (`$GLOBALS['wp_test_ai_prompt']`), one that no provider supports when a test sets none.
+if (! function_exists('wp_supports_ai')) {
+    function wp_supports_ai(): bool
+    {
+        return (bool) apply_filters('wp_supports_ai', true);
+    }
+}
+
+if (! function_exists('wp_ai_client_prompt')) {
+    function wp_ai_client_prompt(mixed $prompt = null): object
+    {
+        $builder = $GLOBALS['wp_test_ai_prompt'] ?? new \FluxImporter\Tests\Support\FakePromptBuilder(false);
+        $builder->prompts[] = $prompt;
+        // WordPress reads the default timeout as it makes the builder.
+        $builder->timeout = (float) apply_filters('wp_ai_client_default_request_timeout', 30.0);
+
+        return $builder;
+    }
+}
+
+if (! function_exists('admin_url')) {
+    function admin_url(string $path = '', string $scheme = 'admin'): string
+    {
+        return 'https://example.test/wp-admin/' . ltrim($path, '/');
     }
 }

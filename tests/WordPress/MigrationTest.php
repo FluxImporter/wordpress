@@ -7,6 +7,7 @@ namespace FluxImporter\Tests\WordPress;
 use FluxImporter\Jobs\JobRunner;
 use FluxImporter\Jobs\JobSource;
 use FluxImporter\Plugin;
+use FluxImporter\Settings\SettingsSchema;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\Template;
@@ -204,8 +205,33 @@ final class MigrationTest extends TestCase
         $columns = $wpdb->get_col("SHOW COLUMNS FROM {$sources}"); // phpcs:ignore WordPress.DB
         self::assertContains('pinned_keys', $columns);
         self::assertSame(19, Migrator::SOURCE_PINS_VERSION);
-        self::assertSame(Migrator::SOURCE_PINS_VERSION, FLUX_IMPORTER_DB_VERSION);
         self::assertSame(Migrator::SOURCE_PINS_VERSION, (int) get_option(Migrator::OPTION_NAME));
+    }
+
+    public function test_version_20_removes_the_saved_ai_provider_key_and_model(): void
+    {
+        update_option(SettingsSchema::OPTION_NAME, [
+            'ai'      => ['provider' => 'openai', 'api_key' => 'sk-old', 'model' => 'gpt-x', 'instructions' => 'Be brief'],
+            'general' => ['last_import_columns' => ['post']],
+            'other'   => ['kept' => true],
+        ]);
+        update_option(Migrator::OPTION_NAME, Migrator::SOURCE_PINS_VERSION);
+
+        (new Migrator(Migrator::RETIRED_AI_KEYS_VERSION))->run();
+
+        self::assertSame(20, Migrator::RETIRED_AI_KEYS_VERSION);
+        self::assertSame(Migrator::RETIRED_AI_KEYS_VERSION, FLUX_IMPORTER_DB_VERSION);
+        self::assertSame(
+            [
+                'ai'      => ['instructions' => 'Be brief'],
+                'general' => ['last_import_columns' => ['post']],
+                'other'   => ['kept' => true],
+            ],
+            get_option(SettingsSchema::OPTION_NAME),
+            'only the provider, key and model go',
+        );
+        self::assertSame(Migrator::RETIRED_AI_KEYS_VERSION, (int) get_option(Migrator::OPTION_NAME));
+        delete_option(SettingsSchema::OPTION_NAME);
     }
 
     public function test_v5_importer_rows_become_templates(): void

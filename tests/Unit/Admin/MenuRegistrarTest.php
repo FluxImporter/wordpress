@@ -29,7 +29,7 @@ final class MenuRegistrarTest extends TestCase
         self::assertSame('manage_options', $call['capability']);
         self::assertSame('flux-importer', $call['menu_slug']);
         self::assertSame('dashicons-download', $call['icon_url']);
-        self::assertSame(25, $call['position']);
+        self::assertNull($call['position'], 'no position: WordPress lists the menu after its own items');
         self::assertSame([$main, 'render'], $call['callback']);
     }
 

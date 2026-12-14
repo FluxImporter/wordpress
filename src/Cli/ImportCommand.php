@@ -60,6 +60,14 @@ final class ImportCommand
      * [--dry-run]
      * : Plan every record and write nothing.
      *
+     * The import runs as WP-CLI's `--user`. Importing users needs one who may do it in WordPress: `create_users` for a
+     * new user, `edit_user` for an existing one, `promote_users` to give a role. Without `--user`, each user record
+     * fails and says so.
+     *
+     * ## EXAMPLES
+     *
+     *     wp flux-importer import --template=members.json --file=members.csv --user=admin
+     *
      * @param list<string>          $args
      * @param array<string, string> $assoc
      */

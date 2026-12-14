@@ -97,6 +97,46 @@ final class NetworkUsersTest extends TestCase
         );
     }
 
+    public function test_a_site_admin_creates_users_only_when_the_network_lets_them(): void
+    {
+        $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
+        $admin = $this->siteAdmin();
+        $before = get_site_option('add_new_users');
+        update_site_option('add_new_users', 0);
+        try {
+            wp_set_current_user($admin);
+            self::assertFalse(current_user_can('create_users'));
+            $job = $this->dryRun($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,author\n"));
+            self::assertSame(1, $job['counters']['failed'], (string) wp_json_encode($job));
+            self::assertSame('user_not_allowed', self::rows((int) $job['id'])[0]->errors[0]['code'] ?? null);
+
+            update_site_option('add_new_users', 1);
+            $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,author\n"));
+            self::assertSame(1, $job['counters']['created'], (string) wp_json_encode($job));
+        } finally {
+            update_site_option('add_new_users', $before);
+        }
+    }
+
+    public function test_a_site_admin_never_updates_a_network_account(): void
+    {
+        $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
+        $this->import($templateId, $this->upload("sku,name,role\n{$this->run}-1,Ann,author\n"));
+        $user = get_user_by('login', $this->run . '-1');
+        self::assertInstanceOf(\WP_User::class, $user);
+        wp_set_current_user($this->siteAdmin());
+        self::assertFalse(current_user_can('edit_user', $user->ID), 'editing a network account needs manage_network_users');
+
+        $job = $this->dryRun($templateId, $this->upload("sku,name,role\n{$this->run}-1,Changed,author\n"));
+
+        self::assertSame(1, $job['counters']['failed'], (string) wp_json_encode($job));
+        self::assertSame(
+            'The user running the import can\'t edit this user (edit_user), so the record is not imported',
+            self::rows((int) $job['id'])[0]->errors[0]['message'] ?? null,
+        );
+        self::assertSame('Ann', get_user_meta($user->ID, 'first_name', true));
+    }
+
     public function test_reimport_adds_a_removed_network_user_back_to_the_site(): void
     {
         $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
@@ -303,6 +343,18 @@ final class NetworkUsersTest extends TestCase
                 'role'       => ['type' => 'text', 'from' => 'role'],
             ],
         ];
+    }
+
+    /**
+     * An administrator of the test's site who isn't a super admin.
+     */
+    private function siteAdmin(): int
+    {
+        $id = wpmu_create_user($this->run . '-admin', wp_generate_password(), $this->run . '-admin@example.com');
+        self::assertIsInt($id);
+        add_user_to_blog($this->site, $id, 'administrator');
+
+        return $id;
     }
 
     /**

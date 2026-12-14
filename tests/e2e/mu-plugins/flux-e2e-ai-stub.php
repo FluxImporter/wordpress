@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 /**
  * Plugin Name: FluxImporter e2e AI stub
- * Description: Browser-walk only — answers AI provider requests locally so the walk makes no outbound call.
+ * Description: Browser-walk only — an AI provider for WordPress's AI Client that answers on this machine.
  */
 
-// Copied into wp-content/mu-plugins/ for the browser walk only; never shipped with the
-// plugin. It intercepts requests to the two AI provider hosts and answers 401 locally,
-// echoing back the key the request presented so the walk's redaction assertion is real.
+// Copied into wp-content/mu-plugins/ for the browser walk only; never shipped with the plugin. It registers the
+// suite's stub provider (tests/Support/StubAiProvider.php) with WordPress 7.0's AI Client, so the plugin's prompts go
+// through core's real builder and no request leaves the site. The walk sets its mode through
+// POST /wp-json/flux-e2e/v1/ai {"mode": "off"|"fail"|"map"}: off is not connected (the start), fail is connected and
+// answers every prompt with a 503, map is connected and answers a mapping suggestion.
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -20,96 +22,77 @@ if ( 'production' === wp_get_environment_type() ) {
     return;
 }
 
-add_filter(
-    'pre_http_request',
-    static function ( $preempt, array $parsed_args, string $url ) {
-        $host = wp_parse_url( $url, PHP_URL_HOST );
-        if ( 'api.anthropic.com' !== $host && 'api.openai.com' !== $host ) {
-            return $preempt;
-        }
+const FLUX_E2E_AI_OPTION = 'flux_e2e_ai_mode';
 
-        $headers = is_array( $parsed_args['headers'] ?? null ) ? $parsed_args['headers'] : [];
-        $api_key = '';
-        foreach ( $headers as $name => $value ) {
-            $name = strtolower( (string) $name );
-            if ( 'x-api-key' === $name ) {
-                $api_key = (string) $value;
-            } elseif ( 'authorization' === $name && 0 === stripos( (string) $value, 'Bearer ' ) ) {
-                $api_key = substr( (string) $value, strlen( 'Bearer ' ) );
-            }
+add_action(
+    'plugins_loaded',
+    static function (): void {
+        if ( ! function_exists( 'wp_ai_client_prompt' ) || ! defined( 'FLUX_IMPORTER_PLUGIN_DIR' ) ) {
+            return;
         }
-
-        // The mapping walk's key: answer a mapping suggestion as a model would, once the request is the one EmDash
-        // sends (its system prompt, the JSON schema output, the payload between <import_data> tags).
-        if ( 'sk-ant-e2e-mapping' === $api_key && 'api.anthropic.com' === $host ) {
-            return flux_e2e_ai_mapping_answer( $parsed_args, $headers );
+        $file = FLUX_IMPORTER_PLUGIN_DIR . 'tests/Support/StubAiProvider.php';
+        if ( ! is_readable( $file ) ) {
+            return;
         }
+        require_once $file;
+        $stub = \FluxImporter\Tests\Support\StubAiProvider::class;
+        $stub::register();
+        $stub::$configured = in_array( get_option( FLUX_E2E_AI_OPTION, 'off' ), [ 'fail', 'map' ], true );
+        $stub::$answer     = Closure::fromCallable( 'flux_e2e_ai_answer' );
+    }
+);
 
-        if ( 'api.anthropic.com' === $host ) {
-            $body = wp_json_encode(
-                [
-                    'type'  => 'error',
-                    'error' => [
-                        'type'    => 'authentication_error',
-                        'message' => 'invalid x-api-key: ' . $api_key,
-                    ],
-                ]
-            );
-        } else {
-            $body = wp_json_encode(
-                [
-                    'error' => [
-                        'message' => 'Incorrect API key provided: ' . $api_key,
-                        'type'    => 'invalid_request_error',
-                        'code'    => 'invalid_api_key',
-                    ],
-                ]
-            );
-        }
+add_action(
+    'rest_api_init',
+    static function (): void {
+        register_rest_route(
+            'flux-e2e/v1',
+            '/ai',
+            [
+                'methods'             => 'POST',
+                'permission_callback' => static fn (): bool => current_user_can( 'manage_options' ),
+                'callback'            => static function ( WP_REST_Request $request ) {
+                    $mode = (string) $request->get_param( 'mode' );
+                    if ( ! in_array( $mode, [ 'off', 'fail', 'map' ], true ) ) {
+                        return new WP_Error( 'flux_e2e_mode', 'mode is off, fail or map', [ 'status' => 400 ] );
+                    }
+                    update_option( FLUX_E2E_AI_OPTION, $mode, false );
+                    // Every walk spends several suggestion calls, so a few walks in one hour would reach the
+                    // plugin's limit of 30: connecting starts the hour afresh, for the walk only.
+                    delete_option( 'flux_importer_ai_usage' );
 
-        return [
-            'headers'       => [],
-            'body'          => $body,
-            'response'      => [
-                'code'    => 401,
-                'message' => 'Unauthorized',
-            ],
-            'cookies'       => [],
-            'http_response' => null,
-        ];
-    },
-    10,
-    3
+                    return [ 'mode' => $mode ];
+                },
+            ]
+        );
+    }
 );
 
 /**
- * A Messages API answer to a mapping suggestion: Title from `name`, Order from `price` with a decimal comma its
- * values don't have (dropped), and two targets that were never sent (dropped). A request that isn't EmDash's shape
- * is refused with a 400, so the walk fails.
+ * The provider's answer. In the fail mode, a 503. To a mapping suggestion (the plugin's system instruction, a JSON schema, the sample between
+ * <import_data> tags): Title from `name`, Order from `price` with a decimal comma its values don't have (dropped), and
+ * two targets that were never sent (dropped). To anything else: a short JSON object.
  *
- * @param array<string, mixed>  $parsed_args The request.
- * @param array<string, string> $headers     Its headers.
- * @return array<string, mixed>
+ * @param list<\WordPress\AiClient\Messages\DTO\Message> $prompt The prompt's messages.
+ * @param \WordPress\AiClient\Providers\Models\DTO\ModelConfig $config The model's config.
  */
-function flux_e2e_ai_mapping_answer( array $parsed_args, array $headers ): array {
-    $request = json_decode( (string) ( $parsed_args['body'] ?? '' ), true );
-    $lower   = array_change_key_case( $headers );
-    $user    = (string) ( $request['messages'][0]['content'] ?? '' );
-    $shaped  = is_array( $request )
-        && str_starts_with( (string) ( $request['system'] ?? '' ), 'You map columns of a data feed' )
-        && 'json_schema' === ( $request['output_config']['format']['type'] ?? '' )
-        && str_starts_with( $user, "<import_data>\n" )
-        && '2026-10-21' === ( $lower['anthropic-version'] ?? '' );
-    if ( ! $shaped ) {
-        return [
-            'headers'  => [],
-            'body'     => wp_json_encode( [ 'type' => 'error', 'error' => [ 'message' => 'not the mapping request' ] ] ),
-            'response' => [ 'code' => 400, 'message' => 'Bad Request' ],
-            'cookies'  => [],
-            'http_response' => null,
-        ];
+function flux_e2e_ai_answer( array $prompt, $config ): string {
+    if ( 'map' !== get_option( FLUX_E2E_AI_OPTION, 'off' ) ) {
+        throw new \WordPress\AiClient\Providers\Http\Exception\ServerException( 'The stub provider is down.', 503 );
     }
-    $item  = static fn ( string $field, ?string $from, array $extra = [] ): array => $extra + [
+    $user = '';
+    foreach ( $prompt as $message ) {
+        foreach ( $message->getParts() as $part ) {
+            $user .= (string) $part->getText();
+        }
+    }
+    $mapping = str_starts_with( (string) $config->getSystemInstruction(), 'You map columns of a data feed' )
+        && is_array( $config->getOutputSchema() )
+        && str_starts_with( $user, "<import_data>\n" );
+    if ( ! $mapping ) {
+        return (string) wp_json_encode( [ 'answer' => 'stub' ] );
+    }
+    $item = static fn ( string $field, ?string $from, array $extra = [] ): array => $extra + [
         'field'              => $field,
         'from'               => $from,
         'confidence'         => 'high',
@@ -118,55 +101,27 @@ function flux_e2e_ai_mapping_answer( array $parsed_args, array $headers ): array
         'decimalComma'       => null,
         'portableTextFormat' => null,
     ];
-    $reply = [
-        'key'    => 'sku',
-        'slug'   => null,
-        'fields' => [
-            $item( 'post_title', 'name' ),
-            $item( 'menu_order', 'price', [ 'confidence' => 'low', 'decimalComma' => true ] ),
-            $item( 'post_author', 'sku' ),
-            $item( 'meta:invented', 'price' ),
-        ],
-    ];
-    $message = [
-        'id'          => 'msg_e2e',
-        'type'        => 'message',
-        'role'        => 'assistant',
-        'model'       => (string) ( $request['model'] ?? '' ),
-        'stop_reason' => 'end_turn',
-        'content'     => [ [ 'type' => 'text', 'text' => wp_json_encode( $reply ) ] ],
-        'usage'       => [ 'input_tokens' => 500, 'output_tokens' => 120 ],
-    ];
 
-    return [
-        'headers'       => [ 'content-type' => 'application/json' ],
-        'body'          => wp_json_encode( $message ),
-        'response'      => [ 'code' => 200, 'message' => 'OK' ],
-        'cookies'       => [],
-        'http_response' => null,
-    ];
+    return (string) wp_json_encode(
+        [
+            'key'    => 'sku',
+            'slug'   => null,
+            'fields' => [
+                $item( 'post_title', 'name' ),
+                $item( 'menu_order', 'price', [ 'confidence' => 'low', 'decimalComma' => true ] ),
+                $item( 'post_author', 'sku' ),
+                $item( 'meta:invented', 'price' ),
+            ],
+        ]
+    );
 }
-
-// Every walk spends several suggestion calls (each Map step asks, and the invalid key's 401s count too), so a few walks
-// in one hour reach the plugin's limit of 30 and the mapping step would see "the hourly limit is reached". Saving the
-// mapping walk's key starts the hour afresh, for the walk only.
-add_action(
-    'update_option_flux_importer_settings',
-    static function ( $old_value, $value ): void {
-        if ( is_array( $value ) && 'sk-ant-e2e-mapping' === ( $value['ai']['api_key'] ?? null ) ) {
-            delete_option( 'flux_importer_ai_usage' );
-        }
-    },
-    10,
-    2
-);
 
 add_action(
     'admin_notices',
     static function (): void {
         echo '<div class="notice notice-warning"><p>'
-            . 'FluxImporter e2e AI stub is active: requests to the AI provider hosts are intercepted '
-            . 'locally. Remove wp-content/mu-plugins/flux-e2e-ai-stub.php when the browser walk is done.'
+            . 'FluxImporter e2e AI stub is active: a stub AI provider answers on this machine. '
+            . 'Remove wp-content/mu-plugins/flux-e2e-ai-stub.php when the browser walk is done.'
             . '</p></div>';
     }
 );

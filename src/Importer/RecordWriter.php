@@ -48,10 +48,12 @@ final class RecordWriter
      * `rules.mode` and the plan are the caller's (`RecordPlanner`); terms a taxonomy mapping may create are created
      * here.
      *
-     * An update given `$only` (the mapping names the plan found changed, Ruling 28) sends WordPress only those: an
-     * unchanged `user_pass` is never given to `wp_update_user()` (no password-change email), taxonomies that didn't
-     * change keep their terms, nothing core is saved when no core field changed, and the post fields it doesn't send
-     * keep their stored text through `wp_update_post()` instead of going through kses again.
+     * An update given `$only` (the mapping names the plan found changed, Ruling 28) sends WordPress only those:
+     * taxonomies that didn't change keep their terms, nothing core is saved when no core field changed, and the post
+     * fields it doesn't send keep their stored text through `wp_update_post()` instead of going through kses again. A
+     * `user_pass` is never given to `wp_update_user()`: an import sets a password on a new user only. A user record
+     * the user running the import may not write (`UserPermissions`) fails, and the HTML a feed sends is sanitised
+     * (`ImportedHtml`).
      *
      * @param array<string, string> $fingerprints Mapping name => fingerprint, kept in `Fingerprints::META_KEY`.
      * @param list<string>|null     $only         The mapping names to write to `$existing`; null writes them all.
@@ -156,6 +158,13 @@ final class RecordWriter
         $owner = $t->owner();
         if (null !== $owner && null === $existing) {
             $keys[Migrator::META_OWNER] = $owner;
+        }
+        if ('user' === $entity) {
+            // Checked again as it is written: the user running this step may not be the one the plan ran as.
+            $denied = UserPermissions::failure($existing, $core);
+            if (null !== $denied) {
+                return ImportResult::failed($denied, $warnings);
+            }
         }
         $added = false;
         if (null !== $existing && self::offSite($entity, $existing)) {
@@ -570,6 +579,7 @@ final class RecordWriter
         if (isset($args['post_date_gmt'])) {
             $args['edit_date'] = true;
         }
+        $args = ImportedHtml::postArgs($args);
         if (null === $existing) {
             $args += ['post_title' => '', 'post_content' => '', 'meta_input' => $keys];
             $result = wp_insert_post(wp_slash($args), true);
@@ -636,10 +646,14 @@ final class RecordWriter
         foreach ($core as $name => $value) {
             $args[$name] = null === $value ? '' : self::text($value);
         }
+        if (isset($args['description']) && is_string($args['description'])) {
+            $args['description'] = ImportedHtml::content($args['description']);
+        }
         if (null !== $mapped->slug) {
             $args['user_nicename'] = $mapped->slug;
         }
-        if ('' === ($args['user_pass'] ?? '')) {
+        if ('' === ($args['user_pass'] ?? '') || null !== $existing) {
+            // A password is set only on a new user (WordPress.org review, round 1): an import never changes one.
             unset($args['user_pass']);
         }
         if (null === $existing) {
@@ -677,7 +691,9 @@ final class RecordWriter
         $args = [];
         foreach (['description', 'parent'] as $name) {
             if (array_key_exists($name, $core)) {
-                $args[$name] = 'parent' === $name ? (int) $core[$name] : self::text($core[$name] ?? '');
+                $args[$name] = 'parent' === $name
+                    ? (int) $core[$name]
+                    : ImportedHtml::content(self::text($core[$name] ?? ''));
             }
         }
         if (null !== $mapped->slug) {

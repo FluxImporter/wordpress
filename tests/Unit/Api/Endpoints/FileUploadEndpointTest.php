@@ -31,10 +31,19 @@ final class FileUploadEndpointTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (glob($this->uploadDir . '/*') ?: [] as $f) {
-            @unlink($f);
+        $this->remove($this->uploadDir);
+    }
+
+    private function remove(string $dir): void
+    {
+        foreach (scandir($dir) ?: [] as $name) {
+            if ('.' === $name || '..' === $name) {
+                continue;
+            }
+            $path = $dir . '/' . $name;
+            is_dir($path) ? $this->remove($path) : @unlink($path);
         }
-        @rmdir($this->uploadDir);
+        @rmdir($dir);
     }
 
     /**
@@ -59,6 +68,36 @@ final class FileUploadEndpointTest extends TestCase
         self::assertStringEndsWith('.json', $data['filename']);
         self::assertFileExists($data['path']);
         self::assertGreaterThan(0, $data['id']);
+    }
+
+    public function test_an_upload_goes_in_the_protected_folder_under_a_random_name(): void
+    {
+        $GLOBALS['wp_test_files'] = ['file' => $this->fixtureFile('Records.JSON', '{"a":1}', 'application/json')];
+
+        $data = $this->endpoint->handle(new WP_REST_Request('POST', ''))->get_data()['data'];
+
+        $folder = $this->uploadDir . '/flux-importer/uploads';
+        self::assertSame($folder . '/' . $data['filename'], $data['path']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}\.json$/D', $data['filename']);
+        self::assertSame('{"a":1}', file_get_contents($data['path']));
+        foreach ([$this->uploadDir . '/flux-importer', $folder] as $dir) {
+            self::assertFileExists($dir . '/index.php');
+            self::assertStringContainsString('Require all denied', (string) file_get_contents($dir . '/.htaccess'));
+            self::assertStringContainsString('<deny users="*" />', (string) file_get_contents($dir . '/web.config'));
+        }
+        self::assertSame([], glob($this->uploadDir . '/*.json') ?: [], 'nothing is left in the uploads folder itself');
+        self::assertSame([], $GLOBALS['wp_test_filters']['upload_dir'] ?? [], 'the folder is redirected for this upload only');
+    }
+
+    public function test_two_uploads_of_the_same_file_get_different_names(): void
+    {
+        $names = [];
+        foreach ([1, 2] as $i) {
+            $GLOBALS['wp_test_files'] = ['file' => $this->fixtureFile('records.json', '{"a":1}', 'application/json')];
+            $names[] = $this->endpoint->handle(new WP_REST_Request('POST', ''))->get_data()['data']['filename'];
+        }
+
+        self::assertNotSame($names[0], $names[1]);
     }
 
     public function test_upload_accepts_xlsx_and_json_lines(): void

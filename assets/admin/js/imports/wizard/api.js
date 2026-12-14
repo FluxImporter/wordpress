@@ -197,5 +197,3 @@ export const detectSetup = async ( records, pathIsSet = false ) =>
 			data: { sample_records: records, record_path_set: pathIsSet },
 		} )
 	);
-
-export const aiProviders = async () => unwrap( await call( 'ai/providers' ) );

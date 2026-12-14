@@ -11,6 +11,7 @@ namespace FluxImporter\Jobs;
 use Closure;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\StepBudget;
+use FluxImporter\Importer\UserPermissions;
 use FluxImporter\Media\MediaImporter;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\Template;
@@ -174,6 +175,10 @@ final class Revert
                 'message' => $builtOn . '; it is kept',
             ]]);
         }
+        $denied = 'user' === $entity ? UserPermissions::rollbackProblem($id, true) : null;
+        if (null !== $denied) {
+            return new RecordRow(RecordRow::FAILED, $key, $id, 'delete', [], [$denied]);
+        }
         if ($job['dryRun']) {
             return new RecordRow(RecordRow::PLANNED, $key, $id, 'delete');
         }
@@ -262,6 +267,10 @@ final class Revert
         $key = $row['sourceKey'];
         $entity = $row['entity'];
         $changes = EntitySnapshot::changes($now, $prior, 'post' === $entity && null !== $t->publishedAt());
+        $denied = 'user' === $entity ? UserPermissions::rollbackProblem($id, false) : null;
+        if (null !== $denied) {
+            return new RecordRow(RecordRow::FAILED, $key, $id, $action, $changes, [$denied]);
+        }
         if ($job['dryRun']) {
             return new RecordRow(RecordRow::PLANNED, $key, $id, $action, $changes);
         }
@@ -606,7 +615,9 @@ final class Revert
     private static function deleteEntity(string $entity, int $id): string
     {
         if ('user' === $entity) {
-            require_once ABSPATH . 'wp-admin/includes/user.php';
+            if (! function_exists('wp_delete_user')) {
+                require_once ABSPATH . 'wp-admin/includes/user.php';
+            }
             // On a network `wp_delete_user()` takes the user off the current site only (`wpmu_delete_user()` would
             // delete the account everywhere).
             if (! wp_delete_user($id)) {

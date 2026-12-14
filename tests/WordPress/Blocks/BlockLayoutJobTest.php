@@ -268,8 +268,10 @@ final class BlockLayoutJobTest extends TestCase
             $tags->next_tag(['tag_name' => 'img']);
             $alts[$key] = [parse_blocks($content)[0]['attrs']['alt'] ?? null, $tags->get_attribute('alt')];
         }
-        self::assertSame(['Black & Decker', 'Black & Decker'], $alts['CK1'], 'an administrator\'s import');
-        self::assertSame(['Black &amp; Decker', 'Black & Decker'], $alts['CK2'], 'kses encodes the comment attribute');
+        // kses runs on every import (WordPress.org review), an administrator's too: it encodes the comment attribute,
+        // and the image's alt still reads right.
+        self::assertSame(['Black &amp; Decker', 'Black & Decker'], $alts['CK1'], 'an administrator\'s import');
+        self::assertSame(['Black &amp; Decker', 'Black & Decker'], $alts['CK2'], 'an author\'s import');
     }
 
     public function test_layout_fields_are_protected_and_rolled_back_like_any_field(): void

@@ -20,7 +20,7 @@ export function ResetDialog( { onConfirm, onCancel } ) {
 		>
 			<p>
 				{ __(
-					'Every setting goes back to its default and a saved AI API key is removed. Imports, templates and logs are not affected.',
+					'Every setting goes back to its default. Imports, templates and logs are not affected.',
 					'flux-importer'
 				) }
 			</p>

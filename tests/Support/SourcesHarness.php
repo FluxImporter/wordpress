@@ -144,7 +144,8 @@ final class SourcesHarness
         $found = glob($this->dir . '/flux-importer/' . $dir . '/*') ?: [];
         $names = array_map('basename', $found);
 
-        return array_values(array_filter($names, static fn (string $n): bool => 'index.php' !== $n));
+        // The folder's guard files (`PrivateFolder`) aren't staged files.
+        return array_values(array_filter($names, static fn (string $n): bool => ! in_array($n, ['index.php', 'web.config'], true)));
     }
 
     private static function remove(string $path): void

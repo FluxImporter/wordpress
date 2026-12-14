@@ -69,10 +69,12 @@ final class RepairTest extends TestCase
         $this->cleanup[] = $this->commitForChildren($prefix);
         $id = $this->committedJob($prefix, 3, self::usersTemplate());
 
-        // The process dies when WordPress announces the second user: after the insert and its meta.
+        // The process dies when WordPress announces the second user: after the insert and its meta. It runs as the
+        // administrator, as a job's step does in the background (RunnerJobs), since importing users takes their
+        // capabilities.
         $out = self::child(sprintf(
             '$n = 0; add_action("user_register", function () use (&$n) { if (2 === ++$n) { echo "killed"; exit(1); } });'
-            . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            . ' wp_set_current_user(1); \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
         self::assertStringEndsWith('killed', $out);
@@ -97,7 +99,7 @@ final class RepairTest extends TestCase
         // The process dies after the user row is inserted and before any of its meta is.
         $out = self::child(sprintf(
             'add_filter("insert_custom_user_meta", function ($meta, $user, $update) { if (! $update && str_ends_with($user->user_login, "-2")) { echo "killed"; exit(1); } return $meta; }, 10, 3);'
-            . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            . ' wp_set_current_user(1); \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
         self::assertStringEndsWith('killed', $out);
@@ -182,7 +184,7 @@ final class RepairTest extends TestCase
         // The process dies inside wp_insert_user(), before it looked the login up: nothing was inserted.
         $out = self::child(sprintf(
             'add_filter("pre_user_login", function ($login) { echo "killed"; exit(1); });'
-            . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            . ' wp_set_current_user(1); \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
         self::assertStringEndsWith('killed', $out);
@@ -210,7 +212,7 @@ final class RepairTest extends TestCase
         // Killed before the insert; the job then sits while someone signs up with the feed's login an hour later.
         $out = self::child(sprintf(
             'add_filter("pre_user_login", function ($login) { echo "killed"; exit(1); });'
-            . ' \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
+            . ' wp_set_current_user(1); \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class)->step(%d);',
             $id,
         ));
         self::assertStringEndsWith('killed', $out);

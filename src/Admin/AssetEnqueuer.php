@@ -8,8 +8,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Admin;
 
+use FluxImporter\Ai\CoreAi;
 use FluxImporter\Api\BaseEndpoint;
-use FluxImporter\Settings\SettingsStore;
 
 final class AssetEnqueuer
 {
@@ -69,9 +69,9 @@ final class AssetEnqueuer
     public function __construct(
         private readonly string $buildDir,
         private readonly string $buildUrl,
-        private readonly SettingsStore $settings,
         private readonly string $themeUrl = '',
-        private readonly string $themeVersion = ''
+        private readonly string $themeVersion = '',
+        private readonly ?CoreAi $ai = null
     ) {
     }
 
@@ -135,7 +135,9 @@ final class AssetEnqueuer
             // Core's wp-api-fetch already carries the REST root and nonce; the Imports home and the wizard read
             // only what the server alone knows (Task 15).
             wp_localize_script($entryHandle, self::IMPORTS_VAR, [
-                'aiConfigured'   => $this->settings->aiConfigured(),
+                // WordPress's AI Client with a connected provider (WordPress 7.0 and later); the AI buttons hide
+                // without it.
+                'aiConfigured'   => $this->aiStatus()['available'],
                 'maxUploadBytes' => (int) wp_max_upload_size(),
                 // With EMPTY_TRASH_DAYS 0, trashing a post deletes it for good.
                 'trashOn'        => ! defined('EMPTY_TRASH_DAYS') || 0 !== (int) EMPTY_TRASH_DAYS,
@@ -144,14 +146,27 @@ final class AssetEnqueuer
             return;
         }
 
+        $ai = $this->aiStatus();
         wp_localize_script($entryHandle, self::LOCALIZE_VAR, [
             'restUrl'   => rest_url(BaseEndpoint::NAMESPACE . '/'),
             'restNonce' => wp_create_nonce('wp_rest'),
             'isDev'     => defined('WP_DEBUG') && WP_DEBUG,
-            'aiConfigured' => $this->settings->aiConfigured(),
+            'aiConfigured' => $ai['available'],
+            'ai'        => $ai,
+            'connectorsUrl' => admin_url('options-connectors.php'),
             // WordPress Task 31: the post types whose lists can show a Last import column.
             'postTypes' => self::listedPostTypes(),
         ]);
+    }
+
+    /**
+     * Whether WordPress's AI Client can be used, and why not (`CoreAi::status()`).
+     *
+     * @return array{available: bool, reason: string|null, message: string|null}
+     */
+    private function aiStatus(): array
+    {
+        return ($this->ai ?? new CoreAi())->status();
     }
 
     /**

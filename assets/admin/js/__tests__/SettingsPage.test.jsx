@@ -7,14 +7,6 @@ jest.mock( '../settings/hooks/useSettings.js', () => {
 		useSettings: jest.fn(),
 	};
 } );
-jest.mock( '../shared/useAiProviders.js', () => ( {
-	__esModule: true,
-	useAiProviders: jest.fn(),
-} ) );
-jest.mock( '../shared/useTestAiConnection.js', () => ( {
-	__esModule: true,
-	useTestAiConnection: jest.fn(),
-} ) );
 
 import {
 	act,
@@ -26,8 +18,6 @@ import {
 } from '@testing-library/react';
 import { SettingsPage } from '../settings/SettingsPage.jsx';
 import { SETTINGS_PHASES, useSettings } from '../settings/hooks/useSettings.js';
-import { useAiProviders } from '../shared/useAiProviders.js';
-import { useTestAiConnection } from '../shared/useTestAiConnection.js';
 
 const VALUES = {
 	general: { chunk_size: 50 },
@@ -58,16 +48,16 @@ async function renderPage() {
 	return view;
 }
 
-// General offers no text field since the chunk size went (Task 24d): the AI tab's Model is the
-// field these tests edit.
+// General offers no text field since the chunk size went (Task 24d): the AI tab's Instructions is
+// the field these tests edit (shown while WordPress's AI Client is there).
 async function editModel( value ) {
-	if ( ! screen.queryByLabelText( 'Model' ) ) {
+	if ( ! screen.queryByLabelText( 'Instructions' ) ) {
 		await act( async () => {
 			fireEvent.click( screen.getByRole( 'tab', { name: 'AI' } ) );
 		} );
 	}
 	await act( async () => {
-		fireEvent.change( screen.getByLabelText( 'Model' ), {
+		fireEvent.change( screen.getByLabelText( 'Instructions' ), {
 			target: { value },
 		} );
 	} );
@@ -87,20 +77,13 @@ async function openAdvanced() {
 describe( 'SettingsPage', () => {
 	beforeEach( () => {
 		useSettings.mockReset();
-		useAiProviders.mockReturnValue( {
-			providers: [],
-			configured: false,
-			provider: '',
-			isLoading: false,
-			error: null,
-		} );
-		useTestAiConnection.mockReturnValue( {
-			test: jest.fn().mockResolvedValue( null ),
-			isTesting: false,
-			result: null,
-			error: null,
-			reset: jest.fn(),
-		} );
+		window.fluxImporterMain = {
+			ai: { available: true, reason: null, message: null },
+		};
+	} );
+
+	afterEach( () => {
+		delete window.fluxImporterMain;
 	} );
 
 	it( 'shows a loading state', async () => {
@@ -139,7 +122,7 @@ describe( 'SettingsPage', () => {
 		expect( save ).not.toBeDisabled();
 	} );
 
-	it( 'shows the AI tab with the provider select', async () => {
+	it( 'shows the AI tab with no provider, key or model of its own', async () => {
 		mockHook();
 		await renderPage();
 
@@ -149,7 +132,9 @@ describe( 'SettingsPage', () => {
 			fireEvent.click( screen.getByRole( 'tab', { name: 'AI' } ) );
 		} );
 
-		expect( screen.getByLabelText( 'Provider' ) ).toBeInTheDocument();
+		expect( screen.getByLabelText( 'Instructions' ) ).toBeInTheDocument();
+		expect( screen.queryByLabelText( 'Provider' ) ).not.toBeInTheDocument();
+		expect( screen.queryByLabelText( 'Model' ) ).not.toBeInTheDocument();
 	} );
 
 	it( 'saves only what changed and confirms', async () => {
@@ -164,7 +149,7 @@ describe( 'SettingsPage', () => {
 		} );
 
 		expect( hook.save ).toHaveBeenCalledWith( {
-			ai: { model: 'gpt-test' },
+			ai: { instructions: 'gpt-test' },
 		} );
 		expect(
 			screen.getAllByText( 'Settings saved.' ).length
@@ -177,7 +162,7 @@ describe( 'SettingsPage', () => {
 				code: 'validation_failed',
 				message: 'Settings are not valid',
 				status: 422,
-				data: { errors: { 'ai.model': 'range' } },
+				data: { errors: { 'ai.instructions': 'range' } },
 			} ),
 		} );
 		await renderPage();
@@ -231,12 +216,14 @@ describe( 'SettingsPage', () => {
 
 		// The save resolved, so the hook has adopted the server's envelope and the
 		// page renders again with it. That render is what the draft must follow.
-		mockHook( { values: { ...VALUES, ai: { model: 'gpt-test' } } } );
+		mockHook( { values: { ...VALUES, ai: { instructions: 'gpt-test' } } } );
 		await act( async () => {
 			view.rerender( <SettingsPage /> );
 		} );
 
-		expect( screen.getByLabelText( 'Model' ) ).toHaveValue( 'gpt-test' );
+		expect( screen.getByLabelText( 'Instructions' ) ).toHaveValue(
+			'gpt-test'
+		);
 		expect(
 			screen.getByRole( 'button', { name: 'Save settings' } )
 		).toBeDisabled();
@@ -265,7 +252,7 @@ describe( 'SettingsPage', () => {
 				code: 'validation_failed',
 				message: 'Settings are not valid',
 				status: 422,
-				data: { errors: { 'ai.model': 'range' } },
+				data: { errors: { 'ai.instructions': 'range' } },
 			} ),
 		} );
 		await renderPage();
@@ -314,23 +301,27 @@ describe( 'SettingsPage', () => {
 		).toBeGreaterThan( 0 );
 	} );
 
-	it( 'clears a saved API key through the AI tab', async () => {
-		const hook = mockHook( { secrets: { 'ai.api_key': true } } );
+	it( 'shows the AI status from the server on the AI tab', async () => {
+		window.fluxImporterMain = {
+			ai: {
+				available: false,
+				reason: 'no_provider',
+				message:
+					'Connect an AI provider under Settings → Connectors to use AI suggestions.',
+			},
+			connectorsUrl: '/wp-admin/options-connectors.php',
+		};
+		mockHook();
 		await renderPage();
 		await act( async () => {
 			fireEvent.click( screen.getByRole( 'tab', { name: 'AI' } ) );
 		} );
 
-		fireEvent.click(
-			screen.getByRole( 'button', { name: 'Clear saved API key' } )
-		);
-		await act( async () => {
-			fireEvent.click(
-				screen.getByRole( 'button', { name: 'Save settings' } )
-			);
-		} );
-
-		expect( hook.save ).toHaveBeenCalledWith( { ai: { api_key: '' } } );
+		expect(
+			screen.getAllByText( /Connect an AI provider under Settings/ )[ 0 ]
+		).toBeInTheDocument();
+		expect( screen.queryByLabelText( 'API key' ) ).not.toBeInTheDocument();
+		delete window.fluxImporterMain;
 	} );
 
 	it( 'shows no Redis queue on the Advanced tab', async () => {

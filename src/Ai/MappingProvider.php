@@ -5,17 +5,13 @@ declare(strict_types=1);
 namespace FluxImporter\Ai;
 
 use stdClass;
+use Throwable;
 use WP_Error;
 
 /**
- * The mapping-suggestion call, as EmDash makes it (`plugin/ai/anthropic.ts`, `openai-compatible.ts`, `provider.ts`):
- * one request, no retry, no redirect, a response of at most 256 KiB, structured output against the reply schema. The
- * key goes only in the provider's auth header. Nothing the provider says is kept but the reply it was asked for: a
- * failure is a code.
- *
- * Anthropic gets the body EmDash's pinned SDK sends (the effort and the refusal fallback only on the default model),
- * authenticated as every Anthropic call is (`AnthropicAuth`: `x-api-key`, `anthropic-version: 2026-10-21`; EmDash's SDK
- * sends the key as `Authorization: Bearer`, Ruling 63). OpenAI gets Chat Completions with a strict JSON schema.
+ * The mapping-suggestion call, made through WordPress's AI Client (`CoreAi`): one prompt with the system instruction,
+ * a JSON answer against the reply schema, no retry. Which provider and model answer is the site's choice (Settings →
+ * Connectors). Nothing the provider says is kept but the reply it was asked for: a failure is a code.
  *
  * @phpstan-import-type Ready from MappingProviderInterface
  * @phpstan-import-type Request from MappingProviderInterface
@@ -24,13 +20,13 @@ use WP_Error;
 final class MappingProvider implements MappingProviderInterface
 {
     public const MAX_TOKENS = 16000;
+
+    /** The longest answer read. */
     public const RESPONSE_MAX_BYTES = 262144;
 
-    /** EmDash `FALLBACK_BETA`: the refusal fallback, sent for the default model only. */
-    public const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
-
-    /** The Chat Completions schema name EmDash sends. */
-    public const SCHEMA_NAME = 'fluximporter_mapping';
+    public function __construct(private readonly CoreAi $ai)
+    {
+    }
 
     /** EmDash `aiTimeoutMs`: 20 s, plus 0.6 s for each field sent, at most 90 s. */
     public static function timeoutMs(int $fieldsSent): int
@@ -38,7 +34,7 @@ final class MappingProvider implements MappingProviderInterface
         return min(90000, 20000 + 600 * $fieldsSent);
     }
 
-    /** EmDash `codeForStatus`. */
+    /** The code for a provider's HTTP status (EmDash `codeForStatus`). */
     public static function codeForStatus(int $status): string
     {
         return match (true) {
@@ -51,190 +47,65 @@ final class MappingProvider implements MappingProviderInterface
         };
     }
 
-    /** EmDash `tokenField`: OpenAI's own API takes `max_completion_tokens`, other servers `max_tokens`. */
-    public static function tokenField(string $baseUrl): string
-    {
-        $host = wp_parse_url($baseUrl, PHP_URL_HOST);
-
-        return 'api.openai.com' === $host ? 'max_completion_tokens' : 'max_tokens';
-    }
-
-    /**
-     * EmDash `anthropicParams`, with `betas` sent as the `anthropic-beta` header, as the SDK sends it.
-     *
-     * @param  string  $model   The model asked.
-     * @param  Request $request The request.
-     * @return array{body: array<string, mixed>, betas: list<string>}
-     */
-    public static function anthropicParams(string $model, array $request): array
-    {
-        $own = AiSettings::DEFAULT_MODEL === $model;
-        $format = ['format' => ['type' => 'json_schema', 'schema' => $request['schema']]];
-        $body = [
-            'model' => $model,
-            'max_tokens' => self::MAX_TOKENS,
-            'system' => $request['system'],
-            'messages' => [['role' => 'user', 'content' => $request['user']]],
-            'output_config' => $own ? $format + ['effort' => 'low'] : $format,
-        ];
-        if ($own) {
-            $body['fallbacks'] = 'default';
-        }
-
-        return ['body' => $body, 'betas' => $own ? [self::FALLBACK_BETA] : []];
-    }
-
     public function call(array $ai, array $request): array
     {
-        $anthropic = 'anthropic' === $ai['provider'];
-        $headers = ['Accept' => 'application/json', 'Content-Type' => 'application/json'];
-        if ($anthropic) {
-            $params = self::anthropicParams($ai['model'], $request);
-            $headers += AnthropicAuth::headers($ai['key']);
-            if ([] !== $params['betas']) {
-                $headers['anthropic-beta'] = implode(',', $params['betas']);
-            }
-            $url = $ai['baseUrl'] . '/messages';
-            $body = $params['body'];
-        } else {
-            $headers['Authorization'] = 'Bearer ' . $ai['key'];
-            $url = $ai['baseUrl'] . '/chat/completions';
-            $body = [
-                'model' => $ai['model'],
-                'messages' => [
-                    ['role' => 'system', 'content' => $request['system']],
-                    ['role' => 'user', 'content' => $request['user']],
-                ],
-                'response_format' => [
-                    'type' => 'json_schema',
-                    'json_schema' => ['name' => self::SCHEMA_NAME, 'strict' => true, 'schema' => $request['schema']],
-                ],
-                self::tokenField($ai['baseUrl']) => self::MAX_TOKENS,
-            ];
+        unset($ai);
+        try {
+            $result = $this->ai->prompt($request['user'], $request['timeoutMs'] / 1000)
+                ->using_system_instruction($request['system'])
+                ->using_max_tokens(self::MAX_TOKENS)
+                ->as_json_response($request['schema'])
+                ->generate_text_result();
+        } catch (Throwable) {
+            return ['ok' => false, 'code' => 'ai_provider_error'];
+        }
+        if ($result instanceof WP_Error) {
+            return ['ok' => false, 'code' => self::errorCode($result)];
         }
 
-        $response = wp_remote_request($url, [
-            'method' => 'POST',
-            'headers' => $headers,
-            'body' => (string) wp_json_encode($body),
-            'timeout' => $request['timeoutMs'] / 1000,
-            'redirection' => 0,
-            'limit_response_size' => self::RESPONSE_MAX_BYTES + 1,
-        ]);
-        if ($response instanceof WP_Error) {
-            return ['ok' => false, 'code' => self::transportCode($response)];
-        }
-        $status = (int) wp_remote_retrieve_response_code($response);
-        if ($status < 200 || $status > 299) {
-            return ['ok' => false, 'code' => self::codeForStatus($status), 'status' => $status];
-        }
-        $text = (string) wp_remote_retrieve_body($response);
-        if (strlen($text) > self::RESPONSE_MAX_BYTES) {
-            return ['ok' => false, 'code' => 'ai_invalid_output', 'status' => $status];
-        }
-        $decoded = self::decode($text);
-        if (! $decoded['ok']) {
-            return ['ok' => false, 'code' => 'ai_invalid_output', 'status' => $status];
-        }
-
-        return $anthropic
-            ? self::readMessage($decoded['value'])
-            : self::readCompletion($decoded['value'], $ai['model'], $status);
+        return self::read($result);
     }
 
     /**
-     * EmDash `readMessage`: `stop_reason` first; after a fallback block only the text that follows it.
+     * The outcome of a result from the AI Client (`GenerativeAiResult`): its finish reason first, then its text as
+     * a JSON object.
      *
+     * @param  \WordPress\AiClient\Results\DTO\GenerativeAiResult $result
      * @return Outcome
      */
-    public static function readMessage(mixed $message): array
+    public static function read(object $result): array
     {
         $fail = static fn (string $code): array => ['ok' => false, 'code' => $code, 'status' => 200];
-        if (! $message instanceof stdClass) {
-            return $fail('ai_invalid_output');
-        }
-        $stop = $message->stop_reason ?? null;
-        if ('refusal' === $stop) {
-            return $fail('ai_refused');
-        }
-        if ('max_tokens' === $stop || 'model_context_window_exceeded' === $stop) {
-            return $fail('ai_truncated');
-        }
-        if ('end_turn' !== $stop) {
-            return $fail('ai_invalid_output');
-        }
-        $blocks = $message->content ?? null;
-        if (! is_array($blocks)) {
-            return $fail('ai_invalid_output');
-        }
-        $last = -1;
-        foreach ($blocks as $i => $block) {
-            if ($block instanceof stdClass && 'fallback' === ($block->type ?? null)) {
-                $last = $i;
+        try {
+            $candidates = $result->getCandidates();
+            $finish = isset($candidates[0]) ? (string) $candidates[0]->getFinishReason() : '';
+            if ('content_filter' === $finish) {
+                return $fail('ai_refused');
             }
-        }
-        $text = '';
-        foreach (array_slice($blocks, $last + 1) as $block) {
-            if ($block instanceof stdClass && 'text' === ($block->type ?? null) && is_string($block->text ?? null)) {
-                $text .= $block->text;
+            if ('length' === $finish) {
+                return $fail('ai_truncated');
             }
-        }
-        $decoded = self::decode($text);
-        if (! $decoded['ok']) {
+            $text = $result->toText();
+        } catch (Throwable) {
             return $fail('ai_invalid_output');
         }
-        $usage = $message->usage ?? null;
-        $usage = $usage instanceof stdClass ? $usage : new stdClass();
-        $model = $message->model ?? null;
+        if (strlen($text) > self::RESPONSE_MAX_BYTES) {
+            return $fail('ai_invalid_output');
+        }
+        $decoded = self::decode(trim($text));
+        if (! $decoded['ok'] || ! $decoded['value'] instanceof stdClass) {
+            return $fail('ai_invalid_output');
+        }
+        try {
+            $model = (string) $result->getModelMetadata()->getId();
+            $usage = $result->getTokenUsage();
+            $counts = self::usageOf($usage->getPromptTokens(), $usage->getCompletionTokens());
+        } catch (Throwable) {
+            $model = '';
+            $counts = [];
+        }
 
-        return [
-            'ok' => true,
-            'value' => $decoded['value'],
-            'model' => is_string($model) ? $model : '',
-            'status' => 200,
-        ] + self::usageOf($usage->input_tokens ?? null, $usage->output_tokens ?? null);
-    }
-
-    /**
-     * EmDash `readCompletion`: the envelope checked, nothing repaired.
-     *
-     * @return Outcome
-     */
-    public static function readCompletion(mixed $body, string $model, int $status): array
-    {
-        $fail = static fn (string $code): array => ['ok' => false, 'code' => $code, 'status' => $status];
-        $choices = $body instanceof stdClass ? ($body->choices ?? null) : null;
-        if (! is_array($choices) || [] === $choices) {
-            return $fail('ai_invalid_output');
-        }
-        foreach ($choices as $choice) {
-            if (! self::isChoice($choice)) {
-                return $fail('ai_invalid_output');
-            }
-        }
-        /** @var stdClass $choice */
-        $choice = $choices[0];
-        /** @var stdClass $message */
-        $message = $choice->message;
-        $refusal = $message->refusal ?? null;
-        if ((is_string($refusal) && '' !== $refusal) || 'content_filter' === $choice->finish_reason) {
-            return $fail('ai_refused');
-        }
-        if ('length' === $choice->finish_reason) {
-            return $fail('ai_truncated');
-        }
-        if (! is_string($message->content)) {
-            return $fail('ai_invalid_output');
-        }
-        $decoded = self::decode($message->content);
-        if (! $decoded['ok']) {
-            return $fail('ai_invalid_output');
-        }
-        $usage = $body->usage ?? null;
-        $usage = $usage instanceof stdClass ? $usage : new stdClass();
-
-        return ['ok' => true, 'value' => $decoded['value'], 'model' => $model, 'status' => $status]
-            + self::usageOf($usage->prompt_tokens ?? null, $usage->completion_tokens ?? null);
+        return ['ok' => true, 'value' => $decoded['value'], 'model' => $model, 'status' => 200] + $counts;
     }
 
     /**
@@ -250,45 +121,47 @@ final class MappingProvider implements MappingProviderInterface
     }
 
     /**
-     * Token counts, kept only when both are safe non-negative integers.
+     * The code for an AI Client error. Its message is never kept: a provider's error text may echo what it was sent.
+     */
+    public static function errorCode(WP_Error $error): string
+    {
+        $code = (string) $error->get_error_code();
+        if ('prompt_prevented' === $code) {
+            return 'ai_not_configured';
+        }
+        if ('prompt_token_limit_reached' === $code) {
+            return 'ai_truncated';
+        }
+        $data = $error->get_error_data();
+        $status = is_array($data) && is_numeric($data['status'] ?? null) ? (int) $data['status'] : 0;
+        $message = strtolower($error->get_error_message());
+        if ('prompt_network_error' === $code) {
+            return str_contains($message, 'timed out') || str_contains($message, 'curl error 28')
+                ? 'ai_timeout'
+                : 'ai_provider_error';
+        }
+        if ('prompt_client_error' === $code || 'prompt_upstream_server_error' === $code) {
+            return self::codeForStatus($status);
+        }
+        if ('prompt_invalid_argument' === $code || 'prompt_builder_error' === $code) {
+            // No model the connected providers offer can answer this prompt (`as_json_response()` included).
+            return str_contains($message, 'no models found') ? 'ai_not_configured' : 'ai_provider_rejected';
+        }
+
+        return 'ai_provider_error';
+    }
+
+    /**
+     * Token counts, kept only when both are non-negative integers.
      *
      * @return array{usage?: array{input: int, output: int}}
      */
     private static function usageOf(mixed $input, mixed $output): array
     {
-        $count = static fn (mixed $n): bool => (is_int($n) && $n >= 0 && $n <= 9007199254740991)
-            || (is_float($n) && $n >= 0 && $n <= 9007199254740991 && floor($n) === $n);
-        if (! $count($input) || ! $count($output)) {
+        if (! is_int($input) || ! is_int($output) || $input < 0 || $output < 0) {
             return [];
         }
 
-        return ['usage' => ['input' => (int) $input, 'output' => (int) $output]];
-    }
-
-    /** A choice as EmDash's envelope reads it: `message.content` text or null, `finish_reason` text or null. */
-    private static function isChoice(mixed $choice): bool
-    {
-        if (! $choice instanceof stdClass || ! property_exists($choice, 'finish_reason')) {
-            return false;
-        }
-        $message = $choice->message ?? null;
-        if (! $message instanceof stdClass || ! property_exists($message, 'content')) {
-            return false;
-        }
-        $refusal = property_exists($message, 'refusal') ? $message->refusal : null;
-
-        return (null === $message->content || is_string($message->content))
-            && (null === $refusal || is_string($refusal))
-            && (null === $choice->finish_reason || is_string($choice->finish_reason));
-    }
-
-    /** A transport failure: a timeout, or the provider unreachable. The error's own text is never kept. */
-    private static function transportCode(WP_Error $error): string
-    {
-        $message = strtolower($error->get_error_message());
-
-        return str_contains($message, 'timed out') || str_contains($message, 'curl error 28')
-            ? 'ai_timeout'
-            : 'ai_provider_error';
+        return ['usage' => ['input' => $input, 'output' => $output]];
     }
 }

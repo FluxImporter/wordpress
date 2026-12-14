@@ -14,7 +14,7 @@ final class SettingsSchemaTest extends TestCase
         self::assertSame([
             'general'        => ['chunk_size' => 50, 'last_import_columns' => []],
             'queue'          => ['redis_host' => '', 'redis_port' => 6379, 'redis_password' => ''],
-            'ai'             => ['provider' => '', 'api_key' => '', 'model' => '', 'instructions' => ''],
+            'ai'             => ['instructions' => ''],
             // Task 19 fix round 1 (Ruling 64): agent access is off until an administrator turns it on.
             'agent'          => ['enabled' => false],
         ], (new SettingsSchema())->defaults());
@@ -42,21 +42,20 @@ final class SettingsSchemaTest extends TestCase
         self::assertSame(255, $schema->field('queue.redis_password')['max_length']);
     }
 
-    public function test_the_redis_password_and_the_ai_key_are_secret(): void
+    public function test_only_the_redis_password_is_secret(): void
     {
-        self::assertSame(['queue.redis_password', 'ai.api_key'], (new SettingsSchema())->secretKeys());
+        self::assertSame(['queue.redis_password'], (new SettingsSchema())->secretKeys());
     }
 
     public function test_ai_fields(): void
     {
         $schema = new SettingsSchema();
 
-        self::assertSame('enum', $schema->field('ai.provider')['type']);
-        self::assertSame(['', 'openai', 'anthropic'], $schema->field('ai.provider')['values']);
-        self::assertTrue($schema->field('ai.api_key')['secret']);
-        self::assertSame(512, $schema->field('ai.api_key')['max_length']);
-        self::assertSame('FLUXIMPORTER_AI_API_KEY', $schema->field('ai.api_key')['constant']);
-        self::assertSame(128, $schema->field('ai.model')['max_length']);
+        // WordPress.org review, round 1: the AI goes through WordPress's AI Client, so no provider, key or model.
+        foreach (SettingsSchema::RETIRED as $key) {
+            self::assertFalse($schema->has($key), $key);
+        }
+        self::assertSame(['ai.provider', 'ai.api_key', 'ai.model'], SettingsSchema::RETIRED);
         self::assertSame('text', $schema->field('ai.instructions')['type']);
         self::assertSame(4000, $schema->field('ai.instructions')['max_length']);
     }

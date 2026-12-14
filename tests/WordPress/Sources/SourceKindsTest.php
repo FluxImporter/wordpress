@@ -15,8 +15,8 @@ use FluxImporter\Sources\Provider\FetchStepInput;
 use FluxImporter\Sources\Provider\FetchStepResult;
 use FluxImporter\Sources\Provider\ProviderRegistry;
 use FluxImporter\Sources\Provider\SourceProviderInterface;
-use FluxImporter\Sources\Url\CurlTransport;
 use FluxImporter\Sources\Url\UrlProvider;
+use FluxImporter\Sources\Url\WpHttpTransport;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Template\TemplateValidator;
 use FluxImporter\Tests\WordPress\TestCase;
@@ -108,7 +108,7 @@ final class SourceKindsTest extends TestCase
         $c = Plugin::getInstance()->container();
         $endpoint = new SourcesEndpoint(
             $c->get(SourceRepository::class),
-            ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new CurlTransport())),
+            ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new WpHttpTransport())),
             $c->get(CredentialStore::class),
             $c->get(FetchRunner::class),
             $c->get(ScheduleRepository::class),
@@ -154,7 +154,7 @@ final class SourceKindsTest extends TestCase
         $c = Plugin::getInstance()->container();
         $endpoint = new SourcesEndpoint(
             $c->get(SourceRepository::class),
-            ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new CurlTransport())),
+            ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new WpHttpTransport())),
             $c->get(CredentialStore::class),
             $c->get(FetchRunner::class),
             $c->get(ScheduleRepository::class),

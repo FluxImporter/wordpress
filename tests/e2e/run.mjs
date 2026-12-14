@@ -23,17 +23,16 @@ const ADMIN = `${ BASE }/wp-admin`;
 const USER = process.env.WP_USER || 'e2ebot';
 const PASS = process.env.WP_PASS || 'E2eBot!Pass123';
 
-// This walk overwrites the shared flux_importer_settings option: it sets ai.provider
-// to none while probing the AI tab, saves an invalid ai.api_key, and resets the whole
-// option at the end — taking the predecessor plugin's real settings with it unless
-// they were snapshotted first. Refuse to run blind.
+// This walk overwrites the shared flux_importer_settings option: it saves AI instructions
+// and settings, and resets the whole option at the end — taking the predecessor plugin's
+// real settings with it unless they were snapshotted first. Refuse to run blind.
 if ( '1' !== process.env.FLUX_E2E_ACK_SETTINGS_RESET ) {
 	// eslint-disable-next-line no-console
 	console.error(
 		[
 			'',
 			'Refusing to run: this walk overwrites the shared flux_importer_settings option',
-			'(ai.provider, ai.api_key, and a full reset at the end), which would discard the',
+			'(AI instructions, and a full reset at the end), which would discard the',
 			"predecessor plugin's real settings stored under the same option.",
 			'',
 			'Snapshot the option first — see .claude/skills/importer-e2e/SKILL.md (Setup) —',
@@ -141,6 +140,31 @@ async function rest( method, route, body ) {
 	);
 }
 
+// Sets the walk's stub AI provider (tests/e2e/mu-plugins/flux-e2e-ai-stub.php), which answers through WordPress
+// 7.0's AI Client on the site itself: 'off' (not connected), 'fail' (connected, answers 503) or 'map' (connected,
+// answers a mapping suggestion).
+async function stubAi( mode ) {
+	const res = await page.evaluate(
+		async ( [ on ] ) => {
+			const { restUrl, restNonce } = window.__fluxRest();
+			const url = restUrl.replace( /flux-importer\/v1\/?$/, 'flux-e2e/v1/ai' );
+			const r = await fetch( url, {
+				method: 'POST',
+				headers: { 'X-WP-Nonce': restNonce, 'Content-Type': 'application/json' },
+				body: JSON.stringify( { mode: on } ),
+			} );
+			return { status: r.status, body: await r.json() };
+		},
+		[ mode ]
+	);
+	if ( 200 !== res.status ) {
+		throw new Error(
+			'the stub AI provider did not answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? '
+				+ JSON.stringify( res.body ).slice( 0, 200 )
+		);
+	}
+}
+
 let fileId = null;
 let templateId = null;
 let jobId = null;
@@ -191,7 +215,8 @@ async function removeWalkPosts() {
 try {
 	// ---------------------------------------------------------------- login
 	await step( page, 'login', async () => {
-		await page.goto( `${ BASE }/wp-login.php`, { waitUntil: 'domcontentloaded' } );
+		// After load: the login page's script moves the focus once it runs, which can send typing to the wrong field.
+		await page.goto( `${ BASE }/wp-login.php`, { waitUntil: 'load' } );
 		await page.fill( '#user_login', USER );
 		await page.fill( '#user_pass', PASS );
 		await Promise.all( [
@@ -217,32 +242,35 @@ try {
 		return root;
 	} );
 
-	// AI must be off for the post walk: the site may carry a real key from the
-	// predecessor plugin, and this walk never makes a live provider call.
+	// The plugin keeps no AI provider or key of its own: the AI tab says what WordPress's AI Client has. The
+	// walk's stub provider starts disconnected, so the tab points to Settings → Connectors.
 	await step( page, 'settings-ai-off', async () => {
 		await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, { waitUntil: 'networkidle' } );
 		await settingsApp().waitFor( { timeout: 20000 } );
-		await page.waitForTimeout( 2000 );
+		await stubAi( 'off' );
+		await page.reload( { waitUntil: 'networkidle' } );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await page.waitForTimeout( 1500 );
 		await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
 		await page.waitForTimeout( 800 );
-		await settingsApp().getByLabel( 'Provider' ).selectOption( '' );
-		await page.waitForTimeout( 500 );
-		const save = settingsApp().getByRole( 'button', { name: 'Save settings' } );
-		if ( await save.isEnabled() ) {
-			await save.click();
-			await page.waitForTimeout( 2500 );
-			const t = await settingsApp().innerText();
-			if ( ! /Settings saved/.test( t ) ) {
-				throw new Error( 'no success notice: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-			}
+		const t = await settingsApp().innerText();
+		if ( /API key|Provider/.test( t ) ) {
+			throw new Error( 'the AI tab still offers a provider or a key: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+		if ( ! /Connect an AI provider under Settings → Connectors/.test( t ) ) {
+			throw new Error( 'the AI tab does not point to Connectors: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		}
+		const link = settingsApp().getByRole( 'link', { name: /Open Connectors/ } );
+		if ( ! /options-connectors\.php$/.test( ( await link.getAttribute( 'href' ) ) || '' ) ) {
+			throw new Error( 'Open Connectors does not lead to Settings → Connectors' );
 		}
 		await shot( page, 'settings-ai-off' );
-		return 'provider set to None';
+		return 'no provider connected: the AI tab points to Settings → Connectors, with no key field';
 	} );
 
 	// ------------------------------------------------------------------ settings
 	// General offers the Last import column and no chunk size (Task 24d: a job's steps are bounded by
-	// time, so a record count did nothing). The range error is the AI tab's Model, at most 128 characters.
+	// time, so a record count did nothing). The range error is the AI tab's Instructions, at most 4000 characters.
 	await step( page, 'settings-page-renders', async () => {
 		await page.goto( `${ ADMIN }/admin.php?page=flux-importer-settings`, {
 			waitUntil: 'networkidle',
@@ -270,7 +298,7 @@ try {
 	await step( page, 'settings-rejects-out-of-range', async () => {
 		await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
 		await page.waitForTimeout( 800 );
-		await settingsApp().getByLabel( 'Model' ).fill( 'x'.repeat( 129 ) );
+		await settingsApp().getByLabel( 'Instructions' ).fill( 'x'.repeat( 4001 ) );
 		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
 		await page.waitForTimeout( 2500 );
 		await shot( page, 'settings-range-error' );
@@ -282,7 +310,7 @@ try {
 	} );
 
 	await step( page, 'settings-save-last-import-pages', async () => {
-		await settingsApp().getByLabel( 'Model' ).fill( '' );
+		await settingsApp().getByLabel( 'Instructions' ).fill( '' );
 		await settingsApp().getByRole( 'tab', { name: 'General' } ).click();
 		await page.waitForTimeout( 800 );
 		const pages = settingsApp()
@@ -383,41 +411,25 @@ try {
 		return 'off by default; on lists the 8 tools and survives a reload; off again';
 	} );
 
-	await step( page, 'settings-ai-bad-key', async () => {
+	// With a provider connected to WordPress, the AI tab says the suggestions use it. The stub answers 503 to every
+	// prompt until the AI suggestions step, so the wizard asks it and falls back to name matching.
+	await step( page, 'settings-ai-connected', async () => {
+		await stubAi( 'fail' );
+		await page.reload( { waitUntil: 'networkidle' } );
+		await settingsApp().waitFor( { timeout: 20000 } );
+		await page.waitForTimeout( 1500 );
 		await settingsApp().getByRole( 'tab', { name: 'AI' } ).click();
 		await page.waitForTimeout( 800 );
-		await settingsApp().getByLabel( 'Provider' ).selectOption( 'anthropic' );
-		await settingsApp().getByLabel( 'API key' ).fill( 'sk-ant-e2e-invalid-key' );
-		await page.waitForTimeout( 500 );
-		await settingsApp().getByRole( 'button', { name: 'Save settings' } ).click();
-		await page.waitForTimeout( 2500 );
-		let t = await settingsApp().innerText();
-		if ( ! /Settings saved/.test( t ) || ! /An API key is saved/.test( t ) ) {
-			throw new Error( 'AI settings did not save: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
+		const t = await settingsApp().innerText();
+		if ( ! /An AI provider is connected to WordPress/.test( t ) ) {
+			throw new Error( 'the AI tab does not see the provider: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
 		}
-		await settingsApp().getByRole( 'button', { name: 'Test connection' } ).click();
-		for ( let i = 0; i < 75; i++ ) {
-			t = await settingsApp().innerText();
-			if ( /answered|Connected/.test( t ) ) break;
-			await page.waitForTimeout( 1000 );
+		const status = await rest( 'GET', 'ai/status' );
+		if ( true !== status.body?.data?.available ) {
+			throw new Error( `ai/status answered ${ JSON.stringify( status.body ).slice( 0, 200 ) }` );
 		}
-		await shot( page, 'settings-ai-test-connection' );
-		if ( /Connected\./.test( t ) ) {
-			throw new Error( 'an invalid key was accepted' );
-		}
-		if ( ! /The AI provider answered 401/.test( t ) ) {
-			throw new Error( 'no outcome from Test connection: ' + t.replace( /\n+/g, ' | ' ).slice( 0, 240 ) );
-		}
-		if ( ! /\*\*\*/.test( t ) ) {
-			throw new Error(
-				'expected the stubbed provider\'s redacted 401 answer — is flux-e2e-ai-stub.php installed in wp-content/mu-plugins? got: '
-					+ t.replace( /\n+/g, ' | ' ).slice( 0, 240 )
-			);
-		}
-		if ( /sk-ant-e2e-invalid-key/.test( t ) ) {
-			throw new Error( 'the key appeared in the error message' );
-		}
-		return 'invalid key rejected without leaking it';
+		await shot( page, 'settings-ai-connected' );
+		return 'a provider connected to WordPress: the AI tab and ai/status say so';
 	} );
 
 	// ------------------------------------------------------- the New import wizard
@@ -617,15 +629,12 @@ try {
 		}
 	} );
 
-	// Parity slice 13: the AI stub answers a mapping suggestion for the key `sk-ant-e2e-mapping` once the
-	// request is EmDash's (prompt, schema output, payload in <import_data>). Its answer maps Title and
+	// Parity slice 13: the stub provider, connected to WordPress's AI Client, answers a mapping suggestion once
+	// the prompt is EmDash's (system instruction, JSON schema, payload in <import_data>). Its answer maps Title and
 	// Order, names two targets never sent, and asks a decimal comma the values don't have: Map shows the
 	// AI's rows with the AI badge, drops the rest, and says so in plain words.
 	await step( page, 'wizard-ai-suggestions', async () => {
-		const set = await rest( 'PATCH', 'settings', { ai: { provider: 'anthropic', api_key: 'sk-ant-e2e-mapping' } } );
-		if ( 200 !== set.status ) {
-			throw new Error( `the AI key was not saved: ${ JSON.stringify( set.body ).slice( 0, 200 ) }` );
-		}
+		await stubAi( 'map' );
 		const asked = [];
 		const seen = ( response ) => {
 			if ( response.url().includes( 'suggest-mappings' ) ) {
@@ -668,11 +677,8 @@ try {
 			}
 			const body = await asked[ 0 ]?.json();
 			const answer = body?.data;
-			if ( 'ai' !== answer?.method || 'claude-opus-5-5' !== answer?.ai?.model ) {
+			if ( 'ai' !== answer?.method || 'wordpress' !== answer?.ai?.provider || 'flux-stub-model' !== answer?.ai?.model ) {
 				throw new Error( `the route answered ${ JSON.stringify( answer ).slice( 0, 300 ) }` );
-			}
-			if ( JSON.stringify( answer ).includes( 'sk-ant-e2e-mapping' ) ) {
-				throw new Error( 'the key is in the answer' );
 			}
 			const order = answer.template?.fields?.menu_order;
 			if ( 'number' !== order?.type || 'price' !== order?.from || 'decimal' in order ) {
@@ -682,7 +688,7 @@ try {
 			return `Map: Key sku, Title name (AI), Order price as a number (AI, decimal comma dropped), Author left; sent ${ JSON.stringify( answer.sent ) }`;
 		} finally {
 			page.off( 'response', seen );
-			await rest( 'PATCH', 'settings', { ai: { provider: 'anthropic', api_key: 'sk-ant-e2e-invalid-key' } } );
+			await stubAi( 'fail' );
 		}
 	} );
 
@@ -4545,6 +4551,10 @@ try {
 
 } finally {
 	await step( page, 'remove-the-walk-posts', removeWalkPosts );
+	await step( page, 'disconnect-the-stub-ai', async () => {
+		await stubAi( 'off' );
+		return 'the stub provider is off again';
+	} );
 	await browser.close();
 }
 
