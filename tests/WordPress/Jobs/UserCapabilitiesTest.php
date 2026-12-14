@@ -88,6 +88,10 @@ final class UserCapabilitiesTest extends TestCase
         self::assertInstanceOf(WP_User::class, $importer);
         $importer->add_cap('create_users');
         wp_set_current_user($importer->ID);
+        if (is_multisite()) {
+            // On a network, only where the network lets site admins add users.
+            update_site_option('add_new_users', 1);
+        }
 
         $job = $this->dryRun($id, $this->upload("sku,name,role\ncap-3,Three,author\ncap-4,Four,\n"));
 
@@ -170,7 +174,8 @@ final class UserCapabilitiesTest extends TestCase
         self::assertSame(1, $done['counters']['failed'], (string) wp_json_encode($done));
         $error = self::rows((int) $done['id'])[0]->errors[0] ?? [];
         self::assertSame('user_not_allowed', $error['code'] ?? null);
-        self::assertStringContainsString('(delete_user)', $error['message'] ?? '');
+        // On a network, a rollback takes the user off the site rather than deleting the account.
+        self::assertStringContainsString(is_multisite() ? '(remove_user)' : '(delete_user)', $error['message'] ?? '');
         self::assertInstanceOf(WP_User::class, get_user_by('id', $user->ID), 'the user stays');
     }
 

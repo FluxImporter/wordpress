@@ -70,7 +70,9 @@ directory listing point at fluximporter.com/wordpress/):
 ## Plugin Check
 
 - [x] **No errors.** `wp plugin check flux-importer` (Plugin Check 2.2.0) on the zip installed in a fresh site:
-  0 errors on WordPress 6.5.15 with PHP 8.1, and 0 errors on WordPress 7.2 with PHP 8.3.
+  0 errors on WordPress 6.5.15 with PHP 8.1, and 0 errors on WordPress 7.2 with PHP 8.3. After the first review
+  (2026-12-14), the resubmitted zip again: 0 errors on WordPress 7.2 and on 6.5.15, both with PHP 8.1 (wp-env), with
+  the same warnings on both, listed below.
 
   Fixed (they were errors):
 
@@ -99,12 +101,10 @@ directory listing point at fluximporter.com/wordpress/):
     `$wpdb->prefix` plus a constant, and every value goes through `$wpdb->prepare()` before the query; the check can't
     follow a prepared statement held in a variable.
   - `Squiz.PHP.DiscouragedFunctions.Discouraged` (6, `set_time_limit()`): raised only for a step that needs it (the
-    CSV log download, a fetch step, AI calls, uninstall under WP-CLI), always checked with `function_exists()`.
-  - `WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound` (5): hook names built from the plugin's own
+    CSV log download, a fetch step, a scheduler tick, AI calls through the AI Client, uninstall under WP-CLI), always
+    checked with `function_exists()`.
+  - `WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound` (4): hook names built from the plugin's own
     constants (`flux_importer/...`, `flux-importer/...`).
-  - `PluginCheck.CodeAnalysis.AIProvider.DirectIntegration` (2): the OpenAI and Anthropic base URLs. The WordPress AI
-    Client is in core only from 7.0, and the plugin supports 6.5; the readme's External services section declares both
-    providers.
   - `WordPress.WP.EnqueuedResourceParameters.MissingVersion` (1): an inline-only style registered with no file
     (`wp_register_style( $handle, false )`), so there is nothing to version.
   - `unexpected_markdown_file` (1): `HOOKS.md`, above.
@@ -162,7 +162,9 @@ directory listing point at fluximporter.com/wordpress/):
   strings that carry different translator comments in different places (harmless: translators see every comment).
 - [x] **Multisite (Task 32).** Task 32's multisite checks pass: network activation, a new site, a deleted site, and
   uninstall on a network. `npm run test:wp:multisite` on WordPress 7.2: OK, 22 tests, 293 assertions; the whole
-  single-site suite on the network's main site: OK, 573 tests, 6,020 assertions.
+  single-site suite on the network's main site: OK, 573 tests, 6,020 assertions. After the first review (user
+  imports checked against the network's rules): OK, 24 tests, 322 assertions, and the whole single-site suite on the
+  network's main site OK, 647 tests, 6,829 assertions.
 
 ## Fresh installs and the browser walk
 
