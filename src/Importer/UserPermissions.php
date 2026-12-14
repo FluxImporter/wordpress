@@ -103,15 +103,18 @@ final class UserPermissions
     }
 
     /**
-     * The roles the current user may give, as `get_editable_roles()` reads them (that function is wp-admin's).
+     * The roles the current user may give: WordPress's `get_editable_roles()`, loaded from wp-admin when a schedule
+     * or WP-CLI runs without it.
      *
      * @return array<string, mixed>
      */
     private static function editableRoles(): array
     {
-        $roles = apply_filters('editable_roles', wp_roles()->roles);
+        if (! function_exists('get_editable_roles')) {
+            require_once ABSPATH . 'wp-admin/includes/user.php';
+        }
 
-        return is_array($roles) ? $roles : [];
+        return get_editable_roles();
     }
 
     /**

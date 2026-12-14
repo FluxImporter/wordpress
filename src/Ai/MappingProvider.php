@@ -70,7 +70,7 @@ final class MappingProvider implements MappingProviderInterface
      * The outcome of a result from the AI Client (`GenerativeAiResult`): its finish reason first, then its text as
      * a JSON object.
      *
-     * @param  GenerativeAiResult $result
+     * @param  \WordPress\AiClient\Results\DTO\GenerativeAiResult $result
      * @return Outcome
      */
     public static function read(object $result): array
