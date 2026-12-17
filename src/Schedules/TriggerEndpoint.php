@@ -23,7 +23,9 @@ use WP_REST_Response;
  * header only and is never logged or answered; the body is never parsed.
  *
  * A webhook never starts a user import (WordPress.org review, round 2): a schedule whose template imports users gets
- * no token, and a token it has is refused with `trigger_users_refused` (403), after the token check.
+ * no token, and a token it has is refused with `trigger_users_refused` (403), after the token check. The due mark a
+ * trigger sets says `by: "trigger"`, so the scheduler also refuses the run when the schedule moved to a user template
+ * after the trigger (`Scheduler::TRIGGER_USERS_CODE`).
  */
 final class TriggerEndpoint extends BaseEndpoint
 {
@@ -51,6 +53,9 @@ final class TriggerEndpoint extends BaseEndpoint
 
     /** What a hash is compared with when the schedule or its hash is missing, so each refusal costs the same. */
     private const NO_HASH = '0000000000000000000000000000000000000000000000000000000000000000';
+
+    /** A due mark's `by` when a webhook set it; Run now and the clock leave it out. */
+    public const BY = 'trigger';
 
     /** The refusal of a schedule whose template imports users. */
     public const USERS_CODE = 'trigger_users_refused';
@@ -159,6 +164,10 @@ final class TriggerEndpoint extends BaseEndpoint
             $mark = ['at' => is_string($due['at'] ?? null) ? $due['at'] : $at];
             if (true === ($due['force'] ?? null)) {
                 $mark['force'] = true;
+            }
+            // Only a mark this webhook made says so: one Run now or the clock set first stays theirs.
+            if ([] === $due || self::BY === ($due['by'] ?? null)) {
+                $mark['by'] = self::BY;
             }
             $written = $this->schedules->write($id, (int) $row['version'], ['due' => $mark, 'lastTriggerAt' => $at]);
             if (null !== $written) {

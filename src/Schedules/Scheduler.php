@@ -78,6 +78,12 @@ final class Scheduler
 
     private const CODE = '/^[A-Z][A-Z0-9_]{0,63}$/D';
 
+    /**
+     * A run a webhook queued whose template now imports users is refused when it would start (WordPress.org review,
+     * round 2): the schedule moved to a user template after its trigger marked it due. WordPress only.
+     */
+    public const TRIGGER_USERS_CODE = 'TRIGGER_USERS_REFUSED';
+
     /** @var Closure(): float */
     private readonly Closure $now;
 
@@ -455,6 +461,11 @@ final class Scheduler
                     + (null === $jobId ? [] : ['jobId' => $jobId]);
             } elseif (null === $row['due']) {
                 $patch['due'] = ['at' => $next];
+            } elseif (TriggerEndpoint::BY === ($row['due']['by'] ?? null)) {
+                // Its own time has come too, so the run is a scheduled one, not only the webhook's.
+                $due = $row['due'];
+                unset($due['by']);
+                $patch['due'] = $due;
             }
             // A lost write is another tick's: it marked the schedule.
             $this->schedules->write((string) $row['id'], (int) $row['version'], $patch);
@@ -524,7 +535,8 @@ final class Scheduler
     }
 
     /**
-     * A launch's start (EmDash `launch.ts` steps 1-3): busy while another import of the template is unfinished; then
+     * A launch's start (EmDash `launch.ts` steps 1-3), after one WordPress check: a run a webhook queued is refused
+     * when its template now imports users. Then busy while another import of the template is unfinished; then
      * the pins and the owner, each a pause before any fetch; then the claim, which consumes the due mark. Null when
      * the launch ends here.
      *
@@ -533,6 +545,23 @@ final class Scheduler
      */
     private function start(array $row): ?array
     {
+        if (
+            TriggerEndpoint::BY === ($row['due']['by'] ?? null)
+            && TriggerEndpoint::importsUsers($this->templates, (string) $row['templateId'])
+        ) {
+            // Not a failed fetch: no pause, no count toward one. The webhook's token is refused from now on anyway.
+            ($this->log)(sprintf(
+                'Flux Importer: schedule %s: a webhook queued this run, and its template now imports users, so it was'
+                . ' not started',
+                $row['id'],
+            ));
+            $this->end($row, ['lastLaunch' => [
+                'at'        => self::iso($this->clock()),
+                'outcome'   => 'failed',
+                'errorCode' => self::TRIGGER_USERS_CODE,
+            ]]);
+            return null;
+        }
         $busy = $this->jobs->active((string) $row['templateId']);
         if (null !== $busy) {
             // Before any fetch, so a feed error while the wizard imports never counts toward the pause.

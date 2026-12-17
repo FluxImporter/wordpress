@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-17T08:50:15+00:00\n"
+"POT-Creation-Date: 2026-12-17T12:19:15+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: flux-importer\n"
@@ -921,7 +921,7 @@ msgstr ""
 
 #: assets/admin/js/imports/home/jobs/JobsTab.jsx:983
 #: assets/admin/js/imports/home/jobs/words.js:202
-#: assets/admin/js/imports/home/schedules/cron.js:240
+#: assets/admin/js/imports/home/schedules/cron.js:244
 #: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:71
 #: assets/admin/js/imports/home/templates/TemplatesTab.jsx:101
 msgid "Something went wrong."
@@ -1438,20 +1438,24 @@ msgstr ""
 msgid "The template no longer fits the site."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/cron.js:252
+#: assets/admin/js/imports/home/schedules/cron.js:237
+msgid "A webhook queued this run, and the schedule now imports users. A webhook can't start a user import: use Run now."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/cron.js:256
 msgid "Started an import."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/cron.js:254
+#: assets/admin/js/imports/home/schedules/cron.js:258
 msgid "The feed had not changed, so nothing was imported."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/cron.js:259
+#: assets/admin/js/imports/home/schedules/cron.js:263
 msgid "Skipped: an import from this source was still running."
 msgstr ""
 
 #. translators: %s: why the launch failed.
-#: assets/admin/js/imports/home/schedules/cron.js:266
+#: assets/admin/js/imports/home/schedules/cron.js:270
 #, js-format
 msgid "Couldn't start: %s"
 msgstr ""

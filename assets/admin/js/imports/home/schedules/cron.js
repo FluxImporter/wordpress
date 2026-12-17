@@ -234,6 +234,10 @@ export function launchError( code ) {
 			'The template no longer fits the site.',
 			'flux-importer'
 		),
+		TRIGGER_USERS_REFUSED: __(
+			"A webhook queued this run, and the schedule now imports users. A webhook can't start a user import: use Run now.",
+			'flux-importer'
+		),
 	};
 	return Object.hasOwn( known, code ?? '' )
 		? known[ code ]

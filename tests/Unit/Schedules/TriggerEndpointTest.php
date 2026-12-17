@@ -8,6 +8,7 @@ use FluxImporter\Api\Endpoints\SchedulesEndpoint;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\TriggerEndpoint;
 use FluxImporter\Template\TemplateValidator;
+use FluxImporter\Tests\Support\FakeFile;
 use FluxImporter\Tests\Support\ScheduleHarness;
 use PHPUnit\Framework\TestCase;
 use WP_REST_Request;
@@ -69,7 +70,7 @@ final class TriggerEndpointTest extends TestCase
         self::assertSame(202, $answer->get_status());
         self::assertSame(['due' => $now], $answer->get_data());
         $row = $this->h->row($this->id);
-        self::assertSame(['at' => $now], $row['due']);
+        self::assertSame(['at' => $now, 'by' => 'trigger'], $row['due'], 'the mark says a webhook queued it');
         self::assertSame($now, $row['lastTriggerAt']);
         self::assertSame($revision, $row['revision'], 'a trigger is not a route edit');
         self::assertSame(
@@ -256,6 +257,70 @@ final class TriggerEndpointTest extends TestCase
         self::assertSame(401, $this->post($this->id, self::wrong($token))->get_status(), 'token first');
     }
 
+    /**
+     * WordPress.org review, round 2, the case left over: a webhook marked the schedule due, then an administrator
+     * switched it to a template that imports users before the tick. The run is refused when it would start: no fetch,
+     * no job, no pause and no failure counted, and the mark goes.
+     */
+    public function test_a_run_a_webhook_queued_is_refused_once_its_template_imports_users(): void
+    {
+        $id = $this->fedSchedule();
+        $token = $this->token($id);
+        self::assertSame(202, $this->post($id, $token)->get_status());
+        $this->toUsersTemplate($id);
+        $requests = count($this->h->s->server->requests);
+
+        $this->h->scheduler->tick();
+
+        $row = $this->h->row($id);
+        self::assertSame('failed', $row['lastLaunch']['outcome'] ?? null);
+        self::assertSame(Scheduler::TRIGGER_USERS_CODE, $row['lastLaunch']['errorCode'] ?? null);
+        self::assertNull($row['due'], 'the mark goes');
+        self::assertNull($row['current']);
+        self::assertTrue($row['enabled'], 'not paused');
+        self::assertSame(0, (int) $row['launchFailures'], 'not a failed fetch');
+        self::assertSame([], $this->h->jobs->created, 'no job');
+        self::assertSame($requests, count($this->h->s->server->requests), 'no fetch');
+    }
+
+    public function test_run_now_after_a_webhook_lets_the_administrator_start_the_user_import(): void
+    {
+        $id = $this->fedSchedule();
+        self::assertSame(202, $this->post($id, $this->token($id))->get_status());
+        $this->toUsersTemplate($id);
+
+        $queued = $this->routes->run($this->routeRequest($id));
+
+        self::assertInstanceOf(WP_REST_Response::class, $queued);
+        self::assertArrayNotHasKey('by', $this->h->row($id)['due'], 'Run now is the administrator\'s mark');
+        $this->h->scheduler->tick();
+        self::assertSame('started', $this->h->row($id)['lastLaunch']['outcome'] ?? null);
+        self::assertCount(1, $this->h->jobs->created);
+    }
+
+    public function test_a_webhook_mark_its_cron_time_also_reaches_runs_as_a_scheduled_run(): void
+    {
+        $id = $this->fedSchedule();
+        self::assertSame(202, $this->post($id, $this->token($id))->get_status());
+        $this->toUsersTemplate($id);
+        $this->h->dueAgain($id);
+
+        $this->h->scheduler->tick();
+
+        self::assertSame('started', $this->h->row($id)['lastLaunch']['outcome'] ?? null, 'its own schedule runs it');
+        self::assertCount(1, $this->h->jobs->created);
+    }
+
+    public function test_a_webhook_never_tags_a_mark_already_set_by_run_now_or_the_clock(): void
+    {
+        $token = $this->token($this->id);
+        $this->write($this->id, ['due' => ['at' => '2026-01-01T00:00:00.000Z']]);
+
+        self::assertSame(202, $this->post($this->id, $token)->get_status());
+
+        self::assertSame(['at' => '2026-01-01T00:00:00.000Z'], $this->h->row($this->id)['due']);
+    }
+
     public function test_paused_schedule_is_409(): void
     {
         $token = $this->token($this->id);
@@ -377,6 +442,32 @@ final class TriggerEndpointTest extends TestCase
     private function write(string $id, array $patch): void
     {
         self::assertNotNull($this->h->schedules->write($id, (int) $this->h->row($id)['version'], $patch));
+    }
+
+    /**
+     * A schedule on a source that serves a feed, not due by itself, and its id.
+     */
+    private function fedSchedule(): string
+    {
+        $url = 'https://feeds.example.com/members.csv';
+        $this->h->s->server->serveFile($url, new FakeFile("sku,name\nann,Ann\n", 'v1'));
+
+        return $this->h->schedule($this->templateId, $this->h->s->source($url), [
+            'name'      => 'Fed',
+            'nextRunAt' => gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->h->s->clock->now + 86400),
+        ]);
+    }
+
+    /**
+     * Switches the schedule to a template that imports users, as an administrator's edit does.
+     */
+    private function toUsersTemplate(string $id): void
+    {
+        $users = $this->usersTemplate();
+        $this->write($id, [
+            'templateId'       => $users,
+            'templateRevision' => (int) ($this->h->templates->find($users)['revision'] ?? 0),
+        ]);
     }
 
     private function usersTemplate(): string

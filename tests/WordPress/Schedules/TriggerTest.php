@@ -128,6 +128,50 @@ final class TriggerTest extends TestCase
         self::assertFalse(get_user_by('login', $this->run . 'u1'));
     }
 
+    /**
+     * The case left over from round 2: a webhook marks a post schedule due, then an administrator switches it to a
+     * template that imports users before the tick. The tick refuses the run, so no user is made.
+     */
+    public function test_a_webhook_run_is_refused_when_its_schedule_now_imports_users(): void
+    {
+        $this->feed = LocalHttpServer::start(
+            "sku,name\n{$this->run}w1,Ann\n",
+            ['Content-Type' => 'text/csv'],
+        );
+        $id = $this->schedule();
+        wp_set_current_user($this->owner());
+        $token = (string) $this->call('POST', '/schedules/' . $id . '/trigger-token')->get_data()['token'];
+        wp_set_current_user(0);
+        self::assertSame(202, $this->trigger($id, $token)->get_status());
+
+        $users = (new TemplateRepository($GLOBALS['wpdb']))->create($this->run . '-users', '', [
+            'version' => 1,
+            'source'  => ['format' => 'csv'],
+            'target'  => ['entity' => 'user'],
+            'key'     => ['from' => 'sku'],
+            'fields'  => ['user_login' => ['type' => 'text', 'from' => 'sku']],
+        ]);
+        self::assertIsArray($users);
+        wp_set_current_user($this->owner());
+        $switched = $this->call('PATCH', '/schedules/' . $id, [
+            'revision'         => self::schedules()->find($id)['revision'] ?? null,
+            'templateId'       => $users['id'],
+            'templateRevision' => $users['revision'],
+        ]);
+        wp_set_current_user(0);
+        self::assertSame(200, $switched->get_status(), (string) wp_json_encode($switched->get_data()));
+        self::assertNotNull(self::schedules()->find($id)['due'] ?? null, 'still due from the webhook');
+
+        self::scheduler()->tick();
+
+        $row = self::schedules()->find($id);
+        self::assertSame(Scheduler::TRIGGER_USERS_CODE, $row['lastLaunch']['errorCode'] ?? null, (string) wp_json_encode($row));
+        self::assertNull($row['due']);
+        self::assertTrue($row['enabled']);
+        self::assertSame([], $this->jobsOf((string) $users['id']), 'no job');
+        self::assertFalse(get_user_by('login', $this->run . 'w1'), 'no user');
+    }
+
     private function trigger(
         string $id,
         ?string $token,
