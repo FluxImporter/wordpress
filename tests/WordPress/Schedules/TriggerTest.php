@@ -100,6 +100,34 @@ final class TriggerTest extends TestCase
         self::assertSame(401, $this->call('DELETE', '/schedules/' . $id . '/trigger-token')->get_status());
     }
 
+    /**
+     * WordPress.org review, round 2: a webhook never starts a user import, through WordPress's own routing either.
+     */
+    public function test_a_user_schedule_is_never_triggered(): void
+    {
+        $this->feed = LocalHttpServer::start("sku,name\n{$this->run}u1,Ann\n", ['Content-Type' => 'text/csv']);
+        $id = $this->schedule(['entity' => 'user'], ['user_login' => ['type' => 'text', 'from' => 'sku']]);
+        wp_clear_scheduled_hook(Scheduler::HOOK, ['now']);
+
+        wp_set_current_user($this->owner());
+        $made = $this->call('POST', '/schedules/' . $id . '/trigger-token');
+        self::assertSame([403, TriggerEndpoint::USERS_CODE], [$made->get_status(), $made->get_data()['code'] ?? null]);
+        wp_set_current_user(0);
+
+        // A token stored before this rule (or by any other way) stops working.
+        $token = TriggerEndpoint::newToken();
+        $row = self::schedules()->find($id);
+        self::assertIsArray($row);
+        self::assertNotNull(self::schedules()->write($id, (int) $row['version'], ['triggerTokenHash' => $token['hash']]));
+        $refused = $this->trigger($id, $token['token']);
+
+        self::assertSame(403, $refused->get_status(), (string) wp_json_encode($refused->get_data()));
+        self::assertSame(TriggerEndpoint::USERS_MESSAGE, $refused->get_data()['message'] ?? null);
+        self::assertFalse(wp_next_scheduled(Scheduler::HOOK, ['now']), 'no tick');
+        self::assertNull(self::schedules()->find($id)['due']);
+        self::assertFalse(get_user_by('login', $this->run . 'u1'));
+    }
+
     private function trigger(
         string $id,
         ?string $token,
@@ -119,14 +147,18 @@ final class TriggerTest extends TestCase
         return rest_ensure_response(rest_do_request($request));
     }
 
-    private function schedule(): string
+    /**
+     * @param array<string, mixed>|null $target
+     * @param array<string, mixed>|null $fields
+     */
+    private function schedule(?array $target = null, ?array $fields = null): string
     {
         $template = (new TemplateRepository($GLOBALS['wpdb']))->create($this->run, '', [
             'version' => 1,
             'source'  => ['format' => 'csv'],
-            'target'  => ['entity' => 'post', 'postType' => 'post'],
+            'target'  => $target ?? ['entity' => 'post', 'postType' => 'post'],
             'key'     => ['from' => 'sku'],
-            'fields'  => ['post_title' => ['type' => 'text', 'from' => 'name']],
+            'fields'  => $fields ?? ['post_title' => ['type' => 'text', 'from' => 'name']],
         ]);
         self::assertIsArray($template);
         $source = Plugin::getInstance()->container()->get(SourceRepository::class)->create([

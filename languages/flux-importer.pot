@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-17T08:09:05+00:00\n"
+"POT-Creation-Date: 2026-12-17T08:27:22+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: flux-importer\n"
@@ -870,7 +870,7 @@ msgstr ""
 #: assets/admin/js/imports/home/jobs/JobsTab.jsx:600
 #: assets/admin/js/imports/home/jobs/RollbackDialog.jsx:332
 #: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:282
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:968
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:973
 #: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:307
 #: assets/admin/js/imports/home/sources/Credentials.jsx:235
 #: assets/admin/js/imports/home/sources/Credentials.jsx:313
@@ -1814,123 +1814,130 @@ msgstr ""
 msgid "Never"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:931
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:936
 msgid "This schedule changed elsewhere."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:941
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:946
 msgid "Reload"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:949
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:954
 msgid "The schedule could not be saved."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:972
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:977
 msgid "Create schedule"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:973
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:978
 msgid "Save changes"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1015
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1020
 msgid "Copy"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1091
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1098
 msgid "Couldn't copy. Select the text and copy it yourself."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1102
-msgid "Webhook trigger"
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1106
-msgid "Give this URL and token to a service that can call a webhook. Keep the token secret; it can start this schedule."
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1112
-msgid "Trigger URL"
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1114
-msgid "Copy the URL"
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1115
-msgid "Send a POST with the token in the X-Flux-Trigger-Token header; any body is ignored. The schedule starts shortly after, at most once a minute. If it's already running, the answer is 409: try again once the run has ended."
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1118
-msgid "If a security plugin or firewall limits the REST API, let this URL through, or the webhook gets its refusal."
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1123
-msgid "URL copied."
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1128
-msgid "A token is set. It was shown once, when it was made; rotate it to get a new one."
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1135
-msgid "Trigger token"
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1137
-msgid "Copy the token"
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1141
-msgid "Copy it now: it's shown only once."
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1149
-msgid "Token copied."
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1160
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1109
 msgid "Revoke the token? The service that uses it gets 401 from now on."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1173
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1122
 msgid "Yes, revoke it"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1180
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1129
 msgid "Keep the token"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1192
-msgid "Rotate the token"
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1138
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1173
+msgid "Webhook trigger"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1200
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1140
+msgid "A webhook can't start a schedule that imports users. Use Run now instead."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1154
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1246
 msgid "Revoke the token"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1208
-msgid "No webhook can start this schedule yet."
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1221
-msgid "Create a trigger token"
-msgstr ""
-
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1229
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1161
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1275
 msgid "The trigger token could not be changed."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1274
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1177
+msgid "Give this URL and token to a service that can call a webhook. Keep the token secret; it can start this schedule."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1183
+msgid "Trigger URL"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1185
+msgid "Copy the URL"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1186
+msgid "Send a POST with the token in the X-Flux-Trigger-Token header; any body is ignored. The schedule starts shortly after, at most once a minute. If it's already running, the answer is 409: try again once the run has ended."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1189
+msgid "If a security plugin or firewall limits the REST API, let this URL through, or the webhook gets its refusal."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1194
+msgid "URL copied."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1199
+msgid "A token is set. It was shown once, when it was made; rotate it to get a new one."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1206
+msgid "Trigger token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1208
+msgid "Copy the token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1212
+msgid "Copy it now: it's shown only once."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1220
+msgid "Token copied."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1238
+msgid "Rotate the token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1254
+msgid "No webhook can start this schedule yet."
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1267
+msgid "Create a trigger token"
+msgstr ""
+
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1320
 msgid "The templates and sources could not be loaded."
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1282
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1328
 msgid "Loading templates and sources"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1308
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1354
 #: assets/admin/js/imports/home/schedules/SchedulesTab.jsx:669
 msgid "New schedule"
 msgstr ""
@@ -1938,14 +1945,14 @@ msgstr ""
 #. translators: %s: the schedule's name.
 #. translators: %s: the source's name.
 #. translators: %s: a source's name.
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1311
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1357
 #: assets/admin/js/imports/home/sources/SourceDialog.jsx:418
 #: assets/admin/js/imports/home/sources/SourcesTab.jsx:302
 #, js-format
 msgid "Edit %s"
 msgstr ""
 
-#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1321
+#: assets/admin/js/imports/home/schedules/ScheduleDialog.jsx:1367
 msgid "A schedule fetches a saved source and imports it with a saved template."
 msgstr ""
 

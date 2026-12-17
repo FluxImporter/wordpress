@@ -898,6 +898,7 @@ final class Plugin
                 new \FluxImporter\Schedules\TriggerEndpoint(
                     $c->get(\FluxImporter\Schedules\ScheduleRepository::class),
                     $c->get(\FluxImporter\Schedules\RunnerJobs::class),
+                    $c->get(\FluxImporter\Storage\Repositories\TemplateRepository::class),
                 ),
         );
         $this->container->set(

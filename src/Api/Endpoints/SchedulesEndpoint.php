@@ -399,6 +399,14 @@ final class SchedulesEndpoint extends BaseEndpoint
     public function createTriggerToken(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $id = $this->routeParam($request, 'id');
+        $row = $this->schedules->find($id);
+        if (null === $row) {
+            return $this->notFound();
+        }
+        if (TriggerEndpoint::importsUsers($this->templates, (string) $row['templateId'])) {
+            // WordPress.org review, round 2: a webhook never starts a user import.
+            return $this->error(TriggerEndpoint::USERS_CODE, TriggerEndpoint::USERS_MESSAGE, 403);
+        }
         $made = TriggerEndpoint::newToken();
         $written = $this->writeTriggerHash($id, $made['hash']);
         if ($written instanceof WP_Error) {
