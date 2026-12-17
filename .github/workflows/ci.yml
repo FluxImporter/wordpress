@@ -1,6 +1,6 @@
 name: CI
 
-# Actions minutes are billed on this private repo, so pull requests run the smallest useful set:
+# Pull requests run the smallest useful set:
 # PHP 8.3 and the latest WordPress. The full matrix (PHP 8.1, WordPress 6.5 and 6.9.12) and the
 # multisite suite run weekly, and on demand before a release (Actions -> CI -> Run workflow).
 # Merges to main don't re-run CI: the pull request already did.

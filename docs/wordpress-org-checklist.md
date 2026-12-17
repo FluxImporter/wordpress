@@ -42,8 +42,6 @@ directory listing point at fluximporter.com/wordpress/):
 
 ## Before tagging a release
 
-- [ ] **Turn GitHub Actions back on.** It is off in this private repo while it is developed (owner Ruling 48, it bills
-  minutes): `gh workflow enable CI` and `gh workflow enable Release`.
 - [ ] **Run the full CI matrix** on `main`: Actions → CI → Run workflow (`workflow_dispatch`). It runs PHP 8.1 and 8.3,
   the real-WordPress suite on 6.5, 6.9.12 and latest, the multisite suite, and the shared-fixtures check. Every job
   must pass.
