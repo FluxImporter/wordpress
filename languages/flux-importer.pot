@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-14T08:18:53+00:00\n"
+"POT-Creation-Date: 2026-12-17T08:09:05+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: flux-importer\n"
@@ -230,35 +230,35 @@ msgstr ""
 msgid "Plan and run imports from saved templates, a dry run first. Each ability is a Flux Importer agent tool: flux-importer/dry-run is dry_run, and so on. Run the read-only ones with GET on wp-abilities/v1, the input in the input query parameter."
 msgstr ""
 
-#: src/Agent/ToolCatalog.php:162
+#: src/Agent/ToolCatalog.php:170
 msgid "List import templates"
 msgstr ""
 
-#: src/Agent/ToolCatalog.php:163
+#: src/Agent/ToolCatalog.php:171
 msgid "Read an import template"
 msgstr ""
 
-#: src/Agent/ToolCatalog.php:164
+#: src/Agent/ToolCatalog.php:172
 msgid "Plan an import (dry run)"
 msgstr ""
 
-#: src/Agent/ToolCatalog.php:165
+#: src/Agent/ToolCatalog.php:173
 msgid "Run a dry run for real"
 msgstr ""
 
-#: src/Agent/ToolCatalog.php:166
+#: src/Agent/ToolCatalog.php:174
 msgid "Advance an import by one batch"
 msgstr ""
 
-#: src/Agent/ToolCatalog.php:167
+#: src/Agent/ToolCatalog.php:175
 msgid "Read an import's status"
 msgstr ""
 
-#: src/Agent/ToolCatalog.php:168
+#: src/Agent/ToolCatalog.php:176
 msgid "List import sources"
 msgstr ""
 
-#: src/Agent/ToolCatalog.php:169
+#: src/Agent/ToolCatalog.php:177
 msgid "List scheduled imports"
 msgstr ""
 
@@ -4720,7 +4720,7 @@ msgid "AI agents"
 msgstr ""
 
 #: assets/admin/js/settings/components/AgentAccessPanel.jsx:28
-msgid "Let AI agents plan and run imports through the WordPress Abilities API, for example with the MCP adapter. An agent acts as the administrator whose credentials it uses, always runs a dry run first, and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab."
+msgid "Let AI agents plan and run imports of content and terms through the WordPress Abilities API, for example with the MCP adapter. An agent always runs a dry run first and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab. Agents can never import, change or roll back users or roles."
 msgstr ""
 
 #: assets/admin/js/settings/components/AgentAccessPanel.jsx:35
@@ -4731,21 +4731,25 @@ msgstr ""
 msgid "This WordPress has no Abilities API (it arrived in WordPress 6.9), so this setting changes nothing here yet."
 msgstr ""
 
-#: assets/admin/js/settings/components/AgentAccessPanel.jsx:50
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:51
+msgid "Turning this on lets an outside AI tool act on this site with the permissions of the WordPress user whose application password or sign-in it uses."
+msgstr ""
+
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:58
 msgid "Let AI agents use the import tools"
 msgstr ""
 
 #. translators: %s: the filter's name.
-#: assets/admin/js/settings/components/AgentAccessPanel.jsx:60
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:68
 #, js-format
 msgid "Set on this site by the %s filter."
 msgstr ""
 
-#: assets/admin/js/settings/components/AgentAccessPanel.jsx:66
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:74
 msgid "Administrators can call the same tools over the REST API (flux-importer/v1/agent) and WP-CLI (wp flux-importer agent) whatever this setting says."
 msgstr ""
 
-#: assets/admin/js/settings/components/AgentAccessPanel.jsx:77
+#: assets/admin/js/settings/components/AgentAccessPanel.jsx:85
 msgid "Agents can use these tools:"
 msgstr ""
 
