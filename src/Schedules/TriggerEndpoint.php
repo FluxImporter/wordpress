@@ -126,14 +126,13 @@ final class TriggerEndpoint extends BaseEndpoint
         if (null === $row || null === $stored || '' === $token || ! $matches) {
             return self::unauthorized();
         }
-        if (self::importsUsers($this->templates, (string) $row['templateId'])) {
-            return self::refusal(self::USERS_CODE, self::USERS_MESSAGE, 403);
-        }
-
         for ($attempt = 0; $attempt < self::WRITE_ATTEMPTS; $attempt++) {
             // Checked again after a lost write: a rotation, another trigger, a pause or a launch may have won it.
             if (null === $row || $stored !== $row['triggerTokenHash']) {
                 return self::unauthorized();
+            }
+            if (self::importsUsers($this->templates, (string) $row['templateId'])) {
+                return self::refusal(self::USERS_CODE, self::USERS_MESSAGE, 403);
             }
             $now = ($this->now)();
             $wait = self::wait($row, $now);

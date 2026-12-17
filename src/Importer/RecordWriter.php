@@ -652,6 +652,10 @@ final class RecordWriter
         if (null !== $mapped->slug) {
             $args['user_nicename'] = $mapped->slug;
         }
+        if (null !== $existing && '' === ($args['role'] ?? null)) {
+            // A blank role cell leaves an existing user's roles as they are: `wp_update_user()` would take them all.
+            unset($args['role']);
+        }
         if ('' === ($args['user_pass'] ?? '') || null !== $existing) {
             // A password is set only on a new user (WordPress.org review, round 1): an import never changes one.
             unset($args['user_pass']);

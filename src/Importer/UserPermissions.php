@@ -13,10 +13,11 @@ namespace FluxImporter\Importer;
  * never their own. An import runs as its user: an admin over REST, a schedule as the user who armed it, WP-CLI as its
  * `--user`, so a run without one writes no user.
  *
- * An import or a rollback never changes a user whose role on the site the user running it couldn't give, such as a
- * member promoted to administrator since the import made them, nor, on a network, a super admin (WordPress.org
- * review, round 2). A rollback puts a user's earlier roles back only as their role could be given now: with
- * `promote_user`, never their own, and each role among those they may give.
+ * An import or a rollback never changes a user who can manage the site or its users (a capability an import can't
+ * give, `LinkResolver::REFUSED_CAPABILITIES`, through a role or granted directly), such as a member promoted to
+ * administrator since the import made them, a user whose role on the site the user running it couldn't give, nor, on
+ * a network, a super admin (WordPress.org review, round 2). A rollback puts a user's earlier roles back only as
+ * their role could be given now: with `promote_user`, never their own, and each role among those they may give.
  */
 final class UserPermissions
 {
@@ -149,7 +150,12 @@ final class UserPermissions
         }
         $user = get_userdata($id);
         $now = false === $user ? [] : array_values($user->roles);
-        if ($delete || null === $roles || $roles === $now) {
+        $sorted = $roles;
+        if (null !== $sorted) {
+            sort($sorted);
+            sort($now);
+        }
+        if ($delete || null === $sorted || $sorted === $now) {
             return null;
         }
         if (! current_user_can('promote_user', $id)) {
@@ -180,6 +186,19 @@ final class UserPermissions
             return 'change a super admin of the network';
         }
         $user = get_userdata($id);
+        if (false !== $user) {
+            // As an import can't give a role with these (`LinkResolver`), it can't change a user who has one, through
+            // a role or granted directly.
+            $network = array_filter(
+                array_map('strval', array_keys(array_filter($user->allcaps))),
+                static fn (string $cap): bool => str_starts_with($cap, LinkResolver::REFUSED_PREFIX),
+            );
+            foreach ([...LinkResolver::REFUSED_CAPABILITIES, ...$network] as $cap) {
+                if (user_can($user, $cap) || ! empty($user->allcaps[$cap])) {
+                    return sprintf('change a user who can manage the site or its users (%s)', $cap);
+                }
+            }
+        }
         $roles = false === $user ? [] : array_values($user->roles);
         $missing = array_values(array_diff($roles, array_keys(self::editableRoles())));
         if ([] !== $missing) {

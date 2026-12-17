@@ -15,6 +15,16 @@ use WP_REST_Request;
  */
 final class AgentEndpointTest extends TestCase
 {
+    public function test_with_agent_access_off_every_tool_is_refused(): void
+    {
+        $answer = self::endpoint(false)->handle(self::request('list_templates', ''));
+
+        self::assertInstanceOf(WP_Error::class, $answer);
+        self::assertSame('agent_access_off', $answer->get_error_code());
+        self::assertSame(403, $answer->get_error_data()['status']);
+        self::assertSame(AgentEndpoint::OFF_MESSAGE, $answer->get_error_message());
+    }
+
     public function test_an_unknown_tool_is_not_found(): void
     {
         $answer = self::endpoint()->handle(self::request('drop_tables', '{}'));
@@ -50,11 +60,12 @@ final class AgentEndpointTest extends TestCase
         self::assertSame(403, $answer->get_error_data()['status']);
     }
 
-    private static function endpoint(): AgentEndpoint
+    private static function endpoint(bool $on = true): AgentEndpoint
     {
         // Tools that refuse before they read anything, so they need no repositories.
         return new AgentEndpoint(
             static fn (): AgentTools => (new \ReflectionClass(AgentTools::class))->newInstanceWithoutConstructor(),
+            static fn (): bool => $on,
         );
     }
 

@@ -180,32 +180,61 @@ final class UserCapabilitiesTest extends TestCase
     }
 
     /**
-     * WordPress.org review, round 2 (Ruling B): an import never changes a user whose role the user running it can't
-     * give, such as a member promoted to administrator since the import made them, on every path.
+     * WordPress.org review, round 2 (Ruling B): an import never changes a user who can manage the site or its users,
+     * such as a member promoted to administrator since the import made them, or one given such a capability directly,
+     * on a stock site and on every path.
      */
-    public function test_an_import_leaves_a_user_whose_role_the_runner_cant_give(): void
+    public function test_an_import_leaves_a_user_who_can_manage_the_site(): void
     {
         $template = $this->saveTemplate('Members', self::template());
-        $this->import($template, $this->upload("sku,name\ncap-10,Ten\n"));
-        $user = get_user_by('login', 'cap-10');
-        self::assertInstanceOf(WP_User::class, $user);
-        $user->set_role('administrator');
-        add_filter('editable_roles', [self::class, 'withoutAdministrator']);
-        try {
-            $dry = $this->dryRun($template, $this->upload("sku,name\ncap-10,Changed\n"));
-            $real = $this->import($template, $this->upload("sku,name\ncap-10,Changed\n"));
-        } finally {
-            remove_filter('editable_roles', [self::class, 'withoutAdministrator']);
-        }
+        $this->import($template, $this->upload("sku,name\ncap-10,Ten\ncap-11,Eleven\n"));
+        $promoted = get_user_by('login', 'cap-10');
+        $granted = get_user_by('login', 'cap-11');
+        self::assertInstanceOf(WP_User::class, $promoted);
+        self::assertInstanceOf(WP_User::class, $granted);
+        $promoted->set_role('administrator');
+        $granted->add_cap('manage_options');
 
-        $message = 'The user running the import can\'t change a user whose role (administrator) is not among the '
-            . 'roles they may give, so the record is not imported';
+        $csv = "sku,name\ncap-10,Changed\ncap-11,Changed\n";
+        $dry = $this->dryRun($template, $this->upload($csv));
+        $real = $this->import($template, $this->upload($csv));
+
+        $message = 'The user running the import can\'t change a user who can manage the site or its users '
+            . '(manage_options), so the record is not imported';
         foreach ([$dry, $real] as $job) {
-            self::assertSame(1, $job['counters']['failed'], (string) wp_json_encode($job));
-            $error = self::rows((int) $job['id'])[0]->errors[0] ?? [];
-            self::assertSame(['user_not_allowed', $message], [$error['code'] ?? null, $error['message'] ?? null]);
+            self::assertSame(2, $job['counters']['failed'], (string) wp_json_encode($job));
+            foreach (self::rows((int) $job['id']) as $row) {
+                self::assertSame(['user_not_allowed', $message], [$row->errors[0]['code'] ?? null, $row->errors[0]['message'] ?? null]);
+            }
         }
-        self::assertSame('Ten', get_user_by('id', $user->ID)->display_name);
+        self::assertSame('Ten', get_user_by('id', $promoted->ID)->display_name);
+        self::assertSame('Eleven', get_user_by('id', $granted->ID)->display_name);
+    }
+
+    /**
+     * Review of round 2, I1: a blank role cell on an existing user leaves their roles as they are. The runner's own
+     * account, an administrator, is never changed at all.
+     */
+    public function test_a_blank_role_never_takes_a_users_roles(): void
+    {
+        $template = self::template();
+        $template['fields']['role'] = ['type' => 'text', 'from' => 'role'];
+        $id = $this->saveTemplate('Members with roles', $template);
+        $this->import($id, $this->upload("sku,name,role\ncap-20,Twenty,author\ncap-21,TwentyOne,editor\n"));
+        $runner = get_user_by('login', 'cap-21');
+        self::assertInstanceOf(WP_User::class, $runner);
+        $runner->set_role('administrator');
+
+        $job = $this->import($id, $this->upload("sku,name,role\ncap-20,Changed,\n"));
+        self::assertSame(1, $job['counters']['updated'], (string) wp_json_encode($job));
+        self::assertSame(['author'], array_values(get_user_by('login', 'cap-20')->roles));
+        self::assertSame('Changed', get_user_by('login', 'cap-20')->display_name);
+
+        wp_set_current_user($runner->ID);
+        $own = $this->import($id, $this->upload("sku,name,role\ncap-21,Changed,\n"));
+        self::assertSame(1, $own['counters']['failed'], (string) wp_json_encode($own));
+        clean_user_cache($runner->ID);
+        self::assertSame(['administrator'], array_values(get_user_by('id', $runner->ID)->roles));
     }
 
     /**
@@ -253,29 +282,29 @@ final class UserCapabilitiesTest extends TestCase
         $template = self::template();
         $template['fields']['role'] = ['type' => 'text', 'from' => 'role'];
         $id = $this->saveTemplate('Members with roles', $template);
-        $this->import($id, $this->upload("sku,name,role\ncap-13,Thirteen,author\n"));
+        $this->import($id, $this->upload("sku,name,role\ncap-13,Thirteen,editor\n"));
         $user = get_user_by('login', 'cap-13');
         self::assertInstanceOf(WP_User::class, $user);
-        $user->set_role('administrator');
-        $update = $this->import($id, $this->upload("sku,name,role\ncap-13,Thirteen,editor\n"));
+        $update = $this->import($id, $this->upload("sku,name,role\ncap-13,Thirteen,author\n"));
         self::assertSame(1, $update['counters']['updated'], (string) wp_json_encode($update));
 
-        add_filter('editable_roles', [self::class, 'withoutAdministrator']);
+        // A site whose `editable_roles` no longer lets the runner give editor.
+        add_filter('editable_roles', [self::class, 'withoutEditor']);
         try {
             $rollback = $this->call('POST', '/jobs/' . $update['id'] . '/rollback');
             self::assertSame(201, $rollback->get_status(), (string) wp_json_encode($rollback->get_data()));
             $done = $this->drive((int) $rollback->get_data()['id']);
         } finally {
-            remove_filter('editable_roles', [self::class, 'withoutAdministrator']);
+            remove_filter('editable_roles', [self::class, 'withoutEditor']);
         }
 
         self::assertSame(1, $done['counters']['failed'], (string) wp_json_encode($done));
         self::assertSame(
-            'The user running the rollback can\'t give this user back the role "administrator" (it is not among the '
+            'The user running the rollback can\'t give this user back the role "editor" (it is not among the '
             . 'roles they may give), so the user is left as they are',
             self::rows((int) $done['id'])[0]->errors[0]['message'] ?? null,
         );
-        self::assertSame(['editor'], array_values(get_user_by('id', $user->ID)->roles));
+        self::assertSame(['author'], array_values(get_user_by('id', $user->ID)->roles));
     }
 
     public function test_a_rollback_leaves_users_promoted_since_the_import(): void
@@ -288,20 +317,16 @@ final class UserCapabilitiesTest extends TestCase
             get_user_by('login', $login)->set_role('administrator');
         }
 
-        add_filter('editable_roles', [self::class, 'withoutAdministrator']);
-        try {
-            $rollback = $this->call('POST', '/jobs/' . $job['id'] . '/rollback');
-            self::assertSame(201, $rollback->get_status(), (string) wp_json_encode($rollback->get_data()));
-            $done = $this->drive((int) $rollback->get_data()['id']);
-        } finally {
-            remove_filter('editable_roles', [self::class, 'withoutAdministrator']);
-        }
+        // A stock site: no `editable_roles` filter.
+        $rollback = $this->call('POST', '/jobs/' . $job['id'] . '/rollback');
+        self::assertSame(201, $rollback->get_status(), (string) wp_json_encode($rollback->get_data()));
+        $done = $this->drive((int) $rollback->get_data()['id']);
 
         self::assertSame(2, $done['counters']['failed'], (string) wp_json_encode($done));
         foreach (self::rows((int) $done['id']) as $row) {
             self::assertSame(
-                'The user running the rollback can\'t change a user whose role (administrator) is not among the roles '
-                . 'they may give, so the user is left as they are',
+                'The user running the rollback can\'t change a user who can manage the site or its users '
+                . '(manage_options), so the user is left as they are',
                 $row->errors[0]['message'] ?? null,
             );
         }
@@ -313,9 +338,9 @@ final class UserCapabilitiesTest extends TestCase
      * @param  array<string, mixed> $roles
      * @return array<string, mixed>
      */
-    public static function withoutAdministrator(array $roles): array
+    public static function withoutEditor(array $roles): array
     {
-        unset($roles['administrator']);
+        unset($roles['editor']);
 
         return $roles;
     }

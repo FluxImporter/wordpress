@@ -127,9 +127,13 @@ directory listing point at fluximporter.com/wordpress/):
   again; the abilities' `permission_callback` is the same check. Since the second review, agents never touch users:
   every agent tool refuses a template that imports users, or a job of one (`users_not_for_agents`), and such templates
   and their schedules aren't listed to agents (`AgentTools`, tested through the service, the route and the abilities).
-- [x] **No import or rollback changes a user above the runner (second review).** A user whose role on the site the
-  user running the import or rollback couldn't give (`get_editable_roles()`), or a super admin on a network, is never
-  changed; a rollback puts a role back only with `promote_user` and a role they may give (`UserPermissions`).
+  The route is behind the Agent access switch too, off by default (403 `agent_access_off`); only WP-CLI is outside it.
+  A schedule's webhook trigger never starts a schedule that imports users (`trigger_users_refused`).
+- [x] **No import or rollback changes a user above the runner (second review).** A user who can manage the site or
+  its users (any of `LinkResolver::REFUSED_CAPABILITIES` or a `manage_network*` capability, through a role or granted
+  directly), a user whose role on the site the runner couldn't give (`get_editable_roles()`), or a super admin on a
+  network, is never changed; a rollback puts a role back only with `promote_user` and a role they may give, and a blank
+  role cell leaves an existing user's roles as they are (`UserPermissions`, `RecordWriter`).
 - [x] **Escaping, sanitising and nonces.** `composer style:check` runs the full WordPress standard (Itineris),
   including `WordPress.Security.EscapeOutput`, `ValidatedSanitizedInput` and `NonceVerification`: no errors. Plugin
   Check's security checks: no errors (above). The only non-REST form action is "Re-import this post"
