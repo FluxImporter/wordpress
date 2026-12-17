@@ -12,6 +12,11 @@ namespace FluxImporter\Importer;
  * the site `promote_user`, and giving a role `promote_users` and a role among those they may give (`editable_roles`),
  * never their own. An import runs as its user: an admin over REST, a schedule as the user who armed it, WP-CLI as its
  * `--user`, so a run without one writes no user.
+ *
+ * An import or a rollback never changes a user whose role on the site the user running it couldn't give, such as a
+ * member promoted to administrator since the import made them, nor, on a network, a super admin (WordPress.org
+ * review, round 2). A rollback puts a user's earlier roles back only as their role could be given now: with
+ * `promote_user`, never their own, and each role among those they may give.
  */
 final class UserPermissions
 {
@@ -52,6 +57,20 @@ final class UserPermissions
             }
             if (! current_user_can('edit_user', $existing)) {
                 return self::refusal('edit this user (edit_user)');
+            }
+            $untouchable = self::untouchable($existing);
+            if (null !== $untouchable) {
+                return self::refusal($untouchable);
+            }
+            if ('' === $role && $offSite) {
+                // Added back to the site with its default role (`RecordWriter`), which they must be able to give too.
+                $default = (string) get_option('default_role', 'subscriber');
+                if (! array_key_exists($default, self::editableRoles())) {
+                    return self::refusal(sprintf(
+                        'give the role "%s" (it is not among the roles they may give)',
+                        $default,
+                    ));
+                }
             }
             if ('' !== $role && ! current_user_can('promote_user', $existing)) {
                 return self::refusal('give this user a role (promote_user)');
@@ -103,11 +122,16 @@ final class UserPermissions
     /**
      * The refusal for a rollback's write to the user `$id`: removing a user it created takes `delete_user` (on a
      * network, where the rollback only takes them off the site, `remove_user`), putting back one it updated
-     * `edit_user`; null when it may be done.
+     * `edit_user`; neither for a user whose role they couldn't give or a super admin. Putting back other roles
+     * (`$roles`, the user's roles before the import) takes `promote_user` for them, never their own, and each role
+     * among those they may give. Null when it may be done.
      *
+     * @param  int               $id     The user.
+     * @param  bool              $delete Whether the rollback removes them (or puts them back).
+     * @param  list<string>|null $roles  The roles a restore puts back; null when it puts none back.
      * @return array{field: string, code: string, message: string}|null
      */
-    public static function rollbackProblem(int $id, bool $delete): ?array
+    public static function rollbackProblem(int $id, bool $delete, ?array $roles = null): ?array
     {
         if ($delete) {
             $cap = is_multisite() ? 'remove_user' : 'delete_user';
@@ -116,15 +140,55 @@ final class UserPermissions
             $cap = 'edit_user';
             $what = 'edit this user (edit_user)';
         }
-        if (current_user_can($cap, $id)) {
+        if (! current_user_can($cap, $id)) {
+            return self::rollbackRefusal($what);
+        }
+        $untouchable = self::untouchable($id);
+        if (null !== $untouchable) {
+            return self::rollbackRefusal($untouchable);
+        }
+        $user = get_userdata($id);
+        $now = false === $user ? [] : array_values($user->roles);
+        if ($delete || null === $roles || $roles === $now) {
             return null;
         }
+        if (! current_user_can('promote_user', $id)) {
+            return self::rollbackRefusal('give this user a role (promote_user)');
+        }
+        if (get_current_user_id() === $id) {
+            return self::rollbackRefusal('change their own role');
+        }
+        foreach ($roles as $role) {
+            if (! array_key_exists($role, self::editableRoles())) {
+                return self::rollbackRefusal(sprintf(
+                    'give this user back the role "%s" (it is not among the roles they may give)',
+                    $role,
+                ));
+            }
+        }
 
-        return [
-            'field' => 'user',
-            'code' => self::CODE,
-            'message' => sprintf('The user running the rollback can\'t %s, so the user is left as they are', $what),
-        ];
+        return null;
+    }
+
+    /**
+     * Why the user `$id` may not be changed by anyone running an import or a rollback, or null: a super admin of the
+     * network, or a user with a role on this site the user running it couldn't give (`get_editable_roles()`).
+     */
+    private static function untouchable(int $id): ?string
+    {
+        if (is_multisite() && is_super_admin($id)) {
+            return 'change a super admin of the network';
+        }
+        $user = get_userdata($id);
+        $roles = false === $user ? [] : array_values($user->roles);
+        $missing = array_values(array_diff($roles, array_keys(self::editableRoles())));
+        if ([] !== $missing) {
+            $shown = implode(', ', $missing);
+
+            return sprintf('change a user whose role (%s) is not among the roles they may give', $shown);
+        }
+
+        return null;
     }
 
     /**
@@ -157,6 +221,18 @@ final class UserPermissions
         }
 
         return get_editable_roles();
+    }
+
+    /**
+     * @return array{field: string, code: string, message: string}
+     */
+    private static function rollbackRefusal(string $what): array
+    {
+        return [
+            'field' => 'user',
+            'code' => self::CODE,
+            'message' => sprintf('The user running the rollback can\'t %s, so the user is left as they are', $what),
+        ];
     }
 
     /**

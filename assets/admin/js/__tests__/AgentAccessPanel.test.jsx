@@ -57,6 +57,21 @@ describe( 'AgentAccessPanel', () => {
 		expect( screen.queryByText( 'flux-importer/dry-run' ) ).toBeNull();
 	} );
 
+	it( 'says, next to the switch, that it lets an outside AI tool act as a user, and never on users', () => {
+		renderPanel();
+
+		expect(
+			screen.getByText(
+				/lets an outside AI tool act on this site with the permissions of the WordPress user/
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				/never import, change or roll back users or roles/
+			)
+		).toBeInTheDocument();
+	} );
+
 	it( 'reports the change and lists the tools once it is on', () => {
 		const { onChange } = renderPanel();
 		fireEvent.click(

@@ -179,6 +179,147 @@ final class UserCapabilitiesTest extends TestCase
         self::assertInstanceOf(WP_User::class, get_user_by('id', $user->ID), 'the user stays');
     }
 
+    /**
+     * WordPress.org review, round 2 (Ruling B): an import never changes a user whose role the user running it can't
+     * give, such as a member promoted to administrator since the import made them, on every path.
+     */
+    public function test_an_import_leaves_a_user_whose_role_the_runner_cant_give(): void
+    {
+        $template = $this->saveTemplate('Members', self::template());
+        $this->import($template, $this->upload("sku,name\ncap-10,Ten\n"));
+        $user = get_user_by('login', 'cap-10');
+        self::assertInstanceOf(WP_User::class, $user);
+        $user->set_role('administrator');
+        add_filter('editable_roles', [self::class, 'withoutAdministrator']);
+        try {
+            $dry = $this->dryRun($template, $this->upload("sku,name\ncap-10,Changed\n"));
+            $real = $this->import($template, $this->upload("sku,name\ncap-10,Changed\n"));
+        } finally {
+            remove_filter('editable_roles', [self::class, 'withoutAdministrator']);
+        }
+
+        $message = 'The user running the import can\'t change a user whose role (administrator) is not among the '
+            . 'roles they may give, so the record is not imported';
+        foreach ([$dry, $real] as $job) {
+            self::assertSame(1, $job['counters']['failed'], (string) wp_json_encode($job));
+            $error = self::rows((int) $job['id'])[0]->errors[0] ?? [];
+            self::assertSame(['user_not_allowed', $message], [$error['code'] ?? null, $error['message'] ?? null]);
+        }
+        self::assertSame('Ten', get_user_by('id', $user->ID)->display_name);
+    }
+
+    /**
+     * WordPress.org review, round 2: a rollback puts a user's earlier role back only as the user running it may give
+     * it (`promote_user`, and the role among `get_editable_roles()`). A user it may not change fails with the reason;
+     * the rest of the rollback goes on.
+     */
+    public function test_a_rollback_puts_a_role_back_only_with_promote_users(): void
+    {
+        $template = self::template();
+        $template['fields']['role'] = ['type' => 'text', 'from' => 'role'];
+        $id = $this->saveTemplate('Members with roles', $template);
+        $this->import($id, $this->upload("sku,name,role\ncap-11,Eleven,author\ncap-12,Twelve,author\n"));
+        $update = $this->import($id, $this->upload("sku,name,role\ncap-11,Eleven,editor\ncap-12,Changed,author\n"));
+        self::assertSame(2, $update['counters']['updated'], (string) wp_json_encode($update));
+        $editorOfUsers = $this->importer();
+        $runner = get_user_by('id', $editorOfUsers);
+        self::assertInstanceOf(WP_User::class, $runner);
+        foreach (['list_users', 'edit_users'] as $cap) {
+            $runner->add_cap($cap);
+        }
+        if (is_multisite()) {
+            $runner->add_cap('manage_network_users');
+        }
+        wp_set_current_user($editorOfUsers);
+        self::assertFalse(current_user_can('promote_users'));
+
+        $rollback = $this->call('POST', '/jobs/' . $update['id'] . '/rollback');
+        self::assertSame(201, $rollback->get_status(), (string) wp_json_encode($rollback->get_data()));
+        $done = $this->drive((int) $rollback->get_data()['id']);
+
+        self::assertSame([1, 1], [$done['counters']['failed'], $done['counters']['reverted'] ?? null], (string) wp_json_encode($done));
+        $failed = array_values(array_filter(self::rows((int) $done['id']), static fn ($r): bool => 'failed' === $r->status));
+        self::assertSame('cap-11', $failed[0]->sourceKey);
+        self::assertSame(
+            'The user running the rollback can\'t give this user a role (promote_user), so the user is left as they are',
+            $failed[0]->errors[0]['message'] ?? null,
+        );
+        self::assertSame(['editor'], array_values(get_user_by('login', 'cap-11')->roles), 'left as it is');
+        self::assertSame('Twelve', get_user_by('login', 'cap-12')->display_name, 'the rest was rolled back');
+    }
+
+    public function test_a_rollback_never_gives_back_a_role_the_runner_cant_give(): void
+    {
+        $template = self::template();
+        $template['fields']['role'] = ['type' => 'text', 'from' => 'role'];
+        $id = $this->saveTemplate('Members with roles', $template);
+        $this->import($id, $this->upload("sku,name,role\ncap-13,Thirteen,author\n"));
+        $user = get_user_by('login', 'cap-13');
+        self::assertInstanceOf(WP_User::class, $user);
+        $user->set_role('administrator');
+        $update = $this->import($id, $this->upload("sku,name,role\ncap-13,Thirteen,editor\n"));
+        self::assertSame(1, $update['counters']['updated'], (string) wp_json_encode($update));
+
+        add_filter('editable_roles', [self::class, 'withoutAdministrator']);
+        try {
+            $rollback = $this->call('POST', '/jobs/' . $update['id'] . '/rollback');
+            self::assertSame(201, $rollback->get_status(), (string) wp_json_encode($rollback->get_data()));
+            $done = $this->drive((int) $rollback->get_data()['id']);
+        } finally {
+            remove_filter('editable_roles', [self::class, 'withoutAdministrator']);
+        }
+
+        self::assertSame(1, $done['counters']['failed'], (string) wp_json_encode($done));
+        self::assertSame(
+            'The user running the rollback can\'t give this user back the role "administrator" (it is not among the '
+            . 'roles they may give), so the user is left as they are',
+            self::rows((int) $done['id'])[0]->errors[0]['message'] ?? null,
+        );
+        self::assertSame(['editor'], array_values(get_user_by('id', $user->ID)->roles));
+    }
+
+    public function test_a_rollback_leaves_users_promoted_since_the_import(): void
+    {
+        $template = $this->saveTemplate('Members', self::template());
+        $this->import($template, $this->upload("sku,name\ncap-15,Fifteen\n"));
+        $job = $this->import($template, $this->upload("sku,name\ncap-14,Fourteen\ncap-15,Changed\n"));
+        self::assertSame([1, 1], [$job['counters']['created'], $job['counters']['updated']], (string) wp_json_encode($job));
+        foreach (['cap-14', 'cap-15'] as $login) {
+            get_user_by('login', $login)->set_role('administrator');
+        }
+
+        add_filter('editable_roles', [self::class, 'withoutAdministrator']);
+        try {
+            $rollback = $this->call('POST', '/jobs/' . $job['id'] . '/rollback');
+            self::assertSame(201, $rollback->get_status(), (string) wp_json_encode($rollback->get_data()));
+            $done = $this->drive((int) $rollback->get_data()['id']);
+        } finally {
+            remove_filter('editable_roles', [self::class, 'withoutAdministrator']);
+        }
+
+        self::assertSame(2, $done['counters']['failed'], (string) wp_json_encode($done));
+        foreach (self::rows((int) $done['id']) as $row) {
+            self::assertSame(
+                'The user running the rollback can\'t change a user whose role (administrator) is not among the roles '
+                . 'they may give, so the user is left as they are',
+                $row->errors[0]['message'] ?? null,
+            );
+        }
+        self::assertInstanceOf(WP_User::class, get_user_by('login', 'cap-14'), 'not deleted');
+        self::assertSame('Changed', get_user_by('login', 'cap-15')->display_name, 'not put back');
+    }
+
+    /**
+     * @param  array<string, mixed> $roles
+     * @return array<string, mixed>
+     */
+    public static function withoutAdministrator(array $roles): array
+    {
+        unset($roles['administrator']);
+
+        return $roles;
+    }
+
     private function importer(): int
     {
         $id = wp_insert_user([

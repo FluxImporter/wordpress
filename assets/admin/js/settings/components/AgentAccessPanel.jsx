@@ -26,7 +26,7 @@ export function AgentAccessPanel( { draft, agent, fieldErrors, onChange } ) {
 		<PanelBody title={ __( 'AI agents', 'flux-importer' ) } initialOpen>
 			<p className="description">
 				{ __(
-					'Let AI agents plan and run imports through the WordPress Abilities API, for example with the MCP adapter. An agent acts as the administrator whose credentials it uses, always runs a dry run first, and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab.',
+					'Let AI agents plan and run imports of content and terms through the WordPress Abilities API, for example with the MCP adapter. An agent always runs a dry run first and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab. Agents can never import, change or roll back users or roles.',
 					'flux-importer'
 				) }
 			</p>
@@ -46,6 +46,14 @@ export function AgentAccessPanel( { draft, agent, fieldErrors, onChange } ) {
 					) }
 				</p>
 			) }
+			<p className="description">
+				<strong>
+					{ __(
+						'Turning this on lets an outside AI tool act on this site with the permissions of the WordPress user whose application password or sign-in it uses.',
+						'flux-importer'
+					) }
+				</strong>
+			</p>
 			<CheckboxControl
 				label={ __(
 					'Let AI agents use the import tools',

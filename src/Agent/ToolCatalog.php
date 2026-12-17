@@ -55,12 +55,18 @@ final class ToolCatalog
             'list_templates' => self::tool('list-templates', implode(' ', [
                 'List the import templates an administrator saved on this site, 8 per page, in the order they were',
                 'created. Each item has the template\'s id, name, description, target (what it imports into: posts of',
-                'a post type, users, or terms of a taxonomy), collection (the post type, taxonomy or "user"), source',
-                'format and current revision. Pass `collection` to keep the templates that import into that post',
-                'type, taxonomy or "user", and the returned cursor for the next page. Read a template with',
-                'get_template to see which columns or paths its data needs.',
+                'a post type, or terms of a taxonomy), collection (the post type or taxonomy), source format and',
+                'current revision. Templates that import users are not listed: these tools never import, change or',
+                'roll back users. Pass `collection` to keep the templates that import into that post type or',
+                'taxonomy, and the returned cursor for the next page. Read a template with get_template to see which',
+                'columns or paths its data needs.',
             ]), true, false, true, [
-                'collection' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 63],
+                'collection' => [
+                    'type' => 'string',
+                    'minLength' => 1,
+                    'maxLength' => 63,
+                    'description' => 'A post type or a taxonomy. Users are never a target of these tools.',
+                ],
                 'cursor' => self::CURSOR,
             ], [], false),
             'get_template' => self::tool('get-template', implode(' ', [
@@ -68,7 +74,9 @@ final class ToolCatalog
                 'record rules, and its current revision. Use it to prepare data that fits before calling dry_run.',
             ]), true, false, true, ['id' => self::ID], ['id'], false),
             'dry_run' => self::tool('dry-run', implode("\n", [
-                'Plan an import from a saved template without writing anything. Give `templateId` and the data:',
+                'Plan an import of content or terms from a saved template without writing anything. Give'
+                . ' `templateId` and the data. These tools never import, change or roll back users: a template that'
+                . ' imports users is refused with users_not_for_agents.',
                 '- Either pass `text`: CSV, JSON, JSON Lines or XML as text in the template\'s format, at most 1 MiB,'
                 . ' and the whole request at most 2 MiB. Binary data cannot be sent as text: an XLSX template needs'
                 . ' a saved source.',

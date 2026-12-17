@@ -9,7 +9,9 @@ use FluxImporter\Agent\AgentAccess;
 use FluxImporter\Agent\AgentError;
 use FluxImporter\Agent\AgentTools;
 use FluxImporter\Agent\ToolCatalog;
+use FluxImporter\Jobs\JobSource;
 use FluxImporter\Jobs\Rollback;
+use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Plugin;
 use FluxImporter\Security\CredentialStore;
 use FluxImporter\Storage\Repositories\SourceRepository;
@@ -194,11 +196,9 @@ final class AgentToolsTest extends TestCase
             'dryRun' => true,
         ]);
 
-        $agent = $this->refused(null, null, 'dry_run', ['templateId' => $templateId, 'text' => $csv]);
-
-        self::assertSame($admin->get_data()['code'], $agent->errorCode);
-        self::assertSame($admin->get_status(), $agent->status);
-        self::assertSame('template_not_runnable', $agent->errorCode);
+        self::assertSame('template_not_runnable', $admin->get_data()['code']);
+        // Since the WordPress.org review's round 2, an agent is refused any user template before that rule is reached.
+        $this->refused(AgentTools::USERS_CODE, 403, 'dry_run', ['templateId' => $templateId, 'text' => $csv]);
     }
 
     public function test_agent_imports_never_remove_entries(): void
@@ -320,6 +320,88 @@ final class AgentToolsTest extends TestCase
         self::assertSame(1, $one['revision']);
         self::assertSame('page', $one['template']['target']['postType']);
         $this->refused('template_not_found', 404, 'get_template', ['id' => 'nope']);
+    }
+
+    /**
+     * WordPress.org review, round 2 (Ruling A): agents never touch users. A template that imports users isn't listed
+     * and is refused by every tool that names it or a job of it, through the service, the REST route and the
+     * abilities, before anything is fetched, planned or written; its schedules aren't listed.
+     */
+    public function test_agents_never_touch_users(): void
+    {
+        $container = Plugin::getInstance()->container();
+        $userTemplate = $this->saveTemplate('Agent members ' . wp_rand(), self::usersTemplate());
+        $postTemplate = $this->saveTemplate('Agent posts ' . wp_rand());
+        $source = $container->get(SourceRepository::class)->create([
+            'name' => 'Agent members feed ' . wp_rand(),
+            'url' => 'https://feeds.example.com/members.csv',
+        ]);
+        self::assertIsArray($source);
+        $schedule = $container->get(ScheduleRepository::class)->create([
+            'name' => 'Agent members nightly',
+            'templateId' => $userTemplate,
+            'templateRevision' => 1,
+            'sourceId' => (string) $source['id'],
+            'sourcePin' => str_repeat('a', 64),
+            'cron' => '0 6 * * *',
+        ]);
+        self::assertIsArray($schedule);
+        // An agent dry run of the template made before this rule (or by any other way): nothing advances or reads it.
+        $older = self::runner()->create(
+            $userTemplate,
+            new JobSource(JobSource::UPLOAD, (string) $this->upload("sku,name\nag-u1,One\n")),
+            ['dryRun' => true, 'origin' => 'agent'],
+        );
+        $jobsBefore = self::jobCount();
+
+        $listed = array_column($this->tool('list_templates', [])['items'], 'id');
+        self::assertNotContains($userTemplate, $listed);
+        self::assertContains($postTemplate, $listed);
+        self::assertSame([], $this->tool('list_templates', ['collection' => 'user'])['items']);
+        self::assertNotContains(
+            (string) $schedule['id'],
+            array_column($this->tool('list_schedules', [])['items'], 'id'),
+        );
+        $calls = [
+            ['get_template', ['id' => $userTemplate]],
+            ['dry_run', ['templateId' => $userTemplate, 'text' => "sku,name\nag-u2,Two\n"]],
+            ['dry_run', ['templateId' => $userTemplate, 'sourceId' => (string) $source['id']]],
+            ['start_import', ['dryRunId' => $older]],
+            ['next_batch', ['id' => $older]],
+            ['import_status', ['id' => $older, 'records' => 'planned']],
+        ];
+        foreach ($calls as [$tool, $input]) {
+            $e = $this->refused(AgentTools::USERS_CODE, 403, $tool, $input);
+            self::assertSame(AgentTools::USERS_MESSAGE, $e->getMessage(), $tool);
+            $rest = $this->call('POST', '/agent/' . $tool, $input);
+            self::assertSame([403, AgentTools::USERS_CODE], [$rest->get_status(), $rest->get_data()['code'] ?? null], $tool);
+        }
+        if (function_exists('wp_get_ability')) {
+            $this->turnOn();
+            self::register();
+            foreach ($calls as [$tool, $input]) {
+                $answer = wp_get_ability(ToolCatalog::ability($tool))->execute($input);
+                self::assertInstanceOf(WP_Error::class, $answer, $tool);
+                self::assertSame(AgentTools::USERS_CODE, $answer->get_error_code(), $tool);
+            }
+            self::unregister();
+        }
+
+        self::assertSame($jobsBefore, self::jobCount(), 'no job was made');
+        self::assertSame('created', self::jobRows()->find($older)['status'], 'the older dry run never ran');
+        self::assertNull($container->get(SourceRepository::class)->find((string) $source['id'])['lastFetch'], 'not fetched');
+        self::assertFalse(get_user_by('login', 'ag-u1'));
+        self::assertFalse(get_user_by('login', 'ag-u2'));
+    }
+
+    public function test_no_tool_offers_users(): void
+    {
+        foreach (ToolCatalog::tools() as $tool => $spec) {
+            self::assertStringNotContainsString('"user"', $spec['description'], $tool);
+            self::assertStringNotContainsString('users, or', $spec['description'], $tool);
+        }
+        self::assertStringContainsString('never import, change or roll back users', ToolCatalog::tools()['dry_run']['description']);
+        self::assertStringContainsString('Templates that import users are not listed', ToolCatalog::tools()['list_templates']['description']);
     }
 
     public function test_the_rest_route_needs_manage_options(): void
@@ -456,6 +538,31 @@ final class AgentToolsTest extends TestCase
         self::assertFalse(get_option(AgentAccess::OPTION));
         self::assertSame(200, $this->call('POST', '/agent/list_templates', [])->get_status());
         self::unregister();
+    }
+
+    private static function jobCount(): int
+    {
+        global $wpdb;
+
+        return (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}fluximporter_jobs");
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function usersTemplate(): array
+    {
+        return [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'user'],
+            'key' => ['from' => 'sku'],
+            'fields' => [
+                'user_login' => ['type' => 'text', 'from' => 'sku'],
+                'user_email' => ['type' => 'text', 'expr' => 'sku & "@example.test"'],
+                'display_name' => ['type' => 'text', 'from' => 'name'],
+            ],
+        ];
     }
 
     /**
