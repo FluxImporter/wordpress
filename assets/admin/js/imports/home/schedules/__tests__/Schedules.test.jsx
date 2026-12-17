@@ -13,7 +13,7 @@ import {
 } from '@testing-library/react';
 import { useList } from '../../useList.js';
 import { listSchedules } from '../api.js';
-import { describeTiming, fromCron, toCron } from '../cron.js';
+import { describeTiming, fromCron, launchMessage, toCron } from '../cron.js';
 import { SchedulesTab } from '../SchedulesTab.jsx';
 
 const TEMPLATE = { id: 't1', name: 'Products', revision: 3 };
@@ -100,6 +100,19 @@ describe( 'cron timings', () => {
 		);
 		expect( describeTiming( fromCron( '30 18 * * 0' ) ) ).toBe(
 			'Every Sunday at 18:30 UTC'
+		);
+	} );
+} );
+
+describe( 'Last launch words', () => {
+	it( 'says why a run a webhook queued did not start once the schedule imports users', () => {
+		expect(
+			launchMessage( {
+				outcome: 'failed',
+				errorCode: 'TRIGGER_USERS_REFUSED',
+			} )
+		).toBe(
+			"Couldn't start: A webhook queued this run, and the schedule now imports users. A webhook can't start a user import: use Run now."
 		);
 	} );
 } );
