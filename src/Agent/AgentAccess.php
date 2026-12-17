@@ -13,8 +13,8 @@ use FluxImporter\Settings\SettingsStore;
  * matches and access is off until they turn it on again (EmDash spec F3). The `flux-importer/agent/enabled` filter
  * decides last.
  *
- * Only the abilities are gated, as EmDash's switch gates only its MCP tools: the REST route `flux-importer/v1/agent`
- * and `wp flux-importer agent` stay open to administrators, who can drive the admin's own job routes anyway.
+ * The switch gates the abilities and the REST route `flux-importer/v1/agent/<tool>` (review of WordPress.org round
+ * 2). `wp flux-importer agent` stays outside it: it needs shell access to the site.
  */
 final class AgentAccess
 {

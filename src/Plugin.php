@@ -735,7 +735,10 @@ final class Plugin
         $this->container->set(
             \FluxImporter\Api\Endpoints\AgentEndpoint::class,
             static fn (Container $c): \FluxImporter\Api\Endpoints\AgentEndpoint =>
-                new \FluxImporter\Api\Endpoints\AgentEndpoint($tools($c)),
+                new \FluxImporter\Api\Endpoints\AgentEndpoint(
+                    $tools($c),
+                    static fn (): bool => $c->get(\FluxImporter\Agent\AgentAccess::class)->enabled(),
+                ),
         );
         $this->container->set(
             \FluxImporter\Cli\AgentCommand::class,

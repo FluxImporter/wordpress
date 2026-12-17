@@ -18,13 +18,20 @@ use WP_REST_Response;
  * plugin routes. The JSON body is the tool's input; the answer is its result, or its refusal as a `WP_Error` with the
  * status and `details`. The route's permission is the plugin's `manage_options` check, so an administrator's
  * application password works; the tool checks it again.
+ *
+ * The route is behind the Agent access switch, as the abilities are (review of WordPress.org round 2): off, which it
+ * is by default, every tool answers 403 `agent_access_off`. WP-CLI stays outside the switch, as it needs shell access.
  */
 final class AgentEndpoint extends BaseEndpoint
 {
+    public const OFF_MESSAGE = 'Agent access is off. An administrator can turn it on in Flux Importer\'s Settings, on '
+        . 'the Advanced tab.';
+
     /**
-     * @param Closure(): AgentTools $tools Built on first use.
+     * @param Closure(): AgentTools $tools   Built on first use.
+     * @param Closure(): bool       $enabled Whether Agent access is on (`AgentAccess::enabled()`).
      */
-    public function __construct(private readonly Closure $tools)
+    public function __construct(private readonly Closure $tools, private readonly Closure $enabled)
     {
     }
 
@@ -38,6 +45,9 @@ final class AgentEndpoint extends BaseEndpoint
      */
     public function handle(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
+        if (true !== ($this->enabled)()) {
+            return $this->error('agent_access_off', self::OFF_MESSAGE, 403);
+        }
         $tool = $this->routeParam($request, 'tool');
         if (! ToolCatalog::has($tool)) {
             return $this->error('unknown_tool', 'There is no such tool', 404);

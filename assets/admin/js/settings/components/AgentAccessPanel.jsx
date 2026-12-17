@@ -4,7 +4,7 @@ import { FieldError } from './FieldError.jsx';
 
 /**
  * Agent access (Task 19 fix round 1, Ruling 64): whether AI agents may use the import
- * tools as Abilities API abilities. Off until an administrator turns it on here; an
+ * tools as Abilities API abilities or over the plugin's REST route. Off until an administrator turns it on here; an
  * update that changes the tools turns it off again until they review the new ones.
  *
  * @param {Object}   props             Props.
@@ -26,7 +26,7 @@ export function AgentAccessPanel( { draft, agent, fieldErrors, onChange } ) {
 		<PanelBody title={ __( 'AI agents', 'flux-importer' ) } initialOpen>
 			<p className="description">
 				{ __(
-					'Let AI agents plan and run imports of content and terms through the WordPress Abilities API, for example with the MCP adapter. An agent always runs a dry run first and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab. Agents can never import, change or roll back users or roles.',
+					'Let AI agents plan and run imports of content and terms through the WordPress Abilities API (for example with the MCP adapter) or its REST route (flux-importer/v1/agent). An agent always runs a dry run first and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab. The agent tools never import, change or roll back users or roles.',
 					'flux-importer'
 				) }
 			</p>
@@ -41,7 +41,7 @@ export function AgentAccessPanel( { draft, agent, fieldErrors, onChange } ) {
 			{ agent.available ? null : (
 				<p className="description">
 					{ __(
-						'This WordPress has no Abilities API (it arrived in WordPress 6.9), so this setting changes nothing here yet.',
+						'This WordPress has no Abilities API (it arrived in WordPress 6.9), so here this setting covers only the REST route.',
 						'flux-importer'
 					) }
 				</p>
@@ -72,7 +72,7 @@ export function AgentAccessPanel( { draft, agent, fieldErrors, onChange } ) {
 								'flux-importer/agent/enabled'
 						  )
 						: __(
-								'Administrators can call the same tools over the REST API (flux-importer/v1/agent) and WP-CLI (wp flux-importer agent) whatever this setting says.',
+								'Only WP-CLI (wp flux-importer agent) works whatever this setting says, as it needs shell access to the site.',
 								'flux-importer'
 						  )
 				}

@@ -334,6 +334,19 @@ final class EntitySnapshot
      */
     public static function restore(string $entity, int $id, array $now, array $prior): array
     {
+        if ('user' === $entity) {
+            // `Revert` checks this before it restores; checked again here, before anything about the user is written.
+            $roles = $prior['core']['roles'] ?? null;
+            $changed = is_array($roles) && ($now['core']['roles'] ?? null) !== $roles;
+            $denied = UserPermissions::rollbackProblem(
+                $id,
+                false,
+                $changed ? array_values(array_map('strval', $roles)) : null,
+            );
+            if (null !== $denied) {
+                throw new RuntimeException('user: ' . $denied['message']);
+            }
+        }
         $warnings = [];
         $type = 'user' === $entity ? 'user' : ('term' === $entity ? 'term' : 'post');
         foreach (self::metaKeys($now, $prior) as $key) {
@@ -601,12 +614,6 @@ final class EntitySnapshot
      */
     private static function restoreUser(int $id, array $core): void
     {
-        $roles = is_array($core['roles'] ?? null) ? array_values(array_map('strval', $core['roles'])) : null;
-        // `Revert` checks this before it restores; checked again here, next to the writes.
-        $denied = UserPermissions::rollbackProblem($id, false, $roles);
-        if (null !== $denied) {
-            throw new RuntimeException('user: ' . $denied['message']);
-        }
         $args = ['ID' => $id];
         foreach ($core as $field => $value) {
             if ('roles' !== $field) {
@@ -624,6 +631,7 @@ final class EntitySnapshot
         if ($result instanceof WP_Error) {
             throw new RuntimeException('user: ' . $result->get_error_message());
         }
+        $roles = is_array($core['roles'] ?? null) ? array_values(array_map('strval', $core['roles'])) : null;
         $user = new WP_User($id);
         if (null !== $roles && array_values($user->roles) !== $roles) {
             $user->set_role('');

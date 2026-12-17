@@ -370,6 +370,7 @@ final class AgentToolsTest extends TestCase
             ['next_batch', ['id' => $older]],
             ['import_status', ['id' => $older, 'records' => 'planned']],
         ];
+        $this->turnOn();
         foreach ($calls as [$tool, $input]) {
             $e = $this->refused(AgentTools::USERS_CODE, 403, $tool, $input);
             self::assertSame(AgentTools::USERS_MESSAGE, $e->getMessage(), $tool);
@@ -377,7 +378,6 @@ final class AgentToolsTest extends TestCase
             self::assertSame([403, AgentTools::USERS_CODE], [$rest->get_status(), $rest->get_data()['code'] ?? null], $tool);
         }
         if (function_exists('wp_get_ability')) {
-            $this->turnOn();
             self::register();
             foreach ($calls as [$tool, $input]) {
                 $answer = wp_get_ability(ToolCatalog::ability($tool))->execute($input);
@@ -404,8 +404,35 @@ final class AgentToolsTest extends TestCase
         self::assertStringContainsString('Templates that import users are not listed', ToolCatalog::tools()['list_templates']['description']);
     }
 
+    /**
+     * Review of round 2: the agent REST route is behind the Agent access switch, as the abilities are. Off by
+     * default, it answers 403 `agent_access_off`; WP-CLI stays outside the switch, as it needs shell access.
+     */
+    public function test_the_rest_route_is_off_until_agent_access_is_on(): void
+    {
+        $access = Plugin::getInstance()->container()->get(AgentAccess::class);
+        self::assertSame(AgentAccess::OFF, $access->state());
+        foreach (array_keys(ToolCatalog::tools()) as $tool) {
+            $off = $this->call('POST', '/agent/' . $tool, ['id' => 1]);
+            self::assertSame([403, 'agent_access_off'], [$off->get_status(), $off->get_data()['code'] ?? null], $tool);
+        }
+        // The service WP-CLI calls is not gated.
+        self::assertArrayHasKey('items', $this->tool('list_templates', []));
+
+        $this->turnOn();
+        self::assertSame(200, $this->call('POST', '/agent/list_templates', [])->get_status());
+
+        // An update that changes the tools turns the route off again, as it does the abilities.
+        update_option(AgentAccess::OPTION, hash('sha256', 'the tools of an older release'));
+        self::assertSame(403, $this->call('POST', '/agent/list_templates', [])->get_status());
+        add_filter(AgentAccess::FILTER, '__return_true');
+        self::assertSame(200, $this->call('POST', '/agent/list_templates', [])->get_status());
+        remove_filter(AgentAccess::FILTER, '__return_true');
+    }
+
     public function test_the_rest_route_needs_manage_options(): void
     {
+        $this->turnOn();
         $ok = $this->call('POST', '/agent/list_templates', []);
         self::assertSame(200, $ok->get_status(), (string) wp_json_encode($ok->get_data()));
         self::assertArrayHasKey('items', $ok->get_data());
@@ -533,10 +560,11 @@ final class AgentToolsTest extends TestCase
         self::assertNull(wp_get_ability('flux-importer/dry-run'));
         remove_filter(AgentAccess::FILTER, '__return_false');
 
-        // The REST route and WP-CLI are not gated (Ruling 64), with access off as here.
+        // Off again: the REST route is refused too (review of round 2); WP-CLI's service still answers.
         $this->call('PATCH', '/settings', ['agent' => ['enabled' => false]]);
         self::assertFalse(get_option(AgentAccess::OPTION));
-        self::assertSame(200, $this->call('POST', '/agent/list_templates', [])->get_status());
+        self::assertSame(403, $this->call('POST', '/agent/list_templates', [])->get_status());
+        self::assertArrayHasKey('items', $this->tool('list_templates', []));
         self::unregister();
     }
 

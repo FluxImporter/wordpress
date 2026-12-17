@@ -44,7 +44,7 @@ function renderPanel( overrides = {} ) {
 }
 
 describe( 'AgentAccessPanel', () => {
-	it( 'is off by default, says the REST route and WP-CLI stay open, and lists no tools', () => {
+	it( 'is off by default, covers the REST route, says only WP-CLI stays open, and lists no tools', () => {
 		renderPanel();
 
 		const box = screen.getByLabelText(
@@ -52,7 +52,12 @@ describe( 'AgentAccessPanel', () => {
 		);
 		expect( box ).not.toBeChecked();
 		expect(
-			screen.getByText( /whatever this setting says/ )
+			screen.getByText(
+				/Only WP-CLI \(wp flux-importer agent\) works whatever this setting says/
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByText( /or its REST route \(flux-importer\/v1\/agent\)/ )
 		).toBeInTheDocument();
 		expect( screen.queryByText( 'flux-importer/dry-run' ) ).toBeNull();
 	} );

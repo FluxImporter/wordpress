@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-17T08:27:22+00:00\n"
+"POT-Creation-Date: 2026-12-17T08:50:15+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: flux-importer\n"
@@ -4727,7 +4727,7 @@ msgid "AI agents"
 msgstr ""
 
 #: assets/admin/js/settings/components/AgentAccessPanel.jsx:28
-msgid "Let AI agents plan and run imports of content and terms through the WordPress Abilities API, for example with the MCP adapter. An agent always runs a dry run first and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab. Agents can never import, change or roll back users or roles."
+msgid "Let AI agents plan and run imports of content and terms through the WordPress Abilities API (for example with the MCP adapter) or its REST route (flux-importer/v1/agent). An agent always runs a dry run first and imports only after you agree. Its imports never remove entries, and you can roll them back from the Jobs tab. The agent tools never import, change or roll back users or roles."
 msgstr ""
 
 #: assets/admin/js/settings/components/AgentAccessPanel.jsx:35
@@ -4735,7 +4735,7 @@ msgid "Agent access was turned off because an update changed the tools. Turn it 
 msgstr ""
 
 #: assets/admin/js/settings/components/AgentAccessPanel.jsx:43
-msgid "This WordPress has no Abilities API (it arrived in WordPress 6.9), so this setting changes nothing here yet."
+msgid "This WordPress has no Abilities API (it arrived in WordPress 6.9), so here this setting covers only the REST route."
 msgstr ""
 
 #: assets/admin/js/settings/components/AgentAccessPanel.jsx:51
@@ -4753,7 +4753,7 @@ msgid "Set on this site by the %s filter."
 msgstr ""
 
 #: assets/admin/js/settings/components/AgentAccessPanel.jsx:74
-msgid "Administrators can call the same tools over the REST API (flux-importer/v1/agent) and WP-CLI (wp flux-importer agent) whatever this setting says."
+msgid "Only WP-CLI (wp flux-importer agent) works whatever this setting says, as it needs shell access to the site."
 msgstr ""
 
 #: assets/admin/js/settings/components/AgentAccessPanel.jsx:85

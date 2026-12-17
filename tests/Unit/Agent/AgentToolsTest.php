@@ -118,7 +118,7 @@ final class AgentToolsTest extends TestCase
     public function test_the_rest_route_takes_every_tool_name(): void
     {
         $GLOBALS['wp_test_calls']['register_rest_route'] = [];
-        (new AgentEndpoint(static fn (): AgentTools => self::fail('no tool runs')))->register();
+        (new AgentEndpoint(static fn (): AgentTools => self::fail('no tool runs'), static fn (): bool => true))->register();
 
         $routes = $GLOBALS['wp_test_calls']['register_rest_route'];
         self::assertCount(1, $routes);
