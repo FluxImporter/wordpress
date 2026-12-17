@@ -71,4 +71,23 @@ final class WordPressSiteTest extends TestCase
             self::assertFalse($site->isCapabilityMeta($key), $key);
         }
     }
+
+    public function test_capability_meta_refuses_when_the_backstop_query_fails(): void
+    {
+        global $wpdb;
+        $site = new WordPressSite();
+        $break = static fn (string $query): string => str_starts_with($query, 'SELECT ') && str_contains($query, ' IN (')
+            ? 'SELECT flux_no_such_column FROM flux_no_such_table'
+            : $query;
+        add_filter('query', $break);
+        $suppressed = $wpdb->suppress_errors(true);
+        try {
+            self::assertTrue($site->isCapabilityMeta('flux_fail_closed_probe'), 'a failed query refuses the key');
+        } finally {
+            $wpdb->suppress_errors($suppressed);
+            remove_filter('query', $break);
+        }
+
+        self::assertFalse($site->isCapabilityMeta('flux_fail_closed_probe'), 'the failure is not remembered');
+    }
 }
