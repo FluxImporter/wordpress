@@ -73,7 +73,10 @@ directory listing point at fluximporter.com/wordpress/):
   0 errors on WordPress 6.5.15 with PHP 8.1, and 0 errors on WordPress 7.2 with PHP 8.3. After the first review
   (2026-12-14), the resubmitted zip again: 0 errors on WordPress 7.2 and on 6.5.15, both with PHP 8.1 (wp-env), with
   the same warnings on both, listed below. After the review's fix round 1 (URL fetches through the HTTP API's own
-  hooks, one cURL option call left), the same: 0 errors and the same warnings on 7.2 and on 6.5.15.
+  hooks, one cURL option call left), the same: 0 errors and the same warnings on 7.2 and on 6.5.15. After the second
+  review (2026-12-16; agents kept away from users, roles checked on rollback), on clean installs with `WP_DEBUG` and
+  `WP_DEBUG_LOG` on: 0 errors and the same warnings on 7.2 and on 6.5.15, and nothing in `debug.log` but the plugin's
+  own schedule messages from the walk.
 
   Fixed (they were errors):
 
@@ -121,7 +124,12 @@ directory listing point at fluximporter.com/wordpress/):
     (`TriggerEndpoint`, Task 29).
 
   The agent route `POST flux-importer/v1/agent/<tool>` keeps the default `manage_options` check, and the tool checks it
-  again; the abilities' `permission_callback` is the same check.
+  again; the abilities' `permission_callback` is the same check. Since the second review, agents never touch users:
+  every agent tool refuses a template that imports users, or a job of one (`users_not_for_agents`), and such templates
+  and their schedules aren't listed to agents (`AgentTools`, tested through the service, the route and the abilities).
+- [x] **No import or rollback changes a user above the runner (second review).** A user whose role on the site the
+  user running the import or rollback couldn't give (`get_editable_roles()`), or a super admin on a network, is never
+  changed; a rollback puts a role back only with `promote_user` and a role they may give (`UserPermissions`).
 - [x] **Escaping, sanitising and nonces.** `composer style:check` runs the full WordPress standard (Itineris),
   including `WordPress.Security.EscapeOutput`, `ValidatedSanitizedInput` and `NonceVerification`: no errors. Plugin
   Check's security checks: no errors (above). The only non-REST form action is "Re-import this post"
@@ -167,7 +175,8 @@ directory listing point at fluximporter.com/wordpress/):
   imports checked against the network's rules): OK, 24 tests, 322 assertions, and the whole single-site suite on the
   network's main site OK, 647 tests, 6,829 assertions. After fix round 1 (a new user must also pass the network's
   sign-up rules, `wpmu_validate_user_signup()`): OK, 25 tests, 337 assertions; the single-site suite on the network's
-  main site OK, 651 tests, 6,838 assertions.
+  main site OK, 651 tests, 6,838 assertions. After the second review (super admins never changed): OK, 26 tests, 357
+  assertions; the single-site suite on the network's main site OK, 657 tests, 6,985 assertions.
 
 ## Fresh installs and the browser walk
 
