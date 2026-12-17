@@ -6,8 +6,7 @@ name: Release
 # (bin/set-version.sh sets all of them). Submitting to wordpress.org, and committing a release to its SVN, stay
 # manual steps for the owner (docs/wordpress-org-checklist.md).
 #
-# Actions is turned off in this private repo while it is developed (it bills minutes). Before tagging, turn CI back
-# on (gh workflow enable CI; gh workflow enable Release) and run the full CI matrix (Actions -> CI -> Run workflow).
+# Before tagging, run the full CI matrix (Actions -> CI -> Run workflow).
 on:
   push:
     tags:
