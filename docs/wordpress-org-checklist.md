@@ -24,10 +24,16 @@ directory listing point at fluximporter.com/wordpress/):
 
 ## Which commit each release is tagged at
 
-- **v1.0.0 is tagged at the commit whose zip is resubmitted to wordpress.org.** The first submission (2026-12-09) came
-  back from review; the fixes for it and the published-date work (once planned as 1.0.1) are all in 1.0.0, whose
-  readme.txt has a single `= 1.0.0 =` Changelog entry. Tag `v1.0.0` at the `main` merge the resubmitted zip was built
-  from, and fill SVN `trunk` and `tags/1.0.0` from that zip. The earlier plan to tag `2856445` is dropped.
+- **v1.0.0 is tagged at `f4fc5c6`** (2026-12-17), the `main` merge the resubmitted zip was built from (sha256
+  `f9b891e5e0daa72b63522052155f13ce5389eb76787a63bb002e9a48b76410d5`). The first submission (2026-12-09) came back
+  from review; the fixes for it and the published-date work (once planned as 1.0.1) are all in 1.0.0, whose readme.txt
+  has a single `= 1.0.0 =` Changelog entry. The GitHub release v1.0.0 carries the zip the Release workflow built from
+  that tag, the same plugin code (only Composer's generated autoloader files differ), so WordPress Pro buyers can
+  install the free plugin before it is listed.
+- **When wordpress.org approves 1.0.0,** fill SVN `trunk` and `tags/1.0.0` from that same code (the resubmitted zip).
+  Don't add anything to it.
+- **If wordpress.org asks for changes,** don't move the v1.0.0 tag: make them on `main` and release 1.0.1 as below,
+  then submit that.
 - **1.0.1 and later are released from `main`.** Run `bin/set-version.sh 1.0.1` on a branch, add a `= 1.0.1 =` entry at
   the top of readme.txt's Changelog, merge it by pull request, then tag `v1.0.1` at that merge.
 - **The release check refuses a mismatch.** `.github/workflows/release.yml` fails unless the tag, the Version header,
@@ -41,8 +47,8 @@ directory listing point at fluximporter.com/wordpress/):
 - [ ] **Run the full CI matrix** on `main`: Actions → CI → Run workflow (`workflow_dispatch`). It runs PHP 8.1 and 8.3,
   the real-WordPress suite on 6.5, 6.9.12 and latest, the multisite suite, and the shared-fixtures check. Every job
   must pass.
-- [ ] **Check the commit you tag** against "Which commit each release is tagged at" above: v1.0.0 at the merge the
-  resubmitted zip was built from, every later version at the `main` merge that set it.
+- [ ] **Check the commit you tag** against "Which commit each release is tagged at" above: v1.0.0 is done (at
+  `f4fc5c6`); every later version at the `main` merge that set it.
 - [ ] **Set the version** with `bin/set-version.sh <version>` (the Version header, `FLUX_IMPORTER_VERSION`, readme.txt's
   Stable tag and package.json), make its Changelog entry the first one in readme.txt, and merge that by pull request.
   Skip this for v1.0.0, whose commit already says 1.0.0.
