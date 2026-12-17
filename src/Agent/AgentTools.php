@@ -37,6 +37,10 @@ use Throwable;
  * of the admin's routes applies unchanged (spec D1). The rules only an agent works under are EmDash's
  * (`plugin/agent.ts`): saved templates only, no missing phase, a completed agent dry run before any write, one real
  * job per dry run, agent jobs only for `next_batch` (spec D7-D11).
+ *
+ * Agents never touch users (WordPress.org review, round 2): a template that imports users isn't listed, nor its
+ * schedules, and every tool that names it or one of its jobs refuses with `users_not_for_agents`, before anything is
+ * fetched, planned, read or written. Agents import content and terms only; users are an administrator's to import.
  */
 final class AgentTools
 {
@@ -61,6 +65,12 @@ final class AgentTools
     /** EmDash's `XLSX_TEXT_MESSAGE`, with WordPress's word for a URL source. */
     public const XLSX_TEXT_MESSAGE =
         'An XLSX workbook is a binary file and cannot be sent as text; use a saved source instead';
+
+    /** The refusal of a template that imports users, or of one of its jobs. */
+    public const USERS_CODE = 'users_not_for_agents';
+
+    public const USERS_MESSAGE = 'Agents can\'t import, change or roll back users, and this template imports users. '
+        . 'An administrator can run it from the Imports screen.';
 
     /** @var Closure(): float */
     private Closure $clock;
@@ -129,6 +139,9 @@ final class AgentTools
         // `all()` is newest first; EmDash lists templates in the order they were created.
         foreach (array_reverse($this->templates->all()) as $row) {
             $target = self::target($row['template'] ?? null);
+            if (self::importsUsers($target)) {
+                continue;
+            }
             $name = AgentViews::collection($target);
             if (is_string($collection) && $collection !== $name) {
                 continue;
@@ -157,6 +170,7 @@ final class AgentTools
         if (null === $row) {
             throw new AgentError('template_not_found', 'Template not found', 404);
         }
+        self::refuseUsers(self::target($row['template'] ?? null));
 
         return [
             'id' => (string) $row['id'],
@@ -219,7 +233,13 @@ final class AgentTools
     private function listSchedules(array $input): array
     {
         // One page of rows first, so each schedule's runs are read for that page only (review M5).
-        $page = self::page($this->schedules->all(), $input['cursor'] ?? null, self::SCHEDULE_PAGE);
+        $rows = array_values(array_filter(
+            $this->schedules->all(),
+            fn (array $row): bool => ! self::importsUsers(self::target(
+                $this->templates->find((string) $row['templateId'])['template'] ?? null,
+            )),
+        ));
+        $page = self::page($rows, $input['cursor'] ?? null, self::SCHEDULE_PAGE);
         $items = [];
         foreach ($page['items'] as $row) {
             $item = [
@@ -316,6 +336,7 @@ final class AgentTools
         if (null === $row) {
             throw new AgentError('template_not_found', 'Template not found', 404);
         }
+        self::refuseUsers(self::target($row['template'] ?? null));
         $revision = $input['templateRevision'] ?? null;
         if (null !== $revision && (int) $revision !== (int) $row['revision']) {
             throw new AgentError('template_changed', sprintf(
@@ -434,6 +455,7 @@ final class AgentTools
         if (null === $dry) {
             throw new AgentError('job_not_found', sprintf('Job %d not found', $dryRunId), 404);
         }
+        self::refuseUsers(self::target($this->runner->template($dryRunId)));
         if (! $dry['dryRun'] || 'agent' !== $dry['origin'] || 'rollback' === $dry['kind']) {
             throw new AgentError('not_a_dry_run', sprintf('Job %d is not a dry run made with dry_run', $dryRunId), 400);
         }
@@ -469,6 +491,7 @@ final class AgentTools
         if (null === $job) {
             throw new AgentError('job_not_found', sprintf('Job %d not found', $id), 404);
         }
+        self::refuseUsers(self::target($this->runner->template($id)));
         // A rollback is never the agent's: Rollback makes it with the admin's or the API's origin.
         if ('agent' !== $job['origin']) {
             throw new AgentError(
@@ -503,6 +526,7 @@ final class AgentTools
         if (null === $this->jobs->find($id)) {
             throw new AgentError('job_not_found', sprintf('Job %d not found', $id), 404);
         }
+        self::refuseUsers(self::target($this->runner->template($id)));
         $out = ['job' => $this->summary($id)];
         $status = $input['records'] ?? null;
         if (! is_string($status)) {
@@ -638,6 +662,27 @@ final class AgentTools
         }
 
         return $out;
+    }
+
+    /**
+     * Whether the target is users.
+     *
+     * @param array<string, mixed>|null $target
+     */
+    private static function importsUsers(?array $target): bool
+    {
+        return 'user' === ($target['entity'] ?? null);
+    }
+
+    /**
+     * @param  array<string, mixed>|null $target
+     * @throws AgentError `users_not_for_agents` when the target is users.
+     */
+    private static function refuseUsers(?array $target): void
+    {
+        if (self::importsUsers($target)) {
+            throw new AgentError(self::USERS_CODE, self::USERS_MESSAGE, 403);
+        }
     }
 
     /**

@@ -160,6 +160,39 @@ final class NetworkUsersTest extends TestCase
         self::assertInstanceOf(\WP_User::class, get_user_by('login', $this->run . 'x3'));
     }
 
+    /**
+     * WordPress.org review, round 2 (Ruling B): on a network, an import or a rollback never changes a super admin,
+     * whoever runs it.
+     */
+    public function test_super_admins_are_never_changed(): void
+    {
+        $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));
+        $first = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Ann,author\n"));
+        $user = get_user_by('login', $this->run . 'x1');
+        self::assertInstanceOf(\WP_User::class, $user);
+        grant_super_admin($user->ID);
+        try {
+            $job = $this->import($templateId, $this->upload("sku,name,role\n{$this->run}x1,Changed,author\n"));
+            $rollback = self::rollback()->start((int) $first['id'], 'api');
+            $done = $this->drive($rollback);
+        } finally {
+            revoke_super_admin($user->ID);
+        }
+
+        self::assertSame(1, $job['counters']['failed'], (string) wp_json_encode($job));
+        self::assertSame(
+            'The user running the import can\'t change a super admin of the network, so the record is not imported',
+            self::rows((int) $job['id'])[0]->errors[0]['message'] ?? null,
+        );
+        self::assertSame(1, $done['counters']['failed'], (string) wp_json_encode($done));
+        self::assertSame(
+            'The user running the rollback can\'t change a super admin of the network, so the user is left as they are',
+            self::rows((int) $done['id'])[0]->errors[0]['message'] ?? null,
+        );
+        self::assertSame('Ann', get_user_meta($user->ID, 'first_name', true));
+        self::assertTrue(is_user_member_of_blog($user->ID, $this->site), 'still on the site');
+    }
+
     public function test_a_site_admin_never_updates_a_network_account(): void
     {
         $templateId = $this->saveTemplate('Members', $this->members('members-' . $this->run));

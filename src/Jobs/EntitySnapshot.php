@@ -11,6 +11,7 @@ namespace FluxImporter\Jobs;
 use Closure;
 use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Destination\JournaledFieldInterface;
+use FluxImporter\Importer\UserPermissions;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\Template;
@@ -600,6 +601,12 @@ final class EntitySnapshot
      */
     private static function restoreUser(int $id, array $core): void
     {
+        $roles = is_array($core['roles'] ?? null) ? array_values(array_map('strval', $core['roles'])) : null;
+        // `Revert` checks this before it restores; checked again here, next to the writes.
+        $denied = UserPermissions::rollbackProblem($id, false, $roles);
+        if (null !== $denied) {
+            throw new RuntimeException('user: ' . $denied['message']);
+        }
         $args = ['ID' => $id];
         foreach ($core as $field => $value) {
             if ('roles' !== $field) {
@@ -617,7 +624,6 @@ final class EntitySnapshot
         if ($result instanceof WP_Error) {
             throw new RuntimeException('user: ' . $result->get_error_message());
         }
-        $roles = is_array($core['roles'] ?? null) ? array_values(array_map('strval', $core['roles'])) : null;
         $user = new WP_User($id);
         if (null !== $roles && array_values($user->roles) !== $roles) {
             $user->set_role('');

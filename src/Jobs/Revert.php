@@ -267,7 +267,10 @@ final class Revert
         $key = $row['sourceKey'];
         $entity = $row['entity'];
         $changes = EntitySnapshot::changes($now, $prior, 'post' === $entity && null !== $t->publishedAt());
-        $denied = 'user' === $entity ? UserPermissions::rollbackProblem($id, false) : null;
+        $roles = is_array($prior['core']['roles'] ?? null)
+            ? array_values(array_map('strval', $prior['core']['roles']))
+            : null;
+        $denied = 'user' === $entity ? UserPermissions::rollbackProblem($id, false, $roles) : null;
         if (null !== $denied) {
             return new RecordRow(RecordRow::FAILED, $key, $id, $action, $changes, [$denied]);
         }
