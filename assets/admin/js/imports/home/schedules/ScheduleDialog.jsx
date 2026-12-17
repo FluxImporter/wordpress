@@ -918,6 +918,11 @@ function ScheduleForm( {
 			{ null === base ? null : (
 				<TriggerSection
 					schedule={ base }
+					importsUsers={
+						'user' ===
+						templates.find( ( t ) => t.id === base.templateId )
+							?.target?.entity
+					}
 					disabled={ busy }
 					onChange={ onTriggerChange }
 				/>
@@ -1027,15 +1032,17 @@ function CopyField( { label, value, copyLabel, help, fieldRef, onCopy } ) {
  * a token shown once, when it is made or rotated, each with a Copy button. The token calls change
  * no field the form edits, so they apply at once, without Save, and leave the schedule's revision
  * as it is. Focus follows the change: to the new token, or to Create after a revoke, which asks
- * first.
+ * first. A schedule whose template imports users gets no token (WordPress.org review, round 2): the
+ * section says why, and offers only to revoke a token it already has, which the server refuses.
  *
  * @param {Object}   props
- * @param {Object}   props.schedule The saved schedule.
- * @param {boolean}  props.disabled While the form is saving.
- * @param {Function} props.onChange Called after the token is made or revoked.
+ * @param {Object}   props.schedule     The saved schedule.
+ * @param {boolean}  props.importsUsers Whether its saved template imports users.
+ * @param {boolean}  props.disabled     While the form is saving.
+ * @param {Function} props.onChange     Called after the token is made or revoked.
  * @return {JSX.Element} The section.
  */
-function TriggerSection( { schedule, disabled, onChange } ) {
+function TriggerSection( { schedule, importsUsers, disabled, onChange } ) {
 	const id = schedule.id;
 	const [ set, setSet ] = useState( true === schedule.trigger );
 	const [ url, setUrl ] = useState( schedule.triggerUrl ?? '' );
@@ -1096,6 +1103,70 @@ function TriggerSection( { schedule, disabled, onChange } ) {
 		}
 	};
 	const off = disabled || null !== working;
+	const confirmRevoke = (
+		<div className="flux-imports-confirm">
+			<p>
+				{ __(
+					'Revoke the token? The service that uses it gets 401 from now on.',
+					'flux-importer'
+				) }
+			</p>
+			<div className="flux-imports-dialog__buttons">
+				<Button
+					variant="primary"
+					isDestructive
+					isBusy={ 'revoke' === working }
+					disabled={ off }
+					onClick={ () => act( 'revoke' ) }
+				>
+					{ __( 'Yes, revoke it', 'flux-importer' ) }
+				</Button>
+				<Button
+					variant="secondary"
+					disabled={ off }
+					onClick={ () => setConfirming( false ) }
+				>
+					{ __( 'Keep the token', 'flux-importer' ) }
+				</Button>
+			</div>
+		</div>
+	);
+
+	if ( importsUsers ) {
+		return (
+			<fieldset className="flux-imports-dialog__group">
+				<legend>{ __( 'Webhook trigger', 'flux-importer' ) }</legend>
+				<p className="flux-imports-dialog__note">
+					{ __(
+						"A webhook can't start a schedule that imports users. Use Run now instead.",
+						'flux-importer'
+					) }
+				</p>
+				{ set && confirming ? confirmRevoke : null }
+				{ set && ! confirming ? (
+					<div>
+						<Button
+							variant="secondary"
+							isDestructive
+							disabled={ off }
+							onClick={ () => setConfirming( true ) }
+						>
+							{ __( 'Revoke the token', 'flux-importer' ) }
+						</Button>
+					</div>
+				) : null }
+				{ null === failure ? null : (
+					<Notice status="error" isDismissible={ false }>
+						{ failure?.message ||
+							__(
+								'The trigger token could not be changed.',
+								'flux-importer'
+							) }
+					</Notice>
+				) }
+			</fieldset>
+		);
+	}
 
 	return (
 		<fieldset className="flux-imports-dialog__group">
@@ -1155,32 +1226,7 @@ function TriggerSection( { schedule, disabled, onChange } ) {
 						{ copied }
 					</p>
 					{ confirming ? (
-						<div className="flux-imports-confirm">
-							<p>
-								{ __(
-									'Revoke the token? The service that uses it gets 401 from now on.',
-									'flux-importer'
-								) }
-							</p>
-							<div className="flux-imports-dialog__buttons">
-								<Button
-									variant="primary"
-									isDestructive
-									isBusy={ 'revoke' === working }
-									disabled={ off }
-									onClick={ () => act( 'revoke' ) }
-								>
-									{ __( 'Yes, revoke it', 'flux-importer' ) }
-								</Button>
-								<Button
-									variant="secondary"
-									disabled={ off }
-									onClick={ () => setConfirming( false ) }
-								>
-									{ __( 'Keep the token', 'flux-importer' ) }
-								</Button>
-							</div>
-						</div>
+						confirmRevoke
 					) : (
 						<div className="flux-imports-dialog__buttons">
 							<Button

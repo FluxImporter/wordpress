@@ -32,7 +32,12 @@ final class TriggerEndpointTest extends TestCase
     protected function setUp(): void
     {
         $this->h = new ScheduleHarness();
-        $this->trigger = new TriggerEndpoint($this->h->schedules, $this->h->jobs, $this->h->s->clock->reader());
+        $this->trigger = new TriggerEndpoint(
+            $this->h->schedules,
+            $this->h->jobs,
+            $this->h->templates,
+            $this->h->s->clock->reader(),
+        );
         $this->routes = new SchedulesEndpoint(
             $this->h->schedules,
             $this->h->templates,
@@ -193,7 +198,12 @@ final class TriggerEndpointTest extends TestCase
     public function test_simultaneous_triggers_get_one_202(): void
     {
         $token = $this->token($this->id);
-        $other = new TriggerEndpoint($this->h->schedules, $this->h->jobs, $this->h->s->clock->reader());
+        $other = new TriggerEndpoint(
+            $this->h->schedules,
+            $this->h->jobs,
+            $this->h->templates,
+            $this->h->s->clock->reader(),
+        );
         $raced = false;
         $GLOBALS['wpdb']->onUpdate = function () use (&$raced, $other, $token): void {
             if ($raced) {
@@ -209,6 +219,41 @@ final class TriggerEndpointTest extends TestCase
 
         self::assertSame(429, $loser->get_status(), 'the interval is checked again after a lost write');
         self::assertCount(1, $GLOBALS['wp_test_cron']);
+    }
+
+    /**
+     * WordPress.org review, round 2: a webhook never starts a user import. A schedule whose template imports users
+     * gets no token, and a token it already has is refused (after the token check, so a stranger still gets 401).
+     */
+    public function test_a_user_schedule_gets_no_token(): void
+    {
+        $id = $this->h->schedule($this->usersTemplate(), 's-1', [
+            'name'      => 'Members nightly',
+            'nextRunAt' => gmdate('Y-m-d\TH:i:s.000\Z', (int) $this->h->s->clock->now + 86400),
+        ]);
+
+        $made = $this->routes->createTriggerToken($this->routeRequest($id));
+
+        self::assertInstanceOf(\WP_Error::class, $made);
+        self::assertSame(TriggerEndpoint::USERS_CODE, $made->get_error_code());
+        self::assertSame(TriggerEndpoint::USERS_MESSAGE, $made->get_error_message());
+        self::assertSame(403, $made->get_error_data()['status'] ?? null);
+        self::assertNull($this->h->row($id)['triggerTokenHash']);
+    }
+
+    public function test_a_token_on_a_schedule_that_now_imports_users_stops_working(): void
+    {
+        $token = $this->token($this->id);
+        $this->write($this->id, ['templateId' => $this->usersTemplate()]);
+
+        $refused = $this->post($this->id, $token);
+
+        self::assertSame(403, $refused->get_status());
+        self::assertSame(TriggerEndpoint::USERS_CODE, $refused->get_data()['code'] ?? null);
+        self::assertSame(TriggerEndpoint::USERS_MESSAGE, $refused->get_data()['message'] ?? null);
+        self::assertNull($this->h->row($this->id)['due']);
+        self::assertArrayNotHasKey('lastTriggerAt', array_filter($this->h->row($this->id)));
+        self::assertSame(401, $this->post($this->id, self::wrong($token))->get_status(), 'token first');
     }
 
     public function test_paused_schedule_is_409(): void
@@ -332,6 +377,20 @@ final class TriggerEndpointTest extends TestCase
     private function write(string $id, array $patch): void
     {
         self::assertNotNull($this->h->schedules->write($id, (int) $this->h->row($id)['version'], $patch));
+    }
+
+    private function usersTemplate(): string
+    {
+        $row = $this->h->templates->create('Members', '', [
+            'version' => 1,
+            'source'  => ['format' => 'csv'],
+            'target'  => ['entity' => 'user'],
+            'key'     => ['from' => 'sku'],
+            'fields'  => ['user_login' => ['type' => 'text', 'from' => 'sku']],
+        ]);
+        self::assertIsArray($row);
+
+        return (string) $row['id'];
     }
 
     /**

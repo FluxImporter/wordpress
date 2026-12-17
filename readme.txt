@@ -38,7 +38,7 @@ Flux Importer brings data from files and APIs into WordPress. A wizard maps the 
 **Schedules**
 
 * Run a saved template on a URL source every hour, day or week, or on a cron expression (times in UTC).
-* Runs work on shared hosting: they go in steps that fit the host's time limit, through WP-Cron, a real cron job calling a token-protected endpoint, or a webhook trigger from another system.
+* Runs work on shared hosting: they go in steps that fit the host's time limit, through WP-Cron, a real cron job calling a token-protected endpoint, or a webhook trigger from another system (never for a schedule that imports users).
 * Email a run's summary to the addresses you enter, after every run or only when something fails.
 
 **More**

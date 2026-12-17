@@ -6,6 +6,8 @@ namespace FluxImporter\Schedules;
 
 use Closure;
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Storage\Repositories\TemplateRepository;
 use WP_REST_Request;
 use WP_REST_Response;
 
@@ -19,6 +21,9 @@ use WP_REST_Response;
  * busy checks (409). A wrong token, no token, an unknown schedule and one without a trigger get one 401, so a 429 or
  * 409 tells nothing without the token. Refusals carry fixed messages, never a job ID. The token is read from its
  * header only and is never logged or answered; the body is never parsed.
+ *
+ * A webhook never starts a user import (WordPress.org review, round 2): a schedule whose template imports users gets
+ * no token, and a token it has is refused with `trigger_users_refused` (403), after the token check.
  */
 final class TriggerEndpoint extends BaseEndpoint
 {
@@ -47,17 +52,25 @@ final class TriggerEndpoint extends BaseEndpoint
     /** What a hash is compared with when the schedule or its hash is missing, so each refusal costs the same. */
     private const NO_HASH = '0000000000000000000000000000000000000000000000000000000000000000';
 
+    /** The refusal of a schedule whose template imports users. */
+    public const USERS_CODE = 'trigger_users_refused';
+
+    public const USERS_MESSAGE = 'This schedule imports users, and a webhook can\'t start a user import. An '
+        . 'administrator can start it with Run now.';
+
     /** @var Closure(): float */
     private readonly Closure $now;
 
     /**
      * @param ScheduleRepository    $schedules The schedules.
      * @param ScheduleJobs          $jobs      The runner's jobs, for the busy check a launch makes.
+     * @param TemplateRepository    $templates The templates, to refuse a schedule that imports users.
      * @param Closure(): float|null $now       The clock, in seconds.
      */
     public function __construct(
         private readonly ScheduleRepository $schedules,
         private readonly ScheduleJobs $jobs,
+        private readonly TemplateRepository $templates,
         ?Closure $now = null
     ) {
         $this->now = $now ?? static fn (): float => microtime(true);
@@ -113,6 +126,9 @@ final class TriggerEndpoint extends BaseEndpoint
         if (null === $row || null === $stored || '' === $token || ! $matches) {
             return self::unauthorized();
         }
+        if (self::importsUsers($this->templates, (string) $row['templateId'])) {
+            return self::refusal(self::USERS_CODE, self::USERS_MESSAGE, 403);
+        }
 
         for ($attempt = 0; $attempt < self::WRITE_ATTEMPTS; $attempt++) {
             // Checked again after a lost write: a rotation, another trigger, a pause or a launch may have won it.
@@ -154,6 +170,17 @@ final class TriggerEndpoint extends BaseEndpoint
         }
 
         return self::refusal('conflict', 'The schedule kept changing; try again', 409);
+    }
+
+    /**
+     * Whether the template imports users.
+     */
+    public static function importsUsers(TemplateRepository $templates, string $templateId): bool
+    {
+        $template = $templates->find($templateId)['template'] ?? null;
+        $plain = null === $template ? null : json_decode(JsonValue::encode($template), true);
+
+        return 'user' === ($plain['target']['entity'] ?? null);
     }
 
     /**

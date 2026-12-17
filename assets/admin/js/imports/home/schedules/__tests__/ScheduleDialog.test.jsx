@@ -33,14 +33,14 @@ function stored( fields = {} ) {
 	};
 }
 
-function open( schedule = null ) {
+function open( schedule = null, template = TEMPLATE ) {
 	const onSaved = jest.fn();
 	const onClose = jest.fn();
 	const onTriggerChange = jest.fn();
 	render(
 		<ScheduleDialog
 			schedule={ schedule }
-			templates={ ready( [ TEMPLATE ] ) }
+			templates={ ready( [ template ] ) }
 			sources={ ready( [ SOURCE ] ) }
 			goTo={ jest.fn() }
 			onClose={ onClose }
@@ -294,6 +294,51 @@ describe( 'ScheduleDialog', () => {
 						: { token: TOKEN, url: URL }
 				)
 			);
+		} );
+
+		it( 'offers no token for a schedule that imports users, and says why', () => {
+			open( stored(), { ...TEMPLATE, target: { entity: 'user' } } );
+
+			expect(
+				screen.getByText(
+					"A webhook can't start a schedule that imports users. Use Run now instead."
+				)
+			).toBeInTheDocument();
+			expect(
+				screen.queryByRole( 'button', {
+					name: 'Create a trigger token',
+				} )
+			).toBeNull();
+			expect(
+				screen.queryByRole( 'button', { name: 'Revoke the token' } )
+			).toBeNull();
+		} );
+
+		it( 'only revokes a token a user schedule already has', async () => {
+			open( stored( { trigger: true, triggerUrl: URL } ), {
+				...TEMPLATE,
+				target: { entity: 'user' },
+			} );
+
+			expect( screen.queryByLabelText( 'Trigger URL' ) ).toBeNull();
+			expect(
+				screen.queryByRole( 'button', { name: 'Rotate the token' } )
+			).toBeNull();
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Revoke the token' } )
+			);
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Yes, revoke it' } )
+			);
+			await waitFor( () =>
+				expect(
+					screen.queryByRole( 'button', { name: 'Revoke the token' } )
+				).toBeNull()
+			);
+			expect( apiFetch.mock.calls[ 0 ][ 0 ] ).toMatchObject( {
+				path: '/flux-importer/v1/schedules/a1/trigger-token',
+				method: 'DELETE',
+			} );
 		} );
 
 		it( 'has no trigger section before the schedule is saved', () => {
