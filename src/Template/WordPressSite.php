@@ -99,7 +99,7 @@ final class WordPressSite implements SiteInterface
      * WordPress stores it, matched as text (`FieldTarget::isCapabilityKey()`, exact for the plain ASCII keys Ruling 62
      * lets a user have), then, as a backstop, compared by the database under the user meta column's own collation with
      * the keys that hold roles: the base prefix's two and, on a network, every site's two, in one `IN`. A plugin's own
-     * `wp_myplugin_capabilities` is no such key.
+     * `wp_myplugin_capabilities` is no such key. When that query fails, the key counts as a capability key.
      */
     public static function capabilityMeta(string $key): bool
     {
@@ -131,6 +131,11 @@ final class WordPressSite implements SiteInterface
         // @phpstan-ignore argument.type
         $hit = $wpdb->get_var($wpdb->prepare("SELECT {$value} IN ({$in})", $stored, ...$exact));
         // phpcs:enable
+        if (null === $hit) {
+            // The comparison always answers 0 or 1, so no answer means the query failed: refuse the key (fail
+            // closed), and don't remember it, so a later call asks again.
+            return true;
+        }
         self::$answers[$memo] = '1' === (string) $hit;
 
         return self::$answers[$memo];
