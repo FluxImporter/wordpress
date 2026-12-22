@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Media;
 
+use FluxImporter\Template\ValueConverters;
+
 /**
  * An attachment object (template-format.md §12.2; EmDash's `attachmentOf`, `engine/media.ts`): what the API
  * connectors write for a file, with a string `url` and a string `id` of 1 to 200 characters. `filename`, `type` and
@@ -44,7 +46,9 @@ final class Attachment
             return null;
         }
         $filename = $raw['filename'] ?? null;
-        $filename = is_string($filename) && '' !== trim($filename) ? trim($filename) : null;
+        // Trimmed as EmDash's `filename?.trim()` trims it: JavaScript's whitespace, not PHP's.
+        $filename = is_string($filename) ? ValueConverters::jsTrim($filename) : '';
+        $filename = '' === $filename ? null : $filename;
         $type = $raw['type'] ?? null;
         $size = $raw['size'] ?? null;
 

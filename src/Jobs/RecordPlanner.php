@@ -8,6 +8,7 @@ use FluxImporter\Destination\DestinationRegistry;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\TermResolver;
 use FluxImporter\Importer\UserPermissions;
+use FluxImporter\Media\Attachment;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\FieldTarget;
 use FluxImporter\Template\MappedRecord;
@@ -111,7 +112,7 @@ final class RecordPlanner
             $password = is_scalar($raw) && '' !== RecordWriter::text($raw) ? RecordWriter::text($raw) : null;
             unset($values['user_pass']);
         }
-        $fingerprints = Fingerprints::of(self::canonical($values));
+        $fingerprints = Fingerprints::of(self::canonical($t, $values));
         $decision = [
             'action' => 'unchanged',
             'entityId' => $existing,
@@ -475,20 +476,41 @@ final class RecordPlanner
     }
 
     /**
-     * The values as fingerprinted: taxonomy paths as a set, in a fixed order.
+     * The values as fingerprinted: taxonomy paths as a set, in a fixed order; a media value as `{url, alt}`, as before
+     * attachment objects, or for an attachment object as `{key, alt}`, since its URL changes on every fetch
+     * (template-format.md §12.2).
      *
      * @param  array<string, mixed> $values
      * @return array<string, mixed>
      */
-    private static function canonical(array $values): array
+    private static function canonical(Template $t, array $values): array
     {
         foreach ($values as $name => $value) {
             if (str_starts_with($name, 'taxonomies.') && is_array($value)) {
                 $values[$name] = self::pathSet($value);
+            } elseif (is_array($value) && self::isMedia($t, $name)) {
+                $values[$name] = self::mediaIdentity($value);
             }
         }
 
         return $values;
+    }
+
+    /**
+     * What a media value is fingerprinted by: the URL for one given as text (its key follows from it), the key for an
+     * attachment object; and its alt.
+     *
+     * @param  array<mixed> $value
+     * @return array<string, mixed>
+     */
+    private static function mediaIdentity(array $value): array
+    {
+        $key = $value['key'] ?? null;
+        if (is_string($key) && str_starts_with($key, Attachment::KEY_PREFIX)) {
+            return ['key' => $key, 'alt' => $value['alt'] ?? null];
+        }
+
+        return ['url' => $value['url'] ?? null, 'alt' => $value['alt'] ?? null];
     }
 
     /**

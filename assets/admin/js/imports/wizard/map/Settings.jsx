@@ -355,7 +355,10 @@ function cleanRfc2822( text ) {
 			out += ch;
 		}
 	}
-	return 0 === depth ? out.replace( /[ \t\r\n]+/g, ' ' ).trim() : null;
+	// Only a leading or trailing space is trimmed, as `admin/limits.ts` does.
+	return 0 === depth
+		? out.replace( /[ \t\r\n]+/g, ' ' ).replace( /^ | $/g, '' )
+		: null;
 }
 
 /**

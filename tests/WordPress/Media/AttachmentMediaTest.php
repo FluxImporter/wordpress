@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Media;
 
+use FluxImporter\Jobs\Fingerprints;
 use FluxImporter\Jobs\RecordRow;
 use FluxImporter\Media\MediaImporter;
 use FluxImporter\Media\MediaUrl;
@@ -93,22 +94,45 @@ final class AttachmentMediaTest extends TestCase
         );
         self::assertSame('Red-chair.png', wp_basename((string) get_attached_file($thumbnail)), 'named by filename');
 
+        $fingerprint = get_post_meta(self::postFor('AT1')->ID, Fingerprints::META_KEY, true);
+
         // A later fetch: the same attachment id, a new signed URL the old file isn't at.
         $requests = 0;
         $spy = static function ($pre) use (&$requests) {
             $requests++;
             return $pre;
         };
+        $queries = [];
+        $log = static function (string $sql) use (&$queries): string {
+            if (str_contains($sql, MediaImporter::META_MEDIA_PREFIX)) {
+                $queries[] = $sql;
+            }
+            return $sql;
+        };
         add_filter('pre_http_request', $spy);
+        add_filter('query', $log);
         try {
             $second = [['id' => 'attRed1', 'url' => 'https://dl.airtableusercontent.test/v2/new?sig=two']];
             $dry = $this->dryRun($templateId, $this->upload(self::jsonl('AT1', $second), 'records.jsonl'));
             $again = $this->import($templateId, $this->upload(self::jsonl('AT1', $second), 'records.jsonl'));
         } finally {
             remove_filter('pre_http_request', $spy);
+            remove_filter('query', $log);
         }
 
         self::assertSame(0, $requests, 'nothing is requested');
+        $byKey = "meta_key = '" . MediaImporter::META_MEDIA_PREFIX . 'a' . hash('sha256', 'attRed1') . "'";
+        $lookups = array_filter($queries, static fn (string $sql): bool => str_contains($sql, 'SELECT post_id'));
+        self::assertNotSame([], $lookups, 'the lookup ran');
+        foreach ($lookups as $sql) {
+            self::assertStringContainsString($byKey, $sql, 'the lookup reads the meta_key index');
+            self::assertStringNotContainsString('meta_value', $sql, 'the lookup never scans by meta_value');
+        }
+        self::assertSame(
+            $fingerprint,
+            get_post_meta(self::postFor('AT1')->ID, Fingerprints::META_KEY, true),
+            'a changed attachment URL leaves the fingerprints as they were',
+        );
         self::assertSame(1, $this->server?->hits());
         self::assertSame(1, $dry['counters']['unchanged'], (string) wp_json_encode($dry));
         self::assertSame(1, $again['counters']['unchanged'], (string) wp_json_encode($again));
@@ -182,6 +206,11 @@ final class AttachmentMediaTest extends TestCase
         self::assertSame(['a' . hash('sha256', 'attPdf')], get_post_meta($manual, MediaImporter::META_MEDIA_KEY));
         $photo = (int) get_post_thumbnail_id($post);
         self::assertSame([], get_post_meta($photo, MediaImporter::META_MEDIA_KEY), 'a text URL has no media key');
+        self::assertSame(
+            Fingerprints::fingerprint(['url' => MediaUrl::normalize((string) $this->server?->url('/v1/att-red')), 'alt' => null]),
+            get_post_meta($post->ID, Fingerprints::META_KEY, true)['post_thumbnail'] ?? null,
+            'a text URL is fingerprinted as before attachment objects, so an upgrade refreshes nothing',
+        );
         self::assertNotSame('', get_post_meta($photo, MediaImporter::key(MediaUrl::normalize((string) $this->server?->url('/v1/att-red'))), true));
     }
 }

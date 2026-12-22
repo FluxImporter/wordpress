@@ -35,6 +35,19 @@ final class AttachmentTest extends TestCase
         self::assertNotNull($a);
         self::assertSame([null, null, null], [$a->filename, $a->type, $a->size]);
         self::assertNull(Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'filename' => '  ']))?->filename, 'blank');
+        self::assertNull(
+            Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'filename' => "\u{00A0}\u{3000}"]))?->filename,
+            'blank as JavaScript trims it',
+        );
+        self::assertSame(
+            'Chair.png',
+            Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'filename' => "\u{00A0}Chair.png\u{00A0}"]))?->filename,
+        );
+        self::assertSame(
+            "\0",
+            Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'filename' => "\0"]))?->filename,
+            'JavaScript\'s trim keeps a NUL',
+        );
     }
 
     public function test_refuses_what_is_not_an_attachment(): void

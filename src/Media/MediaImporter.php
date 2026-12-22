@@ -24,9 +24,9 @@ use WP_Post;
  * - The URL map: each attachment the importer stored keeps, per URL it came from, `META_URL_PREFIX` + the SHA-256 of
  *   the URL = `{url, etag, lastModified, jobId, fetchedAt}`, so a lookup reads the `meta_key` index.
  * - An attachment object (template-format.md §12.2) is mapped by its key instead (`Attachment::key()`, `a` + the
- *   SHA-256 of its `id`): the attachment keeps it in `META_MEDIA_KEY`, one row per key, and the key's row in
- *   `META_MEDIA_PREFIX` + the key. A hit is reused whatever the attachment's `url` says now: Airtable's change on every
- *   fetch and expire within hours.
+ *   SHA-256 of its `id`): the attachment keeps the key's row in `META_MEDIA_PREFIX` + the key, which the lookup reads
+ *   through the `meta_key` index, and the key itself in `META_MEDIA_KEY` (one row per key), as §12.2 names it. A hit
+ *   is reused whatever the attachment's `url` says now: Airtable's change on every fetch and expire within hours.
  * - The SHA-256 of its bytes (`META_SHA256`, and in the key `META_SHA256_<hex>` for a one-probe lookup): a download
  *   whose bytes an attachment already has reuses it.
  * - `refresh` asks again with the stored validators, at most once per job.
@@ -421,22 +421,13 @@ final class MediaImporter
     private function find(string $url, ?string $key = null): ?array
     {
         global $wpdb;
-        if (null === $key) {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the URL map's lookup, by meta_key
-            $rows = $wpdb->get_results($wpdb->prepare(
-                "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s ORDER BY meta_id DESC LIMIT 5",
-                self::key($url),
-            ));
-        } else {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.SlowDBQuery.slow_db_query_meta_key, WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- the media map's lookup of an attachment object, by meta_key and value
-            $rows = $wpdb->get_results($wpdb->prepare(
-                "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s"
-                . ' ORDER BY meta_id DESC LIMIT 5',
-                self::META_MEDIA_KEY,
-                $key,
-            ));
-        }
+        // An attachment object's key has its own row key, as a URL does, so either lookup reads the meta_key index.
         $rowKey = self::rowKey($url, $key);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the media map's lookup, by meta_key
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s ORDER BY meta_id DESC LIMIT 5",
+            $rowKey,
+        ));
         foreach ((array) $rows as $row) {
             $id = (int) ($row->post_id ?? 0);
             $post = get_post($id);
