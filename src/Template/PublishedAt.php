@@ -90,7 +90,7 @@ final class PublishedAt
             return false;
         }
         if (Rfc2822::FORMAT === $format) {
-            $read = Rfc2822::parse(ValueConverters::jsTrim($text));
+            $read = Rfc2822::parse($text);
 
             return null !== $read && null === $read['offsetMinutes'];
         }

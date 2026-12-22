@@ -378,7 +378,8 @@ export function namesNoTimezone( value, format ) {
 		return false;
 	}
 	if ( 'rfc2822' === format ) {
-		const cleaned = cleanRfc2822( text );
+		// §12.1 trims only space, tab, CR and LF, so the value is read as it is.
+		const cleaned = cleanRfc2822( value );
 		return (
 			null !== cleaned &&
 			! / (?:[+-]\d{4}|ut|gmt|z|[ecmp][sd]t)$/i.test( cleaned )

@@ -478,7 +478,8 @@ final class ValueConverters
                 return $finish((int) $ms);
             }
             if (Rfc2822::FORMAT === $format) {
-                $read = Rfc2822::parse($text);
+                // §12.1 trims only space, tab, CR and LF, not the other whitespace JavaScript's trim removes.
+                $read = Rfc2822::parse((string) self::scalarText($raw));
                 if (null === $read) {
                     return $invalid;
                 }

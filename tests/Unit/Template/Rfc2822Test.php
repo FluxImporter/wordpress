@@ -94,6 +94,13 @@ final class Rfc2822Test extends TestCase
             'a space before the comma' => ['Mon , 10 Jun 2003 04:00 GMT'],
             'a day name without its comma' => ['Mon 10 Jun 2003 04:00 GMT'],
             'other whitespace inside' => ["10\u{00A0}Jun 2003 04:00 GMT"],
+            'a no-break space before' => ["\u{00A0}Tue, 10 Jun 2003 04:00:00 GMT"],
+            'a form feed after' => ["Tue, 10 Jun 2003 04:00:00 GMT\f"],
+            'a vertical tab after' => ["Tue, 10 Jun 2003 04:00:00 GMT\v"],
+            'a NUL after' => ["Tue, 10 Jun 2003 04:00:00 GMT\0"],
+            'a one-digit minute' => ['10 Jun 2003 09:5 GMT'],
+            'a five-digit year' => ['10 Jun 20003 04:00 GMT'],
+            'an unknown day name' => ['Foo, 10 Jun 2003 04:00 GMT'],
             'empty' => [''],
         ];
     }
@@ -174,6 +181,7 @@ final class Rfc2822Test extends TestCase
             'a list' => [['10 Jun 2003 04:00 GMT'], 'not_scalar'],
             'an ISO string' => ['2003-06-10T04:00:00Z', 'invalid_date'],
             'a DST gap in tz' => ['31 Mar 2024 03:30', 'invalid_date', 'Europe/Bucharest'],
+            'a no-break space around it' => ["\u{00A0}Tue, 10 Jun 2003 04:00:00 GMT\u{00A0}", 'invalid_date'],
         ];
     }
 

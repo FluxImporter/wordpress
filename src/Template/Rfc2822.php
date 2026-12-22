@@ -106,7 +106,8 @@ final class Rfc2822
 
     /**
      * Step 1 of §12.1: comments in parentheses (they nest) become a space, each run of space, tab, CR and LF one space,
-     * and the text is trimmed. Null for an unmatched `(` or `)`.
+     * and the text is trimmed of those four only: other whitespace (a no-break space, a form feed) stays, and fails
+     * the grammar. Null for an unmatched `(` or `)`.
      */
     private static function clean(string $text): ?string
     {
