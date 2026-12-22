@@ -106,8 +106,16 @@ final class Missing
         return ['enter' => true, 'warning' => null];
     }
 
+    /**
+     * EmDash's warning, word for word, with the singular for 1 record (`rules-cases.json` `enterMissing`).
+     */
     public static function unkeyedWarning(int $unkeyed): string
     {
+        if (1 === $unkeyed) {
+            return 'Missing entries were not checked: 1 record had no readable key (or was skipped by the reader), so '
+                . 'its entry may be in the feed';
+        }
+
         return sprintf(
             'Missing entries were not checked: %d records had no readable key (or were skipped by the reader), so '
             . 'their entries may be in the feed',

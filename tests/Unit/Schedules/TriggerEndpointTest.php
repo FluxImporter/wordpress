@@ -185,6 +185,12 @@ final class TriggerEndpointTest extends TestCase
             self::assertSame('too_many_triggers', $refused->get_data()['code'] ?? null);
             self::assertSame(['Retry-After' => $retry], $refused->get_headers(), (string) $later);
             self::assertMatchesRegularExpression('/^[0-9]+$/', $refused->get_headers()['Retry-After']);
+            self::assertSame(
+                'This schedule was triggered less than 60 seconds ago; try again in ' . $retry
+                    . ('1' === $retry ? ' second' : ' seconds'),
+                $refused->get_data()['message'] ?? null,
+                'EmDash\'s wording, with the singular for 1',
+            );
 
             // Without the token, the interval is never told.
             self::assertSame(401, $this->post($this->id, self::wrong($token))->get_status());

@@ -117,9 +117,14 @@ final class MissingRepairTest extends TestCase
             self::assertSame(0, $job['counters']['removed'], $case);
         }
         self::assertSame(
-            'Missing entries were not checked: 1 records had no readable key (or were skipped by the reader), so '
-            . 'their entries may be in the feed',
+            'Missing entries were not checked: 1 record had no readable key (or was skipped by the reader), so its '
+            . 'entry may be in the feed',
             Missing::unkeyedWarning(1),
+        );
+        self::assertSame(
+            'Missing entries were not checked: 2 records had no readable key (or were skipped by the reader), so '
+            . 'their entries may be in the feed',
+            Missing::unkeyedWarning(2),
         );
         foreach ($owned as $id) {
             self::assertSame('publish', get_post_status($id), 'nothing is trashed');
