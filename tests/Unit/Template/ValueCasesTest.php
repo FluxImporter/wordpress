@@ -44,7 +44,7 @@ final class ValueCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(191, self::cases());
+        self::assertCount(266, self::cases());
     }
 
     /**

@@ -46,7 +46,7 @@ final class PublishedAtCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(57, self::cases());
+        self::assertCount(70, self::cases());
     }
 
     /**

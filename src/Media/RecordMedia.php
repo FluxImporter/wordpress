@@ -19,7 +19,11 @@ final class RecordMedia
     /** A record keeps at most this many distinct images in its HTML (EmDash's `MAX_PORTABLE_TEXT_IMAGES`). */
     public const MAX_IMAGES = 50;
 
-    /** @var array<string, array{kind: string, url: string, alt: ?string, refresh: bool}> By mapping name. */
+    /**
+     * @var array<string, array{kind: string, url: string, alt: ?string, refresh: bool, key: ?string,
+     *     filename: ?string}> By mapping name; `key` and `filename` are an attachment object's (template-format.md
+     *     §12.2), null for a URL given as text.
+     */
     private array $fields = [];
 
     /** @var array<string, string> Each `portableText` field's HTML as converted, by mapping name. */
@@ -60,6 +64,10 @@ final class RecordMedia
                     'url' => $value['url'],
                     'alt' => is_string($value['alt'] ?? null) ? $value['alt'] : null,
                     'refresh' => true === ($mapping['refresh'] ?? false),
+                    'key' => is_string($value['key'] ?? null) && str_starts_with($value['key'], Attachment::KEY_PREFIX)
+                        ? $value['key']
+                        : null,
+                    'filename' => is_string($value['filename'] ?? null) ? $value['filename'] : null,
                 ];
             }
             if ('portableText' !== $type || ! is_string($value) || 'skip' === ($mapping['images'] ?? 'import')) {
@@ -85,19 +93,20 @@ final class RecordMedia
 
     /**
      * Looks every URL up without the network (spec I12): a hit is the attachment, unless the mapping refreshes and a
-     * real run hasn't asked again in this job; a miss waits for a download. A lookup's failure fails the record (an
+     * real run hasn't asked again in this job; a miss waits for a download. An attachment object is looked up by its
+     * key, so a changed URL still hits. A lookup's failure fails the record (an
      * image of a field with `imageErrors: "fail"`) or drops the image.
      */
     public function lookup(MediaImporter $media, bool $dryRun): void
     {
         foreach ($this->fields as $name => $f) {
-            $found = $media->lookup($f['url'], $f['kind']);
+            $found = $media->lookup($f['url'], $f['kind'], $f['key']);
             if (null !== $found->warning) {
                 $this->mapped->addError($name, $found->warning['code'], $found->warning['message']);
                 continue;
             }
             $stays = null !== $found->attachmentId
-                && ($dryRun || ! $f['refresh'] || $media->refreshedByJob($f['url']));
+                && ($dryRun || ! $f['refresh'] || $media->refreshedByJob($f['url'], $f['key']));
             $this->mapped->media[$name] = $stays ? (int) $found->attachmentId : $f['url'];
             $this->notice($name, $found);
         }
@@ -140,7 +149,15 @@ final class RecordMedia
             if (! is_string($this->mapped->media[$name] ?? null)) {
                 continue;
             }
-            $got = $media->fromUrl($f['url'], $f['alt'], $f['refresh'], $parentPostId, $f['kind']);
+            $got = $media->fromUrl(
+                $f['url'],
+                $f['alt'],
+                $f['refresh'],
+                $parentPostId,
+                $f['kind'],
+                $f['key'],
+                $f['filename'],
+            );
             if (null !== $got->warning || null === $got->attachmentId) {
                 $warning = $got->warning ?? ['code' => 'media_upload_failed', 'message' => 'No attachment was stored'];
                 $this->mapped->addError($name, $warning['code'], $warning['message']);

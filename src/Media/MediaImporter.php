@@ -23,6 +23,10 @@ use WP_Post;
  *
  * - The URL map: each attachment the importer stored keeps, per URL it came from, `META_URL_PREFIX` + the SHA-256 of
  *   the URL = `{url, etag, lastModified, jobId, fetchedAt}`, so a lookup reads the `meta_key` index.
+ * - An attachment object (template-format.md §12.2) is mapped by its key instead (`Attachment::key()`, `a` + the
+ *   SHA-256 of its `id`): the attachment keeps the key's row in `META_MEDIA_PREFIX` + the key, which the lookup reads
+ *   through the `meta_key` index, and the key itself in `META_MEDIA_KEY` (one row per key), as §12.2 names it. A hit
+ *   is reused whatever the attachment's `url` says now: Airtable's change on every fetch and expire within hours.
  * - The SHA-256 of its bytes (`META_SHA256`, and in the key `META_SHA256_<hex>` for a one-probe lookup): a download
  *   whose bytes an attachment already has reuses it.
  * - `refresh` asks again with the stored validators, at most once per job.
@@ -41,6 +45,18 @@ final class MediaImporter
     public const META_SHA256 = '_flux_importer_sha256';
 
     public const META_URL_PREFIX = '_flux_importer_url_';
+
+    /** Each attachment object key (`Attachment::key()`) the attachment was stored for (template-format.md §12.2). */
+    public const META_MEDIA_KEY = '_flux_importer_media_key';
+
+    /** + an attachment object key: its row, as `META_URL_PREFIX` + hash is a URL's. */
+    public const META_MEDIA_PREFIX = '_flux_importer_media_';
+
+    /** What a refused download of an attachment object adds to its message (template-format.md §12.2). */
+    public const EXPIRED_HINT = 'The attachment link may have expired: fetch the source again.';
+
+    /** The statuses that add `EXPIRED_HINT`. */
+    private const EXPIRED_STATUSES = [403, 404, 410];
 
     /** The first real job, other than the one that created it, that wrote a record using the attachment (Ruling 39). */
     public const META_USED_BY = '_flux_importer_used_by_job';
@@ -90,10 +106,10 @@ final class MediaImporter
     /** @var array{seq: int, failed: array<string, array{code: string, message: string}>}|null */
     private ?array $carried = null;
 
-    /** @var array<string, int> Attachments obtained in this session, by URL. */
+    /** @var array<string, int> Attachments obtained in this session, by URL or attachment object key. */
     private array $obtained = [];
 
-    /** @var array<string, array{code: string, message: string}> URLs that failed in this session. */
+    /** @var array<string, array{code: string, message: string}> URLs (or keys) that failed in this session. */
     private array $failed = [];
 
     /** @var array<int, true> Attachments this session created. */
@@ -174,25 +190,27 @@ final class MediaImporter
     /**
      * The URL map without the network (EmDash's `findMedia`): the attachment the URL became, a miss, or why the URL
      * can't be used (`media_blocked`, or `media_type_not_allowed` for an attachment a mapping of `$kind` can't take).
+     * With an attachment object's `$key`, the attachment stored for that key, whatever `$url` is now.
      */
-    public function lookup(string $url, string $kind = 'image'): MediaResult
+    public function lookup(string $url, string $kind = 'image', ?string $key = null): MediaResult
     {
         try {
             $this->fetcher->checkHost($url);
         } catch (MediaError $e) {
             return MediaResult::failed($e->errorCode, $e->getMessage());
         }
-        $hit = $this->find($url);
+        $hit = $this->find($url, $key);
 
         return null === $hit ? MediaResult::miss() : $this->reuse($url, $hit['id'], $kind);
     }
 
     /**
-     * Whether this job already refreshed the URL (a refresh asks at most once per job).
+     * Whether this job already refreshed the URL, or the attachment object's `$key` (a refresh asks at most once per
+     * job).
      */
-    public function refreshedByJob(string $url): bool
+    public function refreshedByJob(string $url, ?string $key = null): bool
     {
-        $hit = $this->find($url);
+        $hit = $this->find($url, $key);
 
         return null !== $hit && $this->jobId > 0 && (int) ($hit['row']['jobId'] ?? 0) === $this->jobId;
     }
@@ -203,6 +221,10 @@ final class MediaImporter
      * A new attachment's parent is `$parentPostId` (0 for none yet: `attach()` sets it once the post exists) and a new
      * image takes `$alt`. A failure is the result's warning.
      *
+     * An attachment object (template-format.md §12.2) gives its `$key`, which the map knows it by instead of the URL,
+     * and its `$filename`, which names a new file. Its download refused with 403, 404 or 410 says the link may have
+     * expired.
+     *
      * @throws MediaDeferred     When the step has no time left for this download.
      * @throws MediaConfigError When the site can't store uploads at all.
      */
@@ -211,7 +233,9 @@ final class MediaImporter
         ?string $alt,
         bool $refresh,
         int $parentPostId,
-        string $kind = 'image'
+        string $kind = 'image',
+        ?string $key = null,
+        ?string $filename = null
     ): MediaResult {
         try {
             $url = MediaUrl::normalize($url);
@@ -219,13 +243,14 @@ final class MediaImporter
         } catch (MediaError $e) {
             return MediaResult::failed($e->errorCode, $e->getMessage());
         }
-        if (isset($this->obtained[$url])) {
-            return $this->reuse($url, $this->obtained[$url], $kind);
+        $known = $key ?? $url;
+        if (isset($this->obtained[$known])) {
+            return $this->reuse($url, $this->obtained[$known], $kind);
         }
-        if (isset($this->failed[$url])) {
-            return MediaResult::failed($this->failed[$url]['code'], $this->failed[$url]['message']);
+        if (isset($this->failed[$known])) {
+            return MediaResult::failed($this->failed[$known]['code'], $this->failed[$known]['message']);
         }
-        $hit = $this->find($url);
+        $hit = $this->find($url, $key);
         if (null !== $hit && (! $refresh || (int) ($hit['row']['jobId'] ?? 0) === $this->jobId)) {
             return $this->reuse($url, $hit['id'], $kind);
         }
@@ -251,8 +276,8 @@ final class MediaImporter
                 if (null === $hit) {
                     return MediaResult::failed('media_http_error', 'The server answered HTTP 304');
                 }
-                $this->remember($hit['id'], $url, ['jobId' => $this->jobId] + $hit['row']);
-                $this->obtained[$url] = $hit['id'];
+                $this->remember($hit['id'], $url, ['jobId' => $this->jobId] + $hit['row'], $key);
+                $this->obtained[$known] = $hit['id'];
                 return $this->reuse($url, $hit['id'], $kind);
             }
             $type = MediaTypes::of($fetched['path'], $fetched['contentType'], $fetched['finalUrl']);
@@ -262,7 +287,7 @@ final class MediaImporter
                 $issue = ['code' => 'media_type_not_allowed', 'message' => $url . ': ' . $problem];
                 // A file no mapping can take is fetched once per session; one only an image mapping refuses is not.
                 if (null === $mime || null !== MediaTypes::problem($mime, 'file')) {
-                    $this->failed[$url] = $issue;
+                    $this->failed[$known] = $issue;
                 }
                 return MediaResult::failed($issue['code'], $issue['message']);
             }
@@ -270,10 +295,10 @@ final class MediaImporter
             $id = $this->byHash($sha);
             $new = null === $id;
             if (null === $id) {
-                $filename = MediaTypes::filename($fetched['finalUrl'], $mime);
-                $id = $this->store($fetched['path'], $filename, $sha, $parentPostId);
+                $name = MediaTypes::filename($fetched['finalUrl'], $mime, $filename);
+                $id = $this->store($fetched['path'], $name, $sha, $parentPostId);
                 if ($id instanceof MediaError) {
-                    $this->failed[$url] = $id->issue();
+                    $this->failed[$known] = $id->issue();
                     return MediaResult::failed($id->errorCode, $id->getMessage());
                 }
                 if ('image' === $kind && null !== $alt && '' !== $alt) {
@@ -281,16 +306,17 @@ final class MediaImporter
                 }
             }
             if (null !== $hit && $hit['id'] !== $id) {
-                // The URL now names other bytes: its map row moves, and the old attachment stays in the library.
-                delete_post_meta($hit['id'], self::key($url));
+                // The URL (or key) now names other bytes: its map row moves, and the old attachment stays in the
+                // library.
+                $this->forget($hit['id'], $url, $key);
             }
             $this->remember($id, $url, [
                 'url' => $url,
                 'etag' => $fetched['etag'],
                 'lastModified' => $fetched['lastModified'],
                 'jobId' => $this->jobId,
-            ]);
-            $this->obtained[$url] = $id;
+            ], $key);
+            $this->obtained[$known] = $id;
             if ($new) {
                 // Tracked and mapped: now the sizes, unless the step is past its deadline (the step's first download
                 // always gets them), when the record waits and the next step makes them as it reuses the attachment.
@@ -306,8 +332,12 @@ final class MediaImporter
             if ($e->deadline && ! $first) {
                 throw $this->deferred();
             }
-            $this->failed[$url] = $e->issue();
-            return MediaResult::failed($e->errorCode, $e->getMessage());
+            $issue = $e->issue();
+            if (null !== $key && in_array($e->httpStatus, self::EXPIRED_STATUSES, true)) {
+                $issue['message'] .= '. ' . self::EXPIRED_HINT;
+            }
+            $this->failed[$known] = $issue;
+            return MediaResult::failed($issue['code'], $issue['message']);
         } finally {
             if (200 === ($fetched['status'] ?? null) && is_file($fetched['path'])) {
                 wp_delete_file($fetched['path']);
@@ -383,23 +413,26 @@ final class MediaImporter
     }
 
     /**
-     * The attachment the URL map names for `$url`, outside the Trash, and its row.
+     * The attachment the URL map names for `$url`, or for an attachment object's `$key`, outside the Trash, and its
+     * row.
      *
      * @return array{id: int, row: array<string, mixed>}|null
      */
-    private function find(string $url): ?array
+    private function find(string $url, ?string $key = null): ?array
     {
         global $wpdb;
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the URL map's lookup, by meta_key
+        // An attachment object's key has its own row key, as a URL does, so either lookup reads the meta_key index.
+        $rowKey = self::rowKey($url, $key);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the media map's lookup, by meta_key
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s ORDER BY meta_id DESC LIMIT 5",
-            self::key($url),
+            $rowKey,
         ));
         foreach ((array) $rows as $row) {
             $id = (int) ($row->post_id ?? 0);
             $post = get_post($id);
             if ($post instanceof WP_Post && 'attachment' === $post->post_type && 'trash' !== $post->post_status) {
-                $data = get_post_meta($id, self::key($url), true);
+                $data = get_post_meta($id, $rowKey, true);
                 return ['id' => $id, 'row' => is_array($data) ? $data : []];
             }
         }
@@ -627,15 +660,37 @@ final class MediaImporter
     }
 
     /**
-     * Keeps the URL's map row on the attachment.
+     * Keeps the URL's map row on the attachment, or an attachment object's key and its row.
      *
      * @param array<string, mixed> $row
      */
-    private function remember(int $id, string $url, array $row): void
+    private function remember(int $id, string $url, array $row, ?string $key = null): void
     {
         $row['url'] = $url;
         $row['fetchedAt'] = gmdate('Y-m-d\TH:i:s\Z', (int) ($this->clock)());
-        update_post_meta($id, self::key($url), wp_slash($row));
+        update_post_meta($id, self::rowKey($url, $key), wp_slash($row));
+        if (null !== $key && ! in_array($key, get_post_meta($id, self::META_MEDIA_KEY), true)) {
+            add_post_meta($id, self::META_MEDIA_KEY, $key);
+        }
+    }
+
+    /**
+     * Takes the URL's map row, or an attachment object's key and its row, off the attachment.
+     */
+    private function forget(int $id, string $url, ?string $key): void
+    {
+        delete_post_meta($id, self::rowKey($url, $key));
+        if (null !== $key) {
+            delete_post_meta($id, self::META_MEDIA_KEY, $key);
+        }
+    }
+
+    /**
+     * The meta key of the map row: the URL's, or an attachment object key's.
+     */
+    private static function rowKey(string $url, ?string $key): string
+    {
+        return null === $key ? self::key($url) : self::META_MEDIA_PREFIX . $key;
     }
 
     private static function validator(mixed $value): ?string

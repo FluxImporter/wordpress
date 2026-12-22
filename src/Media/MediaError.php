@@ -15,8 +15,14 @@ final class MediaError extends RuntimeException
     /** A timeout caused by the step's deadline, not by the download's own limits. */
     public bool $deadline = false;
 
-    public function __construct(public readonly string $errorCode, string $message)
-    {
+    /**
+     * @param ?int $httpStatus The status a server refused the download with (`media_http_error`), if any.
+     */
+    public function __construct(
+        public readonly string $errorCode,
+        string $message,
+        public readonly ?int $httpStatus = null
+    ) {
         parent::__construct($message);
     }
 

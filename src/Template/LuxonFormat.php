@@ -38,6 +38,9 @@ final class LuxonFormat
      */
     private const UNIX_TOKENS = ['X', 'x'];
 
+    /** The formats a `format` names instead of giving Luxon tokens. */
+    private const NAMED = ['unix', 'unixMs', Rfc2822::FORMAT];
+
     private const TIME = '([0-9][0-9])(?::?([0-9][0-9])(?::?([0-9][0-9])(?:[.,]([0-9]{1,30}))?)?)?'
         . '(?:(Z)|([+-][0-9][0-9])(?::?([0-9][0-9]))?)?';
 
@@ -80,6 +83,15 @@ final class LuxonFormat
         }
 
         return $splits;
+    }
+
+    /**
+     * Whether `$format` is a named format, not Luxon tokens: `"unix"` and `"unixMs"` (template-format.md §5) and
+     * `"rfc2822"` (§12.1). The token check doesn't apply to them.
+     */
+    public static function isNamed(string $format): bool
+    {
+        return in_array($format, self::NAMED, true);
     }
 
     /**

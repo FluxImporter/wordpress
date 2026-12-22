@@ -413,9 +413,10 @@ final class ValueConverters
     }
 
     /**
-     * EmDash's `dateConverter`: ISO 8601 (or `$format`) read in `$tz` when the text names no offset, or Unix seconds
-     * or milliseconds. Into a `datetime` target, or none, the value is UTC ISO with milliseconds; into `string` or
-     * `text` it is formatted in `$tz` with `$output` (`yyyy-MM-dd` by default).
+     * EmDash's `dateConverter`: ISO 8601 (or `$format`, or RFC 2822 text for `"rfc2822"`, template-format.md §12.1)
+     * read in `$tz` when the text names no offset, or Unix seconds or milliseconds. Into a `datetime` target, or none,
+     * the value is UTC ISO with milliseconds; into `string` or `text` it is formatted in `$tz` with `$output`
+     * (`yyyy-MM-dd` by default).
      *
      * @return Closure(mixed): array{ok: bool, value?: mixed, code?: string, message?: string}
      */
@@ -475,6 +476,24 @@ final class ValueConverters
                 }
 
                 return $finish((int) $ms);
+            }
+            if (Rfc2822::FORMAT === $format) {
+                // §12.1 trims only space, tab, CR and LF, not the other whitespace JavaScript's trim removes.
+                $read = Rfc2822::parse((string) self::scalarText($raw));
+                if (null === $read) {
+                    return $invalid;
+                }
+                $wall = Rfc2822::wall($read['fields']);
+                if (null !== $read['offsetMinutes']) {
+                    return $finish($wall - $read['offsetMinutes'] * 60_000);
+                }
+                $instant = self::localInstant($wall, $zone);
+                if (null === $instant) {
+                    $gap = '"' . $text . '" does not exist in ' . $tz . ' (the clocks skip it)';
+                    return self::fail('invalid_date', $gap);
+                }
+
+                return $finish($instant);
             }
             $now = $nowMs ?? (int) floor(microtime(true) * 1000);
             $parsed = null === $format

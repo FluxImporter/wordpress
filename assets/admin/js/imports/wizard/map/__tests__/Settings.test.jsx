@@ -481,4 +481,32 @@ describe( 'Published date settings', () => {
 		);
 		expect( namesNoTimezone( '', undefined ) ).toBe( false );
 	} );
+
+	it( 'reads an RFC 2822 date as naming a timezone only when it ends in a zone', () => {
+		expect(
+			namesNoTimezone( 'Fri, 01 Mar 2024 09:30:00', 'rfc2822' )
+		).toBe( true );
+		expect(
+			namesNoTimezone( ' 1 Mar 2024 09:30 (local time) ', 'rfc2822' )
+		).toBe( true );
+		expect(
+			namesNoTimezone( 'Fri, 01 Mar 2024 09:30:00 GMT', 'rfc2822' )
+		).toBe( false );
+		expect(
+			namesNoTimezone( 'Fri, 01 Mar 2024 09:30:00 +0200', 'rfc2822' )
+		).toBe( false );
+		expect(
+			namesNoTimezone( 'Fri, 01 Mar 2024 09:30 pdt (Pacific)', 'rfc2822' )
+		).toBe( false );
+		expect(
+			namesNoTimezone( 'Fri, 01 Mar 2024 09:30 (open GMT', 'rfc2822' )
+		).toBe( false );
+		// Only a space is trimmed, as the engine trims only space, tab, CR and LF.
+		expect(
+			namesNoTimezone( 'Fri, 01 Mar 2024 09:30:00 GMT\u00a0', 'rfc2822' )
+		).toBe( true );
+		expect(
+			namesNoTimezone( 'Fri, 01 Mar 2024 09:30:00 GMT\t', 'rfc2822' )
+		).toBe( false );
+	} );
 } );

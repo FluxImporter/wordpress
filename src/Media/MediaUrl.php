@@ -10,6 +10,7 @@ namespace FluxImporter\Media;
 
 use FluxImporter\Security\UrlGuard;
 use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Template\ValueConverters;
 
 /**
  * Media URLs (EmDash's `normalizeMediaUrl`, `engine/media.ts`; spec I4): the form the URL map is keyed by, and a
@@ -21,6 +22,18 @@ final class MediaUrl
     private const UNRESERVED = '/^[A-Za-z0-9\-._~]$/';
 
     private const SCHEME = '/^[A-Za-z][A-Za-z0-9+.\-]*:/';
+
+    /** The media map key's prefix for a URL (`Attachment::KEY_PREFIX` is an attachment's). */
+    public const KEY_PREFIX = 'u';
+
+    /**
+     * The media map key of a normalized URL (EmDash's `mediaMapKey`; template-format.md §12.2): `u` and the SHA-256 of
+     * the URL in hex. WordPress's URL map keeps the same hash in the meta key `MediaImporter::key()` gives.
+     */
+    public static function key(string $normalized): string
+    {
+        return self::KEY_PREFIX . hash('sha256', $normalized);
+    }
 
     /**
      * The URL map's form of a URL: the fragment dropped first (so it never counts toward the length), then the URL
@@ -47,6 +60,36 @@ final class MediaUrl
             },
             $parsed['url'],
         );
+    }
+
+    /**
+     * The media request an `image` or `file` mapping's value gives (EmDash's `mediaUrlConverter`; template-format.md
+     * §12.2): text is a URL; an attachment, or a list whose first item is one, is its URL keyed by its id, with its
+     * file name; empty text, null or an empty list is none (null). Any other value fails `not_scalar` (`$found` says
+     * what it is), and a URL that can't be used `invalid_media_url`.
+     *
+     * @param  callable(mixed): string $found
+     * @return array{url: string, key: string, filename: ?string}|null
+     * @throws MediaError For a value that can't be used.
+     */
+    public static function request(mixed $raw, callable $found): ?array
+    {
+        if (null === $raw || [] === $raw) {
+            return null;
+        }
+        $attachment = Attachment::of(is_array($raw) && array_is_list($raw) ? $raw[0] : $raw);
+        if (null === $attachment && ! is_string($raw)) {
+            throw new MediaError('not_scalar', 'Expected a URL as text or an attachment, found ' . $found($raw));
+        }
+        $text = ValueConverters::jsTrim(null === $attachment ? (string) $raw : $attachment->url);
+        if (null === $attachment && '' === $text) {
+            return null;
+        }
+        $url = self::normalize($text);
+
+        return null === $attachment
+            ? ['url' => $url, 'key' => self::key($url), 'filename' => null]
+            : ['url' => $url, 'key' => $attachment->key(), 'filename' => $attachment->filename];
     }
 
     /**
