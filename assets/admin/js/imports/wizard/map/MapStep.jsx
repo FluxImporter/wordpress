@@ -285,7 +285,9 @@ function useSuggestions( extra ) {
 					taxonomies: undefined,
 			  }
 			: now.template;
-		const named = byName( base, keys, destinations.taxonomies );
+		// The saved source's provider can name the import key (`connectors.md` §2.8).
+		const hints = now.source?.suggest ?? {};
+		const named = byName( base, keys, destinations.taxonomies, hints );
 		dispatch( { type: 'rowsSuggested', rows: named, replace, by: 'name' } );
 		if ( ! pageData().aiConfigured || 0 === keys.length ) {
 			return;
@@ -325,7 +327,8 @@ function useSuggestions( extra ) {
 					latest.current.template,
 					latest.current.meta,
 					keys,
-					destinations.taxonomies
+					destinations.taxonomies,
+					hints
 				),
 				replace,
 				by,

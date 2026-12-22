@@ -192,9 +192,31 @@ export function withRow( template, row, mapping ) {
 }
 
 /**
+ * Whether a sample key is an expression: a JSON key holding a dot, which the sample names in
+ * backticks (`` `No. of units` ``, the Source formats page), so a mapping reads it with `expr`.
+ *
+ * @param {string} key The sample key.
+ * @return {boolean} Whether it is.
+ */
+export const isExpressionKey = ( key ) => String( key ?? '' ).includes( '`' );
+
+/**
+ * The sample key a mapping reads: its `from`, or an `expr` that is a quoted key.
+ *
+ * @param {?Object} mapping The mapping.
+ * @return {string|undefined} The key.
+ */
+export function keyOf( mapping ) {
+	if ( mapping?.from ) {
+		return mapping.from;
+	}
+	return isExpressionKey( mapping?.expr ) ? mapping.expr : undefined;
+}
+
+/**
  * A row's mapping for a source key: the key alone for Key and Slug, the key with the settings it has
  * for the Published date and taxonomies, otherwise the field's default type, or the type it already
- * has.
+ * has. A quoted key is read with `expr`, any other with `from`.
  *
  * @param {Object}  template The draft.
  * @param {string}  row      The row id.
@@ -203,17 +225,18 @@ export function withRow( template, row, mapping ) {
  * @return {Object} The mapping.
  */
 export function mappingFor( template, row, key, current = null ) {
+	const source = isExpressionKey( key ) ? { expr: key } : { from: key };
 	if ( 'key' === row || 'slug' === row ) {
-		return { from: key };
+		return source;
 	}
 	if ( PUBLISHED_AT === row ) {
 		// Its date settings stay with it: `format` and `tz`, never `output`.
 		const { from, expr, ...settings } = current ?? {};
-		return { ...settings, from: key };
+		return { ...settings, ...source };
 	}
 	if ( row.startsWith( 'taxonomy:' ) ) {
-		const { expr, ...rest } = current ?? {};
-		return { ...rest, from: key };
+		const { from, expr, ...rest } = current ?? {};
+		return { ...rest, ...source };
 	}
 	const entity = template.target?.entity ?? 'post';
 	const type =
@@ -224,7 +247,7 @@ export function mappingFor( template, row, key, current = null ) {
 	return {
 		...( current?.type === type ? settings : {} ),
 		type,
-		from: key,
+		...source,
 	};
 }
 

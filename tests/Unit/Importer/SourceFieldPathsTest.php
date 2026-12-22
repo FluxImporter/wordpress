@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Importer;
 
+use FluxImporter\Expressions\CompiledExpression;
+use FluxImporter\Expressions\ExpressionCompiler;
 use FluxImporter\Importer\MappingPreviewer;
 use FluxImporter\Importer\MappingTransforms;
 use FluxImporter\Importer\SourceFieldPaths;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
 final class SourceFieldPathsTest extends TestCase
 {
@@ -16,6 +19,40 @@ final class SourceFieldPathsTest extends TestCase
     protected function setUp(): void
     {
         $this->paths = new SourceFieldPaths();
+    }
+
+    public function test_a_key_holding_a_dot_is_written_in_backticks_and_one_holding_a_backtick_has_no_path(): void
+    {
+        self::assertSame('sku', SourceFieldPaths::pathOf(['sku']));
+        self::assertSame('meta.brand', SourceFieldPaths::pathOf(['meta', 'brand']));
+        self::assertSame('`No. of units`', SourceFieldPaths::pathOf(['No. of units']));
+        // Only the key that needs it is quoted.
+        self::assertSame('meta.`a.b`', SourceFieldPaths::pathOf(['meta', 'a.b']));
+        self::assertSame('`price.eur`.net', SourceFieldPaths::pathOf(['price.eur', 'net']));
+        self::assertNull(SourceFieldPaths::pathOf(['it`s']));
+        self::assertNull(SourceFieldPaths::pathOf(['meta', 'a.`b`']));
+
+        self::assertTrue(SourceFieldPaths::isExpression('`No. of units`'));
+        self::assertTrue(SourceFieldPaths::isExpression('meta.`a.b`'));
+        self::assertFalse(SourceFieldPaths::isExpression('meta.brand'));
+    }
+
+    public function test_a_quoted_path_reads_the_value_the_expression_engine_reads(): void
+    {
+        $record = ['No. of units' => 3, 'meta' => ['a.b' => 'x', 'tags' => ['t']], 'price.eur' => ['net' => 9.5]];
+        $missing = new stdClass();
+
+        foreach (['`No. of units`' => 3, 'meta.`a.b`' => 'x', '`price.eur`.net' => 9.5] as $path => $value) {
+            self::assertSame($value, SourceFieldPaths::resolve($record, $path, 'jsonl', $missing), $path);
+            $compiled = (new ExpressionCompiler())->compile($path);
+            self::assertInstanceOf(CompiledExpression::class, $compiled, $path);
+            self::assertSame($value, $compiled->evaluate($record)->value, $path);
+        }
+        self::assertSame($missing, SourceFieldPaths::resolve($record, '`No. of boxes`', 'json', $missing));
+        self::assertSame($missing, SourceFieldPaths::resolve($record, 'meta.`a.c`', 'json', $missing));
+        // A path without backticks reads as every path does, so a dotted key is not found by its dotted name.
+        self::assertSame(['t'], SourceFieldPaths::resolve($record, 'meta.tags', 'json', $missing));
+        self::assertSame($missing, SourceFieldPaths::resolve($record, 'No. of units', 'json', $missing));
     }
 
     public function test_top_level_scalars_become_paths(): void

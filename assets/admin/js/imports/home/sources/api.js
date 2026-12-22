@@ -1,4 +1,5 @@
 import apiFetch from '@wordpress/api-fetch';
+import { __ } from '@wordpress/i18n';
 import { listOrNone, NAMESPACE } from '../../api.js';
 
 /**
@@ -59,6 +60,47 @@ export const listKinds = async () => ( await listKindsAndSetups() ).kinds;
  */
 export const runSetup = ( endpoint, body ) =>
 	apiFetch( { path: `/${ endpoint }`, method: 'POST', data: body } );
+
+/** The most items a picker route answers (`connectors.md` §2.8). */
+export const PICK_MAX = 1000;
+
+/**
+ * Asks a choice field's picker route for its items (`connectors.md` §2.8, EmDash `api.pick`): a
+ * `POST` with the form's non-secret fields so far, the saved secrets by credential name and the
+ * secrets typed. WordPress's REST nonce goes with it, as with every apiFetch call.
+ *
+ * @param {string} route The REST route (`flux-importer-pro/v1/airtable/bases`).
+ * @param {Object} data  `{config, credentials?, secrets}`.
+ * @return {Promise<{items: Object[], notice?: string}>} `items` `[{value, label}]`.
+ */
+export async function pick( route, data ) {
+	const answer = await apiFetch( { path: route, method: 'POST', data } );
+	const items = answer?.items;
+	const fits =
+		Array.isArray( items ) &&
+		items.length <= PICK_MAX &&
+		items.every(
+			( item ) =>
+				( 'string' === typeof item?.value ||
+					Number.isFinite( item?.value ) ) &&
+				'string' === typeof item?.label
+		);
+	if ( ! fits ) {
+		throw {
+			code: 'invalid_answer',
+			message: __(
+				'The choices could not be read from the answer.',
+				'flux-importer'
+			),
+		};
+	}
+	return {
+		items,
+		...( 'string' === typeof answer.notice
+			? { notice: answer.notice }
+			: {} ),
+	};
+}
 
 /**
  * Saves a source: `POST flux-importer/v1/sources`, EmDash's `sources/create`.

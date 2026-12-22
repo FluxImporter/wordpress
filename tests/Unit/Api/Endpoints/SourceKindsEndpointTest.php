@@ -69,6 +69,26 @@ final class SourceKindsEndpointTest extends TestCase
         self::assertSame([], $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? []);
     }
 
+    public function test_a_form_s_choice_fields_format_and_suggestion_hints_are_listed(): void
+    {
+        $form = [
+            'label'   => 'Airtable',
+            'fields'  => [
+                ['name' => 'token', 'label' => 'Token', 'type' => 'secret', 'required' => true],
+                ['name' => 'base', 'label' => 'Base', 'type' => 'choice', 'required' => true, 'choices' => [
+                    'route' => 'flux-importer-pro/v1/airtable/bases', 'after' => ['token'],
+                ]],
+            ],
+            'format'  => 'jsonl',
+            'suggest' => ['key' => '_id', 'referenceMatch' => 'key'],
+        ];
+        $this->providers([self::described('airtable', static fn (): array => $form)]);
+
+        $kinds = $this->endpoint()->kinds()->get_data()['kinds'];
+
+        self::assertSame([['kind' => 'airtable', 'label' => 'Airtable', 'form' => $form]], $kinds);
+    }
+
     public function test_the_kinds_are_ordered_by_kind_as_emdash_orders_them(): void
     {
         $this->providers([

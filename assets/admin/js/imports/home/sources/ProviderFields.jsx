@@ -1,11 +1,13 @@
 import {
 	Button,
 	CheckboxControl,
+	SelectControl,
 	TextareaControl,
 	TextControl,
 } from '@wordpress/components';
-import { useState } from '@wordpress/element';
+import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
+import { pick } from './api.js';
 import { credentialsOf } from './display.js';
 
 /**
@@ -15,9 +17,13 @@ import { credentialsOf } from './display.js';
  * keeps it. A read-only field (a value a fetch stores, such as SFTP's host key) shows its value
  * with Forget, which clears it when the source is saved.
  *
+ * A choice field (`connectors.md` §2.8) is a select whose items its picker route answers, asked
+ * once every field its `after` names has a value (a typed or saved secret counts).
+ *
  * Values while the form is edited: `{ fields, secrets, cleared }`. `fields` holds each non-secret
- * field as text (text, textarea and number fields) or true and false (a boolean); `secrets` each
- * newly typed secret; `cleared` the saved secrets removed and the read-only values forgotten.
+ * field as text (text, textarea, number and choice fields) or true and false (a boolean);
+ * `secrets` each newly typed secret; `cleared` the saved secrets removed and the read-only values
+ * forgotten.
  */
 
 const SECRET_TYPES = [ 'secret', 'secret-textarea' ];
@@ -27,6 +33,15 @@ const SECRET_TYPES = [ 'secret', 'secret-textarea' ];
  * @return {boolean} Whether it is a secret.
  */
 export const isSecret = ( f ) => SECRET_TYPES.includes( f.type );
+
+/**
+ * @param {Object} f A form field.
+ * @return {boolean} Whether its value is a whole number: a number field, or a choice whose
+ *                   `valueType` is `number`.
+ */
+const isNumber = ( f ) =>
+	'number' === f.type ||
+	( 'choice' === f.type && 'number' === f.choices?.valueType );
 
 /**
  * A config's `credentials`: each secret's name to a saved credential's name.
@@ -121,9 +136,10 @@ function configOf( form, values, stored ) {
 			config[ f.name ] = value;
 			continue;
 		}
-		const text = 'text' === f.type ? value.trim() : value;
+		const text =
+			'text' === f.type || 'choice' === f.type ? value.trim() : value;
 		let typed;
-		if ( 'number' === f.type ) {
+		if ( isNumber( f ) ) {
 			typed = numberOf( text );
 		} else {
 			typed = '' === text ? undefined : text;
@@ -275,12 +291,213 @@ export function providerReady( form, values, stored ) {
 		if ( 'boolean' === typeof value ) {
 			return true;
 		}
-		if ( 'number' === f.type ) {
+		if ( isNumber( f ) ) {
 			const n = numberOf( value );
 			return undefined === n ? ! f.required : Number.isFinite( n );
 		}
 		return ! f.required || '' !== value.trim();
 	} );
+}
+
+/**
+ * Whether a field has a value for a choice field's `after`: text typed, a number, a boolean, or a
+ * secret typed or saved and not removed.
+ *
+ * @param {Object}           form   The form.
+ * @param {string}           name   The field's name.
+ * @param {Object}           values The values.
+ * @param {Object|undefined} stored The saved config.
+ * @return {boolean} Whether it has one.
+ */
+function hasValue( form, name, values, stored ) {
+	const f = form.fields.find( ( field ) => field.name === name );
+	if ( ! f ) {
+		return false;
+	}
+	if ( isSecret( f ) ) {
+		return (
+			'' !== ( values.secrets[ name ] ?? '' ) ||
+			( undefined !== credentialMap( stored )[ name ] &&
+				! values.cleared.includes( name ) )
+		);
+	}
+	const value = values.fields[ name ];
+	return 'boolean' === typeof value || '' !== String( value ?? '' ).trim();
+}
+
+/**
+ * A choice field's picker request (`connectors.md` §2.8): the other non-secret fields so far, each
+ * saved secret by its credential's name, and each secret typed, which wins over the saved one.
+ *
+ * @param {Object}           form   The form.
+ * @param {Object}           field  The choice field.
+ * @param {Object}           values The values.
+ * @param {Object|undefined} stored The saved config.
+ * @return {{config: Object, credentials?: Object, secrets: Object}} The request.
+ */
+export function pickerRequest( form, field, values, stored ) {
+	const config = configOf( form, values, stored );
+	delete config[ field.name ];
+	const storedNames = credentialMap( stored );
+	const credentials = {};
+	const secrets = {};
+	for ( const f of form.fields ) {
+		if ( ! isSecret( f ) || values.cleared.includes( f.name ) ) {
+			continue;
+		}
+		const typed = values.secrets[ f.name ] ?? '';
+		if ( '' !== typed ) {
+			secrets[ f.name ] = typed;
+		} else if ( undefined !== storedNames[ f.name ] ) {
+			credentials[ f.name ] = storedNames[ f.name ];
+		}
+	}
+	return {
+		config,
+		...( Object.keys( credentials ).length > 0 ? { credentials } : {} ),
+		secrets,
+	};
+}
+
+/** How long typing pauses before a picker route is asked, in milliseconds. */
+const PICK_DELAY = 300;
+
+/**
+ * A choice field: a select of the items its route answers, asked once its `after` fields have
+ * values and again when they or the secrets change. A saved value the route no longer lists stays,
+ * marked "(not found)"; the route's error shows under the select.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.form     The form.
+ * @param {Object}   props.field    The choice field.
+ * @param {Object}   props.values   The values.
+ * @param {Object}   [props.stored] The saved config.
+ * @param {string}   [props.error]  A server message about the field.
+ * @param {string}   props.label    The field's label.
+ * @param {Function} props.onChoose Called with the value chosen, as text.
+ * @return {JSX.Element} The field.
+ */
+function ChoiceField( {
+	form,
+	field: f,
+	values,
+	stored,
+	error,
+	label,
+	onChoose,
+} ) {
+	const after = f.choices?.after ?? [];
+	const ready = after.every( ( name ) =>
+		hasValue( form, name, values, stored )
+	);
+	const request = pickerRequest( form, f, values, stored );
+	// Asked again only when what it waits for changes, not when another field does.
+	const signature = ready
+		? JSON.stringify( [
+				after.map( ( name ) => [
+					values.fields[ name ],
+					values.secrets[ name ],
+				] ),
+				request.credentials ?? {},
+				request.secrets,
+		  ] )
+		: '';
+	const latest = useRef( request );
+	latest.current = request;
+	const [ answer, setAnswer ] = useState( { status: 'idle' } );
+	const route = f.choices?.route;
+
+	useEffect( () => {
+		if ( '' === signature ) {
+			setAnswer( { status: 'idle' } );
+			return undefined;
+		}
+		let live = true;
+		setAnswer( { status: 'loading' } );
+		const timer = setTimeout( () => {
+			pick( route, latest.current )
+				.then(
+					( got ) =>
+						live &&
+						setAnswer( {
+							status: 'ready',
+							items: got.items,
+							notice: got.notice,
+						} )
+				)
+				.catch(
+					( e ) =>
+						live &&
+						setAnswer( {
+							status: 'error',
+							message:
+								e?.message ||
+								__(
+									'The choices could not be loaded.',
+									'flux-importer'
+								),
+						} )
+				);
+		}, PICK_DELAY );
+		return () => {
+			live = false;
+			clearTimeout( timer );
+		};
+	}, [ signature, route ] );
+
+	const value = String( values.fields[ f.name ] ?? '' );
+	const items = answer.items ?? [];
+	let first = __( 'Choose…', 'flux-importer' );
+	if ( ! ready ) {
+		first = __( 'Fill in the fields above first', 'flux-importer' );
+	} else if ( 'loading' === answer.status ) {
+		first = __( 'Loading…', 'flux-importer' );
+	}
+	const options = [
+		{ value: '', label: first },
+		...items.map( ( item ) => ( {
+			value: String( item.value ),
+			label: item.label,
+		} ) ),
+	];
+	if ( '' !== value && ! options.some( ( o ) => o.value === value ) ) {
+		options.push( {
+			value,
+			label:
+				'ready' === answer.status
+					? sprintf(
+							/* translators: %s: a saved value the list no longer has. */
+							__( '%s (not found)', 'flux-importer' ),
+							value
+					  )
+					: value,
+		} );
+	}
+	const problem = 'error' === answer.status ? answer.message : error;
+	return (
+		<div
+			className={
+				problem ? 'flux-imports-field has-error' : 'flux-imports-field'
+			}
+		>
+			<SelectControl
+				__nextHasNoMarginBottom
+				__next40pxDefaultSize
+				label={ label }
+				help={ problem ?? f.help }
+				value={ value }
+				options={ options }
+				disabled={ ! ready || 'loading' === answer.status }
+				aria-invalid={ problem ? true : undefined }
+				onChange={ onChoose }
+			/>
+			{ answer.notice ? (
+				<p className="description flux-imports-field__help">
+					{ answer.notice }
+				</p>
+			) : null }
+		</div>
+	);
 }
 
 /**
@@ -545,6 +762,20 @@ export function ProviderFields( {
 		}
 		if ( isSecret( f ) ) {
 			return secretField( f );
+		}
+		if ( 'choice' === f.type ) {
+			return (
+				<ChoiceField
+					key={ f.name }
+					form={ form }
+					field={ f }
+					values={ values }
+					stored={ stored }
+					error={ errors[ f.name ] }
+					label={ labelOf( f ) }
+					onChoose={ ( v ) => setField( f.name, v ) }
+				/>
+			);
 		}
 		const value = values.fields[ f.name ];
 		if ( 'boolean' === f.type ) {

@@ -7,7 +7,7 @@ import {
 	normalise,
 	suggestable,
 } from '../fields.js';
-import { mappingFor, rowOf, withRow } from '../state.js';
+import { keyOf, mappingFor, rowOf, withRow } from '../state.js';
 
 /**
  * Whether the Map step lists a post's Date (`post_date`): only for a template that maps it. New
@@ -64,14 +64,17 @@ export function rowsOf( template, taxonomies ) {
 /**
  * Name matching (spec §4.3): each empty row whose names match a source key gets that key. A key is
  * given to one row at most, the first that wants it. A field matched by its own name or label is
- * settled, as EmDash's exact-name match is (Ruling 51): the AI is not asked about it.
+ * settled, as EmDash's exact-name match is (Ruling 51): the AI is not asked about it. The source's
+ * provider can name its import key (`connectors.md` §2.8, `suggest.key`): an empty Key takes it,
+ * settled, when the sample has it. A quoted key (a JSON key holding a dot) is mapped with `expr`.
  *
  * @param {Object}   template   The draft.
  * @param {string[]} keys       The sample's keys.
  * @param {Object[]} taxonomies The site's taxonomies.
+ * @param {Object}   [hints]    The provider form's `suggest`: `{ key?, referenceMatch? }`.
  * @return {Array[]} `[row, mapping, 'name', settled]` for each match.
  */
-export function byName( template, keys, taxonomies ) {
+export function byName( template, keys, taxonomies, hints = {} ) {
 	const byNorm = new Map();
 	for ( const key of keys ) {
 		const n = normalise( key );
@@ -81,19 +84,37 @@ export function byName( template, keys, taxonomies ) {
 	}
 	const used = new Set(
 		[
-			template.key?.from,
-			template.slug?.from,
-			template.publishedAt?.from,
+			keyOf( template.key ),
+			keyOf( template.slug ),
+			keyOf( template.publishedAt ),
 		].filter( Boolean )
 	);
 	for ( const m of Object.values( template.fields ?? {} ) ) {
-		if ( m?.from ) {
-			used.add( m.from );
+		if ( keyOf( m ) ) {
+			used.add( keyOf( m ) );
 		}
 	}
 	const out = [];
+	const hinted = hints?.key;
+	if (
+		null === rowOf( template, 'key' ) &&
+		'string' === typeof hinted &&
+		keys.includes( hinted ) &&
+		! used.has( hinted )
+	) {
+		used.add( hinted );
+		out.push( [
+			'key',
+			mappingFor( template, 'key', hinted ),
+			'name',
+			true,
+		] );
+	}
 	for ( const row of rowsOf( template, taxonomies ) ) {
-		if ( null !== rowOf( template, row ) ) {
+		if (
+			null !== rowOf( template, row ) ||
+			out.some( ( [ done ] ) => done === row )
+		) {
 			continue;
 		}
 		const tax = row.startsWith( 'taxonomy:' )
@@ -152,10 +173,13 @@ function settles( template, row, key ) {
 export function aiRequest( base, named, rows, sample, format ) {
 	const fields = { ...( base.fields ?? {} ) };
 	const taxonomies = { ...( base.taxonomies ?? {} ) };
-	let keyColumn = base.key?.from ?? null;
+	let keyColumn = keyOf( base.key ) ?? null;
+	let key = base.key;
 	for ( const [ row, mapping, , settled ] of named ) {
 		if ( 'key' === row ) {
-			keyColumn = keyColumn ?? mapping.from;
+			keyColumn = keyColumn ?? keyOf( mapping );
+			// The provider's own key is kept, so the AI doesn't propose another.
+			key = settled ? mapping : key;
 		} else if ( row.startsWith( 'taxonomy:' ) ) {
 			taxonomies[ row.slice( 9 ) ] = mapping;
 		} else if ( settled && row.startsWith( 'field:' ) ) {
@@ -166,7 +190,7 @@ export function aiRequest( base, named, rows, sample, format ) {
 	return {
 		target,
 		template: {
-			...( base.key ? { key: base.key } : {} ),
+			...( key ? { key } : {} ),
 			...( base.slug ? { slug: base.slug } : {} ),
 			fields,
 			taxonomies,
@@ -194,24 +218,26 @@ export function aiRequest( base, named, rows, sample, format ) {
  * @param {Object}   meta       Where each row came from.
  * @param {string[]} keys       The sample's keys.
  * @param {Object[]} taxonomies The site's taxonomies.
+ * @param {Object}   [hints]    The provider form's `suggest`.
  * @return {Array[]} `[row, mapping or null, origin]`.
  */
-export function fromAi( answer, template, meta, keys, taxonomies ) {
+export function fromAi( answer, template, meta, keys, taxonomies, hints = {} ) {
 	const out = [];
 	const answered = new Set();
 	const taken = new Set();
 	const add = ( row, mapping ) => {
 		out.push( [ row, mapping, 'ai' ] );
 		answered.add( row );
-		if ( mapping?.from ) {
-			taken.add( mapping.from );
+		if ( keyOf( mapping ) ) {
+			taken.add( keyOf( mapping ) );
 		}
 	};
-	if ( answer?.template?.key?.from ) {
-		add( 'key', { from: answer.template.key.from } );
-	}
-	if ( answer?.template?.slug?.from ) {
-		add( 'slug', { from: answer.template.slug.from } );
+	// A quoted key comes as `expr` (`FieldMappingSuggester`).
+	for ( const row of [ 'key', 'slug' ] ) {
+		const source = keyOf( answer?.template?.[ row ] );
+		if ( source ) {
+			add( row, mappingFor( template, row, source ) );
+		}
 	}
 	const entity = template.target?.entity ?? 'post';
 	for ( const item of answer?.fields ?? [] ) {
@@ -239,7 +265,7 @@ export function fromAi( answer, template, meta, keys, taxonomies ) {
 		}
 	}
 	for ( const [ row, info ] of Object.entries( meta ) ) {
-		const from = rowOf( next, row )?.from;
+		const from = keyOf( rowOf( next, row ) );
 		if (
 			'name' === info?.origin &&
 			! answered.has( row ) &&
@@ -250,7 +276,7 @@ export function fromAi( answer, template, meta, keys, taxonomies ) {
 			next = withRow( next, row, null );
 		}
 	}
-	for ( const [ row, mapping ] of byName( next, keys, taxonomies ) ) {
+	for ( const [ row, mapping ] of byName( next, keys, taxonomies, hints ) ) {
 		if ( ! answered.has( row ) ) {
 			out.push( [ row, mapping, 'name' ] );
 		}

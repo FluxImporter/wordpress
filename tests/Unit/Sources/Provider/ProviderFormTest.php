@@ -46,6 +46,77 @@ final class ProviderFormTest extends TestCase
         ], $form);
     }
 
+    public function test_a_choice_field_keeps_its_choices_and_the_form_its_format_and_suggest_hints(): void
+    {
+        $form = ProviderForm::of([
+            'label'   => 'Airtable',
+            'format'  => 'jsonl',
+            'suggest' => ['key' => '_id', 'referenceMatch' => 'key', 'later' => true],
+            'fields'  => [
+                ['name' => 'token', 'label' => 'Personal access token', 'type' => 'secret', 'required' => true],
+                [
+                    'name'     => 'base',
+                    'label'    => 'Base',
+                    'type'     => 'choice',
+                    'required' => true,
+                    'choices'  => ['route' => 'flux-importer-pro/v1/airtable/bases', 'after' => ['token'], 'x' => 1],
+                ],
+                [
+                    'name'    => 'headerRow',
+                    'label'   => 'Header row',
+                    'type'    => 'choice',
+                    'default' => 1,
+                    'choices' => ['route' => 'flux-importer-pro/v1/google-sheets/rows', 'valueType' => 'number'],
+                ],
+                ['name' => 'view', 'label' => 'View', 'type' => 'choice', 'default' => 'Grid view', 'choices' => [
+                    'route' => 'flux-importer-pro/v1/airtable/views', 'after' => ['base'], 'valueType' => 'text',
+                ]],
+            ],
+        ]);
+
+        self::assertSame([
+            'label'   => 'Airtable',
+            'fields'  => [
+                ['name' => 'token', 'label' => 'Personal access token', 'type' => 'secret', 'required' => true],
+                [
+                    'name'     => 'base',
+                    'label'    => 'Base',
+                    'type'     => 'choice',
+                    'required' => true,
+                    'choices'  => ['route' => 'flux-importer-pro/v1/airtable/bases', 'after' => ['token']],
+                ],
+                [
+                    'name'    => 'headerRow',
+                    'label'   => 'Header row',
+                    'type'    => 'choice',
+                    'default' => 1,
+                    'choices' => ['route' => 'flux-importer-pro/v1/google-sheets/rows', 'valueType' => 'number'],
+                ],
+                ['name' => 'view', 'label' => 'View', 'type' => 'choice', 'default' => 'Grid view', 'choices' => [
+                    'route' => 'flux-importer-pro/v1/airtable/views', 'after' => ['base'], 'valueType' => 'text',
+                ]],
+            ],
+            'format'  => 'jsonl',
+            'suggest' => ['key' => '_id', 'referenceMatch' => 'key'],
+        ], $form);
+    }
+
+    public function test_choice_is_a_field_type_an_add_on_can_check_for(): void
+    {
+        // WordPress Pro offers its API connectors only when the free plugin has choice fields.
+        self::assertContains('choice', ProviderForm::TYPES);
+    }
+
+    public function test_choices_on_another_type_and_an_empty_suggest_are_left_out(): void
+    {
+        self::assertSame(['label' => 'F', 'fields' => [['name' => 'host', 'label' => 'Host', 'type' => 'text']]],
+            ProviderForm::of([
+                'label'   => 'F',
+                'suggest' => [],
+                'fields'  => [['name' => 'host', 'label' => 'Host', 'type' => 'text', 'choices' => ['route' => 'x']]],
+            ]));
+    }
+
     public function test_a_form_without_a_notice_or_fields_is_fine(): void
     {
         self::assertSame(['label' => 'Nothing to set', 'fields' => []], ProviderForm::of([
@@ -96,6 +167,56 @@ final class ProviderFormTest extends TestCase
             'a number for text'     => [['label' => 'F', 'fields' => [['default' => 5] + $field]], 'must be text'],
             'help not text'         => [['label' => 'F', 'fields' => [['help' => ['x']] + $field]], 'help must be text'],
             'a name given twice'    => [['label' => 'F', 'fields' => [$field, $field]], 'given twice'],
+            'a choice without choices' => [['label' => 'F', 'fields' => [['type' => 'choice'] + $field]], 'choices'],
+            'choices not an object' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['flux-importer-pro/v1/a']] + $field,
+            ]], 'choices must be an object'],
+            'choices without a route' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['after' => []]] + $field,
+            ]], 'field "host"\'s choices.route'],
+            // EmDash names a plugin route; WordPress a REST route, `namespace/vN/path`.
+            'an EmDash route'       => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'pro/airtable/bases']] + $field,
+            ]], 'choices.route'],
+            'a route with a slash first' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => '/flux-importer-pro/v1/airtable/bases']] + $field,
+            ]], 'choices.route'],
+            'a route in capitals'   => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'flux-importer-pro/v1/Airtable']] + $field,
+            ]], 'choices.route'],
+            'a route without a path' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'flux-importer-pro/v1']] + $field,
+            ]], 'choices.route'],
+            'a route with a query'  => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'flux-importer-pro/v1/bases?all=1']] + $field,
+            ]], 'choices.route'],
+            'a long route'          => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/' . str_repeat('b', 196)]] + $field,
+            ]], 'choices.route'],
+            'after not a list'      => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => 'token']] + $field,
+            ]], 'choices.after must be a list'],
+            'after naming no field' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => ['token']]] + $field,
+            ]], 'names no other field'],
+            'after naming itself'   => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => ['host']]] + $field,
+            ]], 'names no other field'],
+            'an unknown valueType'  => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'valueType' => 'boolean']] + $field,
+            ]], 'valueType must be text or number'],
+            'a number default for a text choice' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'default' => 3, 'choices' => ['route' => 'a/v1/b']] + $field,
+            ]], 'default must be text'],
+            'a text default for a number choice' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'default' => '3', 'choices' => ['route' => 'a/v1/b', 'valueType' => 'number']]
+                    + $field,
+            ]], 'default must be a whole number'],
+            'an unknown format'     => [['label' => 'F', 'format' => 'pdf', 'fields' => []], 'format must be one of'],
+            'suggest not an object' => [['label' => 'F', 'suggest' => '_id', 'fields' => []], 'suggest must be'],
+            'a suggested key not text' => [['label' => 'F', 'suggest' => ['key' => 1], 'fields' => []], 'key must be'],
+            'an unknown referenceMatch' => [['label' => 'F', 'suggest' => ['referenceMatch' => 'title'], 'fields' => []],
+                'referenceMatch must be id, slug or key'],
         ];
     }
 

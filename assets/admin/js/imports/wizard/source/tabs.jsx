@@ -23,7 +23,7 @@ import {
 	whereOf,
 } from '../../home/sources/display.js';
 import { useWizard } from '../context.js';
-import { ACCEPT, formatOf, formatOfType } from './formats.js';
+import { ACCEPT, formatOf, formatOfSource } from './formats.js';
 
 /**
  * A failure's sentence: the server's own message, which these routes write for people, or a
@@ -216,51 +216,30 @@ export function Problem( { text } ) {
 }
 
 /**
- * The format a saved source is read in, and whether the admin must confirm it (`connectors.md`
- * §1): a URL source's from its address, else from the media type its server named (Flux Relay's
- * `application/jsonl`); a file connector's proposed from its path's extension (CSV when it names
- * none), for the admin to confirm; SQL Server's output is always JSON Lines.
+ * Fetches a saved source and makes it the wizard's data, with its provider form's format and
+ * suggestion hints (`connectors.md` §2.8). The kinds are read here when the tab has none yet.
  *
- * @param {Object} source The source row.
- * @param {Object} [last] The fetch just made (`sources/fetch`), else the row's `lastFetch`.
- * @return {{format: string, confirm: boolean}} The format.
+ * @param {Object}    source   The source row.
+ * @param {Function}  dispatch The wizard's dispatch.
+ * @param {Object}    live     Whether the tab is still there.
+ * @param {Function}  onStep   Called with each fetch step.
+ * @param {?Object[]} [kinds]  The kinds with their forms (`sources/kinds`), when loaded.
  */
-export function formatOfSource( source, last ) {
-	if ( isUrlKind( source.kind ) ) {
-		return {
-			format:
-				formatOf( source.url ) ??
-				formatOfType(
-					last?.contentType ?? source.lastFetch?.contentType
-				) ??
-				'csv',
-			confirm: false,
-		};
-	}
-	if ( 'sqlserver' === source.kind ) {
-		return { format: 'jsonl', confirm: false };
-	}
-	const path = source.config?.path;
-	return {
-		format: ( 'string' === typeof path ? formatOf( path ) : null ) ?? 'csv',
-		confirm: true,
-	};
-}
-
-/**
- * Fetches a saved source and makes it the wizard's data.
- *
- * @param {Object}   source   The source row.
- * @param {Function} dispatch The wizard's dispatch.
- * @param {Object}   live     Whether the tab is still there.
- * @param {Function} onStep   Called with each fetch step.
- */
-async function takeSaved( source, dispatch, live, onStep ) {
+async function takeSaved( source, dispatch, live, onStep, kinds = null ) {
 	const last = await fetchSource( source.id, onStep, () => live.current );
 	if ( ! live.current || ! last.done ) {
 		return;
 	}
-	const { format, confirm } = formatOfSource( source, last );
+	let known = kinds;
+	if ( null === known && ! isUrlKind( source.kind ) ) {
+		known = await listKinds().catch( () => null );
+		if ( ! live.current ) {
+			return;
+		}
+	}
+	const { format, confirm } = formatOfSource( source, last, known );
+	const suggest = ( known ?? [] ).find( ( k ) => k.kind === source.kind )
+		?.form?.suggest;
 	dispatch( {
 		type: 'sourceReady',
 		source: {
@@ -268,6 +247,8 @@ async function takeSaved( source, dispatch, live, onStep ) {
 			id: source.id,
 			label: source.name,
 			bytes: last.bytes,
+			// The suggester's hints: the import key and how references match.
+			...( suggest && 'object' === typeof suggest ? { suggest } : {} ),
 			// A file connector's format is proposed from its path; the admin confirms it on Source.
 			...( confirm
 				? {
@@ -609,7 +590,8 @@ export function SavedTab() {
 														s,
 														dispatch,
 														live,
-														() => {}
+														() => {},
+														kinds
 													);
 												} catch ( e ) {
 													if ( live.current ) {

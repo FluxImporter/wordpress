@@ -76,6 +76,8 @@ final class SourcesEndpoint extends BaseEndpoint
     /**
      * `GET sources/kinds`: `{kinds: [{kind, label, form}], setups: [{id, label, form, endpoint}]}`. `kinds` is EmDash
      * `sourceKinds()` (`plugin/routes.ts:406-416`); the URL source isn't listed, as the admin has its own form for it.
+     * Each form is as `ProviderForm::of()` checks it, with its choice fields, `format` and `suggest` hints
+     * (connectors.md §2.8), which the Sources dialog and the wizard read.
      * `setups` is WordPress's own: the add-ons' setup options (`ProviderRegistry::setups()`), which the Sources dialog
      * lists after the kinds.
      */

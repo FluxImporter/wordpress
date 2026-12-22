@@ -238,6 +238,58 @@ final class FieldMappingSuggesterTest extends TestCase
         self::assertStringContainsString('\\u003cp\\u003eSoft\\u003c/p\\u003e', $request['user']);
     }
 
+    public function test_offers_a_dotted_json_lines_key_as_a_backtick_expression(): void
+    {
+        // An API connector's record (Airtable `No. of units`): the sample names the key in backticks.
+        $provider = FakeMappingProvider::replying([
+            'key' => '`Record.id`',
+            'slug' => null,
+            'fields' => [self::item('menu_order', '`No. of units`'), self::item('post_title', 'meta.`a.b`')],
+        ]);
+        $records = [
+            ['Record.id' => 'rec1', 'No. of units' => 3, 'meta' => ['a.b' => 'Lamp']],
+            ['Record.id' => 'rec2', 'No. of units' => 5, 'meta' => ['a.b' => 'Clock']],
+        ];
+
+        $answer = $this->suggester($provider)->suggest(
+            ['entity' => 'post', 'postType' => 'post'],
+            [],
+            [],
+            null,
+            ['format' => 'jsonl', 'keys' => ['`Record.id`', '`No. of units`', 'meta.`a.b`'], 'records' => $records],
+        );
+
+        // The values were read for the value checks and sent with the keys as the sample names them.
+        self::assertSame([
+            ['`Record.id`' => 'rec1', '`No. of units`' => '3', 'meta.`a.b`' => 'Lamp'],
+            ['`Record.id`' => 'rec2', '`No. of units`' => '5', 'meta.`a.b`' => 'Clock'],
+        ], self::payload($provider)['records']);
+        self::assertSame('ai', $answer['method']);
+        self::assertSame(['expr' => '`Record.id`'], $answer['template']['key']);
+        self::assertSame(['type' => 'number', 'expr' => '`No. of units`'], $answer['template']['fields']['menu_order']);
+        self::assertSame(['type' => 'text', 'expr' => 'meta.`a.b`'], $answer['template']['fields']['post_title']);
+        self::assertSame('`No. of units`', $answer['fields'][0]['from']);
+    }
+
+    public function test_a_kept_expression_mapping_keeps_its_key_out_of_the_request(): void
+    {
+        $provider = FakeMappingProvider::replying(['key' => null, 'slug' => null, 'fields' => []]);
+
+        $this->suggester($provider)->suggest(
+            ['entity' => 'post', 'postType' => 'post'],
+            ['fields' => ['post_title' => ['type' => 'text', 'expr' => '`Item name`']]],
+            [],
+            null,
+            [
+                'format' => 'jsonl',
+                'keys' => ['`Item name`', '`No. of units`'],
+                'records' => [['Item name' => 'Lamp', 'No. of units' => 3]],
+            ],
+        );
+
+        self::assertSame(['`No. of units`'], self::payload($provider)['source']['keys']);
+    }
+
     public function test_kept_mappings_and_their_keys_are_not_sent(): void
     {
         $provider = FakeMappingProvider::replying(['key' => 'name', 'slug' => 'sku', 'fields' => []]);

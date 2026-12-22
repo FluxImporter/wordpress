@@ -182,6 +182,107 @@ describe( 'AI suggestions (parity slice 13)', () => {
 		] );
 	} );
 
+	it( 'proposes the hinted key when the sample has it', () => {
+		const hints = { key: '_id', referenceMatch: 'key' };
+		const out = byName( posts, [ 'id', '_id', 'title' ], [], hints );
+
+		expect( out[ 0 ] ).toEqual( [ 'key', { from: '_id' }, 'name', true ] );
+		// A settled key is sent as kept, so the AI doesn't propose another.
+		const body = aiRequest( posts, out, [ 'key' ], sample, 'jsonl' );
+		expect( body.template.key ).toEqual( { from: '_id' } );
+		expect( body.key_column ).toBe( '_id' );
+
+		// Without it in the sample, name matching proposes the key as before.
+		expect( byName( posts, [ 'id', 'title' ], [], hints )[ 0 ] ).toEqual( [
+			'key',
+			{ from: 'id' },
+			'name',
+			false,
+		] );
+		// A key the draft already has stays.
+		expect(
+			rows(
+				byName(
+					{ ...posts, key: { from: 'sku' } },
+					[ '_id', 'sku' ],
+					[],
+					hints
+				)
+			)
+		).toEqual( [] );
+	} );
+
+	it( 'maps a dotted key, which the sample names in backticks, with an expression', () => {
+		const out = byName( posts, [ '`Record.id`', '`Post.Title`' ], [], {
+			key: '`Record.id`',
+		} );
+
+		expect( out ).toEqual( [
+			[ 'key', { expr: '`Record.id`' }, 'name', true ],
+			[
+				'field:post_title',
+				{ type: 'text', expr: '`Post.Title`' },
+				'name',
+				// Its own name, so it is settled as a `from` would be.
+				true,
+			],
+		] );
+		// An expression the draft maps holds its key, as `from` does.
+		expect(
+			rows(
+				byName(
+					{
+						...posts,
+						fields: {
+							post_excerpt: {
+								type: 'text',
+								expr: '`Post.Title`',
+							},
+						},
+					},
+					[ '`Post.Title`' ],
+					[]
+				)
+			)
+		).toEqual( [] );
+	} );
+
+	it( 'applies an AI answer that maps a dotted key with an expression', () => {
+		const answer = {
+			method: 'ai',
+			fields: [ { field: 'menu_order', from: '`No. of units`' } ],
+			template: {
+				key: { expr: '`Record.id`' },
+				fields: {
+					menu_order: { type: 'number', expr: '`No. of units`' },
+				},
+			},
+		};
+		const template = {
+			...posts,
+			fields: { post_title: { type: 'text', expr: '`No. of units`' } },
+		};
+
+		const out = fromAi(
+			answer,
+			template,
+			{ 'field:post_title': { origin: 'name' } },
+			[ '`Record.id`', '`No. of units`' ],
+			[]
+		);
+
+		expect( out ).toEqual( [
+			[ 'key', { expr: '`Record.id`' }, 'ai' ],
+			[
+				'field:menu_order',
+				{ type: 'number', expr: '`No. of units`' },
+				'ai',
+			],
+			// Name matching's Title read the key the AI took: it drops.
+			[ 'field:post_title', null, 'ai' ],
+		] );
+	} );
+
 	it( 'says each AI warning in plain words, never the provider’s', () => {
 		expect(
 			aiNotes( [

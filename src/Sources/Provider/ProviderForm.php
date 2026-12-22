@@ -21,10 +21,15 @@ use InvalidArgumentException;
  *   `boolean`.
  * - Names are unique, 1-64 characters (a letter, then letters, digits, `_` or `-`, as a secret's name in
  *   `config.credentials`), and never `credentials`, which the dialog writes itself.
+ * - A `choice` field (connectors.md §2.8) takes `choices`: `route`, the REST route (`namespace/vN/path`) the dialog
+ *   POSTs the picker request to; `after`, the other fields that need a value first; `valueType`, `text` (the default)
+ *   or `number`, the type its value and `default` have.
+ * - The form's `format` is the format the provider's output always has, which the wizard proposes first; `suggest`
+ *   holds the suggester's hints: `key`, the import key, and `referenceMatch`, how a suggested reference matches.
  */
 final class ProviderForm
 {
-    public const TYPES = ['text', 'number', 'boolean', 'textarea', 'secret', 'secret-textarea'];
+    public const TYPES = ['text', 'number', 'boolean', 'textarea', 'secret', 'secret-textarea', 'choice'];
 
     public const SECRET_TYPES = ['secret', 'secret-textarea'];
 
@@ -36,10 +41,21 @@ final class ProviderForm
 
     public const FIELDS_MAX = 64;
 
+    /** A choice field's REST route, without the leading slash (connectors.md §2.8). */
+    public const ROUTE = '/^[a-z0-9-]+\/v[0-9]+(\/[a-z0-9-]+)+$/D';
+
+    public const ROUTE_MAX = 200;
+
+    /** The formats a provider's output can name: the template's `source.format` values. */
+    public const FORMATS = ['csv', 'json', 'jsonl', 'xml', 'xlsx'];
+
+    public const REFERENCE_MATCHES = ['id', 'slug', 'key'];
+
     /**
      * The form as `sources/kinds` lists it.
      *
-     * @return array{label: string, notice?: string, fields: list<array<string, mixed>>}
+     * @return array{label: string, notice?: string, fields: list<array<string, mixed>>, format?: string,
+     *     suggest?: array{key?: string, referenceMatch?: string}}
      * @throws InvalidArgumentException Saying what is wrong with it.
      */
     public static function of(mixed $form): array
@@ -68,6 +84,94 @@ final class ProviderForm
             $names[$checked['name']] = true;
             $out['fields'][] = $checked;
         }
+        foreach ($out['fields'] as $field) {
+            foreach ($field['choices']['after'] ?? [] as $other) {
+                if ($other === $field['name'] || ! isset($names[$other])) {
+                    throw new InvalidArgumentException(sprintf(
+                        'field "%s"\'s choices.after names no other field of the form: "%s"',
+                        $field['name'],
+                        $other,
+                    ));
+                }
+            }
+        }
+        if (array_key_exists('format', $form)) {
+            if (! is_string($form['format']) || ! in_array($form['format'], self::FORMATS, true)) {
+                throw new InvalidArgumentException('the form\'s format must be one of ' . implode(', ', self::FORMATS));
+            }
+            $out['format'] = $form['format'];
+        }
+        if (array_key_exists('suggest', $form)) {
+            $suggest = self::suggest($form['suggest']);
+            if ([] !== $suggest) {
+                $out['suggest'] = $suggest;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array{key?: string, referenceMatch?: string}
+     * @throws InvalidArgumentException Saying what is wrong with the hints.
+     */
+    private static function suggest(mixed $suggest): array
+    {
+        if (! is_array($suggest) || (array_is_list($suggest) && [] !== $suggest)) {
+            throw new InvalidArgumentException('the form\'s suggest must be an object');
+        }
+        $out = [];
+        if (array_key_exists('key', $suggest)) {
+            $out['key'] = self::text($suggest, 'key', self::TEXT_MAX, 'the form\'s suggest');
+        }
+        if (array_key_exists('referenceMatch', $suggest)) {
+            $match = $suggest['referenceMatch'];
+            if (! is_string($match) || ! in_array($match, self::REFERENCE_MATCHES, true)) {
+                throw new InvalidArgumentException('the form\'s suggest.referenceMatch must be id, slug or key');
+            }
+            $out['referenceMatch'] = $match;
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array{route: string, after?: list<string>, valueType?: string}
+     * @throws InvalidArgumentException Saying what is wrong with the choices.
+     */
+    private static function choices(mixed $choices, string $where): array
+    {
+        if (! is_array($choices) || array_is_list($choices)) {
+            throw new InvalidArgumentException($where . '\'s choices must be an object with a route');
+        }
+        $route = $choices['route'] ?? null;
+        if (! is_string($route) || strlen($route) > self::ROUTE_MAX || 1 !== preg_match(self::ROUTE, $route)) {
+            throw new InvalidArgumentException(sprintf(
+                '%s\'s choices.route must be a REST route of at most %d characters, as in '
+                    . '"flux-importer-pro/v1/airtable/bases"',
+                $where,
+                self::ROUTE_MAX,
+            ));
+        }
+        $out = ['route' => $route];
+        if (array_key_exists('after', $choices)) {
+            $after = $choices['after'];
+            if (! is_array($after) || ! array_is_list($after)) {
+                throw new InvalidArgumentException($where . '\'s choices.after must be a list of field names');
+            }
+            foreach ($after as $name) {
+                if (! is_string($name)) {
+                    throw new InvalidArgumentException($where . '\'s choices.after must be a list of field names');
+                }
+            }
+            $out['after'] = array_values(array_unique($after));
+        }
+        if (array_key_exists('valueType', $choices)) {
+            if (! in_array($choices['valueType'], ['text', 'number'], true)) {
+                throw new InvalidArgumentException($where . '\'s choices.valueType must be text or number');
+            }
+            $out['valueType'] = $choices['valueType'];
+        }
 
         return $out;
     }
@@ -95,6 +199,9 @@ final class ProviderForm
         }
         $out = ['name' => $name, 'label' => self::text($field, 'label', self::LABEL_MAX, $where), 'type' => $type];
         $secret = in_array($type, self::SECRET_TYPES, true);
+        $choices = 'choice' === $type ? self::choices($field['choices'] ?? null, $where) : null;
+        // A choice's value is a number when its valueType says so, else text.
+        $valueType = 'choice' === $type && 'number' === ($choices['valueType'] ?? 'text') ? 'number' : $type;
         foreach (['required', 'readOnly'] as $flag) {
             if (! array_key_exists($flag, $field)) {
                 continue;
@@ -112,13 +219,13 @@ final class ProviderForm
                 throw new InvalidArgumentException($where . ' is a secret, which takes no default');
             }
             $default = $field['default'];
-            $fits = match ($type) {
+            $fits = match ($valueType) {
                 'number'  => is_int($default),
                 'boolean' => is_bool($default),
                 default   => is_string($default),
             };
             if (! $fits) {
-                throw new InvalidArgumentException(sprintf('%s\'s default must be %s', $where, match ($type) {
+                throw new InvalidArgumentException(sprintf('%s\'s default must be %s', $where, match ($valueType) {
                     'number'  => 'a whole number',
                     'boolean' => 'true or false',
                     default   => 'text',
@@ -128,6 +235,9 @@ final class ProviderForm
         }
         if (array_key_exists('help', $field)) {
             $out['help'] = self::text($field, 'help', self::TEXT_MAX, $where);
+        }
+        if (null !== $choices) {
+            $out['choices'] = $choices;
         }
 
         return $out;

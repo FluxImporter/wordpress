@@ -30,12 +30,28 @@ const ORIGINS = () => ( {
 } );
 
 /**
+ * The sample key a row's mapping reads: its `from`, or an `expr` that is one of the sample's keys
+ * (a JSON key holding a dot, which the sample names in backticks).
+ *
+ * @param {?Object}  mapping The mapping.
+ * @param {string[]} keys    The sample's keys.
+ * @return {string|undefined} The key.
+ */
+function sampleKeyOf( mapping, keys ) {
+	if ( mapping?.from ) {
+		return mapping.from;
+	}
+	return keys.includes( mapping?.expr ) ? mapping.expr : undefined;
+}
+
+/**
  * What a row's Value from select shows for its mapping.
  *
- * @param {?Object} mapping The mapping.
+ * @param {?Object}  mapping The mapping.
+ * @param {string[]} keys    The sample's keys.
  * @return {string} The select's value.
  */
-function valueOf( mapping ) {
+function valueOf( mapping, keys ) {
 	if ( ! mapping ) {
 		return '';
 	}
@@ -43,7 +59,7 @@ function valueOf( mapping ) {
 		return LAYOUT;
 	}
 	if ( undefined !== mapping.expr ) {
-		return EXPR;
+		return keys.includes( mapping.expr ) ? mapping.expr : EXPR;
 	}
 	return mapping.from ?? '';
 }
@@ -117,11 +133,11 @@ function Details( { row, label, id } ) {
 		set( next );
 	};
 
+	const sampleKey = sampleKeyOf( mapping, keys );
 	let values = [];
-	if ( mapping?.from ) {
+	if ( sampleKey ) {
 		values =
-			sample?.columns?.find( ( c ) => c.key === mapping.from )?.values ??
-			[];
+			sample?.columns?.find( ( c ) => c.key === sampleKey )?.values ?? [];
 	}
 	const shown = values.slice( 0, 5 ).map( ( v ) => {
 		const text = sampleText( v );
@@ -132,11 +148,11 @@ function Details( { row, label, id } ) {
 	} );
 
 	let source = __( 'Not mapped', 'flux-importer' );
-	if ( mapping?.from ) {
+	if ( sampleKey ) {
 		source = sprintf(
 			/* translators: %s: a source key. */
 			__( 'The source key %s', 'flux-importer' ),
-			mapping.from
+			sampleKey
 		);
 	} else if ( 'blocks' === mapping?.type ) {
 		source = __( 'A block layout', 'flux-importer' );
@@ -217,7 +233,7 @@ function Details( { row, label, id } ) {
 					set={ setting }
 				/>
 			) : null }
-			{ mapping?.from ? (
+			{ sampleKey ? (
 				<div>
 					<strong>{ __( 'Sample values', 'flux-importer' ) }</strong>
 					{ 0 === shown.length ? (
@@ -364,7 +380,12 @@ export function Fields( { rows, names, onAdd } ) {
 						{ rows.map( ( row ) => {
 							const label = rowLabel( entity, row, names );
 							const mapping = rowOf( template, row );
-							const value = valueOf( mapping );
+							const value = valueOf( mapping, keys );
+							// A quoted key is an expression too, which can be edited from here.
+							const editsExpr =
+								EXPR === value ||
+								( undefined !== mapping?.expr &&
+									'blocks' !== mapping?.type );
 							const isContent =
 								'post' === entity &&
 								'field:post_content' === row;
@@ -501,7 +522,7 @@ export function Fields( { rows, names, onAdd } ) {
 											{ typeText }
 										</td>
 									</tr>
-									{ EXPR === value ? (
+									{ editsExpr ? (
 										<tr className="flux-wizard-fields__more is-expanded">
 											<td colSpan={ 3 }>
 												<TextControl

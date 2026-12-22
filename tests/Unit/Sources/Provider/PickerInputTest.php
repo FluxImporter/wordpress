@@ -1,0 +1,152 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Sources\Provider;
+
+use FluxImporter\Security\CredentialStore;
+use FluxImporter\Security\SecretBox;
+use FluxImporter\Sources\Provider\PickerInput;
+use FluxImporter\Sources\Provider\ProviderError;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use WP_REST_Request;
+
+/**
+ * A choice field's picker request (connectors.md §2.8; EmDash `readPickerInput`): the non-secret fields so far, the
+ * stored credentials by name and the secrets typed, read for an add-on's picker route.
+ */
+final class PickerInputTest extends TestCase
+{
+    private const SECRETS = ['token', 'apiKey'];
+
+    private CredentialStore $store;
+
+    protected function setUp(): void
+    {
+        $GLOBALS['wp_test_options'] = [];
+        $this->store = new CredentialStore(
+            static fn (): SecretBox => SecretBox::fromMaterial('test key material, at least 32 characters long'),
+        );
+    }
+
+    private static function request(string $body): WP_REST_Request
+    {
+        $request = new WP_REST_Request('POST', '/flux-importer-pro/v1/airtable/bases');
+        $request->set_body($body);
+
+        return $request;
+    }
+
+    /**
+     * @return array{code: string, status: int, message: string}
+     */
+    private function refusal(WP_REST_Request $request): array
+    {
+        try {
+            PickerInput::read($request, self::SECRETS, $this->store);
+        } catch (ProviderError $e) {
+            return ['code' => $e->errorCode, 'status' => $e->httpStatus, 'message' => $e->getMessage()];
+        }
+        self::fail('The request should have been refused');
+    }
+
+    public function test_a_typed_secret_wins_over_the_stored_credential_and_no_other_secret_is_returned(): void
+    {
+        $this->store->set('shop-token', 'pat-stored', CredentialStore::SECRET);
+        $this->store->set('shop-api-key', 'key-stored', CredentialStore::SECRET);
+        $this->store->set('other-secret', 'never', CredentialStore::SECRET);
+
+        $input = PickerInput::read(self::request(
+            '{"config":{"base":"appAAAAAAAAAAAAAA"},'
+            . '"credentials":{"token":"shop-token","apiKey":"shop-api-key","password":"other-secret"},'
+            . '"secrets":{"token":"pat-typed","passphrase":"typed-but-unknown"}}',
+        ), self::SECRETS, $this->store);
+
+        self::assertSame([
+            'config'  => ['base' => 'appAAAAAAAAAAAAAA'],
+            'secrets' => ['token' => 'pat-typed', 'apiKey' => 'key-stored'],
+        ], $input);
+    }
+
+    public function test_a_stored_credential_is_read_when_nothing_is_typed_and_an_empty_body_is_no_input(): void
+    {
+        $this->store->set('shop-token', 'pat-stored', CredentialStore::SECRET);
+
+        self::assertSame(['config' => [], 'secrets' => ['token' => 'pat-stored']], PickerInput::read(
+            self::request('{"config":{},"credentials":{"token":"shop-token"},"secrets":{"token":""}}'),
+            self::SECRETS,
+            $this->store,
+        ));
+        self::assertSame(['config' => [], 'secrets' => []], PickerInput::read(
+            self::request('{}'),
+            self::SECRETS,
+            $this->store,
+        ));
+    }
+
+    public function test_a_deleted_credential_is_credential_missing_unless_a_value_is_typed(): void
+    {
+        $this->store->set('shop-token', 'pat-stored', CredentialStore::SECRET);
+        $this->store->delete('shop-token');
+
+        $refused = $this->refusal(self::request('{"config":{},"credentials":{"token":"shop-token"}}'));
+        self::assertSame('CREDENTIAL_MISSING', $refused['code']);
+        self::assertSame(409, $refused['status']);
+        self::assertStringContainsString('shop-token', $refused['message']);
+        // A typed value wins, so the deleted credential isn't looked up.
+        self::assertSame(['config' => [], 'secrets' => ['token' => 'pat-typed']], PickerInput::read(
+            self::request('{"config":{},"credentials":{"token":"shop-token"},"secrets":{"token":"pat-typed"}}'),
+            self::SECRETS,
+            $this->store,
+        ));
+    }
+
+    public function test_a_credential_the_site_can_no_longer_decrypt_is_credential_missing(): void
+    {
+        $this->store->set('shop-token', 'pat-stored', CredentialStore::SECRET);
+        $rotated = new CredentialStore(
+            static fn (): SecretBox => SecretBox::fromMaterial('other key material, after the salts rotated'),
+        );
+
+        try {
+            PickerInput::read(self::request('{"credentials":{"token":"shop-token"}}'), self::SECRETS, $rotated);
+            self::fail('The request should have been refused');
+        } catch (ProviderError $e) {
+            self::assertSame('CREDENTIAL_MISSING', $e->errorCode);
+            self::assertStringNotContainsString('pat-stored', $e->getMessage());
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function malformed(): array
+    {
+        return [
+            'no body'                              => [''],
+            'not JSON'                             => ['{"config":'],
+            'a list'                               => ['[]'],
+            'text'                                 => ['"token"'],
+            'null'                                 => ['null'],
+            'a config list'                        => ['{"config":[]}'],
+            'a config that is text'                => ['{"config":"x"}'],
+            'credentials as a list'                => ['{"credentials":["shop-token"]}'],
+            'a credential name that isn\'t one'    => ['{"credentials":{"token":"Shop Token"}}'],
+            'a credential name that isn\'t text'   => ['{"credentials":{"token":1}}'],
+            'secrets as text'                      => ['{"secrets":"pat"}'],
+            'a secret that isn\'t text'            => ['{"secrets":{"token":42}}'],
+            'an unknown key'                       => ['{"config":{},"extra":true}'],
+            'a body over the size limit'           => ['{"config":{"x":"' . str_repeat('a', 262144) . '"}}'],
+        ];
+    }
+
+    #[DataProvider('malformed')]
+    public function test_a_malformed_body_is_refused_with_400_bad_request(string $body): void
+    {
+        $refused = $this->refusal(self::request($body));
+
+        self::assertSame('BAD_REQUEST', $refused['code']);
+        self::assertSame(400, $refused['status']);
+    }
+}

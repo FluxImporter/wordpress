@@ -1,4 +1,5 @@
 import { __ } from '@wordpress/i18n';
+import { isUrlKind } from '../../home/sources/display.js';
 
 /** The extensions the wizard takes, by format (spec §3). */
 const EXTENSIONS = {
@@ -64,6 +65,47 @@ export function formatOfType( type ) {
 		return 'json';
 	}
 	return t.endsWith( '+xml' ) ? 'xml' : null;
+}
+
+/**
+ * The format a saved source is read in, and whether the admin must confirm it (`connectors.md`
+ * §1, §2.8): the format its provider's form names, before every other rule (an API connector's
+ * records are JSON Lines); a URL source's from its address, else from the media type its server
+ * named (Flux Relay's `application/jsonl`); SQL Server's output is always JSON Lines, also from a
+ * Pro plugin whose form names no format; a file connector's proposed from its path's extension
+ * (CSV when it names none), for the admin to confirm.
+ *
+ * @param {Object}    source  The source row.
+ * @param {Object}    [last]  The fetch just made (`sources/fetch`), else the row's `lastFetch`.
+ * @param {?Object[]} [kinds] The kinds with their forms (`sources/kinds`), when known.
+ * @return {{format: string, confirm: boolean}} The format.
+ */
+export function formatOfSource( source, last, kinds = null ) {
+	const named = isUrlKind( source.kind )
+		? null
+		: ( kinds ?? [] ).find( ( k ) => k.kind === source.kind )?.form?.format;
+	if ( Object.values( EXTENSIONS ).includes( named ) ) {
+		return { format: named, confirm: false };
+	}
+	if ( isUrlKind( source.kind ) ) {
+		return {
+			format:
+				formatOf( source.url ) ??
+				formatOfType(
+					last?.contentType ?? source.lastFetch?.contentType
+				) ??
+				'csv',
+			confirm: false,
+		};
+	}
+	if ( 'sqlserver' === source.kind ) {
+		return { format: 'jsonl', confirm: false };
+	}
+	const path = source.config?.path;
+	return {
+		format: ( 'string' === typeof path ? formatOf( path ) : null ) ?? 'csv',
+		confirm: true,
+	};
 }
 
 /** The formats, in words, for the Format select. */

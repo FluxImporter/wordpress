@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Ai;
 
 use FluxImporter\Destination\DestinationFields;
-use FluxImporter\Sources\Readers\SourcePaths;
+use FluxImporter\Importer\SourceFieldPaths;
 use stdClass;
 
 /**
@@ -21,13 +21,17 @@ use stdClass;
  * Every provider-side failure is a warning code on the answer, never an error (EmDash Ruling 35): the Map step keeps
  * the suggestions by name. Name matching itself runs in the browser, which merges this answer over it.
  *
+ * A JSON key holding a dot comes as the sample names it, in backticks (`` `No. of units` ``,
+ * `SourceFieldPaths::pathOf()`): its values are read for the checks, and a mapping, key or slug from it reads it with
+ * `expr`, since no `from` path can name it.
+ *
  * @phpstan-import-type Field from SuggestPayload
  * @phpstan-import-type Sample from SuggestPayload
  * @phpstan-import-type Warning from SuggestPayload
  * @phpstan-import-type Sent from SuggestPayload
  * @phpstan-type Suggestion array{field: string, from: string|null, confidence: float, rationale: string,
  *     origin: string, mapping?: string}
- * @phpstan-type Template array{key?: array{from: string}, slug?: array{from: string},
+ * @phpstan-type Template array{key?: array<string, string>, slug?: array<string, string>,
  *     fields: array<string, array<string, mixed>>}
  * @phpstan-type Answer array{method: string, ai: array{available: bool, provider?: string, model?: string},
  *     key: string|null, slug: string|null, fields: list<Suggestion>, template: Template, warnings: list<Warning>,
@@ -242,25 +246,49 @@ final class FieldMappingSuggester
             ];
             if (null !== $from && is_array($item['mapping'] ?? null)) {
                 $suggestion['mapping'] = (string) $item['mapping']['type'];
-                $answer['template']['fields'][$field] = $item['mapping'];
+                $answer['template']['fields'][$field] = self::reading($item['mapping']);
                 $used = true;
             }
             $answer['fields'][] = $suggestion;
         }
         if (null !== $reply['key']) {
             $answer['key'] = $reply['key'];
-            $answer['template']['key'] = ['from' => $reply['key']];
+            $answer['template']['key'] = self::reading(['from' => $reply['key']]);
             $used = true;
         }
         if (null !== $reply['slug']) {
             $answer['slug'] = $reply['slug'];
-            $answer['template']['slug'] = ['from' => $reply['slug']];
+            $answer['template']['slug'] = self::reading(['from' => $reply['slug']]);
             $used = true;
         }
         $answer['method'] = $used ? 'ai' : 'fallback';
         $answer['sent'] = $sent;
 
         return $answer;
+    }
+
+    /**
+     * A mapping that reads its key as the sample names it: with `expr` in place of `from` when the key is quoted.
+     *
+     * @param  array<string, mixed> $mapping
+     * @return array<string, mixed>
+     */
+    private static function reading(array $mapping): array
+    {
+        $from = $mapping['from'] ?? null;
+        if (! is_string($from) || ! SourceFieldPaths::isExpression($from)) {
+            return $mapping;
+        }
+        $out = [];
+        foreach ($mapping as $key => $value) {
+            if ('from' === $key) {
+                $out['expr'] = $value;
+            } else {
+                $out[$key] = $value;
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -322,7 +350,7 @@ final class FieldMappingSuggester
         foreach (array_slice($sample['records'], 0, self::SAMPLE_MAX) as $record) {
             $row = [];
             foreach ($keys as $key) {
-                $value = SourcePaths::resolve($record, $key, $sample['format'], $missing);
+                $value = SourceFieldPaths::resolve($record, $key, $sample['format'], $missing);
                 if ($value !== $missing) {
                     $row[$key] = $value;
                 }
@@ -366,10 +394,19 @@ final class FieldMappingSuggester
         return $out;
     }
 
+    /**
+     * The key a mapping reads: its `from`, or an `expr` that quotes a key as the sample names it.
+     */
     private static function from(mixed $mapping): ?string
     {
-        return is_array($mapping) && is_string($mapping['from'] ?? null) && '' !== $mapping['from']
-            ? $mapping['from']
-            : null;
+        if (! is_array($mapping)) {
+            return null;
+        }
+        if (is_string($mapping['from'] ?? null) && '' !== $mapping['from']) {
+            return $mapping['from'];
+        }
+        $expr = $mapping['expr'] ?? null;
+
+        return is_string($expr) && SourceFieldPaths::isExpression($expr) ? $expr : null;
     }
 }
