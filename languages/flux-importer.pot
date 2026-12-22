@@ -4559,8 +4559,10 @@ msgstr ""
 #. translators: %s: a number of bytes.
 #: assets/admin/js/imports/wizard/source/tabs.jsx:195
 #, js-format
-msgid "%s bytes"
-msgstr ""
+msgid "%s byte"
+msgid_plural "%s bytes"
+msgstr[0] ""
+msgstr[1] ""
 
 #: assets/admin/js/imports/wizard/source/tabs.jsx:367
 msgid "A saved source already has this name and fetches another address. Choose another name."
