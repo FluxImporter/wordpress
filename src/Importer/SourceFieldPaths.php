@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace FluxImporter\Importer;
 
+use FluxImporter\Sources\Readers\SourcePaths;
+
 /**
- * The dot paths a sample of source records offers.
+ * The dot paths a sample of source records offers, and the paths the Map step and the suggester name a JSON key
+ * holding a dot by (`pathOf()`, `resolve()`).
  *
  * This is the inverse of MappingPreviewer::valueAt and must stay in step with it:
  * it emits only paths valueAt can resolve, so it descends associative arrays and
@@ -14,6 +17,68 @@ namespace FluxImporter\Importer;
  */
 final class SourceFieldPaths
 {
+    /** A key path's keys: one in backticks (which can hold a dot), or one without a dot or backtick. */
+    private const KEY = '/\G(?:`([^`]+)`|([^.`]+))(?:\.|$)/';
+
+    /**
+     * The path the Map step and the suggester offer for a JSON or JSON Lines key path (the Source formats page): the
+     * keys joined with dots, a key holding a dot written in backticks, so a mapping reads it as an expression
+     * (``meta.`a.b` ``). Null when a key holds a backtick, which no path can name.
+     *
+     * @param list<string> $keys The keys from the record down.
+     */
+    public static function pathOf(array $keys): ?string
+    {
+        $parts = [];
+        foreach ($keys as $key) {
+            if (str_contains($key, '`')) {
+                return null;
+            }
+            $parts[] = str_contains($key, '.') ? '`' . $key . '`' : $key;
+        }
+
+        return implode('.', $parts);
+    }
+
+    /**
+     * Whether an offered path quotes a key, so a mapping reads it with `expr` rather than `from`.
+     */
+    public static function isExpression(string $path): bool
+    {
+        return str_contains($path, '`');
+    }
+
+    /**
+     * Reads an offered path from a record: a quoted path key by key in a JSON or JSON Lines record, stopping at a
+     * list as `SourcePaths::resolve()` does, and any other path with `SourcePaths::resolve()`. `$missing` when it isn't
+     * there.
+     */
+    public static function resolve(mixed $record, string $path, string $format, mixed $missing = null): mixed
+    {
+        if (! self::isExpression($path) || SourcePaths::isFlat($format) || 'xml' === $format) {
+            return SourcePaths::resolve($record, $path, $format, $missing);
+        }
+        $offset = 0;
+        $length = strlen($path);
+        $current = $record;
+        while ($offset < $length) {
+            if (1 !== preg_match(self::KEY, $path, $m, 0, $offset)) {
+                return $missing;
+            }
+            $offset += strlen($m[0]);
+            if (is_array($current) && array_is_list($current)) {
+                return $current;
+            }
+            $key = '' !== $m[1] ? $m[1] : ($m[2] ?? '');
+            if (! is_array($current) || ! array_key_exists($key, $current)) {
+                return $missing;
+            }
+            $current = $current[$key];
+        }
+
+        return $current;
+    }
+
     /**
      * Every path the sample offers, list-valued ones included.
      *

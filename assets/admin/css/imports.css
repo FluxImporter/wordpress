@@ -465,6 +465,11 @@
 	gap: 8px;
 }
 
+/* One line of a choice field's help: its notice, then the field's own help. */
+.flux-imports-field__line {
+	display: block;
+}
+
 .flux-imports-field__pin {
 	overflow-wrap: anywhere;
 }

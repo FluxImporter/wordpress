@@ -192,9 +192,42 @@ export function withRow( template, row, mapping ) {
 }
 
 /**
+ * Whether a sample key is an expression: in JSON and JSON Lines, a key holding a dot, which the
+ * sample names in backticks (`` `No. of units` ``, the Source formats page), so a mapping reads it
+ * with `expr`. A CSV or XLSX header is a column name as typed, backticks and all: read with `from`,
+ * as in 1.0.0.
+ *
+ * @param {string} key    The sample key.
+ * @param {string} format The source format.
+ * @return {boolean} Whether it is.
+ */
+export const isExpressionKey = ( key, format ) =>
+	[ 'json', 'jsonl' ].includes( format ) &&
+	String( key ?? '' ).includes( '`' );
+
+/**
+ * The sample key a mapping reads: its `from`, or an `expr` that is one of the sample's quoted keys.
+ * A hand-written expression reads no key.
+ *
+ * @param {?Object}  mapping The mapping.
+ * @param {string[]} keys    The sample's keys.
+ * @param {string}   format  The source format.
+ * @return {string|undefined} The key.
+ */
+export function keyOf( mapping, keys, format ) {
+	if ( mapping?.from ) {
+		return mapping.from;
+	}
+	return isExpressionKey( mapping?.expr, format ) &&
+		keys.includes( mapping.expr )
+		? mapping.expr
+		: undefined;
+}
+
+/**
  * A row's mapping for a source key: the key alone for Key and Slug, the key with the settings it has
  * for the Published date and taxonomies, otherwise the field's default type, or the type it already
- * has.
+ * has. A quoted JSON key is read with `expr`, any other with `from`.
  *
  * @param {Object}  template The draft.
  * @param {string}  row      The row id.
@@ -203,17 +236,20 @@ export function withRow( template, row, mapping ) {
  * @return {Object} The mapping.
  */
 export function mappingFor( template, row, key, current = null ) {
+	const source = isExpressionKey( key, template.source?.format )
+		? { expr: key }
+		: { from: key };
 	if ( 'key' === row || 'slug' === row ) {
-		return { from: key };
+		return source;
 	}
 	if ( PUBLISHED_AT === row ) {
 		// Its date settings stay with it: `format` and `tz`, never `output`.
 		const { from, expr, ...settings } = current ?? {};
-		return { ...settings, from: key };
+		return { ...settings, ...source };
 	}
 	if ( row.startsWith( 'taxonomy:' ) ) {
-		const { expr, ...rest } = current ?? {};
-		return { ...rest, from: key };
+		const { from, expr, ...rest } = current ?? {};
+		return { ...rest, ...source };
 	}
 	const entity = template.target?.entity ?? 'post';
 	const type =
@@ -224,7 +260,7 @@ export function mappingFor( template, row, key, current = null ) {
 	return {
 		...( current?.type === type ? settings : {} ),
 		type,
-		from: key,
+		...source,
 	};
 }
 

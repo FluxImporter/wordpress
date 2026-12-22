@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Api\Endpoints;
 
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Importer\SourceFieldPaths;
 use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\Readers\ReaderError;
 use FluxImporter\Sources\Readers\ReaderFactory;
@@ -140,7 +141,8 @@ final class SampleEndpoint extends BaseEndpoint
 
     /**
      * One column per key: CSV and XLSX the record's columns in order; JSON, JSON Lines and XML the distinct paths in
-     * first-seen order (EmDash's `collectPaths`). Each holds one value per record, null where it has none.
+     * first-seen order (EmDash's `collectPaths`). Each holds one value per record, null where it has none. A JSON key
+     * holding a dot is named in backticks (`SourceFieldPaths::pathOf()`), which a mapping reads as an expression.
      *
      * @param  list<mixed> $records
      * @return list<array{key: string, values: list<mixed>}>
@@ -166,7 +168,7 @@ final class SampleEndpoint extends BaseEndpoint
             $columns[] = [
                 'key'    => $key,
                 'values' => array_map(
-                    static fn (mixed $record): mixed => SourcePaths::resolve($record, $key, $format),
+                    static fn (mixed $record): mixed => SourceFieldPaths::resolve($record, $key, $format),
                     $records,
                 ),
             ];
@@ -177,7 +179,8 @@ final class SampleEndpoint extends BaseEndpoint
 
     /**
      * Adds the paths of one record: nested objects are walked; arrays and scalars are leaves. A JSON key holding a
-     * dot can't be addressed and is left out; XML lists attributes and text elements, `#text` implied.
+     * dot is written in backticks, and one holding a backtick, which no path can name, is left out with what it holds;
+     * XML lists attributes and text elements, `#text` implied.
      *
      * @param array<string, mixed> $object The record, or an object in it.
      * @param string               $prefix The object's own path, '' for the record.
@@ -199,10 +202,14 @@ final class SampleEndpoint extends BaseEndpoint
                 return;
             }
             $key = (string) $key;
-            if ('#text' === $key || ('xml' !== $format && str_contains($key, '.'))) {
+            if ('#text' === $key) {
                 continue;
             }
-            $path = '' === $prefix ? $key : $prefix . $sep . $key;
+            $name = 'xml' === $format ? $key : SourceFieldPaths::pathOf([$key]);
+            if (null === $name) {
+                continue;
+            }
+            $path = '' === $prefix ? $name : $prefix . $sep . $name;
             $child = self::object($value);
             if (null === $child || $depth + 1 >= self::DEPTH_MAX) {
                 $keys[$path] = true;

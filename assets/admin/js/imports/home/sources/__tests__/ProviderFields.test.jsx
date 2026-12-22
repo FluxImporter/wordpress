@@ -1,4 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+jest.mock( '@wordpress/api-fetch', () => ( {
+	__esModule: true,
+	default: jest.fn(),
+} ) );
+
+import apiFetch from '@wordpress/api-fetch';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from '@wordpress/element';
 import {
 	credentialNameFor,
@@ -325,5 +331,490 @@ describe( 'providerSave', () => {
 		expect( credentialNameFor( 'Café ÀÖ', 'privateKey', new Set() ) ).toBe(
 			'cafe-ao-privatekey'
 		);
+	} );
+} );
+
+describe( 'choice fields', () => {
+	const BASES = 'flux-importer-pro/v1/airtable/bases';
+	const CHOICE_FORM = {
+		label: 'Airtable',
+		fields: [
+			{ name: 'token', label: 'Token', type: 'secret', required: true },
+			{
+				name: 'base',
+				label: 'Base',
+				type: 'choice',
+				required: true,
+				choices: { route: BASES, after: [ 'token' ] },
+			},
+		],
+	};
+	const ROWS_FORM = {
+		label: 'Google Sheets',
+		fields: [
+			{ name: 'spreadsheet', label: 'Spreadsheet', type: 'text' },
+			{
+				name: 'headerRow',
+				label: 'Header row',
+				type: 'choice',
+				default: 1,
+				choices: {
+					route: 'flux-importer-pro/v1/google-sheets/rows',
+					after: [ 'spreadsheet' ],
+					valueType: 'number',
+				},
+			},
+		],
+	};
+
+	let current;
+
+	/**
+	 * A form's fields with their values kept in state.
+	 *
+	 * @param {Object} props
+	 * @param {Object} props.form     The form.
+	 * @param {Object} [props.stored] The saved config.
+	 * @return {JSX.Element} The fields.
+	 */
+	function ChoiceHarness( { form, stored } ) {
+		const [ values, setValues ] = useState( () =>
+			initialValues( form, stored )
+		);
+		current = values;
+		return (
+			<ProviderFields
+				form={ form }
+				values={ values }
+				stored={ stored }
+				onChange={ setValues }
+			/>
+		);
+	}
+
+	beforeEach( () => {
+		apiFetch.mockReset();
+	} );
+
+	it( 'asks the choice route once its after fields and secret have values, and lists the items', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [
+				{ value: 'appA', label: 'Shop' },
+				{ value: 'appB', label: 'Blog' },
+			],
+			notice: 'Only the bases the token can read are listed.',
+		} );
+		render( <ChoiceHarness form={ CHOICE_FORM } /> );
+
+		// Disabled, and described by the field it waits for (connectors.md §2.8).
+		expect(
+			screen.getByText( 'Fill in Token first.' )
+		).toBeInTheDocument();
+		expect( screen.getByLabelText( 'Base (required)' ) ).toBeDisabled();
+		expect( apiFetch ).not.toHaveBeenCalled();
+
+		fireEvent.change( screen.getByLabelText( 'Token (required)' ), {
+			target: { value: 'pat123' },
+		} );
+
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'option', { name: 'Shop' } )
+			).toBeVisible()
+		);
+		expect( apiFetch ).toHaveBeenCalledTimes( 1 );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: BASES,
+			method: 'POST',
+			data: { config: {}, secrets: { token: 'pat123' } },
+			signal: expect.anything(),
+		} );
+		expect(
+			screen.getByText( 'Only the bases the token can read are listed.' )
+		).toBeInTheDocument();
+
+		fireEvent.change( screen.getByLabelText( 'Base (required)' ), {
+			target: { value: 'appB' },
+		} );
+		expect( current.fields.base ).toBe( 'appB' );
+		// Choosing an item doesn't ask again.
+		expect( apiFetch ).toHaveBeenCalledTimes( 1 );
+		const { config } = providerSave( CHOICE_FORM, current, {
+			sourceName: 'Shop',
+			credentials: [],
+			sources: [],
+		} );
+		expect( config ).toEqual( {
+			base: 'appB',
+			credentials: { token: 'shop-token' },
+		} );
+	} );
+
+	it( 'sends a stored secret by its credential name, and keeps a stored value the route no longer lists', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [ { value: 'appA', label: 'Shop' } ],
+		} );
+		render(
+			<ChoiceHarness
+				form={ CHOICE_FORM }
+				stored={ {
+					base: 'appGone',
+					credentials: { token: 'shop-token' },
+				} }
+			/>
+		);
+
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'option', { name: 'appGone (not found)' } )
+			).toBeInTheDocument()
+		);
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: BASES,
+			method: 'POST',
+			data: {
+				config: {},
+				credentials: { token: 'shop-token' },
+				secrets: {},
+			},
+			signal: expect.anything(),
+		} );
+		expect( screen.getByLabelText( 'Base (required)' ) ).toHaveValue(
+			'appGone'
+		);
+	} );
+
+	it( 'shows the route’s error message next to the field', async () => {
+		apiFetch.mockRejectedValue( {
+			code: 'AUTH_FAILED',
+			message: 'Airtable refused the token: check its scopes.',
+		} );
+		render(
+			<ChoiceHarness
+				form={ CHOICE_FORM }
+				stored={ { credentials: { token: 'shop-token' } } }
+			/>
+		);
+
+		expect(
+			await screen.findByText(
+				'Airtable refused the token: check its scopes.'
+			)
+		).toBeInTheDocument();
+	} );
+
+	it( 'stores a number choice as a number', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [
+				{ value: 1, label: 'Row 1: Name, Price' },
+				{ value: 3, label: 'Row 3: SKU, Name, Price' },
+			],
+		} );
+		render( <ChoiceHarness form={ ROWS_FORM } /> );
+		fireEvent.change( screen.getByLabelText( 'Spreadsheet' ), {
+			target: { value: '1AbC' },
+		} );
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'option', {
+					name: 'Row 3: SKU, Name, Price',
+				} )
+			).toBeInTheDocument()
+		);
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: 'flux-importer-pro/v1/google-sheets/rows',
+			method: 'POST',
+			data: { config: { spreadsheet: '1AbC' }, secrets: {} },
+			signal: expect.anything(),
+		} );
+
+		fireEvent.change( screen.getByLabelText( 'Header row' ), {
+			target: { value: '3' },
+		} );
+
+		const { config } = providerSave( ROWS_FORM, current, {
+			sourceName: 'Sheet',
+			credentials: [],
+			sources: [],
+		} );
+		expect( config ).toEqual( { spreadsheet: '1AbC', headerRow: 3 } );
+	} );
+
+	const VIEW_FORM = {
+		label: 'Airtable',
+		fields: [
+			{ name: 'token', label: 'Token', type: 'secret', required: true },
+			{
+				name: 'view',
+				label: 'View',
+				type: 'choice',
+				choices: {
+					route: 'flux-importer-pro/v1/airtable/views',
+					after: [ 'token', 'table' ],
+				},
+			},
+			{ name: 'table', label: 'Table', type: 'text' },
+			{ name: 'filter', label: 'Filter', type: 'text' },
+		],
+	};
+	const VIEWS = {
+		items: [
+			{ value: '', label: 'All records' },
+			{ value: 'viwA', label: 'Grid view' },
+		],
+	};
+
+	it( 'shows the item for an empty value, such as All records, as chosen', async () => {
+		apiFetch.mockResolvedValue( VIEWS );
+		render(
+			<ChoiceHarness
+				form={ VIEW_FORM }
+				stored={ {
+					table: 'Products',
+					view: 'viwA',
+					credentials: { token: 'shop-token' },
+				} }
+			/>
+		);
+		const view = screen.getByLabelText( 'View' );
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'option', { name: 'All records' } )
+			).toBeInTheDocument()
+		);
+		expect( view ).toHaveValue( 'viwA' );
+
+		fireEvent.change( view, { target: { value: '' } } );
+
+		expect( current.fields.view ).toBe( '' );
+		expect( view ).toHaveValue( '' );
+		expect(
+			screen.getByRole( 'option', { name: 'All records' } ).selected
+		).toBe( true );
+		expect(
+			screen.queryByRole( 'option', { name: 'Choose…' } )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'shows All records as chosen when an edited source has no view', async () => {
+		apiFetch.mockResolvedValue( VIEWS );
+		render(
+			<ChoiceHarness
+				form={ VIEW_FORM }
+				stored={ {
+					table: 'Products',
+					filter: '{Live}',
+					legacy: 'kept',
+					credentials: { token: 'shop-token' },
+				} }
+			/>
+		);
+
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'option', { name: 'All records' } ).selected
+			).toBe( true )
+		);
+		// The fields before it and those it waits for, wherever they are: not a later field
+		// nor a saved key the form doesn't show.
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: 'flux-importer-pro/v1/airtable/views',
+			method: 'POST',
+			data: {
+				config: { table: 'Products' },
+				credentials: { token: 'shop-token' },
+				secrets: {},
+			},
+			signal: expect.anything(),
+		} );
+	} );
+
+	it( 'asks again on Try again after an error, and when a field the request holds changes', async () => {
+		apiFetch
+			.mockRejectedValueOnce( {
+				code: 'UPSTREAM_ERROR',
+				message: 'Airtable did not answer.',
+			} )
+			.mockResolvedValue( {
+				items: [ { value: 'appA', label: 'Shop' } ],
+			} );
+		render( <ChoiceHarness form={ CHOICE_FORM } /> );
+		fireEvent.change( screen.getByLabelText( 'Token (required)' ), {
+			target: { value: 'pat1' },
+		} );
+		expect(
+			await screen.findByText( 'Airtable did not answer.' )
+		).toBeInTheDocument();
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Try again for Base' } )
+		);
+
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'option', { name: 'Shop' } )
+			).toBeInTheDocument()
+		);
+		expect( apiFetch ).toHaveBeenCalledTimes( 2 );
+		expect( apiFetch.mock.calls[ 1 ][ 0 ].data ).toEqual( {
+			config: {},
+			secrets: { token: 'pat1' },
+		} );
+		expect(
+			screen.queryByText( 'Airtable did not answer.' )
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: 'Try again for Base' } )
+		).not.toBeInTheDocument();
+
+		fireEvent.change( screen.getByLabelText( 'Token (required)' ), {
+			target: { value: 'pat2' },
+		} );
+		await waitFor( () => expect( apiFetch ).toHaveBeenCalledTimes( 3 ) );
+		expect( apiFetch.mock.calls[ 2 ][ 0 ].data.secrets ).toEqual( {
+			token: 'pat2',
+		} );
+	} );
+
+	it( 'aborts a request a newer one replaces', async () => {
+		apiFetch.mockImplementation( () => new Promise( () => {} ) );
+		render( <ChoiceHarness form={ CHOICE_FORM } /> );
+		fireEvent.change( screen.getByLabelText( 'Token (required)' ), {
+			target: { value: 'pat1' },
+		} );
+		await waitFor( () => expect( apiFetch ).toHaveBeenCalledTimes( 1 ) );
+
+		fireEvent.change( screen.getByLabelText( 'Token (required)' ), {
+			target: { value: 'pat2' },
+		} );
+
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].signal.aborted ).toBe( true );
+		await waitFor( () => expect( apiFetch ).toHaveBeenCalledTimes( 2 ) );
+		expect( apiFetch.mock.calls[ 1 ][ 0 ].signal.aborted ).toBe( false );
+	} );
+
+	it( 'says so when the route lists nothing', async () => {
+		apiFetch.mockResolvedValue( { items: [] } );
+		render(
+			<ChoiceHarness
+				form={ CHOICE_FORM }
+				stored={ { credentials: { token: 'shop-token' } } }
+			/>
+		);
+
+		expect(
+			await screen.findByText( 'Nothing to choose from.' )
+		).toBeInTheDocument();
+	} );
+
+	const SHEETS_FORM = {
+		label: 'Google Sheets',
+		fields: [
+			{ name: 'spreadsheet', label: 'Spreadsheet', type: 'text' },
+			{
+				name: 'sheet',
+				label: 'Sheet',
+				type: 'choice',
+				choices: {
+					route: 'flux-importer-pro/v1/google-sheets/sheets',
+					after: [ 'spreadsheet', [ 'serviceAccountKey', 'apiKey' ] ],
+				},
+			},
+			{
+				name: 'serviceAccountKey',
+				label: 'Service account key',
+				type: 'secret-textarea',
+			},
+			{ name: 'apiKey', label: 'API key', type: 'secret' },
+		],
+	};
+
+	it( 'waits for any one of an after list, naming the alternatives', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [ { value: 'Sheet1', label: 'Sheet1' } ],
+		} );
+		render( <ChoiceHarness form={ SHEETS_FORM } /> );
+
+		expect(
+			screen.getByText(
+				'Fill in Spreadsheet and Service account key or API key first.'
+			)
+		).toBeInTheDocument();
+		fireEvent.change( screen.getByLabelText( 'Spreadsheet' ), {
+			target: { value: '1AbC' },
+		} );
+		expect(
+			screen.getByText( 'Fill in Service account key or API key first.' )
+		).toBeInTheDocument();
+		fireEvent.change( screen.getByLabelText( 'API key' ), {
+			target: { value: 'AIza1' },
+		} );
+
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'option', { name: 'Sheet1' } )
+			).toBeInTheDocument()
+		);
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
+			config: { spreadsheet: '1AbC' },
+			secrets: { apiKey: 'AIza1' },
+		} );
+	} );
+
+	it( 'joins the entries it waits for with and', () => {
+		render(
+			<ChoiceHarness
+				form={ {
+					label: 'Airtable',
+					fields: [
+						{ name: 'token', label: 'Token', type: 'secret' },
+						{ name: 'base', label: 'Base', type: 'text' },
+						{ name: 'table', label: 'Table', type: 'text' },
+						{
+							name: 'view',
+							label: 'View',
+							type: 'choice',
+							choices: {
+								route: 'flux-importer-pro/v1/airtable/views',
+								after: [ 'token', 'base', 'table' ],
+							},
+						},
+					],
+				} }
+			/>
+		);
+
+		expect(
+			screen.getByText( 'Fill in Token, Base and Table first.' )
+		).toBeInTheDocument();
+	} );
+
+	it( 'counts a stored secret for an after list', async () => {
+		apiFetch.mockResolvedValue( { items: [] } );
+		render(
+			<ChoiceHarness
+				form={ SHEETS_FORM }
+				stored={ {
+					spreadsheet: '1AbC',
+					credentials: { serviceAccountKey: 'sheets-sa' },
+				} }
+			/>
+		);
+
+		await waitFor( () => expect( apiFetch ).toHaveBeenCalledTimes( 1 ) );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
+			config: { spreadsheet: '1AbC' },
+			credentials: { serviceAccountKey: 'sheets-sa' },
+			secrets: {},
+		} );
+	} );
+
+	it( 'needs a required choice before the source can be saved', () => {
+		const values = initialValues( CHOICE_FORM );
+		values.secrets.token = 'pat';
+
+		expect( providerReady( CHOICE_FORM, values ) ).toBe( false );
+		values.fields.base = 'appA';
+		expect( providerReady( CHOICE_FORM, values ) ).toBe( true );
 	} );
 } );

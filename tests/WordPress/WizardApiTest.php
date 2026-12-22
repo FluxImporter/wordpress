@@ -83,6 +83,64 @@ final class WizardApiTest extends TestCase
         self::assertTrue($data['more']);
     }
 
+    public function test_sample_lists_a_dotted_json_lines_key_as_an_expression_and_skips_one_with_a_backtick(): void
+    {
+        $fileId = $this->upload('jsonl', implode("\n", [
+            '{"_id":"rec1","No. of units":3,"meta":{"a.b":"x","c":1},"it`s":"no","price.eur":{"net":9.5}}',
+            '{"_id":"rec2","No. of units":5,"meta":{"a.b":"y","c":2},"it`s":"no","price.eur":{"net":7}}',
+        ]) . "\n");
+
+        $sample = $this->call('POST', '/sample', ['fileId' => $fileId, 'source' => ['format' => 'jsonl']]);
+
+        self::assertSame(200, $sample->get_status(), (string) wp_json_encode($sample->get_data()));
+        $columns = $sample->get_data()['columns'];
+        self::assertSame(
+            ['_id', '`No. of units`', 'meta.`a.b`', 'meta.c', '`price.eur`.net'],
+            array_column($columns, 'key'),
+        );
+        self::assertSame([3, 5], $columns[1]['values']);
+        self::assertSame(['x', 'y'], $columns[2]['values']);
+        self::assertSame([9.5, 7], $columns[4]['values']);
+    }
+
+    public function test_sample_keeps_a_csv_header_with_a_dot_as_its_column_name(): void
+    {
+        $fileId = $this->upload('csv', "sku,price.eur\nA1,9.5\n");
+
+        $sample = $this->call('POST', '/sample', ['fileId' => $fileId, 'source' => ['format' => 'csv']]);
+
+        self::assertSame(['sku', 'price.eur'], array_column($sample->get_data()['columns'], 'key'));
+    }
+
+    public function test_a_csv_header_with_a_backtick_and_a_dot_is_a_column_and_a_saved_mapping_of_it_still_runs(): void
+    {
+        $fileId = $this->upload('csv', "sku,`Title`.v1,Customer`s name\nB1,Backtick lamp,Ann\n");
+
+        $sample = $this->call('POST', '/sample', ['fileId' => $fileId, 'source' => ['format' => 'csv']]);
+        $columns = $sample->get_data()['columns'];
+        self::assertSame(['sku', '`Title`.v1', 'Customer`s name'], array_column($columns, 'key'));
+        self::assertSame(['Backtick lamp'], $columns[1]['values']);
+
+        // A 1.0.0 template that maps these headers with `from` runs as it did.
+        $template = self::template();
+        $template['fields'] = [
+            'post_title'   => ['type' => 'text', 'from' => '`Title`.v1'],
+            'post_excerpt' => ['type' => 'text', 'from' => 'Customer`s name'],
+        ];
+        $dry = $this->call('POST', '/jobs', ['template' => $template, 'fileId' => $fileId, 'dryRun' => true]);
+        self::assertSame(201, $dry->get_status(), (string) wp_json_encode($dry->get_data()));
+        $step = $this->call('POST', '/jobs/' . $dry->get_data()['id'] . '/run');
+        self::assertSame('completed', $step->get_data()['status']);
+        self::assertSame(0, $step->get_data()['counters']['failed'] ?? 0, (string) wp_json_encode($step->get_data()));
+        $real = $this->call('POST', '/jobs/' . $dry->get_data()['id'] . '/start');
+        self::assertSame(201, $real->get_status(), (string) wp_json_encode($real->get_data()));
+        $this->call('POST', '/jobs/' . $real->get_data()['id'] . '/run');
+
+        $posts = get_posts(['title' => 'Backtick lamp', 'post_type' => 'post', 'post_status' => 'any']);
+        self::assertCount(1, $posts);
+        self::assertSame('Ann', $posts[0]->post_excerpt);
+    }
+
     public function test_sample_reads_xml_records_and_their_attributes(): void
     {
         $xml = '<feed><item id="1"><title>Lamp</title></item><item id="2"><title>Clock</title></item></feed>';

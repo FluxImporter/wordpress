@@ -1,11 +1,13 @@
 import {
 	Button,
 	CheckboxControl,
+	SelectControl,
 	TextareaControl,
 	TextControl,
 } from '@wordpress/components';
-import { useState } from '@wordpress/element';
+import { useEffect, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
+import { pick } from './api.js';
 import { credentialsOf } from './display.js';
 
 /**
@@ -15,9 +17,14 @@ import { credentialsOf } from './display.js';
  * keeps it. A read-only field (a value a fetch stores, such as SFTP's host key) shows its value
  * with Forget, which clears it when the source is saved.
  *
+ * A choice field (`connectors.md` §2.8) is a select whose items its picker route answers, asked
+ * once each `after` entry has a value: a field, or any one of a list of fields (a typed or saved
+ * secret counts).
+ *
  * Values while the form is edited: `{ fields, secrets, cleared }`. `fields` holds each non-secret
- * field as text (text, textarea and number fields) or true and false (a boolean); `secrets` each
- * newly typed secret; `cleared` the saved secrets removed and the read-only values forgotten.
+ * field as text (text, textarea, number and choice fields) or true and false (a boolean);
+ * `secrets` each newly typed secret; `cleared` the saved secrets removed and the read-only values
+ * forgotten.
  */
 
 const SECRET_TYPES = [ 'secret', 'secret-textarea' ];
@@ -27,6 +34,15 @@ const SECRET_TYPES = [ 'secret', 'secret-textarea' ];
  * @return {boolean} Whether it is a secret.
  */
 export const isSecret = ( f ) => SECRET_TYPES.includes( f.type );
+
+/**
+ * @param {Object} f A form field.
+ * @return {boolean} Whether its value is a whole number: a number field, or a choice whose
+ *                   `valueType` is `number`.
+ */
+const isNumber = ( f ) =>
+	'number' === f.type ||
+	( 'choice' === f.type && 'number' === f.choices?.valueType );
 
 /**
  * A config's `credentials`: each secret's name to a saved credential's name.
@@ -121,9 +137,10 @@ function configOf( form, values, stored ) {
 			config[ f.name ] = value;
 			continue;
 		}
-		const text = 'text' === f.type ? value.trim() : value;
+		const text =
+			'text' === f.type || 'choice' === f.type ? value.trim() : value;
 		let typed;
-		if ( 'number' === f.type ) {
+		if ( isNumber( f ) ) {
 			typed = numberOf( text );
 		} else {
 			typed = '' === text ? undefined : text;
@@ -275,12 +292,347 @@ export function providerReady( form, values, stored ) {
 		if ( 'boolean' === typeof value ) {
 			return true;
 		}
-		if ( 'number' === f.type ) {
+		if ( isNumber( f ) ) {
 			const n = numberOf( value );
 			return undefined === n ? ! f.required : Number.isFinite( n );
 		}
 		return ! f.required || '' !== value.trim();
 	} );
+}
+
+/**
+ * Whether a field has a value for a choice field's `after`: text typed, a number, a boolean, or a
+ * secret typed or saved and not removed.
+ *
+ * @param {Object}           form   The form.
+ * @param {string}           name   The field's name.
+ * @param {Object}           values The values.
+ * @param {Object|undefined} stored The saved config.
+ * @return {boolean} Whether it has one.
+ */
+function hasValue( form, name, values, stored ) {
+	const f = form.fields.find( ( field ) => field.name === name );
+	if ( ! f ) {
+		return false;
+	}
+	if ( isSecret( f ) ) {
+		return (
+			'' !== ( values.secrets[ name ] ?? '' ) ||
+			( undefined !== credentialMap( stored )[ name ] &&
+				! values.cleared.includes( name ) )
+		);
+	}
+	const value = values.fields[ name ];
+	return 'boolean' === typeof value || '' !== String( value ?? '' ).trim();
+}
+
+/**
+ * A field's value as its config holds it: a whole number for a number field or a `number` choice,
+ * true or false for a boolean, trimmed text otherwise.
+ *
+ * @param {Object}         f     The field.
+ * @param {string|boolean} value Its value in the form.
+ * @return {*} The value.
+ */
+function typedValue( f, value ) {
+	if ( 'boolean' === typeof value ) {
+		return value;
+	}
+	if ( isNumber( f ) ) {
+		return numberOf( value );
+	}
+	return 'textarea' === f.type ? value : String( value ).trim();
+}
+
+/**
+ * A choice field's picker request (`connectors.md` §2.8, as EmDash's `pickerRequest`): the
+ * non-secret fields before it and those it waits for, wherever the form lists them, that have a
+ * value; each secret typed (`secrets`), which wins over the saved one, and each saved one
+ * otherwise kept (`credentials`, by credential name). Later choices and saved keys the form
+ * doesn't show are left out, so choosing one doesn't ask again.
+ *
+ * @param {Object}           form   The form.
+ * @param {Object}           field  The choice field.
+ * @param {Object}           values The values.
+ * @param {Object|undefined} stored The saved config.
+ * @return {{config: Object, credentials?: Object, secrets: Object}} The request.
+ */
+export function pickerRequest( form, field, values, stored ) {
+	const after = new Set( ( field.choices?.after ?? [] ).flat() );
+	const storedNames = credentialMap( stored );
+	const config = {};
+	const credentials = {};
+	const secrets = {};
+	let before = true;
+	for ( const f of form.fields ) {
+		if ( f === field ) {
+			before = false;
+			continue;
+		}
+		if ( isSecret( f ) ) {
+			if ( values.cleared.includes( f.name ) ) {
+				continue;
+			}
+			const typed = values.secrets[ f.name ] ?? '';
+			if ( '' !== typed ) {
+				secrets[ f.name ] = typed;
+			} else if ( undefined !== storedNames[ f.name ] ) {
+				credentials[ f.name ] = storedNames[ f.name ];
+			}
+			continue;
+		}
+		if (
+			( before || after.has( f.name ) ) &&
+			! values.cleared.includes( f.name ) &&
+			hasValue( form, f.name, values, stored )
+		) {
+			config[ f.name ] = typedValue( f, values.fields[ f.name ] );
+		}
+	}
+	return {
+		config,
+		...( Object.keys( credentials ).length > 0 ? { credentials } : {} ),
+		secrets,
+	};
+}
+
+/**
+ * Labels joined as `connectors.md` §2.8 joins them: with ", ", and with " or " (`any`) or " and "
+ * before the last. "A", "A or B", "A, B and C".
+ *
+ * @param {string[]} labels The labels.
+ * @param {boolean}  any    Whether any one of them will do.
+ * @return {string} The labels.
+ */
+function joined( labels, any ) {
+	if ( labels.length < 2 ) {
+		return labels[ 0 ] ?? '';
+	}
+	const list = labels.slice( 0, -1 ).join( ', ' );
+	const last = labels[ labels.length - 1 ];
+	return any
+		? sprintf(
+				/* translators: 1: field labels, comma-separated; 2: the last label. Any one will do. */
+				__( '%1$s or %2$s', 'flux-importer' ),
+				list,
+				last
+		  )
+		: sprintf(
+				/* translators: 1: field labels, comma-separated; 2: the last label. */
+				__( '%1$s and %2$s', 'flux-importer' ),
+				list,
+				last
+		  );
+}
+
+/** How long typing pauses before a picker route is asked, in milliseconds. */
+const PICK_DELAY = 300;
+
+/**
+ * A choice field: a select of the items its route answers, asked once its `after` fields have
+ * values (it names the ones it waits for) and again once its request stops changing for
+ * `PICK_DELAY`. A request superseded is aborted. A saved value the route no longer lists stays,
+ * marked "(not found)"; an item whose value is "" (Airtable's "All records") stands for an empty
+ * value, in place of the placeholder. The route's error shows under the select with Try again.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.form     The form.
+ * @param {Object}   props.field    The choice field.
+ * @param {Object}   props.values   The values.
+ * @param {Object}   [props.stored] The saved config.
+ * @param {string}   [props.error]  A server message about the field.
+ * @param {string}   props.label    The field's label.
+ * @param {Function} props.onChoose Called with the value chosen, as text.
+ * @return {JSX.Element} The field.
+ */
+function ChoiceField( {
+	form,
+	field: f,
+	values,
+	stored,
+	error,
+	label,
+	onChoose,
+} ) {
+	// An `after` entry is a name or a list of names, any one of which will do.
+	const waitingFor = ( f.choices?.after ?? [] )
+		.map( ( entry ) => ( Array.isArray( entry ) ? entry : [ entry ] ) )
+		.filter(
+			( names ) =>
+				! names.some( ( name ) =>
+					hasValue( form, name, values, stored )
+				)
+		);
+	const ready = 0 === waitingFor.length;
+	// Try again bumps `attempt`, which is part of the key, so the same request is asked again.
+	const [ attempt, setAttempt ] = useState( 0 );
+	const key = ready
+		? `${ attempt }\n${ JSON.stringify(
+				pickerRequest( form, f, values, stored )
+		  ) }`
+		: '';
+	const [ answer, setAnswer ] = useState( { status: 'idle' } );
+	const route = f.choices?.route;
+
+	useEffect( () => {
+		if ( '' === key ) {
+			setAnswer( { status: 'idle' } );
+			return undefined;
+		}
+		const controller = new window.AbortController();
+		const body = JSON.parse( key.slice( key.indexOf( '\n' ) + 1 ) );
+		setAnswer( { status: 'loading' } );
+		const timer = setTimeout( () => {
+			pick( route, body, controller.signal )
+				.then( ( got ) => {
+					if ( ! controller.signal.aborted ) {
+						setAnswer( {
+							status: 'ready',
+							items: got.items,
+							notice: got.notice,
+						} );
+					}
+				} )
+				.catch( ( e ) => {
+					if ( ! controller.signal.aborted ) {
+						setAnswer( {
+							status: 'error',
+							message:
+								e?.message ||
+								__(
+									'The choices could not be loaded.',
+									'flux-importer'
+								),
+						} );
+					}
+				} );
+		}, PICK_DELAY );
+		return () => {
+			controller.abort();
+			clearTimeout( timer );
+		};
+	}, [ key, route ] );
+
+	const value = String( values.fields[ f.name ] ?? '' );
+	const items = answer.items ?? [];
+	// Each value once, the first wins (as EmDash's `readAnswer`).
+	const options = [];
+	for ( const item of items ) {
+		const v = String( item.value );
+		if ( ! options.some( ( o ) => o.value === v ) ) {
+			options.push( { value: v, label: item.label } );
+		}
+	}
+	// An item for "" takes the placeholder's place, so choosing it shows as chosen.
+	if ( ! options.some( ( o ) => '' === o.value ) ) {
+		options.unshift( {
+			value: '',
+			label:
+				'loading' === answer.status
+					? __( 'Loading…', 'flux-importer' )
+					: __( 'Choose…', 'flux-importer' ),
+		} );
+	}
+	if ( '' !== value && ! options.some( ( o ) => o.value === value ) ) {
+		options.push( {
+			value,
+			label:
+				'ready' === answer.status
+					? sprintf(
+							/* translators: %s: a saved value the list no longer has. */
+							__( '%s (not found)', 'flux-importer' ),
+							value
+					  )
+					: value,
+		} );
+	}
+	const problem = 'error' === answer.status ? answer.message : error;
+	// What the select is described by (as EmDash's description): the fields it waits for, else the
+	// answer's notice or that it lists nothing, then the field's help. A route's error wins.
+	let lines;
+	if ( ! ready ) {
+		lines = [
+			sprintf(
+				/* translators: %s: the labels of the fields a list of choices waits for. */
+				__( 'Fill in %s first.', 'flux-importer' ),
+				joined(
+					waitingFor.map( ( names ) =>
+						joined(
+							names.map(
+								( name ) =>
+									form.fields.find( ( x ) => x.name === name )
+										?.label ?? name
+							),
+							true
+						)
+					),
+					false
+				)
+			),
+		];
+	} else {
+		const empty =
+			'ready' === answer.status &&
+			0 === items.length &&
+			undefined === answer.notice;
+		lines = [
+			answer.notice ??
+				( empty
+					? __( 'Nothing to choose from.', 'flux-importer' )
+					: undefined ),
+			f.help,
+		].filter( ( line ) => undefined !== line && '' !== line );
+	}
+	let help = problem;
+	if ( ! problem && lines.length > 0 ) {
+		help =
+			1 === lines.length ? (
+				lines[ 0 ]
+			) : (
+				<>
+					{ lines.map( ( line ) => (
+						<span key={ line } className="flux-imports-field__line">
+							{ line }
+						</span>
+					) ) }
+				</>
+			);
+	}
+	return (
+		<div
+			className={
+				problem ? 'flux-imports-field has-error' : 'flux-imports-field'
+			}
+		>
+			<SelectControl
+				__nextHasNoMarginBottom
+				__next40pxDefaultSize
+				label={ label }
+				help={ help }
+				value={ value }
+				options={ options }
+				disabled={ ! ready || 'loading' === answer.status }
+				aria-invalid={ problem ? true : undefined }
+				onChange={ onChoose }
+			/>
+			{ 'error' === answer.status ? (
+				<p className="flux-imports-field__row">
+					<Button
+						variant="secondary"
+						size="small"
+						aria-label={ sprintf(
+							/* translators: %s: a field's label. */
+							__( 'Try again for %s', 'flux-importer' ),
+							f.label
+						) }
+						onClick={ () => setAttempt( ( n ) => n + 1 ) }
+					>
+						{ __( 'Try again', 'flux-importer' ) }
+					</Button>
+				</p>
+			) : null }
+		</div>
+	);
 }
 
 /**
@@ -545,6 +897,20 @@ export function ProviderFields( {
 		}
 		if ( isSecret( f ) ) {
 			return secretField( f );
+		}
+		if ( 'choice' === f.type ) {
+			return (
+				<ChoiceField
+					key={ f.name }
+					form={ form }
+					field={ f }
+					values={ values }
+					stored={ stored }
+					error={ errors[ f.name ] }
+					label={ labelOf( f ) }
+					onChoose={ ( v ) => setField( f.name, v ) }
+				/>
+			);
 		}
 		const value = values.fields[ f.name ];
 		if ( 'boolean' === f.type ) {

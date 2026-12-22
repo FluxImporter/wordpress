@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Ai;
 
 use FluxImporter\Destination\DestinationFields;
-use FluxImporter\Sources\Readers\SourcePaths;
+use FluxImporter\Importer\SourceFieldPaths;
 use stdClass;
 
 /**
@@ -21,13 +21,18 @@ use stdClass;
  * Every provider-side failure is a warning code on the answer, never an error (EmDash Ruling 35): the Map step keeps
  * the suggestions by name. Name matching itself runs in the browser, which merges this answer over it.
  *
+ * In JSON and JSON Lines, a key holding a dot comes as the sample names it, in backticks (`` `No. of units` ``,
+ * `SourceFieldPaths::pathOf()`): its values are read for the checks, and a mapping, key or slug from it reads it with
+ * `expr`, since no `from` path can name it. A CSV or XLSX header is a column name as typed, backticks and all, read
+ * with `from` as in 1.0.0.
+ *
  * @phpstan-import-type Field from SuggestPayload
  * @phpstan-import-type Sample from SuggestPayload
  * @phpstan-import-type Warning from SuggestPayload
  * @phpstan-import-type Sent from SuggestPayload
  * @phpstan-type Suggestion array{field: string, from: string|null, confidence: float, rationale: string,
  *     origin: string, mapping?: string}
- * @phpstan-type Template array{key?: array{from: string}, slug?: array{from: string},
+ * @phpstan-type Template array{key?: array<string, string>, slug?: array<string, string>,
  *     fields: array<string, array<string, mixed>>}
  * @phpstan-type Answer array{method: string, ai: array{available: bool, provider?: string, model?: string},
  *     key: string|null, slug: string|null, fields: list<Suggestion>, template: Template, warnings: list<Warning>,
@@ -115,8 +120,8 @@ final class FieldMappingSuggester
             $warnings[] = ['code' => 'reference_not_suggested', 'fields' => $lookups];
         }
 
-        $kept = self::froms($draft);
-        $keyFrom = self::from($draft['key'] ?? null);
+        $kept = self::froms($draft, $sample);
+        $keyFrom = self::from($draft['key'] ?? null, $sample);
         $keyColumn = $keyFrom ?? $keyColumn;
         $fields = array_values(array_filter(
             $this->fields($entity, $custom),
@@ -182,14 +187,14 @@ final class FieldMappingSuggester
             $rows,
             $keyColumn,
             null !== $keyFrom,
-            null !== self::from($draft['slug'] ?? null),
+            null !== self::from($draft['slug'] ?? null, $sample),
         );
         if (null === $reply) {
             return self::stop($answer, 'ai_invalid_output', $sent);
         }
         array_push($answer['warnings'], ...$reply['warnings']);
 
-        return $this->answer($answer, $reply, $sent);
+        return $this->answer($answer, $reply, $sent, $sample['format']);
     }
 
     /**
@@ -225,9 +230,10 @@ final class FieldMappingSuggester
      * @param  Answer    $answer The answer so far.
      * @param  Reply     $reply  The validated reply.
      * @param  Sent|null $sent   What was sent.
+     * @param  string    $format The source format.
      * @return Answer
      */
-    private function answer(array $answer, array $reply, ?array $sent): array
+    private function answer(array $answer, array $reply, ?array $sent, string $format): array
     {
         $used = false;
         foreach ($reply['items'] as $item) {
@@ -242,25 +248,51 @@ final class FieldMappingSuggester
             ];
             if (null !== $from && is_array($item['mapping'] ?? null)) {
                 $suggestion['mapping'] = (string) $item['mapping']['type'];
-                $answer['template']['fields'][$field] = $item['mapping'];
+                $answer['template']['fields'][$field] = self::reading($item['mapping'], $format);
                 $used = true;
             }
             $answer['fields'][] = $suggestion;
         }
         if (null !== $reply['key']) {
             $answer['key'] = $reply['key'];
-            $answer['template']['key'] = ['from' => $reply['key']];
+            $answer['template']['key'] = self::reading(['from' => $reply['key']], $format);
             $used = true;
         }
         if (null !== $reply['slug']) {
             $answer['slug'] = $reply['slug'];
-            $answer['template']['slug'] = ['from' => $reply['slug']];
+            $answer['template']['slug'] = self::reading(['from' => $reply['slug']], $format);
             $used = true;
         }
         $answer['method'] = $used ? 'ai' : 'fallback';
         $answer['sent'] = $sent;
 
         return $answer;
+    }
+
+    /**
+     * A mapping that reads its key as the sample names it: with `expr` in place of `from` when the key is a quoted
+     * JSON key.
+     *
+     * @param  array<string, mixed> $mapping
+     * @param  string               $format  The source format.
+     * @return array<string, mixed>
+     */
+    private static function reading(array $mapping, string $format): array
+    {
+        $from = $mapping['from'] ?? null;
+        if (! is_string($from) || ! self::quotes($format) || ! SourceFieldPaths::isExpression($from)) {
+            return $mapping;
+        }
+        $out = [];
+        foreach ($mapping as $key => $value) {
+            if ('from' === $key) {
+                $out['expr'] = $value;
+            } else {
+                $out[$key] = $value;
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -322,7 +354,7 @@ final class FieldMappingSuggester
         foreach (array_slice($sample['records'], 0, self::SAMPLE_MAX) as $record) {
             $row = [];
             foreach ($keys as $key) {
-                $value = SourcePaths::resolve($record, $key, $sample['format'], $missing);
+                $value = SourceFieldPaths::resolve($record, $key, $sample['format'], $missing);
                 if ($value !== $missing) {
                     $row[$key] = $value;
                 }
@@ -337,19 +369,20 @@ final class FieldMappingSuggester
      * The keys the draft's kept field, slug and taxonomy mappings read (EmDash `baseKeysOf`): the key column only
      * when one of them maps it too.
      *
-     * @param  array<string, mixed> $draft
+     * @param  array<string, mixed>                                            $draft
+     * @param  array{format: string, keys: list<string>, records: list<mixed>} $sample
      * @return array<string, true>
      */
-    private static function froms(array $draft): array
+    private static function froms(array $draft, array $sample): array
     {
         $out = [];
-        $add = static function (mixed $mapping) use (&$out): void {
-            $from = self::from($mapping);
+        $add = static function (mixed $mapping) use (&$out, $sample): void {
+            $from = self::from($mapping, $sample);
             if (null !== $from) {
                 $out[$from] = true;
             }
             if (is_array($mapping) && is_array($mapping['alt'] ?? null)) {
-                $alt = self::from($mapping['alt']);
+                $alt = self::from($mapping['alt'], $sample);
                 if (null !== $alt) {
                     $out[$alt] = true;
                 }
@@ -366,10 +399,31 @@ final class FieldMappingSuggester
         return $out;
     }
 
-    private static function from(mixed $mapping): ?string
+    /** Whether a format's sample quotes a key holding a dot in backticks: JSON and JSON Lines. */
+    private static function quotes(string $format): bool
     {
-        return is_array($mapping) && is_string($mapping['from'] ?? null) && '' !== $mapping['from']
-            ? $mapping['from']
+        return 'json' === $format || 'jsonl' === $format;
+    }
+
+    /**
+     * The key a mapping reads: its `from`, or an `expr` that is one of a JSON sample's quoted keys. A hand-written
+     * expression reads no key.
+     *
+     * @param mixed                                                           $mapping The mapping.
+     * @param array{format: string, keys: list<string>, records: list<mixed>} $sample  The records read.
+     */
+    private static function from(mixed $mapping, array $sample): ?string
+    {
+        if (! is_array($mapping)) {
+            return null;
+        }
+        if (is_string($mapping['from'] ?? null) && '' !== $mapping['from']) {
+            return $mapping['from'];
+        }
+        $expr = $mapping['expr'] ?? null;
+
+        return is_string($expr) && self::quotes($sample['format']) && in_array($expr, $sample['keys'], true)
+            ? $expr
             : null;
     }
 }

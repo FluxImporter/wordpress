@@ -1,4 +1,4 @@
-import { formatOf, formatOfType } from '../formats.js';
+import { formatOf, formatOfSource, formatOfType } from '../formats.js';
 
 describe( 'formatOfType', () => {
 	it( 'names the format of each media type the shared contract lists', () => {
@@ -39,5 +39,68 @@ describe( 'formatOf', () => {
 		expect( formatOf( 'https://relay.example/v1/sources/stock' ) ).toBe(
 			null
 		);
+	} );
+} );
+
+describe( 'formatOfSource', () => {
+	const kinds = [
+		{
+			kind: 'airtable',
+			label: 'Airtable',
+			form: { label: 'Airtable', format: 'jsonl', fields: [] },
+		},
+		{ kind: 'sftp', label: 'SFTP', form: { label: 'SFTP', fields: [] } },
+		{ kind: 'sqlserver', label: 'SQL Server', form: null },
+	];
+
+	it( 'proposes a saved source’s format from its provider form before its address', () => {
+		expect(
+			formatOfSource(
+				{ kind: 'airtable', config: { path: 'export.csv' } },
+				undefined,
+				kinds
+			)
+		).toEqual( { format: 'jsonl', confirm: false } );
+		// A Pro plugin older than form formats still gives JSON Lines for SQL Server.
+		expect(
+			formatOfSource(
+				{ kind: 'sqlserver', config: {} },
+				undefined,
+				kinds
+			)
+		).toEqual( { format: 'jsonl', confirm: false } );
+		expect(
+			formatOfSource( { kind: 'sqlserver', config: {} }, undefined, null )
+		).toEqual( { format: 'jsonl', confirm: false } );
+	} );
+
+	it( 'still proposes a file connector’s format from its path, and a URL source’s from its address or type', () => {
+		expect(
+			formatOfSource(
+				{ kind: 'sftp', config: { path: '/out/stock.xml' } },
+				undefined,
+				kinds
+			)
+		).toEqual( { format: 'xml', confirm: true } );
+		expect(
+			formatOfSource( { kind: 'sftp', config: {} }, undefined, kinds )
+		).toEqual( { format: 'csv', confirm: true } );
+		expect(
+			formatOfSource(
+				{ kind: 'url', url: 'https://x.example/feed' },
+				{ contentType: 'application/rss+xml' },
+				kinds
+			)
+		).toEqual( { format: 'xml', confirm: false } );
+	} );
+
+	it( 'ignores a form format that is not one of the wizard’s', () => {
+		expect(
+			formatOfSource(
+				{ kind: 'odd', config: { path: 'a.json' } },
+				undefined,
+				[ { kind: 'odd', form: { format: 'pdf', fields: [] } } ]
+			)
+		).toEqual( { format: 'json', confirm: true } );
 	} );
 } );

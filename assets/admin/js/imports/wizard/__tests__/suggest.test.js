@@ -182,6 +182,153 @@ describe( 'AI suggestions (parity slice 13)', () => {
 		] );
 	} );
 
+	it( 'proposes the hinted key when the sample has it', () => {
+		const hints = { key: '_id', referenceMatch: 'key' };
+		const out = byName( posts, [ 'id', '_id', 'title' ], [], hints );
+
+		expect( out[ 0 ] ).toEqual( [ 'key', { from: '_id' }, 'name', true ] );
+		// A settled key is sent as kept, so the AI doesn't propose another.
+		const body = aiRequest( posts, out, [ 'key' ], sample, 'jsonl' );
+		expect( body.template.key ).toEqual( { from: '_id' } );
+		expect( body.key_column ).toBe( '_id' );
+
+		// Without it in the sample, name matching proposes the key as before.
+		expect( byName( posts, [ 'id', 'title' ], [], hints )[ 0 ] ).toEqual( [
+			'key',
+			{ from: 'id' },
+			'name',
+			false,
+		] );
+		// A key the draft already has stays.
+		expect(
+			rows(
+				byName(
+					{ ...posts, key: { from: 'sku' } },
+					[ '_id', 'sku' ],
+					[],
+					hints
+				)
+			)
+		).toEqual( [] );
+	} );
+
+	// An API connector's records: JSON Lines, where the sample quotes a key holding a dot.
+	const records = { ...posts, source: { format: 'jsonl' } };
+
+	it( 'maps a dotted key, which the sample names in backticks, with an expression', () => {
+		const out = byName( records, [ '`Record.id`', '`Post.Title`' ], [], {
+			key: '`Record.id`',
+		} );
+
+		expect( out ).toEqual( [
+			[ 'key', { expr: '`Record.id`' }, 'name', true ],
+			[
+				'field:post_title',
+				{ type: 'text', expr: '`Post.Title`' },
+				'name',
+				// Its own name, so it is settled as a `from` would be.
+				true,
+			],
+		] );
+		// An expression the draft maps holds its key, as `from` does.
+		expect(
+			rows(
+				byName(
+					{
+						...records,
+						fields: {
+							post_excerpt: {
+								type: 'text',
+								expr: '`Post.Title`',
+							},
+						},
+					},
+					[ '`Post.Title`' ],
+					[]
+				)
+			)
+		).toEqual( [] );
+	} );
+
+	it( 'applies an AI answer that maps a dotted key with an expression', () => {
+		const answer = {
+			method: 'ai',
+			fields: [ { field: 'menu_order', from: '`No. of units`' } ],
+			template: {
+				key: { expr: '`Record.id`' },
+				fields: {
+					menu_order: { type: 'number', expr: '`No. of units`' },
+				},
+			},
+		};
+		const template = {
+			...records,
+			fields: { post_title: { type: 'text', expr: '`No. of units`' } },
+		};
+
+		const out = fromAi(
+			answer,
+			template,
+			{ 'field:post_title': { origin: 'name' } },
+			[ '`Record.id`', '`No. of units`' ],
+			[]
+		);
+
+		expect( out ).toEqual( [
+			[ 'key', { expr: '`Record.id`' }, 'ai' ],
+			[
+				'field:menu_order',
+				{ type: 'number', expr: '`No. of units`' },
+				'ai',
+			],
+			// Name matching's Title read the key the AI took: it drops.
+			[ 'field:post_title', null, 'ai' ],
+		] );
+	} );
+
+	it( 'maps a CSV header with a backtick with from, as a column name', () => {
+		const csv = { ...posts, source: { format: 'csv' } };
+
+		expect( byName( csv, [ 'Customer`s id', '`Title`' ], [] ) ).toEqual( [
+			[
+				'field:post_title',
+				{ type: 'text', from: '`Title`' },
+				'name',
+				true,
+			],
+		] );
+		const answer = {
+			method: 'ai',
+			fields: [ { field: 'post_excerpt', from: '`Title`' } ],
+			template: {
+				key: { from: 'Customer`s id' },
+				fields: { post_excerpt: { type: 'text', from: '`Title`' } },
+			},
+		};
+		expect(
+			fromAi( answer, csv, {}, [ 'Customer`s id', '`Title`' ], [] )
+		).toEqual( [
+			[ 'key', { from: 'Customer`s id' }, 'ai' ],
+			[ 'field:post_excerpt', { type: 'text', from: '`Title`' }, 'ai' ],
+		] );
+		// A hand-written expression with a backtick holds no key.
+		expect(
+			byName(
+				{
+					...records,
+					fields: {
+						post_excerpt: {
+							type: 'text',
+							expr: '$string(`Post.Title`)',
+						},
+					},
+				},
+				[ '`Post.Title`' ],
+				[]
+			)[ 0 ][ 1 ]
+		).toEqual( { type: 'text', expr: '`Post.Title`' } );
+	} );
+
 	it( 'says each AI warning in plain words, never the provider’s', () => {
 		expect(
 			aiNotes( [

@@ -224,6 +224,70 @@ describe( 'Saved source of every kind', () => {
 		expect( blockedBy() ).toBe( '' );
 	} );
 
+	it( 'reads an API connector’s source in its form’s format, keys it on the hinted key and maps a dotted key', async () => {
+		const calls = answer( {
+			...ROUTES,
+			...sources( [
+				{
+					id: 's6',
+					name: 'Stock base',
+					kind: 'records',
+					config: {
+						base: 'appA',
+						credentials: { token: 'stock-token' },
+					},
+				},
+			] ),
+			'GET sources/kinds': {
+				kinds: [
+					{
+						kind: 'records',
+						label: 'Records',
+						form: {
+							label: 'Records',
+							format: 'jsonl',
+							suggest: { key: '_id', referenceMatch: 'key' },
+							fields: [],
+						},
+					},
+				],
+			},
+			'POST sources/s6/fetch': { done: true, changed: true, bytes: 40 },
+			'POST sample': {
+				columns: [
+					{ key: 'id', values: [ 7 ] },
+					{ key: '_id', values: [ 'rec1' ] },
+					{ key: '`Post.Title`', values: [ 'Lamp' ] },
+				],
+				records: [ { id: 7, _id: 'rec1', 'Post.Title': 'Lamp' } ],
+				more: false,
+			},
+		} );
+		await openSaved();
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Use Stock base' } )
+		);
+		await screen.findByRole( 'cell', { name: '_id' } );
+
+		expect( screen.queryByText( /Is that its format\?/ ) ).toBeNull();
+		expect(
+			screen.getByRole( 'combobox', { name: 'Format' } )
+		).toHaveValue( 'jsonl' );
+		expect(
+			calls.find( ( c ) => 'POST sample' === c.key )?.data?.source
+		).toEqual( { format: 'jsonl' } );
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Next: Map' } ) );
+		await screen.findByText( /Suggestions by name matching/ );
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Key' } )
+		).toHaveValue( '_id' );
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Title' } )
+		).toHaveValue( '`Post.Title`' );
+	} );
+
 	it( 'asks nothing for a URL source', async () => {
 		answer( {
 			...ROUTES,
