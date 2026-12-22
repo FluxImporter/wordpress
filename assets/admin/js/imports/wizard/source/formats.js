@@ -32,7 +32,8 @@ export function formatOf( name ) {
 
 /**
  * The media types that name a format (docs/shared/connectors.md §1; Flux Relay serves
- * `application/jsonl`, §8.4).
+ * `application/jsonl`, §8.4). Not `application/json-seq`: its records start with RS (0x1E),
+ * which the JSON Lines reader doesn't strip.
  */
 const TYPES = {
 	'text/csv': 'csv',
@@ -42,7 +43,6 @@ const TYPES = {
 	'application/jsonlines': 'jsonl',
 	'application/x-jsonlines': 'jsonl',
 	'application/x-ndjson': 'jsonl',
-	'application/json-seq': 'jsonl',
 	'application/xml': 'xml',
 	'text/xml': 'xml',
 	'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
