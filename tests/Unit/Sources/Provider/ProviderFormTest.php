@@ -187,6 +187,13 @@ final class ProviderFormTest extends TestCase
             'a route without a path' => [['label' => 'F', 'fields' => [
                 ['type' => 'choice', 'choices' => ['route' => 'flux-importer-pro/v1']] + $field,
             ]], 'choices.route'],
+            // The picker POSTs the form's secrets: never to WordPress's own routes or the importer's.
+            'a WordPress core route' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'wp/v2/users']] + $field,
+            ]], 'not in the "wp" or "flux-importer" namespace'],
+            'an importer route'      => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'flux-importer/v1/sources']] + $field,
+            ]], 'not in the "wp" or "flux-importer" namespace'],
             'a route with a query'  => [['label' => 'F', 'fields' => [
                 ['type' => 'choice', 'choices' => ['route' => 'flux-importer-pro/v1/bases?all=1']] + $field,
             ]], 'choices.route'],

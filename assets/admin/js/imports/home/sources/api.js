@@ -69,12 +69,18 @@ export const PICK_MAX = 1000;
  * `POST` with the form's non-secret fields so far, the saved secrets by credential name and the
  * secrets typed. WordPress's REST nonce goes with it, as with every apiFetch call.
  *
- * @param {string} route The REST route (`flux-importer-pro/v1/airtable/bases`).
- * @param {Object} data  `{config, credentials?, secrets}`.
+ * @param {string}      route    The REST route (`flux-importer-pro/v1/airtable/bases`).
+ * @param {Object}      data     `{config, credentials?, secrets}`.
+ * @param {AbortSignal} [signal] Aborts the request once a newer one replaces it.
  * @return {Promise<{items: Object[], notice?: string}>} `items` `[{value, label}]`.
  */
-export async function pick( route, data ) {
-	const answer = await apiFetch( { path: route, method: 'POST', data } );
+export async function pick( route, data, signal = undefined ) {
+	const answer = await apiFetch( {
+		path: route,
+		method: 'POST',
+		data,
+		...( signal ? { signal } : {} ),
+	} );
 	const items = answer?.items;
 	const fits =
 		Array.isArray( items ) &&

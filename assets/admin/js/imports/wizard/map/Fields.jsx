@@ -10,7 +10,7 @@ import {
 	typeLabel,
 	typesFor,
 } from '../fields.js';
-import { mappingFor, rowOf } from '../state.js';
+import { keyOf, mappingFor, rowOf } from '../state.js';
 import { sampleText } from '../source/HowToRead.jsx';
 import { LayoutPicker } from './LayoutPicker.jsx';
 import {
@@ -30,28 +30,15 @@ const ORIGINS = () => ( {
 } );
 
 /**
- * The sample key a row's mapping reads: its `from`, or an `expr` that is one of the sample's keys
- * (a JSON key holding a dot, which the sample names in backticks).
+ * What a row's Value from select shows for its mapping: a quoted JSON key an `expr` reads shows as
+ * that key.
  *
  * @param {?Object}  mapping The mapping.
  * @param {string[]} keys    The sample's keys.
- * @return {string|undefined} The key.
- */
-function sampleKeyOf( mapping, keys ) {
-	if ( mapping?.from ) {
-		return mapping.from;
-	}
-	return keys.includes( mapping?.expr ) ? mapping.expr : undefined;
-}
-
-/**
- * What a row's Value from select shows for its mapping.
- *
- * @param {?Object}  mapping The mapping.
- * @param {string[]} keys    The sample's keys.
+ * @param {string}   format  The source format.
  * @return {string} The select's value.
  */
-function valueOf( mapping, keys ) {
+function valueOf( mapping, keys, format ) {
 	if ( ! mapping ) {
 		return '';
 	}
@@ -59,7 +46,7 @@ function valueOf( mapping, keys ) {
 		return LAYOUT;
 	}
 	if ( undefined !== mapping.expr ) {
-		return keys.includes( mapping.expr ) ? mapping.expr : EXPR;
+		return keyOf( mapping, keys, format ) ?? EXPR;
 	}
 	return mapping.from ?? '';
 }
@@ -133,7 +120,7 @@ function Details( { row, label, id } ) {
 		set( next );
 	};
 
-	const sampleKey = sampleKeyOf( mapping, keys );
+	const sampleKey = keyOf( mapping, keys, template.source?.format );
 	let values = [];
 	if ( sampleKey ) {
 		values =
@@ -380,7 +367,11 @@ export function Fields( { rows, names, onAdd } ) {
 						{ rows.map( ( row ) => {
 							const label = rowLabel( entity, row, names );
 							const mapping = rowOf( template, row );
-							const value = valueOf( mapping, keys );
+							const value = valueOf(
+								mapping,
+								keys,
+								template.source?.format
+							);
 							// A quoted key is an expression too, which can be edited from here.
 							const editsExpr =
 								EXPR === value ||

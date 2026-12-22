@@ -136,6 +136,9 @@ final class PickerInputTest extends TestCase
             'a credential name that isn\'t text'   => ['{"credentials":{"token":1}}'],
             'secrets as text'                      => ['{"secrets":"pat"}'],
             'a secret that isn\'t text'            => ['{"secrets":{"token":42}}'],
+            // A typed secret is what the credential store would save (EmDash `SECRET_VALUE`).
+            'a secret the store would refuse'      => ['{"secrets":{"token":"pat\\u0000x"}}'],
+            'a secret over the store\'s limit'     => ['{"secrets":{"token":"' . str_repeat('a', 65537) . '"}}'],
             'an unknown key'                       => ['{"config":{},"extra":true}'],
             'a body over the size limit'           => ['{"config":{"x":"' . str_repeat('a', 262144) . '"}}'],
         ];
@@ -148,5 +151,22 @@ final class PickerInputTest extends TestCase
 
         self::assertSame('BAD_REQUEST', $refused['code']);
         self::assertSame(400, $refused['status']);
+    }
+
+    public function test_a_refusal_quotes_at_most_64_characters_of_a_name_it_was_sent(): void
+    {
+        $long = str_repeat('k', 300);
+
+        foreach (
+            [
+                '{"' . $long . '":1}',
+                '{"credentials":{"' . $long . '":"Shop Token"}}',
+                '{"secrets":{"' . $long . '":1}}',
+            ] as $body
+        ) {
+            $message = $this->refusal(self::request($body))['message'];
+            self::assertStringContainsString(str_repeat('k', 64) . '…', $message);
+            self::assertStringNotContainsString(str_repeat('k', 65), $message);
+        }
     }
 }

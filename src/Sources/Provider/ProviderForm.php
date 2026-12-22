@@ -46,6 +46,9 @@ final class ProviderForm
 
     public const ROUTE_MAX = 200;
 
+    /** The namespaces a choice route can't be in: WordPress's own and the importer's, which never pick. */
+    public const ROUTE_RESERVED = ['wp', 'flux-importer'];
+
     /** The formats a provider's output can name: the template's `source.format` values. */
     public const FORMATS = ['csv', 'json', 'jsonl', 'xml', 'xlsx'];
 
@@ -152,6 +155,11 @@ final class ProviderForm
                 $where,
                 self::ROUTE_MAX,
             ));
+        }
+        if (in_array(strstr($route, '/', true), self::ROUTE_RESERVED, true)) {
+            throw new InvalidArgumentException(
+                $where . '\'s choices.route must be the provider\'s own, not in the "wp" or "flux-importer" namespace',
+            );
         }
         $out = ['route' => $route];
         if (array_key_exists('after', $choices)) {

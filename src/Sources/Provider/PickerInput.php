@@ -22,7 +22,10 @@ use WP_REST_Request;
  * typed in the dialog, which wins over the stored credential when it isn't empty.
  *
  * Only the secrets the route names in `$secretNames` are read; any other is dropped and its credential never opened.
- * The route never returns a secret.
+ * The route never returns a secret. A typed secret must be a value the credential store would accept.
+ *
+ * The route's `permission_callback` must require `manage_options`, as the sources routes do: the request opens the
+ * site's stored credentials.
  */
 final class PickerInput
 {
@@ -62,7 +65,7 @@ final class PickerInput
             if (! in_array($key, self::KEYS, true)) {
                 throw self::bad(sprintf(
                     'The request has an unknown key "%s"; it takes config, credentials and secrets',
-                    $key,
+                    self::quoted((string) $key),
                 ));
             }
         }
@@ -73,13 +76,20 @@ final class PickerInput
             if (! is_string($name) || 1 !== preg_match(CredentialStore::NAME, $name)) {
                 throw self::bad(sprintf(
                     'credentials.%s must name a credential: 1-64 characters from a-z, 0-9 and -',
-                    $secret,
+                    self::quoted((string) $secret),
                 ));
             }
         }
         foreach ($typed as $secret => $value) {
             if (! is_string($value)) {
-                throw self::bad(sprintf('secrets.%s must be text', $secret));
+                throw self::bad(sprintf('secrets.%s must be text', self::quoted((string) $secret)));
+            }
+            // What the credential store would save (EmDash `SECRET_VALUE`); empty is "not typed".
+            if ('' !== $value && null !== CredentialStore::valueProblem($value, CredentialStore::SECRET)) {
+                throw self::bad(sprintf(
+                    'secrets.%s must be a value the credential store would accept',
+                    self::quoted((string) $secret),
+                ));
             }
         }
 
@@ -145,6 +155,12 @@ final class PickerInput
         }
 
         return $credential['value'];
+    }
+
+    /** A name the request sent, as a refusal quotes it: at most 64 characters, then "…". */
+    private static function quoted(string $name): string
+    {
+        return mb_strlen($name) > 64 ? mb_substr($name, 0, 64) . '…' : $name;
     }
 
     private static function bad(string $message): ProviderError

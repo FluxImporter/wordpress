@@ -2,7 +2,9 @@ import { ownerClash, sameTarget } from '../map/Owner.jsx';
 import {
 	draftOf,
 	initialState,
+	keyOf,
 	mapBlocker,
+	mappingFor,
 	mappingNames,
 	reducer,
 } from '../state.js';
@@ -229,5 +231,36 @@ describe( 'the Published date', () => {
 			},
 		};
 		expect( mapBlocker( scheduled ) ).toBeNull();
+	} );
+} );
+
+describe( 'keys a mapping reads', () => {
+	const json = { ...TEMPLATE, source: { format: 'jsonl' } };
+
+	it( 'reads a backtick key with expr in JSON, and a CSV or XLSX header with from', () => {
+		expect( mappingFor( json, 'key', '`a.b`' ) ).toEqual( {
+			expr: '`a.b`',
+		} );
+		for ( const format of [ 'csv', 'xlsx', 'xml' ] ) {
+			const t = { ...TEMPLATE, source: { format } };
+			expect( mappingFor( t, 'key', 'Customer`s id' ) ).toEqual( {
+				from: 'Customer`s id',
+			} );
+			expect( mappingFor( t, 'field:post_title', '`Title`.v1' ) ).toEqual(
+				{ type: 'text', from: '`Title`.v1' }
+			);
+		}
+	} );
+
+	it( 'takes an expr for a key only when it is one of a JSON sample’s keys', () => {
+		const keys = [ '`a.b`', 'Customer`s id' ];
+		expect( keyOf( { from: 'Customer`s id' }, keys, 'csv' ) ).toBe(
+			'Customer`s id'
+		);
+		expect( keyOf( { expr: '`a.b`' }, keys, 'jsonl' ) ).toBe( '`a.b`' );
+		expect( keyOf( { expr: '$string(`a.b`)' }, keys, 'json' ) ).toBe(
+			undefined
+		);
+		expect( keyOf( { expr: '`a.b`' }, keys, 'csv' ) ).toBe( undefined );
 	} );
 } );

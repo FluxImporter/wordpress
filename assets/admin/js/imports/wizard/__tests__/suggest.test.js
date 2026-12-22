@@ -212,8 +212,11 @@ describe( 'AI suggestions (parity slice 13)', () => {
 		).toEqual( [] );
 	} );
 
+	// An API connector's records: JSON Lines, where the sample quotes a key holding a dot.
+	const records = { ...posts, source: { format: 'jsonl' } };
+
 	it( 'maps a dotted key, which the sample names in backticks, with an expression', () => {
-		const out = byName( posts, [ '`Record.id`', '`Post.Title`' ], [], {
+		const out = byName( records, [ '`Record.id`', '`Post.Title`' ], [], {
 			key: '`Record.id`',
 		} );
 
@@ -232,7 +235,7 @@ describe( 'AI suggestions (parity slice 13)', () => {
 			rows(
 				byName(
 					{
-						...posts,
+						...records,
 						fields: {
 							post_excerpt: {
 								type: 'text',
@@ -259,7 +262,7 @@ describe( 'AI suggestions (parity slice 13)', () => {
 			},
 		};
 		const template = {
-			...posts,
+			...records,
 			fields: { post_title: { type: 'text', expr: '`No. of units`' } },
 		};
 
@@ -281,6 +284,49 @@ describe( 'AI suggestions (parity slice 13)', () => {
 			// Name matching's Title read the key the AI took: it drops.
 			[ 'field:post_title', null, 'ai' ],
 		] );
+	} );
+
+	it( 'maps a CSV header with a backtick with from, as a column name', () => {
+		const csv = { ...posts, source: { format: 'csv' } };
+
+		expect( byName( csv, [ 'Customer`s id', '`Title`' ], [] ) ).toEqual( [
+			[
+				'field:post_title',
+				{ type: 'text', from: '`Title`' },
+				'name',
+				true,
+			],
+		] );
+		const answer = {
+			method: 'ai',
+			fields: [ { field: 'post_excerpt', from: '`Title`' } ],
+			template: {
+				key: { from: 'Customer`s id' },
+				fields: { post_excerpt: { type: 'text', from: '`Title`' } },
+			},
+		};
+		expect(
+			fromAi( answer, csv, {}, [ 'Customer`s id', '`Title`' ], [] )
+		).toEqual( [
+			[ 'key', { from: 'Customer`s id' }, 'ai' ],
+			[ 'field:post_excerpt', { type: 'text', from: '`Title`' }, 'ai' ],
+		] );
+		// A hand-written expression with a backtick holds no key.
+		expect(
+			byName(
+				{
+					...records,
+					fields: {
+						post_excerpt: {
+							type: 'text',
+							expr: '$string(`Post.Title`)',
+						},
+					},
+				},
+				[ '`Post.Title`' ],
+				[]
+			)[ 0 ][ 1 ]
+		).toEqual( { type: 'text', expr: '`Post.Title`' } );
 	} );
 
 	it( 'says each AI warning in plain words, never the provider’s', () => {

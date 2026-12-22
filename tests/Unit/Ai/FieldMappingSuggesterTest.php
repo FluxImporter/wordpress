@@ -277,17 +277,49 @@ final class FieldMappingSuggesterTest extends TestCase
 
         $this->suggester($provider)->suggest(
             ['entity' => 'post', 'postType' => 'post'],
-            ['fields' => ['post_title' => ['type' => 'text', 'expr' => '`Item name`']]],
+            ['fields' => [
+                'post_title' => ['type' => 'text', 'expr' => '`Item.name`'],
+                // A hand-written expression is no key, even with a backtick.
+                'post_excerpt' => ['type' => 'text', 'expr' => '$string(`No. of units`)'],
+            ]],
             [],
             null,
             [
                 'format' => 'jsonl',
-                'keys' => ['`Item name`', '`No. of units`'],
-                'records' => [['Item name' => 'Lamp', 'No. of units' => 3]],
+                'keys' => ['`Item.name`', '`No. of units`'],
+                'records' => [['Item.name' => 'Lamp', 'No. of units' => 3]],
             ],
         );
 
         self::assertSame(['`No. of units`'], self::payload($provider)['source']['keys']);
+    }
+
+    public function test_a_csv_header_with_a_backtick_is_mapped_with_from(): void
+    {
+        // CSV and XLSX headers are column names as typed: a backtick in one quotes nothing.
+        $provider = FakeMappingProvider::replying([
+            'key' => 'Customer`s id',
+            'slug' => null,
+            'fields' => [self::item('post_title', '`Title`.v1')],
+        ]);
+
+        $answer = $this->suggester($provider)->suggest(
+            ['entity' => 'post', 'postType' => 'post'],
+            ['fields' => ['post_excerpt' => ['type' => 'text', 'expr' => '`Title`.v1']]],
+            [],
+            null,
+            [
+                'format' => 'csv',
+                'keys' => ['Customer`s id', '`Title`.v1'],
+                'records' => [['Customer`s id' => 'C1', '`Title`.v1' => 'Lamp']],
+            ],
+        );
+
+        $payload = self::payload($provider);
+        self::assertSame([['Customer`s id' => 'C1', '`Title`.v1' => 'Lamp']], $payload['records'], 'read as columns');
+        self::assertSame(['Customer`s id', '`Title`.v1'], $payload['source']['keys'], 'an expression keeps no column out');
+        self::assertSame(['from' => 'Customer`s id'], $answer['template']['key']);
+        self::assertSame(['type' => 'text', 'from' => '`Title`.v1'], $answer['template']['fields']['post_title']);
     }
 
     public function test_kept_mappings_and_their_keys_are_not_sent(): void
