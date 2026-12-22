@@ -144,9 +144,10 @@ final class TriggerEndpoint extends BaseEndpoint
             if ($wait > 0) {
                 $retry = (string) max(1, min(self::INTERVAL_SECONDS, (int) ceil($wait)));
                 return self::refusal('too_many_triggers', sprintf(
-                    'This schedule was triggered less than %d seconds ago; try again in %s seconds',
+                    'This schedule was triggered less than %d seconds ago; try again in %s %s',
                     self::INTERVAL_SECONDS,
                     $retry,
+                    '1' === $retry ? 'second' : 'seconds',
                 ), 429, ['Retry-After' => $retry]);
             }
             if (! $row['enabled']) {
