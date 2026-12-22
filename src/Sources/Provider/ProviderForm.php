@@ -22,7 +22,8 @@ use InvalidArgumentException;
  * - Names are unique, 1-64 characters (a letter, then letters, digits, `_` or `-`, as a secret's name in
  *   `config.credentials`), and never `credentials`, which the dialog writes itself.
  * - A `choice` field (connectors.md §2.8) takes `choices`: `route`, the REST route (`namespace/vN/path`) the dialog
- *   POSTs the picker request to; `after`, the other fields that need a value first; `valueType`, `text` (the default)
+ *   POSTs the picker request to; `after`, the other fields that need a value first, each a name or a non-empty list of
+ *   names any one of which will do (a stored secret counts); `valueType`, `text` (the default)
  *   or `number`, the type its value and `default` have.
  * - The form's `format` is the format the provider's output always has, which the wizard proposes first; `suggest`
  *   holds the suggester's hints: `key`, the import key, and `referenceMatch`, how a suggested reference matches.
@@ -88,8 +89,11 @@ final class ProviderForm
             $out['fields'][] = $checked;
         }
         foreach ($out['fields'] as $field) {
-            foreach ($field['choices']['after'] ?? [] as $other) {
-                if ($other === $field['name'] || ! isset($names[$other])) {
+            foreach ($field['choices']['after'] ?? [] as $entry) {
+                foreach ((array) $entry as $other) {
+                    if ($other !== $field['name'] && isset($names[$other])) {
+                        continue;
+                    }
                     throw new InvalidArgumentException(sprintf(
                         'field "%s"\'s choices.after names no other field of the form: "%s"',
                         $field['name'],
@@ -112,6 +116,32 @@ final class ProviderForm
         }
 
         return $out;
+    }
+
+    /**
+     * An `after` entry as the form keeps it: a name, or a non-empty list of names each once; null when it is neither.
+     *
+     * @return string|list<string>|null
+     */
+    private static function names(mixed $entry): string|array|null
+    {
+        if (is_string($entry)) {
+            return $entry;
+        }
+        if (! is_array($entry) || [] === $entry || ! array_is_list($entry)) {
+            return null;
+        }
+        $names = [];
+        foreach ($entry as $name) {
+            if (! is_string($name)) {
+                return null;
+            }
+            if (! in_array($name, $names, true)) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
     }
 
     /**
@@ -139,7 +169,7 @@ final class ProviderForm
     }
 
     /**
-     * @return array{route: string, after?: list<string>, valueType?: string}
+     * @return array{route: string, after?: list<string|list<string>>, valueType?: string}
      * @throws InvalidArgumentException Saying what is wrong with the choices.
      */
     private static function choices(mixed $choices, string $where): array
@@ -164,15 +194,20 @@ final class ProviderForm
         $out = ['route' => $route];
         if (array_key_exists('after', $choices)) {
             $after = $choices['after'];
+            $refused = $where . '\'s choices.after must be a list of field names and non-empty lists of field names';
             if (! is_array($after) || ! array_is_list($after)) {
-                throw new InvalidArgumentException($where . '\'s choices.after must be a list of field names');
+                throw new InvalidArgumentException($refused);
             }
-            foreach ($after as $name) {
-                if (! is_string($name)) {
-                    throw new InvalidArgumentException($where . '\'s choices.after must be a list of field names');
+            $entries = [];
+            foreach ($after as $entry) {
+                $names = self::names($entry);
+                if (null === $names) {
+                    throw new InvalidArgumentException($refused);
                 }
+                // Each entry once: a name as given, a list by its names in order (names hold no NUL).
+                $entries[(is_array($names) ? "\0" : '') . implode("\0", (array) $names)] = $names;
             }
-            $out['after'] = array_values(array_unique($after));
+            $out['after'] = array_values($entries);
         }
         if (array_key_exists('valueType', $choices)) {
             if (! in_array($choices['valueType'], ['text', 'number'], true)) {

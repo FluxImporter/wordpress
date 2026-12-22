@@ -406,11 +406,11 @@ describe( 'choice fields', () => {
 		} );
 		render( <ChoiceHarness form={ CHOICE_FORM } /> );
 
-		// It names the field it waits for, which a keyboard user reaches too.
+		// Disabled, and described by the field it waits for (connectors.md §2.8).
 		expect(
 			screen.getByText( 'Fill in Token first.' )
 		).toBeInTheDocument();
-		expect( screen.getByLabelText( 'Base (required)' ) ).toBeEnabled();
+		expect( screen.getByLabelText( 'Base (required)' ) ).toBeDisabled();
 		expect( apiFetch ).not.toHaveBeenCalled();
 
 		fireEvent.change( screen.getByLabelText( 'Token (required)' ), {
@@ -705,6 +705,108 @@ describe( 'choice fields', () => {
 		expect(
 			await screen.findByText( 'Nothing to choose from.' )
 		).toBeInTheDocument();
+	} );
+
+	const SHEETS_FORM = {
+		label: 'Google Sheets',
+		fields: [
+			{ name: 'spreadsheet', label: 'Spreadsheet', type: 'text' },
+			{
+				name: 'sheet',
+				label: 'Sheet',
+				type: 'choice',
+				choices: {
+					route: 'flux-importer-pro/v1/google-sheets/sheets',
+					after: [ 'spreadsheet', [ 'serviceAccountKey', 'apiKey' ] ],
+				},
+			},
+			{
+				name: 'serviceAccountKey',
+				label: 'Service account key',
+				type: 'secret-textarea',
+			},
+			{ name: 'apiKey', label: 'API key', type: 'secret' },
+		],
+	};
+
+	it( 'waits for any one of an after list, naming the alternatives', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [ { value: 'Sheet1', label: 'Sheet1' } ],
+		} );
+		render( <ChoiceHarness form={ SHEETS_FORM } /> );
+
+		expect(
+			screen.getByText(
+				'Fill in Spreadsheet and Service account key or API key first.'
+			)
+		).toBeInTheDocument();
+		fireEvent.change( screen.getByLabelText( 'Spreadsheet' ), {
+			target: { value: '1AbC' },
+		} );
+		expect(
+			screen.getByText( 'Fill in Service account key or API key first.' )
+		).toBeInTheDocument();
+		fireEvent.change( screen.getByLabelText( 'API key' ), {
+			target: { value: 'AIza1' },
+		} );
+
+		await waitFor( () =>
+			expect(
+				screen.getByRole( 'option', { name: 'Sheet1' } )
+			).toBeInTheDocument()
+		);
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
+			config: { spreadsheet: '1AbC' },
+			secrets: { apiKey: 'AIza1' },
+		} );
+	} );
+
+	it( 'joins the entries it waits for with and', () => {
+		render(
+			<ChoiceHarness
+				form={ {
+					label: 'Airtable',
+					fields: [
+						{ name: 'token', label: 'Token', type: 'secret' },
+						{ name: 'base', label: 'Base', type: 'text' },
+						{ name: 'table', label: 'Table', type: 'text' },
+						{
+							name: 'view',
+							label: 'View',
+							type: 'choice',
+							choices: {
+								route: 'flux-importer-pro/v1/airtable/views',
+								after: [ 'token', 'base', 'table' ],
+							},
+						},
+					],
+				} }
+			/>
+		);
+
+		expect(
+			screen.getByText( 'Fill in Token, Base and Table first.' )
+		).toBeInTheDocument();
+	} );
+
+	it( 'counts a stored secret for an after list', async () => {
+		apiFetch.mockResolvedValue( { items: [] } );
+		render(
+			<ChoiceHarness
+				form={ SHEETS_FORM }
+				stored={ {
+					spreadsheet: '1AbC',
+					credentials: { serviceAccountKey: 'sheets-sa' },
+				} }
+			/>
+		);
+
+		await waitFor( () => expect( apiFetch ).toHaveBeenCalledTimes( 1 ) );
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {
+			config: { spreadsheet: '1AbC' },
+			credentials: { serviceAccountKey: 'sheets-sa' },
+			secrets: {},
+		} );
 	} );
 
 	it( 'needs a required choice before the source can be saved', () => {

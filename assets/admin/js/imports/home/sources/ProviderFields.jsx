@@ -18,7 +18,8 @@ import { credentialsOf } from './display.js';
  * with Forget, which clears it when the source is saved.
  *
  * A choice field (`connectors.md` §2.8) is a select whose items its picker route answers, asked
- * once every field its `after` names has a value (a typed or saved secret counts).
+ * once each `after` entry has a value: a field, or any one of a list of fields (a typed or saved
+ * secret counts).
  *
  * Values while the form is edited: `{ fields, secrets, cleared }`. `fields` holds each non-secret
  * field as text (text, textarea, number and choice fields) or true and false (a boolean);
@@ -357,7 +358,7 @@ function typedValue( f, value ) {
  * @return {{config: Object, credentials?: Object, secrets: Object}} The request.
  */
 export function pickerRequest( form, field, values, stored ) {
-	const after = new Set( field.choices?.after ?? [] );
+	const after = new Set( ( field.choices?.after ?? [] ).flat() );
 	const storedNames = credentialMap( stored );
 	const config = {};
 	const credentials = {};
@@ -395,6 +396,35 @@ export function pickerRequest( form, field, values, stored ) {
 	};
 }
 
+/**
+ * Labels joined as `connectors.md` §2.8 joins them: with ", ", and with " or " (`any`) or " and "
+ * before the last. "A", "A or B", "A, B and C".
+ *
+ * @param {string[]} labels The labels.
+ * @param {boolean}  any    Whether any one of them will do.
+ * @return {string} The labels.
+ */
+function joined( labels, any ) {
+	if ( labels.length < 2 ) {
+		return labels[ 0 ] ?? '';
+	}
+	const list = labels.slice( 0, -1 ).join( ', ' );
+	const last = labels[ labels.length - 1 ];
+	return any
+		? sprintf(
+				/* translators: 1: field labels, comma-separated; 2: the last label. Any one will do. */
+				__( '%1$s or %2$s', 'flux-importer' ),
+				list,
+				last
+		  )
+		: sprintf(
+				/* translators: 1: field labels, comma-separated; 2: the last label. */
+				__( '%1$s and %2$s', 'flux-importer' ),
+				list,
+				last
+		  );
+}
+
 /** How long typing pauses before a picker route is asked, in milliseconds. */
 const PICK_DELAY = 300;
 
@@ -424,9 +454,15 @@ function ChoiceField( {
 	label,
 	onChoose,
 } ) {
-	const waitingFor = ( f.choices?.after ?? [] ).filter(
-		( name ) => ! hasValue( form, name, values, stored )
-	);
+	// An `after` entry is a name or a list of names, any one of which will do.
+	const waitingFor = ( f.choices?.after ?? [] )
+		.map( ( entry ) => ( Array.isArray( entry ) ? entry : [ entry ] ) )
+		.filter(
+			( names ) =>
+				! names.some( ( name ) =>
+					hasValue( form, name, values, stored )
+				)
+		);
 	const ready = 0 === waitingFor.length;
 	// Try again bumps `attempt`, which is part of the key, so the same request is asked again.
 	const [ attempt, setAttempt ] = useState( 0 );
@@ -519,13 +555,19 @@ function ChoiceField( {
 			sprintf(
 				/* translators: %s: the labels of the fields a list of choices waits for. */
 				__( 'Fill in %s first.', 'flux-importer' ),
-				waitingFor
-					.map(
-						( name ) =>
-							form.fields.find( ( x ) => x.name === name )
-								?.label ?? name
-					)
-					.join( ', ' )
+				joined(
+					waitingFor.map( ( names ) =>
+						joined(
+							names.map(
+								( name ) =>
+									form.fields.find( ( x ) => x.name === name )
+										?.label ?? name
+							),
+							true
+						)
+					),
+					false
+				)
 			),
 		];
 	} else {
@@ -569,6 +611,7 @@ function ChoiceField( {
 				help={ help }
 				value={ value }
 				options={ options }
+				disabled={ ! ready || 'loading' === answer.status }
 				aria-invalid={ problem ? true : undefined }
 				onChange={ onChoose }
 			/>

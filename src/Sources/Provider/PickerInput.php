@@ -13,6 +13,8 @@ use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
 use JsonException;
 use stdClass;
+use Throwable;
+use WP_Error;
 use WP_REST_Request;
 
 /**
@@ -25,11 +27,18 @@ use WP_REST_Request;
  * The route never returns a secret. A typed secret must be a value the credential store would accept.
  *
  * The route's `permission_callback` must require `manage_options`, as the sources routes do: the request opens the
- * site's stored credentials.
+ * site's stored credentials. It answers its failures with `error()`, never 401 or 403 (which WordPress's admin reads as
+ * a lapsed login) nor 502 or 504 (which a proxy replaces with its own page).
  */
 final class PickerInput
 {
     private const KEYS = ['config', 'credentials', 'secrets'];
+
+    /** Codes the admin can fix in the source dialog: a picker answers them with 400. */
+    private const FIXABLE = ['BAD_CONFIG', 'AUTH_FAILED', 'NOT_FOUND'];
+
+    /** Statuses a picker never answers. */
+    private const REFUSED_STATUSES = [401, 403, 502, 504];
 
     /**
      * The request's config and the secrets it resolves to.
@@ -40,7 +49,7 @@ final class PickerInput
      *                                                            `CredentialStore::forSite()`.
      * @return array{config: array<string, mixed>, secrets: array<string, string>}
      * @throws ProviderError BAD_REQUEST (400) for a malformed body; CREDENTIAL_MISSING (409) for a credential that is
-     *                       gone or can't be decrypted; CREDENTIALS_UNAVAILABLE without a usable key.
+     *                       gone or can't be decrypted; CREDENTIALS_UNAVAILABLE (503) without a usable key.
      */
     public static function read(
         WP_REST_Request $request,
@@ -146,7 +155,7 @@ final class PickerInput
         try {
             $credential = $credentials->credential($name);
         } catch (CredentialError $e) {
-            throw new ProviderError($e->errorCode, $e->getMessage(), $e->status);
+            throw new ProviderError($e->errorCode, $e->getMessage(), $e->status >= 500 ? 503 : $e->status);
         }
         if (null === $credential) {
             throw new ProviderError('CREDENTIAL_MISSING', $credentials->has($name)
@@ -155,6 +164,25 @@ final class PickerInput
         }
 
         return $credential['value'];
+    }
+
+    /**
+     * A picker route's answer for a failure (connectors.md §2.8, EmDash `providerRouteError`): a `ProviderError` keeps
+     * its code and message, with its own status when that is an error status other than 401, 403, 502 and 504, else
+     * 400 for `BAD_CONFIG`, `AUTH_FAILED` and `NOT_FOUND` (what the admin can fix in the form) and 503 for the rest.
+     * Anything else is `503 PROVIDER_FAILED` without its message, which could quote a secret.
+     */
+    public static function error(Throwable $e): WP_Error
+    {
+        if (! $e instanceof ProviderError) {
+            return new WP_Error('PROVIDER_FAILED', 'The connector failed', ['status' => 503]);
+        }
+        $status = $e->httpStatus;
+        if ($status < 400 || $status > 599 || in_array($status, self::REFUSED_STATUSES, true)) {
+            $status = in_array($e->errorCode, self::FIXABLE, true) ? 400 : 503;
+        }
+
+        return new WP_Error($e->errorCode, $e->getMessage(), ['status' => $status]);
     }
 
     /** A name the request sent, as a refusal quotes it: at most 64 characters, then "…". */

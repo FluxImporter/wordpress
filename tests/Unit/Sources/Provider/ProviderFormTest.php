@@ -101,6 +101,36 @@ final class ProviderFormTest extends TestCase
         ], $form);
     }
 
+    public function test_an_after_entry_can_be_a_list_any_one_of_which_will_do(): void
+    {
+        // Google Sheets: the spreadsheet, and a service account key or an API key (connectors.md §2.8).
+        $form = ProviderForm::of([
+            'label'  => 'Google Sheets',
+            'fields' => [
+                ['name' => 'serviceAccountKey', 'label' => 'Service account key', 'type' => 'secret-textarea'],
+                ['name' => 'apiKey', 'label' => 'API key', 'type' => 'secret'],
+                ['name' => 'spreadsheet', 'label' => 'Spreadsheet', 'type' => 'text'],
+                ['name' => 'sheet', 'label' => 'Sheet', 'type' => 'choice', 'choices' => [
+                    'route' => 'flux-importer-pro/v1/google-sheets/sheets',
+                    'after' => [
+                        'spreadsheet',
+                        ['serviceAccountKey', 'apiKey', 'apiKey'],
+                        'spreadsheet',
+                        ['serviceAccountKey', 'apiKey'],
+                    ],
+                ]],
+            ],
+        ]);
+
+        self::assertSame(
+            ['route' => 'flux-importer-pro/v1/google-sheets/sheets', 'after' => [
+                'spreadsheet',
+                ['serviceAccountKey', 'apiKey'],
+            ]],
+            $form['fields'][3]['choices'],
+        );
+    }
+
     public function test_choice_is_a_field_type_an_add_on_can_check_for(): void
     {
         // WordPress Pro offers its API connectors only when the free plugin has choice fields.
@@ -205,6 +235,21 @@ final class ProviderFormTest extends TestCase
             ]], 'choices.after must be a list'],
             'after naming no field' => [['label' => 'F', 'fields' => [
                 ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => ['token']]] + $field,
+            ]], 'names no other field'],
+            'an empty after list'   => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => [[]]]] + $field,
+            ]], 'choices.after must be a list'],
+            'an after list of numbers' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => [[1]]]] + $field,
+            ]], 'choices.after must be a list'],
+            'an after list in a list' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => [[['host']]]]] + $field,
+            ]], 'choices.after must be a list'],
+            'an after object'       => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => [['a' => 'b']]]] + $field,
+            ]], 'choices.after must be a list'],
+            'an after list naming no field' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => [['token', 'apiKey']]]] + $field,
             ]], 'names no other field'],
             'after naming itself'   => [['label' => 'F', 'fields' => [
                 ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'after' => ['host']]] + $field,

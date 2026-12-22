@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Sources\Provider;
 
+use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
 use FluxImporter\Security\SecretBox;
 use FluxImporter\Sources\Provider\PickerInput;
@@ -114,6 +115,7 @@ final class PickerInputTest extends TestCase
             self::fail('The request should have been refused');
         } catch (ProviderError $e) {
             self::assertSame('CREDENTIAL_MISSING', $e->errorCode);
+            self::assertSame(409, $e->httpStatus);
             self::assertStringNotContainsString('pat-stored', $e->getMessage());
         }
     }
@@ -168,5 +170,58 @@ final class PickerInputTest extends TestCase
             self::assertStringContainsString(str_repeat('k', 64) . '…', $message);
             self::assertStringNotContainsString(str_repeat('k', 65), $message);
         }
+    }
+
+    public function test_without_a_usable_key_the_request_is_503(): void
+    {
+        $this->store->set('shop-token', 'pat-stored', CredentialStore::SECRET);
+        $broken = new CredentialStore(static function (): SecretBox {
+            throw CredentialError::unavailable('no key');
+        });
+
+        try {
+            PickerInput::read(self::request('{"credentials":{"token":"shop-token"}}'), self::SECRETS, $broken);
+            self::fail('The request should have been refused');
+        } catch (ProviderError $e) {
+            self::assertSame('CREDENTIALS_UNAVAILABLE', $e->errorCode);
+            self::assertSame(503, $e->httpStatus);
+        }
+    }
+
+    /**
+     * @return array<string, array{string, int, int}>
+     */
+    public static function statuses(): array
+    {
+        return [
+            'an allowed status stays'         => ['NOT_FOUND', 404, 404],
+            'a conflict stays'                => ['CREDENTIAL_MISSING', 409, 409],
+            'rate limited stays'              => ['RATE_LIMITED', 429, 429],
+            'an upstream 401, fixable'        => ['AUTH_FAILED', 401, 400],
+            'a 403, not fixable'              => ['BLOCKED', 403, 503],
+            'a 502, fixable'                  => ['BAD_CONFIG', 502, 400],
+            'a 504, not fixable'              => ['TIMEOUT', 504, 503],
+            'not an error status, fixable'    => ['NOT_FOUND', 200, 400],
+            'not an error status'             => ['CONNECT_FAILED', 200, 503],
+        ];
+    }
+
+    #[DataProvider('statuses')]
+    public function test_a_picker_route_never_answers_401_403_502_or_504(string $code, int $status, int $answered): void
+    {
+        $error = PickerInput::error(new ProviderError($code, 'Airtable said no', $status));
+
+        self::assertSame($code, $error->get_error_code());
+        self::assertSame('Airtable said no', $error->get_error_message());
+        self::assertSame(['status' => $answered], $error->get_error_data());
+    }
+
+    public function test_any_other_failure_is_503_provider_failed_without_its_message(): void
+    {
+        $error = PickerInput::error(new \RuntimeException('token pat-secret was refused'));
+
+        self::assertSame('PROVIDER_FAILED', $error->get_error_code());
+        self::assertSame('The connector failed', $error->get_error_message());
+        self::assertSame(['status' => 503], $error->get_error_data());
     }
 }
