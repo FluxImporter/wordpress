@@ -5,7 +5,7 @@ import {
 	TextControl,
 } from '@wordpress/components';
 import { useEffect, useRef, useState } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import {
 	createSource,
@@ -192,7 +192,7 @@ export function sizeOf( bytes ) {
 	}
 	return sprintf(
 		/* translators: %s: a number of bytes. */
-		__( '%s bytes', 'flux-importer' ),
+		_n( '%s byte', '%s bytes', bytes, 'flux-importer' ),
 		formatNumber( bytes )
 	);
 }
