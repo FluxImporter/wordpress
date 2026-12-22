@@ -30,7 +30,10 @@ export function formatOf( name ) {
 	return match ? EXTENSIONS[ match[ 1 ].toLowerCase() ] ?? null : null;
 }
 
-/** The media types that name a format (Flux Relay serves `application/jsonl`, connectors.md §8.4). */
+/**
+ * The media types that name a format (docs/shared/connectors.md §1; Flux Relay serves
+ * `application/jsonl`, §8.4).
+ */
 const TYPES = {
 	'text/csv': 'csv',
 	'application/csv': 'csv',
@@ -39,6 +42,7 @@ const TYPES = {
 	'application/jsonlines': 'jsonl',
 	'application/x-jsonlines': 'jsonl',
 	'application/x-ndjson': 'jsonl',
+	'application/json-seq': 'jsonl',
 	'application/xml': 'xml',
 	'text/xml': 'xml',
 	'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
@@ -53,7 +57,7 @@ const TYPES = {
  */
 export function formatOfType( type ) {
 	const t = String( type ?? '' );
-	if ( TYPES[ t ] ) {
+	if ( Object.hasOwn( TYPES, t ) ) {
 		return TYPES[ t ];
 	}
 	if ( t.endsWith( '+json' ) ) {
