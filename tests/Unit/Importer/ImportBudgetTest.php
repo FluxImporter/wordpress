@@ -97,4 +97,83 @@ final class ImportBudgetTest extends TestCase
         $now += 19.0;
         self::assertFalse($budget->exhausted(), 'the next step has the whole budget again');
     }
+
+    public function test_the_wall_clock_stepping_forward_does_not_cut_the_step(): void
+    {
+        $steady = 50.0;
+        $wall = 1_700_000_000.0;
+        $budget = new ImportBudget(
+            now: static function () use (&$steady): float {
+                return $steady;
+            },
+            mem: static fn (): int => 1024,
+            memoryLimitBytes: 1024 * 1024,
+            seconds: 4.0,
+            wall: static function () use (&$wall): float {
+                return $wall;
+            },
+        );
+        $budget->start(null, $wall + 24.0);
+        $wall += 15.0;
+        $steady += 1.0;
+        self::assertFalse($budget->exhausted(), 'the wall clock jumped 15 s, but only 1 s went by');
+        $steady += 3.5;
+        self::assertTrue($budget->exhausted());
+        self::assertSame('time', $budget->reason());
+    }
+
+    public function test_the_wall_clock_stepping_back_does_not_stretch_the_step(): void
+    {
+        $steady = 50.0;
+        $wall = 1_700_000_000.0;
+        $budget = new ImportBudget(
+            now: static function () use (&$steady): float {
+                return $steady;
+            },
+            mem: static fn (): int => 1024,
+            memoryLimitBytes: 1024 * 1024,
+            seconds: 4.0,
+            wall: static function () use (&$wall): float {
+                return $wall;
+            },
+        );
+        $budget->start(null, $wall + 24.0);
+        $wall -= 60.0;
+        $steady += 4.5;
+        self::assertTrue($budget->exhausted(), 'the wall clock went back 60 s, but 4.5 s went by');
+    }
+
+    public function test_the_step_stops_at_its_wall_clock_stop_time_with_budget_left(): void
+    {
+        $steady = 50.0;
+        $wall = 1_700_000_000.0;
+        $budget = new ImportBudget(
+            now: static function () use (&$steady): float {
+                return $steady;
+            },
+            mem: static fn (): int => 1024,
+            memoryLimitBytes: 1024 * 1024,
+            seconds: 4.0,
+            wall: static function () use (&$wall): float {
+                return $wall;
+            },
+        );
+        $budget->start(null, $wall + 24.0);
+        $wall += 23.9;
+        self::assertFalse($budget->exhausted());
+        $wall += 0.1;
+        self::assertTrue($budget->exhausted(), 'the lease is about to run out, whatever the budget left');
+        self::assertSame('time', $budget->reason());
+
+        $budget->start();
+        self::assertFalse($budget->exhausted(), 'a step started without a stop time has none');
+    }
+
+    public function test_the_default_clock_is_monotonic(): void
+    {
+        $first = ImportBudget::steadyNow();
+        $second = ImportBudget::steadyNow();
+        self::assertGreaterThanOrEqual($first, $second);
+        self::assertEqualsWithDelta(hrtime(true) / 1e9, $second, 1.0, 'hrtime(true), in seconds');
+    }
 }

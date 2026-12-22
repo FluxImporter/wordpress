@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace FluxImporter\Media;
 
 use Closure;
+use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\ImportedHtml;
 use FluxImporter\Jobs\Journal;
 use FluxImporter\Security\UrlGuard;
@@ -62,6 +63,9 @@ final class MediaImporter
     /** @var Closure(): float */
     private readonly Closure $clock;
 
+    /** @var Closure(): float */
+    private readonly Closure $steady;
+
     private readonly MediaFetcher $fetcher;
 
     private int $jobId = 0;
@@ -73,6 +77,9 @@ final class MediaImporter
     private int $maxBytes = 0;
 
     private float $deadline = 0.0;
+
+    /** The session's deadline on the steady clock, or null for the wall clock's only. */
+    private ?float $steadyDeadline = null;
 
     private int $seq = 0;
 
@@ -93,22 +100,26 @@ final class MediaImporter
     private array $created = [];
 
     /**
-     * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
+     * @param (Closure(): float)|null $clock  Unix seconds; `microtime(true)` by default.
+     * @param (Closure(): float)|null $steady A steady clock in seconds, for the steady deadline; `hrtime()` by default.
      */
     public function __construct(
         UrlGuard $guard,
         HttpTransport $transport,
         private readonly Journal $journal,
-        ?Closure $clock = null
+        ?Closure $clock = null,
+        ?Closure $steady = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
+        $this->steady = $steady ?? static fn (): float => ImportBudget::steadyNow();
         $this->fetcher = new MediaFetcher($guard, $transport, $this->clock);
     }
 
     /**
      * A session for one step of a job: `$journaled` journals each new attachment at the record's seq, `$authorId`
-     * owns it, `$maxBytes` limits a download, and no download outlives `$deadline` (Unix seconds). A dry run's session
-     * writes nothing. Each session sweeps the temporary files a crashed step left.
+     * owns it, `$maxBytes` limits a download, and no download outlives `$deadline` (Unix seconds) or `$steadyDeadline`
+     * (on the steady clock, so a wall clock stepped back doesn't stretch it). A dry run's session writes nothing. Each
+     * session sweeps the temporary files a crashed step left.
      */
     public function session(
         int $jobId,
@@ -116,7 +127,8 @@ final class MediaImporter
         int $authorId,
         int $maxBytes,
         float $deadline,
-        bool $dryRun = false
+        bool $dryRun = false,
+        ?float $steadyDeadline = null
     ): self {
         self::sweep();
         $session = clone $this;
@@ -125,6 +137,7 @@ final class MediaImporter
         $session->authorId = $authorId;
         $session->maxBytes = $maxBytes;
         $session->deadline = $deadline;
+        $session->steadyDeadline = $steadyDeadline;
         $session->seq = 0;
         $session->downloads = 0;
         $session->obtained = [];
@@ -217,8 +230,9 @@ final class MediaImporter
             return $this->reuse($url, $hit['id'], $kind);
         }
         $now = ($this->clock)();
+        $left = $this->left();
         $first = 0 === $this->downloads;
-        if (! $first && $this->deadline - $now < self::MIN_LEFT_SECONDS) {
+        if (! $first && $left < self::MIN_LEFT_SECONDS) {
             throw $this->deferred();
         }
         $this->downloads++;
@@ -229,7 +243,7 @@ final class MediaImporter
                 $kind,
                 $this->maxBytes,
                 // The step's first download always gets its chance, so every step makes progress.
-                $first ? max($this->deadline, $now + self::MIN_LEFT_SECONDS) : $this->deadline,
+                $now + ($first ? max($left, self::MIN_LEFT_SECONDS) : $left),
                 null === $hit ? null : self::validator($hit['row']['etag'] ?? null),
                 null === $hit ? null : self::validator($hit['row']['lastModified'] ?? null),
             );
@@ -280,7 +294,7 @@ final class MediaImporter
             if ($new) {
                 // Tracked and mapped: now the sizes, unless the step is past its deadline (the step's first download
                 // always gets them), when the record waits and the next step makes them as it reuses the attachment.
-                if (! $first && ($this->clock)() > $this->deadline) {
+                if (! $first && $this->left() < 0.0) {
                     throw $this->deferred();
                 }
                 $this->sizes($id);
@@ -506,7 +520,7 @@ final class MediaImporter
             return ['code' => 'media_sizes_skipped', 'message' => $url
                 . ': WordPress stopped twice while making its image sizes; it is used at its full size'];
         }
-        $short = $this->deadline - ($this->clock)() < self::MIN_LEFT_SECONDS;
+        $short = $this->left() < self::MIN_LEFT_SECONDS;
         if ($short || ! in_array($state, ['pending', 'running'], true)) {
             return null;
         }
@@ -584,6 +598,16 @@ final class MediaImporter
     /**
      * The deferral, carrying what failed for good in this step.
      */
+    /**
+     * The seconds the session has left: to its wall-clock deadline, or to its steady one when that comes first.
+     */
+    private function left(): float
+    {
+        $left = $this->deadline - ($this->clock)();
+
+        return null === $this->steadyDeadline ? $left : min($left, $this->steadyDeadline - ($this->steady)());
+    }
+
     private function deferred(): MediaDeferred
     {
         return new MediaDeferred(array_slice($this->failed, 0, MediaDeferred::MAX_CARRIED, true));
