@@ -333,10 +333,37 @@ const ISO_DATE =
 	/^([+-]\d{6}|\d{4})(?:-?\d\d(?:-?\d\d)?)?(?:[Tt]\d\d(?::?\d\d(?::?\d\d(?:[.,]\d+)?)?)?(Z|[+-]\d\d(?::?\d\d)?)?)?$/;
 
 /**
+ * RFC 2822 text as the `"rfc2822"` format reads it first (template-format.md §12.1): comments in
+ * parentheses (they nest) become a space, whitespace runs one space, and the text is trimmed.
+ *
+ * @param {string} text The text.
+ * @return {?string} The cleaned text, or null for an unmatched `(` or `)`.
+ */
+function cleanRfc2822( text ) {
+	let depth = 0;
+	let out = '';
+	for ( const ch of text ) {
+		if ( '(' === ch ) {
+			out += 0 === depth ? ' ' : '';
+			depth++;
+		} else if ( ')' === ch ) {
+			if ( 0 === depth ) {
+				return null;
+			}
+			depth--;
+		} else if ( 0 === depth ) {
+			out += ch;
+		}
+	}
+	return 0 === depth ? out.replace( /[ \t\r\n]+/g, ' ' ).trim() : null;
+}
+
+/**
  * Whether a value read for the Published date names no timezone (template-format.md §11.1, D17):
  * ISO 8601 text with no `Z` or offset after its time, a date-only value, or text read with a
- * format that has no unquoted `Z` or `z` token. Unix times name an instant, and text the format
- * can't read, or one of WordPress's zero dates, says nothing.
+ * format that has no unquoted `Z` or `z` token. Unix times name an instant, `"rfc2822"` text names
+ * one when it ends in a zone (§12.1), and text the format can't read, or one of WordPress's zero
+ * dates, says nothing.
  *
  * @param {*}       value  A sample value.
  * @param {?string} format The mapping's `format`.
@@ -349,6 +376,13 @@ export function namesNoTimezone( value, format ) {
 	}
 	if ( 'unix' === format || 'unixMs' === format ) {
 		return false;
+	}
+	if ( 'rfc2822' === format ) {
+		const cleaned = cleanRfc2822( text );
+		return (
+			null !== cleaned &&
+			! / (?:[+-]\d{4}|ut|gmt|z|[ecmp][sd]t)$/i.test( cleaned )
+		);
 	}
 	if ( format ) {
 		// Quoted text is literal; every other Z or z is a timezone token.

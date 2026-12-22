@@ -143,7 +143,11 @@ final class MediaFetcher
                     return ['status' => 304];
                 }
                 if ('error' === $r->mode) {
-                    throw new MediaError('media_http_error', sprintf('The server answered HTTP %d', $r->status));
+                    throw new MediaError(
+                        'media_http_error',
+                        sprintf('The server answered HTTP %d', $r->status),
+                        $r->status,
+                    );
                 }
                 if (0 === $r->written) {
                     throw new MediaError('media_fetch_failed', 'The server sent an empty file');

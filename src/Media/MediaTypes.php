@@ -227,14 +227,14 @@ final class MediaTypes
     }
 
     /**
-     * The library filename (`mediaFilename`): the URL's last path segment, percent-decoded and reduced to
-     * `[A-Za-z0-9._-]`, at most 100 characters, `media` when nothing is left, its extension replaced by the type's
-     * own (`.bin` for a type without one).
+     * The library filename (`mediaFilename`): `$name` (an attachment's `filename`, template-format.md §12.2) or else
+     * the URL's last path segment, percent-decoded, reduced to `[A-Za-z0-9._-]`, at most 100 characters, `media` when
+     * nothing is left, its extension replaced by the type's own (`.bin` for a type without one).
      */
-    public static function filename(string $url, string $mime): string
+    public static function filename(string $url, string $mime, ?string $name = null): string
     {
         $path = '/' . (string) wp_parse_url($url, PHP_URL_PATH);
-        $last = rawurldecode(substr($path, (int) strrpos($path, '/') + 1));
+        $last = $name ?? rawurldecode(substr($path, (int) strrpos($path, '/') + 1));
         $extension = self::EXTENSIONS[$mime] ?? '.bin';
         $stem = (string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $last);
         $stem = (string) preg_replace('/\.[A-Za-z0-9]{1,10}$/D', '', $stem);

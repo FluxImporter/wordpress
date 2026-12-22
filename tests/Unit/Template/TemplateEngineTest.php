@@ -481,8 +481,18 @@ final class TemplateEngineTest extends TestCase
 
         self::assertSame([], $out->errors);
         self::assertSame([
-            'post_thumbnail' => ['url' => 'https://shop.example/p~/a.png', 'alt' => 'A lamp'],
-            'meta:manual' => ['url' => 'https://shop.example/m.pdf', 'alt' => null],
+            'post_thumbnail' => [
+                'url' => 'https://shop.example/p~/a.png',
+                'alt' => 'A lamp',
+                'key' => 'u' . hash('sha256', 'https://shop.example/p~/a.png'),
+                'filename' => null,
+            ],
+            'meta:manual' => [
+                'url' => 'https://shop.example/m.pdf',
+                'alt' => null,
+                'key' => 'u' . hash('sha256', 'https://shop.example/m.pdf'),
+                'filename' => null,
+            ],
             'meta:empty' => null,
         ], $out->fields);
     }
@@ -510,7 +520,7 @@ final class TemplateEngineTest extends TestCase
 
         self::assertSame(
             [
-                ['meta:a', 'not_scalar', 'Expected a URL as text, found a number'],
+                ['meta:a', 'not_scalar', 'Expected a URL as text or an attachment, found a number'],
                 ['meta:b', 'invalid_media_url', 'The URL scheme "ftp:" is not allowed; use http or https'],
                 ['meta:c', 'alt_too_long', 'The alt text has 1001 characters; at most 1000 are allowed'],
                 ['meta:d', 'not_scalar', 'Expected alt text, found an array'],

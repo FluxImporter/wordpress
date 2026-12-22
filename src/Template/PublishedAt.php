@@ -82,12 +82,17 @@ final class PublishedAt
     /**
      * Whether text read for `publishedAt` named no timezone (D17): ISO 8601 text with no `Z` or offset after its time,
      * or a date-only value, or text read with a format that has no unquoted `Z` or `z` token. Unix times name an
-     * instant.
+     * instant, and `"rfc2822"` text names one when it ends in a zone (§12.1).
      */
     public static function namesNoTimezone(string $text, ?string $format, int $nowMs): bool
     {
         if ('unix' === $format || 'unixMs' === $format) {
             return false;
+        }
+        if (Rfc2822::FORMAT === $format) {
+            $read = Rfc2822::parse(ValueConverters::jsTrim($text));
+
+            return null !== $read && null === $read['offsetMinutes'];
         }
         if (null === $format) {
             $zone = Zone::named('UTC');

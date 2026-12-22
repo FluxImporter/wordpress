@@ -1197,13 +1197,17 @@ final class TemplateValidator
                 continue;
             }
             $this->dateFormat($mapping['format'] ?? null, 'fields.' . $name . '.format');
-            $this->dateFormat($mapping['output'] ?? null, 'fields.' . $name . '.output');
+            $this->dateFormat($mapping['output'] ?? null, 'fields.' . $name . '.output', true);
         }
     }
 
-    private function dateFormat(mixed $format, string $path): void
+    /**
+     * WordPress's token check of a date format (template-format.md §5). A named format is no tokens: `"unix"`,
+     * `"unixMs"` and, where a format is read, `"rfc2822"` (§12.1, which `output` doesn't take).
+     */
+    private function dateFormat(mixed $format, string $path, bool $output = false): void
     {
-        if (! is_string($format) || 'unix' === $format || 'unixMs' === $format) {
+        if (! is_string($format) || (LuxonFormat::isNamed($format) && ! ($output && Rfc2822::FORMAT === $format))) {
             return;
         }
         $token = LuxonFormat::unsupportedToken($format);

@@ -403,24 +403,18 @@ final class TemplateEngine
 
     /**
      * An `image` or `file` mapping's value (EmDash's `mediaUrlConverter` and `altConverter`; parity slice 9, spec I4):
-     * `{url, alt}`, the URL normalized for the URL map, or null for an empty URL. A missing path, `null` or blank text
-     * is empty; anything but text fails `not_scalar`. Alt is a scalar as text, trimmed, at most 1,000 characters.
+     * `{url, alt, key, filename}`, the URL normalized for the URL map and the media map key (an attachment's by its id,
+     * template-format.md §12.2), or null for an empty value. A missing path, `null`, blank text or an empty list is
+     * empty; anything but text, an attachment or a list starting with one fails `not_scalar` (`MediaUrl::request`).
+     * Alt is a scalar as text, trimmed, at most 1,000 characters.
      */
     private function media(MappedRecord $out, string $field, mixed $raw, mixed $alt): void
     {
-        if (null !== $raw && ! is_string($raw)) {
-            $out->addError($field, 'not_scalar', 'Expected a URL as text, found ' . self::kindOf($raw));
+        try {
+            $request = MediaUrl::request($raw, self::kindOf(...));
+        } catch (MediaError $e) {
+            $out->addError($field, $e->errorCode, $e->getMessage());
             return;
-        }
-        $text = null === $raw ? '' : ValueConverters::jsTrim($raw);
-        $url = null;
-        if ('' !== $text) {
-            try {
-                $url = MediaUrl::normalize($text);
-            } catch (MediaError $e) {
-                $out->addError($field, $e->errorCode, $e->getMessage());
-                return;
-            }
         }
         if (is_array($alt) || is_object($alt)) {
             $out->addError($field, 'not_scalar', 'Expected alt text, found ' . self::kindOf($alt));
@@ -436,7 +430,12 @@ final class TemplateEngine
             ));
             return;
         }
-        $out->fields[$field] = null === $url ? null : ['url' => $url, 'alt' => '' === $altText ? null : $altText];
+        $out->fields[$field] = null === $request ? null : [
+            'url' => $request['url'],
+            'alt' => '' === $altText ? null : $altText,
+            'key' => $request['key'],
+            'filename' => $request['filename'],
+        ];
     }
 
     /**
