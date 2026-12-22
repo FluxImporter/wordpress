@@ -13,56 +13,63 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The values an `image` or `file` mapping takes (template-format.md §12.2): text, an attachment, or a list whose first
- * item is an attachment, each giving the media request (`url`, `key`); empty; or the error code. These are the cases
- * the shared `media-cases.json` lists, as the contract defines them.
+ * Every case of `tests/Fixtures/shared/media-cases.json` (template-format.md §12.2; EmDash's `mediaUrlConverter`)
+ * gives the same media request (`url`, `key`), the same empty value, or the same error code here, for an `image` and
+ * a `file` mapping alike: text, an attachment, or a list whose first item is an attachment.
  */
 final class MediaCasesTest extends TestCase
 {
+    private const FIXTURE = __DIR__ . '/../../Fixtures/shared/media-cases.json';
+
     private const ATTACHMENT = ['id' => 'att1', 'url' => 'https://dl.example/a.png?x=1', 'filename' => 'Chair.png'];
 
     /**
-     * @return array<string, array{0: mixed, 1: array{url: string, key: string}|string|null}>
+     * @return array<string, array{0: array<string, mixed>}>
      */
     public static function cases(): array
     {
-        $second = ['id' => 'att2', 'url' => 'https://dl.example/b.png'];
-        $attachmentRequest = ['url' => 'https://dl.example/a.png?x=1', 'key' => 'a' . hash('sha256', 'att1')];
+        $json = file_get_contents(self::FIXTURE);
+        self::assertIsString($json);
+        $cases = JsonValue::decode($json);
+        self::assertIsArray($cases);
 
-        return [
-            'text' => [
-                ' https://cdn.example/a%7e.png#f ',
-                ['url' => 'https://cdn.example/a~.png', 'key' => 'u' . hash('sha256', 'https://cdn.example/a~.png')],
-            ],
-            'an attachment' => [self::ATTACHMENT, $attachmentRequest],
-            'a list of two attachments' => [[self::ATTACHMENT, $second], $attachmentRequest],
-            'an empty list' => [[], null],
-            'a list of strings' => [['https://cdn.example/a.png', 'https://cdn.example/b.png'], 'not_scalar'],
-            'an object without id' => [['url' => 'https://dl.example/a.png'], 'not_scalar'],
-            'an id of 201 characters' => [['id' => str_repeat('x', 201), 'url' => 'https://dl.example/a.png'], 'not_scalar'],
-            'an attachment with an ftp: URL' => [['id' => 'att1', 'url' => 'ftp://dl.example/a.png'], 'invalid_media_url'],
-            'null' => [null, null],
-            'a number' => [42, 'not_scalar'],
-        ];
+        $rows = [];
+        foreach ($cases as $i => $case) {
+            $input = array_key_exists('input', $case) ? JsonValue::encode($case['input']) : '(missing)';
+            $rows[sprintf('%02d %s', $i, substr($input, 0, 60))] = [$case];
+        }
+
+        return $rows;
+    }
+
+    public function test_fixture_has_every_case(): void
+    {
+        self::assertCount(13, self::cases());
     }
 
     /**
-     * @param array{url: string, key: string}|string|null $expected
+     * @param array<string, mixed> $case
      */
     #[DataProvider('cases')]
-    public function test_media_case(mixed $value, array|string|null $expected): void
+    public function test_media_case(array $case): void
     {
+        /** @var array<string, mixed> $expected */
+        $expected = $case['output'];
         foreach (['image', 'file'] as $type) {
-            $out = self::map($type, $value);
+            $out = self::map($type, $case['input'] ?? null);
 
-            if (is_string($expected)) {
-                self::assertSame([$expected], array_column($out->errors, 'code'), $type);
+            if (isset($expected['error'])) {
+                self::assertSame([$expected['error']['code']], array_column($out->errors, 'code'), $type);
                 continue;
             }
             self::assertSame([], $out->errors, $type);
             $got = $out->fields['f'];
+            if (true === ($expected['empty'] ?? false)) {
+                self::assertNull($got, $type);
+                continue;
+            }
             self::assertSame(
-                $expected,
+                ['url' => $expected['url'], 'key' => $expected['key']],
                 null === $got ? null : ['url' => $got['url'], 'key' => $got['key']],
                 $type,
             );
