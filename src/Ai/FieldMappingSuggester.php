@@ -257,10 +257,12 @@ final class FieldMappingSuggester
             ];
             if (null !== $from && is_array($item['mapping'] ?? null)) {
                 $mapping = $item['mapping'];
-                if ('portableText' === ($mapping['type'] ?? null) && in_array($from, $html, true)) {
+                $content = 'post_content' === $field || 'portableText' === ($mapping['type'] ?? null);
+                if ($content && in_array($from, $html, true)) {
+                    // As name matching does: the content of an HTML key is Portable Text from HTML.
                     $mapping = array_merge(
                         array_diff_key($mapping, ['format' => 1, 'images' => 1, 'imageErrors' => 1]),
-                        ['format' => 'html', 'images' => 'import', 'imageErrors' => 'drop'],
+                        ['type' => 'portableText', 'format' => 'html', 'images' => 'import', 'imageErrors' => 'drop'],
                     );
                 }
                 $suggestion['mapping'] = (string) $mapping['type'];

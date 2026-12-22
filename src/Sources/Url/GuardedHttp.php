@@ -22,7 +22,8 @@ use InvalidArgumentException;
  *
  * No redirect is followed: a `3xx` reaches `$onHead` as it is, with its `Location`, and the caller decides what it
  * means (S3's `301 PermanentRedirect` names the bucket's region). The body is never buffered: it reaches `$onBody`
- * as it arrives, so an S3 object streams to the staged file.
+ * as it arrives, so an S3 object streams to the staged file. Nor is it capped here: `$onBody` counts the bytes against
+ * the site's limit and returns false past it (connectors.md §5: S3's downloaded bytes, GraphQL's received bytes).
  *
  * Nothing in the free plugin calls it. It is an extension point that does nothing until Flux Importer Pro uses it.
  */
@@ -30,7 +31,7 @@ final class GuardedHttp
 {
     public const METHODS = ['GET', 'POST'];
 
-    public function __construct(private readonly UrlGuard $guard, private readonly HttpTransport $transport)
+    public function __construct(private readonly UrlGuard $guard, private readonly RequestTransport $transport)
     {
     }
 
@@ -54,7 +55,7 @@ final class GuardedHttp
      * @param  array<string, string>                     $headers
      * @param  Closure(int, array<string, string>): bool $onHead
      * @param  Closure(string): bool                     $onBody
-     * @throws InvalidArgumentException For a method other than GET or POST.
+     * @throws InvalidArgumentException For a method other than GET or POST, or a GET with a body.
      */
     public function request(
         string $method,
@@ -69,6 +70,9 @@ final class GuardedHttp
         $method = strtoupper($method);
         if (! in_array($method, self::METHODS, true)) {
             throw new InvalidArgumentException(sprintf('GuardedHttp sends GET or POST, not %s', $method));
+        }
+        if ('GET' === $method && null !== $body) {
+            throw new InvalidArgumentException('A GET sends no body');
         }
         $target = $this->guard->check($url);
 

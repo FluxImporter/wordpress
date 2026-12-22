@@ -369,6 +369,10 @@ final class ProviderFormTest extends TestCase
                     ['value' => 'a', 'label' => 'Again'],
                 ]]] + $field,
             ]], 'the value "a" is given twice'],
+            // The select's "Other…" is a value starting with NUL, which no option can have.
+            'an option value with NUL' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['options' => [['value' => "\0other", 'label' => 'Other']]]] + $field,
+            ]], 'option 1\'s value must be text'],
             'allowOther not a bool' => [['label' => 'F', 'fields' => [
                 ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'allowOther' => 'yes']] + $field,
             ]], 'choices.allowOther must be true or false'],

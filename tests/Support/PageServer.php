@@ -26,22 +26,6 @@ final class PageServer implements HttpTransport
     {
     }
 
-    /**
-     * The URL source only sends GETs; the method and body play no part in the case.
-     */
-    public function request(
-        string $method,
-        ResolvedUrl $target,
-        array $headers,
-        ?string $body,
-        float $headersDeadline,
-        float $deadline,
-        Closure $onHead,
-        Closure $onBody
-    ): TransportResult {
-        return $this->get($target, $headers, $headersDeadline, $deadline, $onHead, $onBody);
-    }
-
     public function get(
         ResolvedUrl $target,
         array $headers,

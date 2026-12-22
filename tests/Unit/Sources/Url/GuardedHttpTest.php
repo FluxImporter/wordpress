@@ -207,6 +207,19 @@ final class GuardedHttpTest extends TestCase
         }
     }
 
+    public function test_a_get_with_a_body_is_refused(): void
+    {
+        // WordPress would put the body through `http_build_query()` as a query and fail; EmDash's fetch refuses it too.
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('A GET sends no body');
+
+        try {
+            $this->http()->request('GET', 'https://s3.example.com/', [], '{"a":1}', $this->in(10.0), $this->in(10.0), static fn (): bool => true, static fn (): bool => true);
+        } finally {
+            self::assertSame([], $this->server->requests);
+        }
+    }
+
     /**
      * A deadline `$seconds` from now on the fake clock.
      */

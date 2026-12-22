@@ -6,14 +6,14 @@ namespace FluxImporter\Tests\Support;
 
 use Closure;
 use FluxImporter\Security\ResolvedUrl;
-use FluxImporter\Sources\Url\HttpTransport;
+use FluxImporter\Sources\Url\RequestTransport;
 use FluxImporter\Sources\Url\TransportResult;
 
 /**
  * An HTTP transport that answers from scripts instead of the network, on a `FakeClock`. It records every request, the
  * address it was pinned to, and how many body bytes it handed over.
  */
-final class FakeServer implements HttpTransport
+final class FakeServer implements RequestTransport
 {
     /**
      * @var list<array{method: string, url: string, host: string, ip: string, port: int, headers: array<string, string>,

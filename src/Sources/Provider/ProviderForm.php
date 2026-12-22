@@ -303,7 +303,9 @@ final class ProviderForm
             $value = $option['value'] ?? null;
             $fits = $number
                 ? is_int($value)
-                : is_string($value) && mb_check_encoding($value, 'UTF-8') && mb_strlen($value) <= self::TEXT_MAX;
+                // No NUL: the select's "Other…" is a value starting with one.
+                : is_string($value) && mb_check_encoding($value, 'UTF-8') && mb_strlen($value) <= self::TEXT_MAX
+                    && ! str_contains($value, "\0");
             if (! $fits) {
                 throw new InvalidArgumentException($at . '\'s value must be ' . ($number ? 'a whole number' : 'text'));
             }

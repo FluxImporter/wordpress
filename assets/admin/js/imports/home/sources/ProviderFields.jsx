@@ -535,7 +535,8 @@ function ChoiceField( {
 	const options = [];
 	for ( const item of items ) {
 		const v = String( item.value );
-		if ( ! options.some( ( o ) => o.value === v ) ) {
+		// "Other…" owns its value: an item with it would open the text box.
+		if ( OTHER !== v && ! options.some( ( o ) => o.value === v ) ) {
 			options.push( { value: v, label: item.label } );
 		}
 	}
@@ -663,6 +664,7 @@ function ChoiceField( {
 					autoComplete="off"
 					spellCheck={ false }
 					{ ...( isNumber( f ) ? { inputMode: 'numeric' } : {} ) }
+					disabled={ ! ready }
 					value={ value }
 					onChange={ onChoose }
 				/>

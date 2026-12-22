@@ -31,10 +31,11 @@ use WpOrg\Requests\Transport\Curl;
  * and resumed from are the file's. Private and loopback hosts are allowed when the guard allows them (Decision D7), so
  * the request isn't made with `wp_safe_remote_get()`.
  *
- * `get()` is the URL source's and the media fetch's GET. `request()` also sends a POST with a body, for extensions
- * through `GuardedHttp` (connectors.md §4.2): the same pin, hooks and deadlines, and still no redirect followed.
+ * `get()` is the URL source's and the media fetch's GET. `request()` (`RequestTransport`) also sends a POST with a
+ * body, for extensions through `GuardedHttp` (connectors.md §4.2): the same pin, hooks and deadlines, and still no
+ * redirect followed. It takes the method as given: the caller sends only GET or POST, and a body only with POST.
  */
-final class WpHttpTransport implements HttpTransport
+final class WpHttpTransport implements RequestTransport
 {
     public function get(
         ResolvedUrl $target,

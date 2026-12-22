@@ -974,6 +974,45 @@ describe( 'choice fields', () => {
 			).toBeNull();
 		} );
 
+		it( 'leaves out a route item whose value is the Other… choice’s own', async () => {
+			apiFetch.mockResolvedValue( {
+				items: [
+					{ value: '\u0000other', label: 'Impostor' },
+					{ value: 'listed', label: 'Listed bucket' },
+				],
+			} );
+			render(
+				<ChoiceHarness
+					form={ S3_FORM }
+					stored={ { credentials: { secretAccessKey: 's3-key' } } }
+				/>
+			);
+
+			await screen.findByRole( 'option', { name: 'Listed bucket' } );
+			expect(
+				screen.queryByRole( 'option', { name: 'Impostor' } )
+			).toBeNull();
+			expect(
+				screen.getAllByRole( 'option', { name: 'Other…' } )
+			).toHaveLength( 1 );
+		} );
+
+		it( 'disables the typed value while the select waits for its fields', () => {
+			render(
+				<ChoiceHarness
+					form={ S3_FORM }
+					stored={ { bucket: 'typed' } }
+				/>
+			);
+
+			expect(
+				screen.getByLabelText( 'Bucket (required)' )
+			).toBeDisabled();
+			expect(
+				screen.getByRole( 'textbox', { name: 'Bucket: other value' } )
+			).toBeDisabled();
+		} );
+
 		it( 'keeps a value it lists in the select', async () => {
 			apiFetch.mockResolvedValue( {
 				items: [ { value: 'listed', label: 'Listed bucket' } ],
