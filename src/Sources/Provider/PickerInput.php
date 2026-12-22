@@ -27,18 +27,15 @@ use WP_REST_Request;
  * The route never returns a secret. A typed secret must be a value the credential store would accept.
  *
  * The route's `permission_callback` must require `manage_options`, as the sources routes do: the request opens the
- * site's stored credentials. It answers its failures with `error()`, never 401 or 403 (which WordPress's admin reads as
- * a lapsed login) nor 502 or 504 (which a proxy replaces with its own page).
+ * site's stored credentials. It answers its failures with `error()`: only 400 or 503, so never 401 or 403 (which
+ * WordPress's admin reads as a lapsed login) nor 502 or 504 (which a proxy replaces with its own page).
  */
 final class PickerInput
 {
     private const KEYS = ['config', 'credentials', 'secrets'];
 
-    /** Codes the admin can fix in the source dialog: a picker answers them with 400. */
-    private const FIXABLE = ['BAD_CONFIG', 'AUTH_FAILED', 'NOT_FOUND'];
-
-    /** Statuses a picker never answers. */
-    private const REFUSED_STATUSES = [401, 403, 502, 504];
+    /** Codes the admin can fix in the source dialog: a picker answers them with 400, any other with 503. */
+    private const FIXABLE = ['BAD_CONFIG', 'AUTH_FAILED', 'NOT_FOUND', 'BAD_REQUEST', 'CREDENTIAL_MISSING'];
 
     /**
      * The request's config and the secrets it resolves to.
@@ -48,7 +45,7 @@ final class PickerInput
      * @param  CredentialStore|null                  $credentials The site's credentials, by default
      *                                                            `CredentialStore::forSite()`.
      * @return array{config: array<string, mixed>, secrets: array<string, string>}
-     * @throws ProviderError BAD_REQUEST (400) for a malformed body; CREDENTIAL_MISSING (409) for a credential that is
+     * @throws ProviderError BAD_REQUEST (400) for a malformed body; CREDENTIAL_MISSING (400) for a credential that is
      *                       gone or can't be decrypted; CREDENTIALS_UNAVAILABLE (503) without a usable key.
      */
     public static function read(
@@ -160,29 +157,37 @@ final class PickerInput
         if (null === $credential) {
             throw new ProviderError('CREDENTIAL_MISSING', $credentials->has($name)
                 ? sprintf('Credential "%s" can\'t be read, as the site\'s keys changed; set its value again', $name)
-                : sprintf('Credential "%s" does not exist', $name), 409);
+                : sprintf('Credential "%s" does not exist', $name), 400);
         }
 
         return $credential['value'];
     }
 
     /**
-     * A picker route's answer for a failure (connectors.md §2.8, EmDash `providerRouteError`): a `ProviderError` keeps
-     * its code and message, with its own status when that is an error status other than 401, 403, 502 and 504, else
-     * 400 for `BAD_CONFIG`, `AUTH_FAILED` and `NOT_FOUND` (what the admin can fix in the form) and 503 for the rest.
+     * A picker route's answer for a failure (connectors.md §2.8, EmDash `providerRouteError`): only 400 or 503. A
+     * `ProviderError` keeps its code and message, and its status comes from its code alone: 400 for what the admin
+     * can fix in the form (`BAD_CONFIG`, `AUTH_FAILED`, `NOT_FOUND`, `BAD_REQUEST`, `CREDENTIAL_MISSING`), 503 for the
+     * rest. A `WP_Error` the route made keeps its code and message, a 4xx but 429 as 400 and anything else as 503.
      * Anything else is `503 PROVIDER_FAILED` without its message, which could quote a secret.
      */
-    public static function error(Throwable $e): WP_Error
+    public static function error(Throwable|WP_Error $e): WP_Error
     {
+        if ($e instanceof WP_Error) {
+            $data = $e->get_error_data();
+            $status = is_array($data) && is_int($data['status'] ?? null) ? $data['status'] : 503;
+            $status = $status >= 400 && $status < 500 && 429 !== $status ? 400 : 503;
+
+            return new WP_Error($e->get_error_code(), $e->get_error_message(), ['status' => $status]);
+        }
         if (! $e instanceof ProviderError) {
             return new WP_Error('PROVIDER_FAILED', 'The connector failed', ['status' => 503]);
         }
-        $status = $e->httpStatus;
-        if ($status < 400 || $status > 599 || in_array($status, self::REFUSED_STATUSES, true)) {
-            $status = in_array($e->errorCode, self::FIXABLE, true) ? 400 : 503;
-        }
 
-        return new WP_Error($e->errorCode, $e->getMessage(), ['status' => $status]);
+        return new WP_Error(
+            $e->errorCode,
+            $e->getMessage(),
+            ['status' => in_array($e->errorCode, self::FIXABLE, true) ? 400 : 503],
+        );
     }
 
     /** A name the request sent, as a refusal quotes it: at most 64 characters, then "…". */

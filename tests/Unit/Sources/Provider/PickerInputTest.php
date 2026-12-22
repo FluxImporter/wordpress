@@ -93,7 +93,8 @@ final class PickerInputTest extends TestCase
 
         $refused = $this->refusal(self::request('{"config":{},"credentials":{"token":"shop-token"}}'));
         self::assertSame('CREDENTIAL_MISSING', $refused['code']);
-        self::assertSame(409, $refused['status']);
+        // A picker route answers only 400 or 503 (connectors.md §2.8).
+        self::assertSame(400, $refused['status']);
         self::assertStringContainsString('shop-token', $refused['message']);
         // A typed value wins, so the deleted credential isn't looked up.
         self::assertSame(['config' => [], 'secrets' => ['token' => 'pat-typed']], PickerInput::read(
@@ -115,7 +116,7 @@ final class PickerInputTest extends TestCase
             self::fail('The request should have been refused');
         } catch (ProviderError $e) {
             self::assertSame('CREDENTIAL_MISSING', $e->errorCode);
-            self::assertSame(409, $e->httpStatus);
+            self::assertSame(400, $e->httpStatus);
             self::assertStringNotContainsString('pat-stored', $e->getMessage());
         }
     }
@@ -194,25 +195,58 @@ final class PickerInputTest extends TestCase
     public static function statuses(): array
     {
         return [
-            'an allowed status stays'         => ['NOT_FOUND', 404, 404],
-            'a conflict stays'                => ['CREDENTIAL_MISSING', 409, 409],
-            'rate limited stays'              => ['RATE_LIMITED', 429, 429],
-            'an upstream 401, fixable'        => ['AUTH_FAILED', 401, 400],
-            'a 403, not fixable'              => ['BLOCKED', 403, 503],
-            'a 502, fixable'                  => ['BAD_CONFIG', 502, 400],
-            'a 504, not fixable'              => ['TIMEOUT', 504, 503],
-            'not an error status, fixable'    => ['NOT_FOUND', 200, 400],
-            'not an error status'             => ['CONNECT_FAILED', 200, 503],
+            // A provider error's status comes from its code alone.
+            'bad config'                 => ['BAD_CONFIG', 422, 400],
+            'an upstream 401'            => ['AUTH_FAILED', 401, 400],
+            'not found'                  => ['NOT_FOUND', 404, 400],
+            'a malformed request'        => ['BAD_REQUEST', 400, 400],
+            'a deleted credential'       => ['CREDENTIAL_MISSING', 409, 400],
+            'rate limited'               => ['RATE_LIMITED', 429, 503],
+            'an upstream 403'            => ['BLOCKED', 403, 503],
+            'an upstream 500'            => ['HTTP_ERROR', 500, 503],
+            'a timeout'                  => ['TIMEOUT', 504, 503],
+            'the network'                => ['CONNECT_FAILED', 502, 503],
+            'a fixable code at 503'      => ['BAD_CONFIG', 503, 400],
         ];
     }
 
     #[DataProvider('statuses')]
-    public function test_a_picker_route_never_answers_401_403_502_or_504(string $code, int $status, int $answered): void
+    public function test_a_picker_route_answers_a_provider_error_with_400_or_503(string $code, int $status, int $answered): void
     {
         $error = PickerInput::error(new ProviderError($code, 'Airtable said no', $status));
 
         self::assertSame($code, $error->get_error_code());
         self::assertSame('Airtable said no', $error->get_error_message());
+        self::assertSame(['status' => $answered], $error->get_error_data());
+    }
+
+    /**
+     * @return array<string, array{int, int}>
+     */
+    public static function routeStatuses(): array
+    {
+        return [
+            '400 stays' => [400, 400],
+            '503 stays' => [503, 503],
+            'a 401'     => [401, 400],
+            'a 403'     => [403, 400],
+            'a 409'     => [409, 400],
+            'a 429'     => [429, 503],
+            'a 500'     => [500, 503],
+            'a 502'     => [502, 503],
+            'a 504'     => [504, 503],
+        ];
+    }
+
+    #[DataProvider('routeStatuses')]
+    public function test_a_route_error_keeps_its_code_with_a_4xx_but_429_as_400_and_the_rest_as_503(
+        int $status,
+        int $answered
+    ): void {
+        $error = PickerInput::error(new \WP_Error('rest_invalid_param', 'Invalid parameter', ['status' => $status]));
+
+        self::assertSame('rest_invalid_param', $error->get_error_code());
+        self::assertSame('Invalid parameter', $error->get_error_message());
         self::assertSame(['status' => $answered], $error->get_error_data());
     }
 
