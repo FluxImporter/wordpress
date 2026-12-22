@@ -104,6 +104,8 @@ final class AiEndpoint extends BaseEndpoint
         $keyColumn = is_string($body['key_column'] ?? null) && in_array($body['key_column'], $keys, true)
             ? $body['key_column']
             : null;
+        // The source provider's `suggest.html` (connectors.md §2.8): keys of the sample whose values are HTML.
+        $html = array_values(array_intersect($this->listOfStrings($body['html'] ?? null), $keys));
 
         if (function_exists('set_time_limit')) {
             // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions -- a provider call can outlast the host's default limit
@@ -120,6 +122,7 @@ final class AiEndpoint extends BaseEndpoint
             array_values(array_unique($custom)),
             $keyColumn,
             ['format' => $format, 'keys' => $keys, 'records' => $records],
+            array_values(array_unique($html)),
         );
         // An empty mapping list is a JSON object, as a template's `fields` is.
         $answer['template']['fields'] = (object) $answer['template']['fields'];

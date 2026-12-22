@@ -15,7 +15,10 @@ use FluxImporter\Sources\Url\TransportResult;
  */
 final class FakeServer implements HttpTransport
 {
-    /** @var list<array{url: string, host: string, ip: string, port: int, headers: array<string, string>}> */
+    /**
+     * @var list<array{method: string, url: string, host: string, ip: string, port: int, headers: array<string, string>,
+     *     body: string|null}>
+     */
     public array $requests = [];
 
     public int $bodyBytesSent = 0;
@@ -84,16 +87,31 @@ final class FakeServer implements HttpTransport
         Closure $onHead,
         Closure $onBody
     ): TransportResult {
+        return $this->request('GET', $target, $headers, null, $headersDeadline, $deadline, $onHead, $onBody);
+    }
+
+    public function request(
+        string $method,
+        ResolvedUrl $target,
+        array $headers,
+        ?string $body,
+        float $headersDeadline,
+        float $deadline,
+        Closure $onHead,
+        Closure $onBody
+    ): TransportResult {
         $lower = [];
         foreach ($headers as $name => $value) {
             $lower[strtolower($name)] = $value;
         }
         $this->requests[] = [
+            'method'  => $method,
             'url'     => $target->url,
             'host'    => $target->host,
             'ip'      => $target->ip,
             'port'    => $target->port,
             'headers' => $lower,
+            'body'    => $body,
         ];
         $answer = $this->routes[$target->url] ?? new FakeResponse(404, ['Content-Type' => 'text/plain'], 'Not found');
         $response = $answer instanceof Closure ? $answer($lower) : $answer;

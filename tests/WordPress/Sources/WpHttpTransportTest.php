@@ -284,6 +284,51 @@ final class WpHttpTransportTest extends TestCase
         self::assertSame([200, '"f"', 'from a filter'], [$status, $head['etag'] ?? null, $body]);
     }
 
+    public function test_a_post_sends_its_body_to_the_pinned_address(): void
+    {
+        // GuardedHttp's POST (Wave 3, GraphQL): the body as given, to the address the guard checked.
+        $this->server = LocalHttpServer::echoing();
+        $port = $this->server->port;
+        $target = new ResolvedUrl(sprintf('http://api.invalid:%d/graphql', $port), 'api.invalid', '127.0.0.1', $port, 'http');
+        $status = 0;
+        $body = '';
+
+        $result = (new WpHttpTransport())->request(
+            'POST',
+            $target,
+            ['Content-Type' => 'application/json'],
+            '{"query":"{ products { id } }"}',
+            microtime(true) + 5,
+            microtime(true) + 5,
+            static function (int $s) use (&$status): bool {
+                $status = $s;
+                return true;
+            },
+            static function (string $c) use (&$body): bool {
+                $body .= $c;
+                return true;
+            },
+        );
+
+        self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
+        self::assertSame(200, $status);
+        self::assertSame("POST\napplication/json\n{\"query\":\"{ products { id } }\"}", $body);
+    }
+
+    public function test_get_is_a_request_without_a_body(): void
+    {
+        $this->server = LocalHttpServer::echoing();
+        $body = '';
+
+        $result = $this->get([], 5.0, 5.0, static fn (): bool => true, static function (string $c) use (&$body): bool {
+            $body .= $c;
+            return true;
+        });
+
+        self::assertSame(TransportResult::COMPLETE, $result->outcome, $result->error);
+        self::assertSame("GET\n\n", $body);
+    }
+
     public function test_its_hooks_are_gone_after_the_request(): void
     {
         $this->server = LocalHttpServer::start('once');

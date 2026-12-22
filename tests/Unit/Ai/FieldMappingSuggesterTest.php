@@ -271,6 +271,70 @@ final class FieldMappingSuggesterTest extends TestCase
         self::assertSame('`No. of units`', $answer['fields'][0]['from']);
     }
 
+    public function test_html_keys_get_format_html_with_images_imported(): void
+    {
+        // Notion's page content (`suggest.html`, connectors.md §2.8): HTML, with its images imported.
+        $provider = FakeMappingProvider::replying([
+            'key' => '_id',
+            'slug' => null,
+            'fields' => [
+                self::item('post_title', 'Name'),
+                self::item('post_content', '_content', ['portableTextFormat' => 'markdown']),
+                self::item('post_excerpt', 'Summary'),
+            ],
+        ]);
+        $records = [
+            ['_id' => 'p1', 'Name' => 'Lamp', '_content' => 'A *soft* light', 'Summary' => '<p>Soft</p>'],
+            ['_id' => 'p2', 'Name' => 'Clock', '_content' => '<p>Ticks</p>', 'Summary' => '<p>Loud</p>'],
+        ];
+
+        $answer = $this->suggester($provider)->suggest(
+            ['entity' => 'post', 'postType' => 'post'],
+            [],
+            [],
+            null,
+            ['format' => 'jsonl', 'keys' => ['_id', 'Name', '_content', 'Summary'], 'records' => $records],
+            ['_content', 'Summary'],
+        );
+
+        self::assertSame([
+            'post_title' => ['type' => 'text', 'from' => 'Name'],
+            'post_content' => [
+                'type' => 'portableText',
+                'from' => '_content',
+                'format' => 'html',
+                'images' => 'import',
+                'imageErrors' => 'drop',
+            ],
+            // Not a Portable Text mapping, so no HTML options.
+            'post_excerpt' => ['type' => 'text', 'from' => 'Summary'],
+        ], $answer['template']['fields']);
+        $template = [
+            'version' => 1,
+            'source' => ['format' => 'jsonl'],
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+        ] + $answer['template'];
+        self::assertSame([], (new TemplateValidator(null, []))->validate($template));
+
+        // Without the hint, the reply's own format stands.
+        $provider = FakeMappingProvider::replying([
+            'key' => null,
+            'slug' => null,
+            'fields' => [self::item('post_content', '_content', ['portableTextFormat' => 'markdown'])],
+        ]);
+        $answer = $this->suggester($provider)->suggest(
+            ['entity' => 'post', 'postType' => 'post'],
+            [],
+            [],
+            null,
+            ['format' => 'jsonl', 'keys' => ['_id', 'Name', '_content', 'Summary'], 'records' => $records],
+        );
+        self::assertSame(
+            ['type' => 'portableText', 'from' => '_content', 'format' => 'markdown'],
+            $answer['template']['fields']['post_content'],
+        );
+    }
+
     public function test_a_kept_expression_mapping_keeps_its_key_out_of_the_request(): void
     {
         $provider = FakeMappingProvider::replying(['key' => null, 'slug' => null, 'fields' => []]);

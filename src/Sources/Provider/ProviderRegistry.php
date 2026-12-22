@@ -14,9 +14,10 @@ use Throwable;
 
 /**
  * The source kinds this site fetches: the built-in URL source, and what the filter `flux_importer/source_providers`
- * adds (Pro's connectors). A provider whose kind is `url`, isn't 1-64 characters from a-z, 0-9 and -, or was given
- * already is skipped with `_doing_it_wrong` (EmDash refuses them at start-up, `sources/provider.ts:207-233`; here
- * that would take the site down).
+ * adds (Pro's connectors). A provider whose kind is `url`, isn't 1-64 characters from a-z, 0-9 and -, was given
+ * already, or declares a total outside 120 to 270 s (`DeclaresLimits`, connectors.md §6) is skipped with
+ * `_doing_it_wrong` (EmDash refuses them at start-up, `sources/provider.ts:207-233`; here that would take the site
+ * down).
  *
  * A provider that describes its config (`DescribesForm`) has its form checked once, the first time the kinds are
  * listed (`described()`), not while the registry is built: under WP-CLI that happens as the free plugin loads, before
@@ -256,6 +257,22 @@ final class ProviderRegistry
         }
         if (isset($this->providers[$kind])) {
             return sprintf('The source provider kind "%s" was given twice', $kind);
+        }
+        if ($provider instanceof DeclaresLimits) {
+            try {
+                $total = $provider->totalSeconds();
+            } catch (Throwable) {
+                return sprintf('The source provider kind "%s" could not say its total time', $kind);
+            }
+            if ($total < DeclaresLimits::MIN_TOTAL_SECONDS || $total > DeclaresLimits::MAX_TOTAL_SECONDS) {
+                return sprintf(
+                    'The source provider kind "%s" declares a total of %d s; it must be from %d to %d s',
+                    $kind,
+                    $total,
+                    DeclaresLimits::MIN_TOTAL_SECONDS,
+                    DeclaresLimits::MAX_TOTAL_SECONDS,
+                );
+            }
         }
 
         return null;

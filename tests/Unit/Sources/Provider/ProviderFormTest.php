@@ -131,6 +131,77 @@ final class ProviderFormTest extends TestCase
         );
     }
 
+    public function test_a_static_choice_lists_its_options(): void
+    {
+        // GraphQL's paging and auth are fixed lists; S3's bucket is a picker that also takes a typed name.
+        $form = ProviderForm::of([
+            'label'   => 'GraphQL',
+            'format'  => 'jsonl',
+            'fields'  => [
+                ['name' => 'paging', 'label' => 'Paging', 'type' => 'choice', 'default' => 'none', 'choices' => [
+                    'options' => [
+                        ['value' => 'none', 'label' => 'One request', 'x' => 1],
+                        ['value' => 'cursor', 'label' => 'Relay cursor'],
+                        ['value' => 'offset', 'label' => 'Offset'],
+                    ],
+                ]],
+                ['name' => 'pageSize', 'label' => 'Page size', 'type' => 'choice', 'choices' => [
+                    'options'   => [['value' => 50, 'label' => '50'], ['value' => 100, 'label' => '100']],
+                    'valueType' => 'number',
+                ]],
+                ['name' => 'accessKeyId', 'label' => 'Access key ID', 'type' => 'text'],
+                ['name' => 'bucket', 'label' => 'Bucket', 'type' => 'choice', 'choices' => [
+                    'route'      => 'flux-importer-pro/v1/s3/buckets',
+                    'after'      => ['accessKeyId'],
+                    'allowOther' => true,
+                ]],
+                ['name' => 'auth', 'label' => 'Auth', 'type' => 'choice', 'choices' => [
+                    'options'    => [['value' => '', 'label' => 'None'], ['value' => 'bearer', 'label' => 'Bearer']],
+                    'allowOther' => false,
+                ]],
+            ],
+        ]);
+
+        self::assertSame([
+            ['name' => 'paging', 'label' => 'Paging', 'type' => 'choice', 'default' => 'none', 'choices' => [
+                'options' => [
+                    ['value' => 'none', 'label' => 'One request'],
+                    ['value' => 'cursor', 'label' => 'Relay cursor'],
+                    ['value' => 'offset', 'label' => 'Offset'],
+                ],
+            ]],
+            ['name' => 'pageSize', 'label' => 'Page size', 'type' => 'choice', 'choices' => [
+                'options'   => [['value' => 50, 'label' => '50'], ['value' => 100, 'label' => '100']],
+                'valueType' => 'number',
+            ]],
+            ['name' => 'accessKeyId', 'label' => 'Access key ID', 'type' => 'text'],
+            ['name' => 'bucket', 'label' => 'Bucket', 'type' => 'choice', 'choices' => [
+                'route'      => 'flux-importer-pro/v1/s3/buckets',
+                'after'      => ['accessKeyId'],
+                'allowOther' => true,
+            ]],
+            ['name' => 'auth', 'label' => 'Auth', 'type' => 'choice', 'choices' => [
+                'options'    => [['value' => '', 'label' => 'None'], ['value' => 'bearer', 'label' => 'Bearer']],
+                'allowOther' => false,
+            ]],
+        ], $form['fields']);
+    }
+
+    public function test_suggest_names_the_keys_whose_values_are_html(): void
+    {
+        $form = ProviderForm::of([
+            'label'   => 'Notion',
+            'format'  => 'jsonl',
+            'suggest' => ['key' => '_id', 'referenceMatch' => 'key', 'html' => ['_content', '_content', 'Summary']],
+            'fields'  => [],
+        ]);
+
+        self::assertSame(
+            ['key' => '_id', 'referenceMatch' => 'key', 'html' => ['_content', 'Summary']],
+            $form['suggest'],
+        );
+    }
+
     public function test_choice_is_a_field_type_an_add_on_can_check_for(): void
     {
         // WordPress Pro offers its API connectors only when the free plugin has choice fields.
@@ -264,6 +335,47 @@ final class ProviderFormTest extends TestCase
                 ['type' => 'choice', 'default' => '3', 'choices' => ['route' => 'a/v1/b', 'valueType' => 'number']]
                     + $field,
             ]], 'default must be a whole number'],
+            'both a route and options' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'options' => [['value' => 'a', 'label' => 'A']]]]
+                    + $field,
+            ]], 'exactly one of route and options'],
+            'no options'            => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['options' => []]] + $field,
+            ]], 'choices.options must be a list of 1 to 50'],
+            'options not a list'    => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['options' => ['a' => ['value' => 'a', 'label' => 'A']]]] + $field,
+            ]], 'choices.options must be a list of 1 to 50'],
+            '51 options'            => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['options' => array_map(
+                    static fn (int $i): array => ['value' => 'v' . $i, 'label' => 'V' . $i],
+                    range(1, 51),
+                )]] + $field,
+            ]], 'choices.options must be a list of 1 to 50'],
+            'an option without a label' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['options' => [['value' => 'a']]]] + $field,
+            ]], 'option 1\'s label must be text'],
+            'a number option for a text choice' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['options' => [['value' => 3, 'label' => 'Three']]]] + $field,
+            ]], 'option 1\'s value must be text'],
+            'a text option for a number choice' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => [
+                    'options'   => [['value' => 1, 'label' => 'One'], ['value' => '2', 'label' => 'Two']],
+                    'valueType' => 'number',
+                ]] + $field,
+            ]], 'option 2\'s value must be a whole number'],
+            'an option given twice' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['options' => [
+                    ['value' => 'a', 'label' => 'A'],
+                    ['value' => 'a', 'label' => 'Again'],
+                ]]] + $field,
+            ]], 'the value "a" is given twice'],
+            'allowOther not a bool' => [['label' => 'F', 'fields' => [
+                ['type' => 'choice', 'choices' => ['route' => 'a/v1/b', 'allowOther' => 'yes']] + $field,
+            ]], 'choices.allowOther must be true or false'],
+            'html not a list'       => [['label' => 'F', 'suggest' => ['html' => '_content'], 'fields' => []],
+                'suggest.html must be a list of keys'],
+            'an html key not text'  => [['label' => 'F', 'suggest' => ['html' => ['_content', 5]], 'fields' => []],
+                'suggest.html must be a list of keys'],
             'an unknown format'     => [['label' => 'F', 'format' => 'pdf', 'fields' => []], 'format must be one of'],
             'suggest not an object' => [['label' => 'F', 'suggest' => '_id', 'fields' => []], 'suggest must be'],
             'a suggested key not text' => [['label' => 'F', 'suggest' => ['key' => 1], 'fields' => []], 'key must be'],

@@ -11,8 +11,8 @@ use WP_Error;
 use WpOrg\Requests\Transport\Curl;
 
 /**
- * One GET through the WordPress HTTP API (`wp_remote_get()`; spec U10, U12), so the site's own HTTP settings and
- * filters apply to it (`pre_http_request`, `http_request_args`, `WP_HTTP_BLOCK_EXTERNAL`, `http_api_debug`). What
+ * One request through the WordPress HTTP API (`wp_remote_request()`; spec U10, U12), so the site's own HTTP settings
+ * and filters apply to it (`pre_http_request`, `http_request_args`, `WP_HTTP_BLOCK_EXTERNAL`, `http_api_debug`). What
  * the fetch needs on top, the API's own hooks add, for this request only (they are added before the call, check that
  * the request is this one, and are removed after it):
  *
@@ -30,12 +30,28 @@ use WpOrg\Requests\Transport\Curl;
  * with the guard. TLS is verified with WordPress's CA bundle. The body is asked for uncompressed, so the bytes counted
  * and resumed from are the file's. Private and loopback hosts are allowed when the guard allows them (Decision D7), so
  * the request isn't made with `wp_safe_remote_get()`.
+ *
+ * `get()` is the URL source's and the media fetch's GET. `request()` also sends a POST with a body, for extensions
+ * through `GuardedHttp` (connectors.md §4.2): the same pin, hooks and deadlines, and still no redirect followed.
  */
 final class WpHttpTransport implements HttpTransport
 {
     public function get(
         ResolvedUrl $target,
         array $headers,
+        float $headersDeadline,
+        float $deadline,
+        Closure $onHead,
+        Closure $onBody
+    ): TransportResult {
+        return $this->request('GET', $target, $headers, null, $headersDeadline, $deadline, $onHead, $onBody);
+    }
+
+    public function request(
+        string $method,
+        ResolvedUrl $target,
+        array $headers,
+        ?string $body,
         float $headersDeadline,
         float $deadline,
         Closure $onHead,
@@ -132,7 +148,8 @@ final class WpHttpTransport implements HttpTransport
         add_action('requests-curl.after_send', $sentDone);
         add_action('requests-request.progress', $onProgress);
         try {
-            $response = wp_remote_get($target->url, [
+            $args = [
+                'method'              => strtoupper($method),
                 'headers'             => $sent,
                 'user-agent'          => 'FluxImporter/' . $version,
                 'redirection'         => 0,
@@ -142,7 +159,11 @@ final class WpHttpTransport implements HttpTransport
                 'timeout'             => max(0.001, $deadline - $now),
                 // `$onBody` gets the body as it arrives (above); the API keeps no more than a byte of it.
                 'limit_response_size' => 1,
-            ]);
+            ];
+            if (null !== $body) {
+                $args['body'] = $body;
+            }
+            $response = wp_remote_request($target->url, $args);
         } catch (TransferStopped) {
             $response = null;
         } finally {
