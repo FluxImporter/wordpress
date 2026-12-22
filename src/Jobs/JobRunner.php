@@ -84,6 +84,12 @@ final class JobRunner
     /** A step's lease outlives its budget by this much, for a request PHP stopped without the shutdown running. */
     public const LEASE_GRACE_SECONDS = 30;
 
+    /**
+     * A step stops once the wall clock is this close to its lease's end, whatever budget its steady clock has left
+     * (EmDash's `LEASE_MARGIN_MS`): the lease's grace less the media grace, one record's write and publish.
+     */
+    public const LEASE_MARGIN_SECONDS = 10;
+
     /** The transitions and the statuses each is allowed from (EmDash's `ALLOWED`). */
     private const ALLOWED = [
         'pause' => ['created', 'running'],
@@ -121,6 +127,9 @@ final class JobRunner
     /** @var Closure(): float */
     private Closure $clock;
 
+    /** @var Closure(): float */
+    private Closure $steady;
+
     /** @var array<string, string> Template names by id, for the job view. */
     private array $names = [];
 
@@ -145,8 +154,9 @@ final class JobRunner
     private bool $zoneless = false;
 
     /**
-     * @param (Closure(): float)|null $clock Unix seconds; `microtime(true)` by default.
-     * @param MediaImporter|null      $media Media from URLs (parity slice 9); without it, a record's media fails.
+     * @param (Closure(): float)|null $clock  Unix seconds; `microtime(true)` by default. Leases and stored times.
+     * @param MediaImporter|null      $media  Media from URLs (parity slice 9); without it, a record's media fails.
+     * @param (Closure(): float)|null $steady A steady clock in seconds, for steps' budgets; `hrtime()` by default.
      */
     public function __construct(
         private readonly TemplateRepository $templates,
@@ -164,9 +174,11 @@ final class JobRunner
         private readonly Journal $journal,
         private readonly Revert $revert,
         ?Closure $clock = null,
-        private readonly ?MediaImporter $media = null
+        private readonly ?MediaImporter $media = null,
+        ?Closure $steady = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
+        $this->steady = $steady ?? static fn (): float => ImportBudget::steadyNow();
         $this->filler = new PlaceholderFiller();
         $this->links = new LinkResolver();
     }
@@ -464,6 +476,10 @@ final class JobRunner
      * One step of the job (spec J7): at most `StepBudget::seconds()`, or `$seconds` when less (a scheduler tick's
      * time left). A job another step is running, or one that isn't waiting or running, is returned as it is.
      *
+     * The budget runs on the steady clock, so a wall clock that steps neither cuts the step short nor stretches it. The
+     * lease is on the wall clock, as other requests read it, and the step stops `LEASE_MARGIN_SECONDS` before the
+     * lease ends, even with budget left (EmDash #153 and #155).
+     *
      * @throws JobException When the job doesn't exist.
      */
     public function step(int $jobId, ?float $seconds = null): JobProgress
@@ -476,8 +492,8 @@ final class JobRunner
             return self::progress($job, false);
         }
         $budgetSeconds = null === $seconds ? StepBudget::seconds() : min(StepBudget::seconds(), max(0.0, $seconds));
-        $startedAt = ($this->clock)();
-        $now = (int) floor($startedAt);
+        $steadyStart = ($this->steady)();
+        $now = (int) floor(($this->clock)());
         $holder = bin2hex(random_bytes(8));
         $expires = $now + (int) ceil($budgetSeconds) + self::LEASE_GRACE_SECONDS;
         if (! $this->jobs->acquireLease($jobId, $holder, $expires, $now)) {
@@ -492,7 +508,7 @@ final class JobRunner
             }
         });
         try {
-            return $this->run($job, $holder, $budgetSeconds, $startedAt);
+            return $this->run($job, $holder, $budgetSeconds, $steadyStart, $expires - self::LEASE_MARGIN_SECONDS);
         } finally {
             $lease['held'] = false;
             $this->jobs->releaseLease($jobId, $holder);
@@ -786,11 +802,12 @@ final class JobRunner
     }
 
     /**
-     * The step under the lease: the records from the cursor until the budget is spent or the source ends.
+     * The step under the lease: the records from the cursor until the budget is spent, the wall clock reaches
+     * `$stopAt` (Unix seconds) or the source ends. `$steadyStart` is the step's start on the steady clock.
      *
      * @param array<string, mixed> $job
      */
-    private function run(array $job, string $holder, float $seconds, float $startedAt): JobProgress
+    private function run(array $job, string $holder, float $seconds, float $steadyStart, int $stopAt): JobProgress
     {
         $id = (int) $job['id'];
         $this->plannedParents = null;
@@ -809,12 +826,11 @@ final class JobRunner
             return $this->fail($job, $holder, 'invalid_template', $message);
         }
         if ('rollback' === $job['kind']) {
-            return $this->rollback($job, $template, $holder, $seconds);
+            return $this->rollback($job, $template, $holder, $seconds, $stopAt);
         }
         if (in_array($job['stats']['missing']['stage'] ?? null, ['count', 'act'], true)) {
             // The missing phase (parity slice 8) reads posts, not the source.
-            $budget = new ImportBudget($this->clock, null, null, $seconds);
-            $budget->start($seconds);
+            $budget = $this->budget($seconds, $stopAt);
             return $this->missingStep($job, $template, $holder, $budget, $job['counters']);
         }
         $path = $this->path($job);
@@ -831,8 +847,7 @@ final class JobRunner
         if ($job['converted']) {
             $options['converted'] = true;
         }
-        $budget = new ImportBudget($this->clock, null, null, $seconds);
-        $budget->start($seconds);
+        $budget = $this->budget($seconds, $stopAt);
         $min = MinRecords::of($job['stats']['minRecords'] ?? null);
         if (null !== $min) {
             // EmDash Task 30: the count comes first, so a source below the minimum writes nothing.
@@ -847,14 +862,16 @@ final class JobRunner
         $counters = $job['counters'];
         $read = (int) $job['cursor']['seq'];
         // Parity slice 9 (spec I10): downloads may run 20 s past the step's budget, within its lease, which counts from
-        // the step's start as this does (fix round 1, M4).
+        // the step's start as this does (fix round 1, M4). The budget's deadline is on the steady clock; the wall
+        // clock's stop time caps it, as EmDash's `leaseDeadline` does.
         $media = $this->media?->session(
             $id,
             true === ($job['stats']['journal'] ?? false),
             (int) ($job['createdBy'] ?? 0),
             (int) ($job['stats']['mediaMaxBytes'] ?? wp_max_upload_size()),
-            $startedAt + $seconds + MediaImporter::DEADLINE_GRACE_SECONDS,
+            (float) $stopAt,
             (bool) $job['dryRun'],
+            $steadyStart + $seconds + MediaImporter::DEADLINE_GRACE_SECONDS,
         );
         $carried = $job['stats']['mediaCarried'] ?? null;
         if (null !== $media && is_array($carried) && is_array($carried['failed'] ?? null)) {
@@ -964,6 +981,17 @@ final class JobRunner
         }
 
         return $this->complete($job, $holder, $counters, null);
+    }
+
+    /**
+     * A started budget of `$seconds` on the steady clock, which also ends once the wall clock reaches `$stopAt`.
+     */
+    private function budget(float $seconds, int $stopAt): ImportBudget
+    {
+        $budget = new ImportBudget($this->steady, null, null, $seconds, $this->clock);
+        $budget->start($seconds, (float) $stopAt);
+
+        return $budget;
     }
 
     /**
@@ -1603,7 +1631,7 @@ final class JobRunner
      *
      * @param array<string, mixed> $job
      */
-    private function rollback(array $job, Template $template, string $holder, float $seconds): JobProgress
+    private function rollback(array $job, Template $template, string $holder, float $seconds, int $stopAt): JobProgress
     {
         $id = (int) $job['id'];
         $importId = (int) $job['sourceRef'];
@@ -1622,8 +1650,7 @@ final class JobRunner
                 $importId,
             ));
         }
-        $budget = new ImportBudget($this->clock, null, null, $seconds);
-        $budget->start($seconds);
+        $budget = $this->budget($seconds, $stopAt);
         $counters = $job['counters'];
         $stats = $job['stats'];
         $undo = ['deleted' => 0, 'restored' => 0, 'recovered' => 0];

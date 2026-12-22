@@ -397,7 +397,8 @@ final class RerunTest extends TestCase
     }
 
     /**
-     * The plugin's job runner with another clock (the container's own uses `microtime()`).
+     * The plugin's job runner with another clock for its leases and its budgets (the container's own uses
+     * `microtime()` and `hrtime()`).
      *
      * @param \Closure(): float $clock
      */
@@ -423,6 +424,9 @@ final class RerunTest extends TestCase
             new OptionLock($wpdb, null, JobRunner::LOCK_TTL_SECONDS),
             $c->get(Journal::class),
             new Revert($writer, $c->get(Journal::class), $c->get(RecordRepository::class)),
+            $clock,
+            null,
+            // The steps' budgets read the same clock, so each look at it costs the step a second.
             $clock,
         );
     }

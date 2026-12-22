@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\WordPress\Media;
 
 use FluxImporter\Jobs\Journal;
+use FluxImporter\Media\MediaDeferred;
 use FluxImporter\Media\MediaImporter;
 use FluxImporter\Security\UrlGuard;
 use FluxImporter\Sources\Url\WpHttpTransport;
@@ -63,6 +64,36 @@ final class MediaImporterTest extends TestCase
     private static function session(MediaImporter $importer, int $jobId = 0, ?int $maxBytes = null): MediaImporter
     {
         return $importer->session($jobId, false, 1, $maxBytes ?? (int) wp_max_upload_size(), microtime(true) + 60);
+    }
+
+    public function test_the_steady_deadline_defers_a_download_the_wall_clock_would_let_start(): void
+    {
+        global $wpdb;
+        $this->server = MediaServer::start([
+            '/red.png' => ['body' => MediaServer::png(255, 0, 0), 'headers' => ['Content-Type' => 'image/png']],
+            '/blue.png' => ['body' => MediaServer::png(0, 0, 255), 'headers' => ['Content-Type' => 'image/png']],
+        ]);
+        $steady = 100.0;
+        $importer = new MediaImporter(
+            new UrlGuard(true),
+            new WpHttpTransport(),
+            new Journal($wpdb),
+            null,
+            static function () use (&$steady): float {
+                return $steady;
+            },
+        );
+        // The wall clock, stepped back, still has a minute; the steady clock, 25 s.
+        $media = $importer->session(0, false, 1, (int) wp_max_upload_size(), microtime(true) + 60, false, $steady + 25.0);
+        self::assertNotNull($media->fromUrl($this->server->url('/red.png'), null, false, 0)->attachmentId);
+
+        $steady += 22.0;
+        try {
+            $media->fromUrl($this->server->url('/blue.png'), null, false, 0);
+            self::fail('3 s left on the steady clock is too little to start another download');
+        } catch (MediaDeferred) {
+            self::assertSame(1, $this->server->hits(), 'the second file waits for the next step');
+        }
     }
 
     public function test_dedupes_by_hash_across_urls(): void
