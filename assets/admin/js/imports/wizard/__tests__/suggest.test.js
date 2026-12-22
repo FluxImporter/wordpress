@@ -212,6 +212,66 @@ describe( 'AI suggestions (parity slice 13)', () => {
 		).toEqual( [] );
 	} );
 
+	it( 'maps an html key to the content as HTML with its images imported', () => {
+		// Notion's page content (`suggest.html`, connectors.md §2.8).
+		const notion = { ...posts, source: { format: 'jsonl' } };
+		const hints = {
+			key: '_id',
+			referenceMatch: 'key',
+			html: [ '_content' ],
+		};
+		const out = byName(
+			notion,
+			[ '_id', 'Name', '_content', 'body' ],
+			[],
+			hints
+		);
+
+		expect( out ).toContainEqual( [
+			'field:post_content',
+			{
+				type: 'portableText',
+				from: '_content',
+				format: 'html',
+				images: 'import',
+				imageErrors: 'drop',
+			},
+			'name',
+			true,
+		] );
+
+		// Another key matched to the content gets no HTML options.
+		expect(
+			byName( notion, [ '_id', 'body' ], [], hints ).find(
+				( [ row ] ) => 'field:post_content' === row
+			)
+		).toEqual( [
+			'field:post_content',
+			{ type: 'text', from: 'body' },
+			'name',
+			false,
+		] );
+		// Nor does an html key matched to a field that isn't Portable Text.
+		const titled = byName( notion, [ 'title' ], [], { html: [ 'title' ] } );
+		expect( titled ).toEqual( [
+			[
+				'field:post_title',
+				{ type: 'text', from: 'title' },
+				'name',
+				true,
+			],
+		] );
+	} );
+
+	it( 'sends the html keys with the AI request', () => {
+		const hints = { html: [ '_content' ] };
+		const body = aiRequest( posts, [], [], sample, 'jsonl', hints );
+		expect( body.html ).toEqual( [ '_content' ] );
+		expect(
+			aiRequest( posts, [], [], sample, 'jsonl' ).html
+		).toBeUndefined();
+	} );
+
 	// An API connector's records: JSON Lines, where the sample quotes a key holding a dot.
 	const records = { ...posts, source: { format: 'jsonl' } };
 

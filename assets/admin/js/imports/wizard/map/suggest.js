@@ -61,17 +61,42 @@ export function rowsOf( template, taxonomies ) {
 	return rows;
 }
 
+/** What a Portable Text mapping of an HTML key reads with (`connectors.md` §2.8, `suggest.html`). */
+const HTML_OPTIONS = { format: 'html', images: 'import', imageErrors: 'drop' };
+
+/**
+ * A row's mapping of `key` as the provider's hints say to read it: a key whose values are HTML,
+ * mapped to a post's content or by a Portable Text mapping, is read as Portable Text from HTML,
+ * with its images imported (`connectors.md` §2.8).
+ *
+ * @param {string} row     The row id.
+ * @param {Object} mapping The mapping.
+ * @param {string} key     The source key.
+ * @param {Object} hints   The provider form's `suggest`.
+ * @return {Object} The mapping.
+ */
+function hinted( row, mapping, key, hints ) {
+	const html = Array.isArray( hints?.html ) ? hints.html : [];
+	const content =
+		'field:post_content' === row || 'portableText' === mapping?.type;
+	return content && html.includes( key )
+		? { ...mapping, type: 'portableText', ...HTML_OPTIONS }
+		: mapping;
+}
+
 /**
  * Name matching (spec §4.3): each empty row whose names match a source key gets that key. A key is
  * given to one row at most, the first that wants it. A field matched by its own name or label is
  * settled, as EmDash's exact-name match is (Ruling 51): the AI is not asked about it. The source's
  * provider can name its import key (`connectors.md` §2.8, `suggest.key`): an empty Key takes it,
- * settled, when the sample has it. A quoted JSON key (one holding a dot) is mapped with `expr`.
+ * settled, when the sample has it; and the keys whose values are HTML (`suggest.html`), which a
+ * Portable Text mapping reads as HTML with its images imported. A quoted JSON key (one holding a
+ * dot) is mapped with `expr`.
  *
  * @param {Object}   template   The draft.
  * @param {string[]} keys       The sample's keys.
  * @param {Object[]} taxonomies The site's taxonomies.
- * @param {Object}   [hints]    The provider form's `suggest`: `{ key?, referenceMatch? }`.
+ * @param {Object}   [hints]    The provider form's `suggest`: `{ key?, referenceMatch?, html? }`.
  * @return {Array[]} `[row, mapping, 'name', settled]` for each match.
  */
 export function byName( template, keys, taxonomies, hints = {} ) {
@@ -94,17 +119,17 @@ export function byName( template, keys, taxonomies, hints = {} ) {
 		}
 	}
 	const out = [];
-	const hinted = hints?.key;
+	const hintedKey = hints?.key;
 	if (
 		null === rowOf( template, 'key' ) &&
-		'string' === typeof hinted &&
-		keys.includes( hinted ) &&
-		! used.has( hinted )
+		'string' === typeof hintedKey &&
+		keys.includes( hintedKey ) &&
+		! used.has( hintedKey )
 	) {
-		used.add( hinted );
+		used.add( hintedKey );
 		out.push( [
 			'key',
-			mappingFor( template, 'key', hinted ),
+			mappingFor( template, 'key', hintedKey ),
 			'name',
 			true,
 		] );
@@ -125,7 +150,7 @@ export function byName( template, keys, taxonomies, hints = {} ) {
 				used.add( key );
 				out.push( [
 					row,
-					mappingFor( template, row, key ),
+					hinted( row, mappingFor( template, row, key ), key, hints ),
 					'name',
 					settles( template, row, key ),
 				] );
@@ -160,16 +185,18 @@ function settles( template, row, key ) {
 /**
  * What `ai/suggest-mappings` is sent (parity slice 13): the draft's kept mappings (those made by hand
  * or from a template, and the fields name matching settled), the custom fields the step lists, the key
- * column, and the sample.
+ * column, the sample, and the keys the source's provider says hold HTML.
  *
- * @param {Object}   base   The draft before name matching.
- * @param {Array[]}  named  Name matching's rows.
- * @param {string[]} rows   The rows the step lists.
- * @param {Object}   sample The sample (`columns`, `records`).
- * @param {string}   format The source format.
+ * @param {Object}   base    The draft before name matching.
+ * @param {Array[]}  named   Name matching's rows.
+ * @param {string[]} rows    The rows the step lists.
+ * @param {Object}   sample  The sample (`columns`, `records`).
+ * @param {string}   format  The source format.
+ * @param {Object}   [hints] The provider form's `suggest`: its `html` keys are sent, so an AI
+ *                           mapping of one reads it as HTML too.
  * @return {Object} The request.
  */
-export function aiRequest( base, named, rows, sample, format ) {
+export function aiRequest( base, named, rows, sample, format, hints = {} ) {
 	const fields = { ...( base.fields ?? {} ) };
 	const taxonomies = { ...( base.taxonomies ?? {} ) };
 	const keys = ( sample?.columns ?? [] ).map( ( c ) => c.key );
@@ -200,6 +227,9 @@ export function aiRequest( base, named, rows, sample, format ) {
 			.map( ( r ) => r.slice( 6 ) )
 			.filter( ( name ) => ! fields[ name ] ),
 		key_column: keyColumn,
+		...( Array.isArray( hints?.html ) && hints.html.length > 0
+			? { html: hints.html }
+			: {} ),
 		sample: {
 			format,
 			keys,

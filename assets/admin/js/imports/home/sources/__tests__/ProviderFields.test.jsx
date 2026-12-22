@@ -809,6 +809,235 @@ describe( 'choice fields', () => {
 		} );
 	} );
 
+	it( 'a static choice lists its options without asking a route', () => {
+		// GraphQL's paging (connectors.md §2.8, Wave 3): a fixed list.
+		const form = {
+			label: 'GraphQL',
+			fields: [
+				{
+					name: 'paging',
+					label: 'Paging',
+					type: 'choice',
+					default: 'none',
+					choices: {
+						options: [
+							{ value: 'none', label: 'One request' },
+							{ value: 'cursor', label: 'Relay cursor' },
+							{ value: 'offset', label: 'Offset' },
+						],
+					},
+				},
+				{
+					name: 'pageSize',
+					label: 'Page size',
+					type: 'choice',
+					choices: {
+						options: [
+							{ value: 50, label: '50 a page' },
+							{ value: 100, label: '100 a page' },
+						],
+						valueType: 'number',
+					},
+				},
+			],
+		};
+		render( <ChoiceHarness form={ form } /> );
+
+		const paging = screen.getByLabelText( 'Paging' );
+		expect( paging ).toBeEnabled();
+		expect( paging ).toHaveValue( 'none' );
+		expect(
+			screen.getAllByRole( 'option' ).map( ( o ) => o.textContent )
+		).toEqual( [
+			'Choose…',
+			'One request',
+			'Relay cursor',
+			'Offset',
+			'Choose…',
+			'50 a page',
+			'100 a page',
+		] );
+		expect( screen.queryByText( 'Nothing to choose from.' ) ).toBeNull();
+
+		fireEvent.change( paging, { target: { value: 'cursor' } } );
+		fireEvent.change( screen.getByLabelText( 'Page size' ), {
+			target: { value: '100' },
+		} );
+		expect( apiFetch ).not.toHaveBeenCalled();
+		const { config } = providerSave( form, current, {
+			sourceName: 'Shop',
+			credentials: [],
+			sources: [],
+		} );
+		expect( config ).toEqual( { paging: 'cursor', pageSize: 100 } );
+	} );
+
+	describe( 'with allowOther', () => {
+		const BUCKETS = 'flux-importer-pro/v1/s3/buckets';
+		const S3_FORM = {
+			label: 'S3',
+			fields: [
+				{
+					name: 'secretAccessKey',
+					label: 'Secret access key',
+					type: 'secret',
+					required: true,
+				},
+				{
+					name: 'bucket',
+					label: 'Bucket',
+					type: 'choice',
+					required: true,
+					choices: {
+						route: BUCKETS,
+						after: [ 'secretAccessKey' ],
+						allowOther: true,
+					},
+				},
+			],
+		};
+
+		it( 'offers Other…, which opens a text box for a value the list lacks', async () => {
+			apiFetch.mockResolvedValue( {
+				items: [],
+				notice: 'This key can’t list buckets. Type the bucket name.',
+			} );
+			render(
+				<ChoiceHarness
+					form={ S3_FORM }
+					stored={ { credentials: { secretAccessKey: 's3-key' } } }
+				/>
+			);
+
+			await screen.findByText(
+				'This key can’t list buckets. Type the bucket name.'
+			);
+			expect(
+				screen.getByRole( 'option', { name: 'Other…' } )
+			).toBeInTheDocument();
+			expect( screen.queryByRole( 'textbox' ) ).toBeNull();
+
+			fireEvent.change( screen.getByLabelText( 'Bucket (required)' ), {
+				target: {
+					value: screen.getByRole( 'option', { name: 'Other…' } )
+						.value,
+				},
+			} );
+			const typed = screen.getByRole( 'textbox', {
+				name: 'Bucket: other value',
+			} );
+			fireEvent.change( typed, { target: { value: 'exports.example' } } );
+			expect( current.fields.bucket ).toBe( 'exports.example' );
+			expect( typed ).toHaveValue( 'exports.example' );
+			expect(
+				providerReady( S3_FORM, current, {
+					credentials: { secretAccessKey: 's3-key' },
+				} )
+			).toBe( true );
+		} );
+
+		it( 'shows a stored value the list lacks as typed, not as not found', async () => {
+			apiFetch.mockResolvedValue( {
+				items: [ { value: 'listed', label: 'listed' } ],
+			} );
+			render(
+				<ChoiceHarness
+					form={ S3_FORM }
+					stored={ {
+						bucket: 'typed-bucket',
+						credentials: { secretAccessKey: 's3-key' },
+					} }
+				/>
+			);
+
+			await waitFor( () =>
+				expect(
+					screen.getByRole( 'option', { name: 'listed' } )
+				).toBeInTheDocument()
+			);
+			expect(
+				screen.queryByRole( 'option', {
+					name: 'typed-bucket (not found)',
+				} )
+			).toBeNull();
+			expect(
+				screen.getByRole( 'textbox', { name: 'Bucket: other value' } )
+			).toHaveValue( 'typed-bucket' );
+
+			// Choosing a listed item closes the text box.
+			fireEvent.change( screen.getByLabelText( 'Bucket (required)' ), {
+				target: { value: 'listed' },
+			} );
+			expect( current.fields.bucket ).toBe( 'listed' );
+			expect(
+				screen.queryByRole( 'textbox', { name: 'Bucket: other value' } )
+			).toBeNull();
+		} );
+
+		it( 'leaves out a route item whose value is the Other… choice’s own', async () => {
+			apiFetch.mockResolvedValue( {
+				items: [
+					{ value: '\u0000other', label: 'Impostor' },
+					{ value: 'listed', label: 'Listed bucket' },
+				],
+			} );
+			render(
+				<ChoiceHarness
+					form={ S3_FORM }
+					stored={ { credentials: { secretAccessKey: 's3-key' } } }
+				/>
+			);
+
+			await screen.findByRole( 'option', { name: 'Listed bucket' } );
+			expect(
+				screen.queryByRole( 'option', { name: 'Impostor' } )
+			).toBeNull();
+			expect(
+				screen.getAllByRole( 'option', { name: 'Other…' } )
+			).toHaveLength( 1 );
+		} );
+
+		it( 'disables the typed value while the select waits for its fields', () => {
+			render(
+				<ChoiceHarness
+					form={ S3_FORM }
+					stored={ { bucket: 'typed' } }
+				/>
+			);
+
+			expect(
+				screen.getByLabelText( 'Bucket (required)' )
+			).toBeDisabled();
+			expect(
+				screen.getByRole( 'textbox', { name: 'Bucket: other value' } )
+			).toBeDisabled();
+		} );
+
+		it( 'keeps a value it lists in the select', async () => {
+			apiFetch.mockResolvedValue( {
+				items: [ { value: 'listed', label: 'Listed bucket' } ],
+			} );
+			render(
+				<ChoiceHarness
+					form={ S3_FORM }
+					stored={ {
+						bucket: 'listed',
+						credentials: { secretAccessKey: 's3-key' },
+					} }
+				/>
+			);
+
+			await waitFor( () =>
+				expect(
+					screen.getByLabelText( 'Bucket (required)' )
+				).toHaveValue( 'listed' )
+			);
+			expect(
+				screen.queryByRole( 'textbox', { name: 'Bucket: other value' } )
+			).toBeNull();
+		} );
+	} );
+
 	it( 'needs a required choice before the source can be saved', () => {
 		const values = initialValues( CHOICE_FORM );
 		values.secrets.token = 'pat';

@@ -107,10 +107,18 @@ final class FieldMappingSuggester
      * @param string|null                                                     $keyColumn The key column name matching
      *                                                                                   chose, when the draft has none.
      * @param array{format: string, keys: list<string>, records: list<mixed>} $sample The records read.
+     * @param list<string>                                                    $html   The keys whose values are HTML
+     *                                                                                (the provider's `suggest.html`).
      * @return Answer
      */
-    public function suggest(array $target, array $draft, array $custom, ?string $keyColumn, array $sample): array
-    {
+    public function suggest(
+        array $target,
+        array $draft,
+        array $custom,
+        ?string $keyColumn,
+        array $sample,
+        array $html = []
+    ): array {
         $entity = $target['entity'];
         $unavailable = $this->ai->unavailable();
         $ai = null === $unavailable ? ['available' => true, 'provider' => self::PROVIDER] : ['available' => false];
@@ -194,7 +202,7 @@ final class FieldMappingSuggester
         }
         array_push($answer['warnings'], ...$reply['warnings']);
 
-        return $this->answer($answer, $reply, $sent, $sample['format']);
+        return $this->answer($answer, $reply, $sent, $sample['format'], $html);
     }
 
     /**
@@ -227,13 +235,14 @@ final class FieldMappingSuggester
     /**
      * The validated reply as suggestions and template mappings.
      *
-     * @param  Answer    $answer The answer so far.
-     * @param  Reply     $reply  The validated reply.
-     * @param  Sent|null $sent   What was sent.
-     * @param  string    $format The source format.
+     * @param  Answer       $answer The answer so far.
+     * @param  Reply        $reply  The validated reply.
+     * @param  Sent|null    $sent   What was sent.
+     * @param  string       $format The source format.
+     * @param  list<string> $html   The keys whose values are HTML.
      * @return Answer
      */
-    private function answer(array $answer, array $reply, ?array $sent, string $format): array
+    private function answer(array $answer, array $reply, ?array $sent, string $format, array $html): array
     {
         $used = false;
         foreach ($reply['items'] as $item) {
@@ -247,8 +256,17 @@ final class FieldMappingSuggester
                 'origin' => 'ai',
             ];
             if (null !== $from && is_array($item['mapping'] ?? null)) {
-                $suggestion['mapping'] = (string) $item['mapping']['type'];
-                $answer['template']['fields'][$field] = self::reading($item['mapping'], $format);
+                $mapping = $item['mapping'];
+                $content = 'post_content' === $field || 'portableText' === ($mapping['type'] ?? null);
+                if ($content && in_array($from, $html, true)) {
+                    // As name matching does: the content of an HTML key is Portable Text from HTML.
+                    $mapping = array_merge(
+                        array_diff_key($mapping, ['format' => 1, 'images' => 1, 'imageErrors' => 1]),
+                        ['type' => 'portableText', 'format' => 'html', 'images' => 'import', 'imageErrors' => 'drop'],
+                    );
+                }
+                $suggestion['mapping'] = (string) $mapping['type'];
+                $answer['template']['fields'][$field] = self::reading($mapping, $format);
                 $used = true;
             }
             $answer['fields'][] = $suggestion;

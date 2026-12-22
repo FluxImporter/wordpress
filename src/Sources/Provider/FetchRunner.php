@@ -29,6 +29,9 @@ use Throwable;
  * `plugin/sources.ts:596-626`), moved into the staged store and saved as `lastFetch`; a failure is saved as
  * `lastError`, deletes the part file and leaves `lastFetch` as it was.
  *
+ * The whole fetch has 120 s, or the total a provider declares (`DeclaresLimits`, 120 to 270 s; connectors.md §6). A
+ * provider's step can read the previous fetch's staged file (`FetchStepInput::previousFile()`, connectors.md §4.2).
+ *
  * **Pins** (EmDash `withPin`, `plugin/sources.ts:777-815`). A provider's step may report config values to remember,
  * such as an SFTP host key from the first successful key exchange: `pin` on its result (`FetchStepResult::withPin()`)
  * or on the `ProviderError` it throws. They are saved in the same write as the step's result: after a `more` step too,
@@ -270,6 +273,7 @@ final class FetchRunner
             ($this->maxBytes)(),
             (float) $state['stepSeconds'],
             (float) $state['usedSeconds'],
+            totalSeconds: $provider instanceof DeclaresLimits ? $provider->totalSeconds() : FetchLimits::TOTAL_SECONDS,
             yieldSeconds: $yieldSeconds,
         );
         if ($limits->remainingSeconds() <= 0.0) {
@@ -289,6 +293,7 @@ final class FetchRunner
             $partPath,
             $limits,
             $this->now,
+            null === $previous ? null : $this->staged->path($previous->stagedId),
         );
         try {
             $result = $provider->fetchStep($input);

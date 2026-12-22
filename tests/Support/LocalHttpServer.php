@@ -118,6 +118,22 @@ final class LocalHttpServer
     }
 
     /**
+     * A server that answers each request with what it got: the method, the `Content-Type` and the body, one per line
+     * (`GuardedHttp`'s POSTs, Wave 3).
+     */
+    public static function echoing(): self
+    {
+        $server = self::start('');
+        file_put_contents(
+            $server->dir . '/router.php',
+            '<?php header("Content-Type: text/plain"); echo $_SERVER["REQUEST_METHOD"], "\n", '
+            . '$_SERVER["CONTENT_TYPE"] ?? "", "\n", file_get_contents("php://input"); return true;',
+        );
+
+        return $server;
+    }
+
+    /**
      * Serves `$body` from the next request on.
      */
     public function serve(string $body): void

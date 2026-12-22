@@ -305,7 +305,8 @@ function useSuggestions( extra ) {
 					named,
 					rows,
 					now.sample,
-					now.template.source?.format ?? 'csv'
+					now.template.source?.format ?? 'csv',
+					hints
 				)
 			);
 			if ( mine !== asking.current ) {

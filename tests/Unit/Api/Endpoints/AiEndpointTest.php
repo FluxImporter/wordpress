@@ -338,6 +338,36 @@ final class AiEndpointTest extends TestCase
         self::assertStringNotContainsString('Prefer SKU.', $this->sent());
     }
 
+    public function test_suggest_reads_the_html_keys_the_source_names_as_html(): void
+    {
+        // The source provider's `suggest.html` (connectors.md §2.8); a key the sample lacks is ignored.
+        $this->configure();
+        $item = static fn (string $field, string $from): array => [
+            'field' => $field, 'from' => $from, 'confidence' => 'high', 'rationale' => 'Fits.',
+            'dateFormat' => null, 'decimalComma' => null, 'portableTextFormat' => null,
+        ];
+        $this->ai->results = [FakeAiResult::json([
+            'key' => null,
+            'slug' => null,
+            'fields' => [$item('post_content', 'name')],
+        ])];
+
+        $data = $this->endpoint()->suggestMappings($this->post($this->suggestBody([
+            'html' => ['name', 'absent', 5],
+        ])))->get_data()['data'];
+
+        self::assertEquals(
+            (object) ['post_content' => [
+                'type' => 'portableText',
+                'from' => 'name',
+                'format' => 'html',
+                'images' => 'import',
+                'imageErrors' => 'drop',
+            ]],
+            $data['template']['fields'],
+        );
+    }
+
     public function test_suggest_never_sends_a_custom_target_an_import_may_not_write(): void
     {
         $this->configure();

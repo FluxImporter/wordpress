@@ -18,6 +18,8 @@ use Closure;
  * - `partPath`: the file this fetch writes to. It holds what earlier steps wrote; a provider appends to it, or empties
  *   it to start again. Only the runner moves it into the staged store, and only once the provider says it is complete.
  * - `now`: the clock, in seconds.
+ * - `previousFile()`: the absolute path of `previous`'s staged file, or null (connectors.md §4.2). Providers only read
+ *   it: Notion reuses the content of unchanged pages from it.
  */
 final class FetchStepInput
 {
@@ -26,6 +28,7 @@ final class FetchStepInput
      * @param array<string, string>     $secrets
      * @param array<string, mixed>|null $cursor
      * @param Closure(): float          $now
+     * @param string|null               $previousPath `previous`'s staged file, when it has one.
      */
     public function __construct(
         public readonly array $config,
@@ -35,8 +38,23 @@ final class FetchStepInput
         public readonly ?array $cursor,
         public readonly string $partPath,
         public readonly FetchLimits $limits,
-        public readonly Closure $now
+        public readonly Closure $now,
+        private readonly ?string $previousPath = null
     ) {
+    }
+
+    /**
+     * The absolute path of `previous->stagedId`'s staged file, read-only; null without `previous` (so always with
+     * `force`) or when the file is gone.
+     */
+    public function previousFile(): ?string
+    {
+        if (null === $this->previous || null === $this->previousPath) {
+            return null;
+        }
+        clearstatcache(true, $this->previousPath);
+
+        return is_file($this->previousPath) ? $this->previousPath : null;
     }
 
     public function now(): float

@@ -8,7 +8,8 @@ use Closure;
 use FluxImporter\Security\ResolvedUrl;
 
 /**
- * One HTTP GET to an address the guard pinned, with no redirect followed (spec U10, U12).
+ * One HTTP GET to an address the guard pinned, with no redirect followed (spec U10, U12). An add-on may implement it
+ * (a test double, a site's own transport), so it keeps this one method; `RequestTransport` adds a method and body.
  */
 interface HttpTransport
 {

@@ -21,12 +21,16 @@ use InvalidArgumentException;
  *   `boolean`.
  * - Names are unique, 1-64 characters (a letter, then letters, digits, `_` or `-`, as a secret's name in
  *   `config.credentials`), and never `credentials`, which the dialog writes itself.
- * - A `choice` field (connectors.md §2.8) takes `choices`: `route`, the REST route (`namespace/vN/path`) the dialog
- *   POSTs the picker request to; `after`, the other fields that need a value first, each a name or a non-empty list of
- *   names any one of which will do (a stored secret counts); `valueType`, `text` (the default)
- *   or `number`, the type its value and `default` have.
+ * - A `choice` field (connectors.md §2.8) takes `choices` with exactly one of `route`, the REST route
+ *   (`namespace/vN/path`) the dialog POSTs the picker request to, and `options`, a fixed list of 1 to 50
+ *   `{value, label}` items (Wave 3: GraphQL's paging, S3's addressing); `after`, the other fields that need a value
+ *   first, each a name or a non-empty list of names any one of which will do (a stored secret counts); `valueType`,
+ *   `text` (the default) or `number`, the type its value, its options' values and `default` have; and `allowOther`
+ *   (Wave 3, default false), which lets the admin type a value the list lacks ("Other…").
  * - The form's `format` is the format the provider's output always has, which the wizard proposes first; `suggest`
- *   holds the suggester's hints: `key`, the import key, and `referenceMatch`, how a suggested reference matches.
+ *   holds the suggester's hints: `key`, the import key, `referenceMatch`, how a suggested reference matches, and
+ *   `html` (Wave 3), the keys whose values are HTML, which the suggester maps to content as HTML with its images
+ *   imported.
  */
 final class ProviderForm
 {
@@ -55,11 +59,14 @@ final class ProviderForm
 
     public const REFERENCE_MATCHES = ['id', 'slug', 'key'];
 
+    /** The most items a static choice lists (connectors.md §2.8, Wave 3). */
+    public const OPTIONS_MAX = 50;
+
     /**
      * The form as `sources/kinds` lists it.
      *
      * @return array{label: string, notice?: string, fields: list<array<string, mixed>>, format?: string,
-     *     suggest?: array{key?: string, referenceMatch?: string}}
+     *     suggest?: array{key?: string, referenceMatch?: string, html?: list<string>}}
      * @throws InvalidArgumentException Saying what is wrong with it.
      */
     public static function of(mixed $form): array
@@ -145,7 +152,7 @@ final class ProviderForm
     }
 
     /**
-     * @return array{key?: string, referenceMatch?: string}
+     * @return array{key?: string, referenceMatch?: string, html?: list<string>}
      * @throws InvalidArgumentException Saying what is wrong with the hints.
      */
     private static function suggest(mixed $suggest): array
@@ -164,34 +171,57 @@ final class ProviderForm
             }
             $out['referenceMatch'] = $match;
         }
+        if (array_key_exists('html', $suggest)) {
+            $html = $suggest['html'];
+            $refused = sprintf(
+                'the form\'s suggest.html must be a list of keys, each text of 1 to %d characters',
+                self::TEXT_MAX,
+            );
+            if (! is_array($html) || ! array_is_list($html)) {
+                throw new InvalidArgumentException($refused);
+            }
+            $keys = [];
+            foreach ($html as $key) {
+                if (
+                    ! is_string($key) || '' === $key || ! mb_check_encoding($key, 'UTF-8')
+                    || mb_strlen($key) > self::TEXT_MAX
+                ) {
+                    throw new InvalidArgumentException($refused);
+                }
+                if (! in_array($key, $keys, true)) {
+                    $keys[] = $key;
+                }
+            }
+            if ([] !== $keys) {
+                $out['html'] = $keys;
+            }
+        }
 
         return $out;
     }
 
     /**
-     * @return array{route: string, after?: list<string|list<string>>, valueType?: string}
+     * @return array{route?: string, options?: list<array{value: string|int, label: string}>,
+     *     after?: list<string|list<string>>, valueType?: string, allowOther?: bool}
      * @throws InvalidArgumentException Saying what is wrong with the choices.
      */
     private static function choices(mixed $choices, string $where): array
     {
         if (! is_array($choices) || array_is_list($choices)) {
-            throw new InvalidArgumentException($where . '\'s choices must be an object with a route');
+            throw new InvalidArgumentException($where . '\'s choices must be an object with a route or options');
         }
-        $route = $choices['route'] ?? null;
-        if (! is_string($route) || strlen($route) > self::ROUTE_MAX || 1 !== preg_match(self::ROUTE, $route)) {
-            throw new InvalidArgumentException(sprintf(
-                '%s\'s choices.route must be a REST route of at most %d characters, as in '
-                    . '"flux-importer-pro/v1/airtable/bases"',
-                $where,
-                self::ROUTE_MAX,
-            ));
+        if (array_key_exists('valueType', $choices) && ! in_array($choices['valueType'], ['text', 'number'], true)) {
+            throw new InvalidArgumentException($where . '\'s choices.valueType must be text or number');
         }
-        if (in_array(strstr($route, '/', true), self::ROUTE_RESERVED, true)) {
-            throw new InvalidArgumentException(
-                $where . '\'s choices.route must be the provider\'s own, not in the "wp" or "flux-importer" namespace',
-            );
+        $number = 'number' === ($choices['valueType'] ?? 'text');
+        if (array_key_exists('options', $choices)) {
+            if (array_key_exists('route', $choices)) {
+                throw new InvalidArgumentException($where . '\'s choices must have exactly one of route and options');
+            }
+            $out = ['options' => self::options($choices['options'], $number, $where)];
+        } else {
+            $out = ['route' => self::route($choices['route'] ?? null, $where)];
         }
-        $out = ['route' => $route];
         if (array_key_exists('after', $choices)) {
             $after = $choices['after'];
             $refused = $where . '\'s choices.after must be a list of field names and non-empty lists of field names';
@@ -210,10 +240,81 @@ final class ProviderForm
             $out['after'] = array_values($entries);
         }
         if (array_key_exists('valueType', $choices)) {
-            if (! in_array($choices['valueType'], ['text', 'number'], true)) {
-                throw new InvalidArgumentException($where . '\'s choices.valueType must be text or number');
+            $out['valueType'] = (string) $choices['valueType'];
+        }
+        if (array_key_exists('allowOther', $choices)) {
+            if (! is_bool($choices['allowOther'])) {
+                throw new InvalidArgumentException($where . '\'s choices.allowOther must be true or false');
             }
-            $out['valueType'] = $choices['valueType'];
+            $out['allowOther'] = $choices['allowOther'];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @throws InvalidArgumentException When it isn't the provider's own REST route.
+     */
+    private static function route(mixed $route, string $where): string
+    {
+        if (! is_string($route) || strlen($route) > self::ROUTE_MAX || 1 !== preg_match(self::ROUTE, $route)) {
+            throw new InvalidArgumentException(sprintf(
+                '%s\'s choices.route must be a REST route of at most %d characters, as in '
+                    . '"flux-importer-pro/v1/airtable/bases"',
+                $where,
+                self::ROUTE_MAX,
+            ));
+        }
+        if (in_array(strstr($route, '/', true), self::ROUTE_RESERVED, true)) {
+            throw new InvalidArgumentException(
+                $where . '\'s choices.route must be the provider\'s own, not in the "wp" or "flux-importer" namespace',
+            );
+        }
+
+        return $route;
+    }
+
+    /**
+     * A static choice's items: 1 to 50 `{value, label}`, each value of the choice's type and given once; other keys
+     * are left out.
+     *
+     * @return list<array{value: string|int, label: string}>
+     * @throws InvalidArgumentException Saying what is wrong with them.
+     */
+    private static function options(mixed $options, bool $number, string $where): array
+    {
+        if (
+            ! is_array($options) || ! array_is_list($options) || [] === $options
+            || count($options) > self::OPTIONS_MAX
+        ) {
+            throw new InvalidArgumentException(sprintf(
+                '%s\'s choices.options must be a list of 1 to %d items, each {value, label}',
+                $where,
+                self::OPTIONS_MAX,
+            ));
+        }
+        $out = [];
+        $seen = [];
+        foreach ($options as $i => $option) {
+            $at = sprintf('%s\'s option %d', $where, $i + 1);
+            if (! is_array($option) || array_is_list($option)) {
+                throw new InvalidArgumentException($at . ' must be an object with value and label');
+            }
+            $value = $option['value'] ?? null;
+            $fits = $number
+                ? is_int($value)
+                // No NUL: the select's "Other…" is a value starting with one.
+                : is_string($value) && mb_check_encoding($value, 'UTF-8') && mb_strlen($value) <= self::TEXT_MAX
+                    && ! str_contains($value, "\0");
+            if (! $fits) {
+                throw new InvalidArgumentException($at . '\'s value must be ' . ($number ? 'a whole number' : 'text'));
+            }
+            $label = self::text($option, 'label', self::TEXT_MAX, $at);
+            if (isset($seen[(string) $value])) {
+                throw new InvalidArgumentException(sprintf('%s: the value "%s" is given twice', $where, $value));
+            }
+            $seen[(string) $value] = true;
+            $out[] = ['value' => $value, 'label' => $label];
         }
 
         return $out;

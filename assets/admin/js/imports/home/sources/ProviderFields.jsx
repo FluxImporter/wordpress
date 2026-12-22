@@ -19,7 +19,8 @@ import { credentialsOf } from './display.js';
  *
  * A choice field (`connectors.md` §2.8) is a select whose items its picker route answers, asked
  * once each `after` entry has a value: a field, or any one of a list of fields (a typed or saved
- * secret counts).
+ * secret counts), or a fixed list (`options`). With `allowOther` it also takes a value typed in
+ * place of the list's.
  *
  * Values while the form is edited: `{ fields, secrets, cleared }`. `fields` holds each non-secret
  * field as text (text, textarea, number and choice fields) or true and false (a boolean);
@@ -428,12 +429,20 @@ function joined( labels, any ) {
 /** How long typing pauses before a picker route is asked, in milliseconds. */
 const PICK_DELAY = 300;
 
+/** The select's value for "Other…" (`allowOther`): no item's value, which is text a form gives. */
+const OTHER = '\u0000other';
+
 /**
  * A choice field: a select of the items its route answers, asked once its `after` fields have
  * values (it names the ones it waits for) and again once its request stops changing for
- * `PICK_DELAY`. A request superseded is aborted. A saved value the route no longer lists stays,
- * marked "(not found)"; an item whose value is "" (Airtable's "All records") stands for an empty
- * value, in place of the placeholder. The route's error shows under the select with Try again.
+ * `PICK_DELAY`, or of its fixed `options`, which no route is asked for. A request superseded is
+ * aborted. A saved value the route no longer lists stays, marked "(not found)"; an item whose
+ * value is "" (Airtable's "All records") stands for an empty value, in place of the placeholder.
+ * The route's error shows under the select with Try again.
+ *
+ * With `allowOther` (Wave 3: S3's bucket, which many keys can't list, and Notion's data source,
+ * whose ID can be pasted) the select ends with "Other…", which opens a text box for a value the
+ * list lacks. A saved value the list lacks shows in that box as typed, never as "(not found)".
  *
  * @param {Object}   props
  * @param {Object}   props.form     The form.
@@ -471,11 +480,18 @@ function ChoiceField( {
 				pickerRequest( form, f, values, stored )
 		  ) }`
 		: '';
-	const [ answer, setAnswer ] = useState( { status: 'idle' } );
-	const route = f.choices?.route;
+	const [ fetched, setAnswer ] = useState( { status: 'idle' } );
+	const [ otherChosen, setOtherChosen ] = useState( false );
+	const fixed = Array.isArray( f.choices?.options )
+		? f.choices.options
+		: null;
+	const route = null === fixed ? f.choices?.route : undefined;
+	const allowOther = true === f.choices?.allowOther;
+	// A fixed list is never asked for: it is there at once.
+	const answer = null === fixed ? fetched : { status: 'ready', items: fixed };
 
 	useEffect( () => {
-		if ( '' === key ) {
+		if ( '' === key || undefined === route ) {
 			setAnswer( { status: 'idle' } );
 			return undefined;
 		}
@@ -519,7 +535,8 @@ function ChoiceField( {
 	const options = [];
 	for ( const item of items ) {
 		const v = String( item.value );
-		if ( ! options.some( ( o ) => o.value === v ) ) {
+		// "Other…" owns its value: an item with it would open the text box.
+		if ( OTHER !== v && ! options.some( ( o ) => o.value === v ) ) {
 			options.push( { value: v, label: item.label } );
 		}
 	}
@@ -533,7 +550,13 @@ function ChoiceField( {
 					: __( 'Choose…', 'flux-importer' ),
 		} );
 	}
-	if ( '' !== value && ! options.some( ( o ) => o.value === value ) ) {
+	const listed = options.some( ( o ) => o.value === value );
+	// Typed in the box: "Other…" chosen, or a value the list lacks once it isn't loading.
+	const other =
+		allowOther &&
+		( otherChosen ||
+			( '' !== value && ! listed && 'loading' !== answer.status ) );
+	if ( '' !== value && ! listed && ! other ) {
 		options.push( {
 			value,
 			label:
@@ -544,6 +567,12 @@ function ChoiceField( {
 							value
 					  )
 					: value,
+		} );
+	}
+	if ( allowOther ) {
+		options.push( {
+			value: OTHER,
+			label: __( 'Other…', 'flux-importer' ),
 		} );
 	}
 	const problem = 'error' === answer.status ? answer.message : error;
@@ -574,7 +603,8 @@ function ChoiceField( {
 		const empty =
 			'ready' === answer.status &&
 			0 === items.length &&
-			undefined === answer.notice;
+			undefined === answer.notice &&
+			! allowOther;
 		lines = [
 			answer.notice ??
 				( empty
@@ -609,12 +639,36 @@ function ChoiceField( {
 				__next40pxDefaultSize
 				label={ label }
 				help={ help }
-				value={ value }
+				value={ other ? OTHER : value }
 				options={ options }
 				disabled={ ! ready || 'loading' === answer.status }
 				aria-invalid={ problem ? true : undefined }
-				onChange={ onChoose }
+				onChange={ ( v ) => {
+					if ( OTHER === v ) {
+						setOtherChosen( true );
+						return;
+					}
+					setOtherChosen( false );
+					onChoose( v );
+				} }
 			/>
+			{ other ? (
+				<TextControl
+					__nextHasNoMarginBottom
+					hideLabelFromVision
+					label={ sprintf(
+						/* translators: %s: a field's label. */
+						__( '%s: other value', 'flux-importer' ),
+						f.label
+					) }
+					autoComplete="off"
+					spellCheck={ false }
+					{ ...( isNumber( f ) ? { inputMode: 'numeric' } : {} ) }
+					disabled={ ! ready }
+					value={ value }
+					onChange={ onChoose }
+				/>
+			) : null }
 			{ 'error' === answer.status ? (
 				<p className="flux-imports-field__row">
 					<Button

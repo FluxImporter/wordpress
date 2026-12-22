@@ -4,8 +4,17 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Sources\Provider;
 
+use Closure;
+use FluxImporter\Security\UrlGuard;
+use FluxImporter\Sources\Provider\DeclaresLimits;
 use FluxImporter\Sources\Provider\FetchRunner;
+use FluxImporter\Sources\Provider\FetchStepInput;
+use FluxImporter\Sources\Provider\FetchStepResult;
+use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Sources\Provider\ProviderRegistry;
+use FluxImporter\Sources\Provider\SourceProviderInterface;
+use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Tests\Support\FakeFile;
 use FluxImporter\Tests\Support\FakeResponse;
 use FluxImporter\Tests\Support\SourcesHarness;
@@ -357,5 +366,192 @@ final class FetchRunnerTest extends TestCase
         self::assertTrue($outcome->done, 'stopping it at 25 s would only fail it');
         self::assertTrue($outcome->changed);
         self::assertEqualsWithDelta($start + 40.0, $this->h->clock->now, 1.5);
+    }
+
+    public function test_previous_file_is_the_staged_file_s_path_and_null_without_previous(): void
+    {
+        // Notion reuses unchanged pages' content from its last output (connectors.md §4.2).
+        $seen = [];
+        $body = "{\"_id\":\"a\"}\n";
+        $provider = self::provider('fake', static function (FetchStepInput $in) use (&$seen, &$body): FetchStepResult {
+            $path = $in->previousFile();
+            $seen[] = [$path, null === $path ? null : file_get_contents($path)];
+            return self::staging($in, $body);
+        });
+        $id = $this->connectorSource('fake');
+        $runner = $this->runnerWith([$provider]);
+
+        $first = $runner->run($id);
+        self::assertSame([null, null], $seen[0], 'no previous fetch');
+
+        $firstPath = $this->h->staged->path((string) $first->fetch?->stagedId);
+        self::assertNotNull($firstPath);
+        $body = "{\"_id\":\"b\"}\n";
+        $runner->run($id);
+        self::assertSame([$firstPath, "{\"_id\":\"a\"}\n"], $seen[1]);
+
+        $runner->run($id, true);
+        self::assertSame([null, null], $seen[2], 'never with force');
+
+        $last = (string) $this->h->row($id)['lastFetch']?->stagedId;
+        unlink((string) $this->h->staged->path($last));
+        $runner->run($id);
+        self::assertSame([null, null], $seen[3], 'not when the file is gone');
+    }
+
+    public function test_a_provider_s_total_seconds_sets_the_limit_and_271_is_refused(): void
+    {
+        // Each step takes 20 s and asks for more until its eighth: 160 s in all, past the default 120 s.
+        $clock = $this->h->clock;
+        $slow = static function (array &$limits) use ($clock): Closure {
+            return static function (FetchStepInput $in) use (&$limits, $clock): FetchStepResult {
+                $limits[] = [$in->limits->totalSeconds, $in->limits->remainingSeconds()];
+                $clock->advance(20.0);
+                $step = (int) ($in->cursor['step'] ?? 0) + 1;
+                return 8 === $step ? self::staging($in, "done\n") : FetchStepResult::more(['step' => $step]);
+            };
+        };
+        $notionLimits = [];
+        $notion = self::provider('notion', $slow($notionLimits), 240);
+        $plainLimits = [];
+        $plain = self::provider('plain', $slow($plainLimits));
+        $tooLong = self::provider('too-long', $slow($plainLimits), 271);
+        $tooShort = self::provider('too-short', $slow($plainLimits), 119);
+        $GLOBALS['wp_test_calls']['_doing_it_wrong'] = [];
+        $runner = $this->runnerWith([$notion, $plain, $tooLong, $tooShort]);
+
+        $outcome = $runner->run($this->connectorSource('notion'));
+        self::assertTrue($outcome->changed);
+        self::assertSame(8, $outcome->step);
+        self::assertSame([240, 240.0], $notionLimits[0]);
+        self::assertSame([240, 100.0], $notionLimits[7]);
+
+        try {
+            $runner->run($this->connectorSource('plain'));
+            self::fail('A provider without a declared total stops at 120 s');
+        } catch (ProviderError $e) {
+            self::assertSame('FETCH_FAILED', $e->errorCode);
+            self::assertStringContainsString('120 s', $e->getMessage());
+        }
+        self::assertSame(120, $plainLimits[0][0]);
+
+        // Refused when it registers, so its sources can't fetch (connectors.md §6).
+        foreach (['too-long', 'too-short'] as $kind) {
+            try {
+                $runner->run($this->connectorSource($kind));
+                self::fail($kind . ' should not be registered');
+            } catch (ProviderError $e) {
+                self::assertSame('PROVIDER_MISSING', $e->errorCode);
+            }
+        }
+        $wrong = array_column($GLOBALS['wp_test_calls']['_doing_it_wrong'], 'message');
+        self::assertSame([
+            'The source provider kind &quot;too-long&quot; declares a total of 271 s; it must be from 120 to 270 s',
+            'The source provider kind &quot;too-short&quot; declares a total of 119 s; it must be from 120 to 270 s',
+        ], $wrong);
+    }
+
+    /**
+     * A provider of another kind whose steps run `$step`, declaring `$totalSeconds` when given (`DeclaresLimits`).
+     *
+     * @param Closure(FetchStepInput): FetchStepResult $step
+     */
+    private static function provider(string $kind, Closure $step, ?int $totalSeconds = null): SourceProviderInterface
+    {
+        if (null === $totalSeconds) {
+            return new class ($kind, $step) implements SourceProviderInterface {
+                public function __construct(private readonly string $kind, private readonly Closure $step)
+                {
+                }
+
+                public function kind(): string
+                {
+                    return $this->kind;
+                }
+
+                public function parseConfig(array $config): array
+                {
+                    return $config;
+                }
+
+                public function fetchStep(FetchStepInput $in): FetchStepResult
+                {
+                    return ($this->step)($in);
+                }
+            };
+        }
+
+        return new class ($kind, $step, $totalSeconds) implements SourceProviderInterface, DeclaresLimits {
+            public function __construct(
+                private readonly string $kind,
+                private readonly Closure $step,
+                private readonly int $totalSeconds
+            ) {
+            }
+
+            public function kind(): string
+            {
+                return $this->kind;
+            }
+
+            public function parseConfig(array $config): array
+            {
+                return $config;
+            }
+
+            public function fetchStep(FetchStepInput $in): FetchStepResult
+            {
+                return ($this->step)($in);
+            }
+
+            public function totalSeconds(): int
+            {
+                return $this->totalSeconds;
+            }
+        };
+    }
+
+    /**
+     * Writes `$body` as the whole output and says it changed.
+     */
+    private static function staging(FetchStepInput $in, string $body): FetchStepResult
+    {
+        file_put_contents($in->partPath, $body);
+
+        return FetchStepResult::changed(new LastFetch(
+            LastFetch::iso($in->now()),
+            200,
+            null,
+            null,
+            hash('sha256', $body),
+            strlen($body),
+            '',
+        ));
+    }
+
+    private function connectorSource(string $kind): string
+    {
+        $row = $this->h->sources->create(['name' => 'Connector ' . $kind, 'kind' => $kind, 'config' => ['x' => '1']]);
+        self::assertIsArray($row);
+
+        return (string) $row['id'];
+    }
+
+    /**
+     * A runner over the harness with `$providers` registered.
+     *
+     * @param list<SourceProviderInterface> $providers
+     */
+    private function runnerWith(array $providers): FetchRunner
+    {
+        return new FetchRunner(
+            $this->h->sources,
+            new ProviderRegistry(new UrlProvider(new UrlGuard(false), $this->h->server), $providers),
+            $this->h->credentials,
+            $this->h->staged,
+            $this->h->clock->reader(),
+            static fn (): float => 20.0,
+            static fn (): int => 1_000_000,
+        );
     }
 }
