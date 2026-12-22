@@ -27,6 +27,7 @@ const ORIGINS = () => ( {
 	name: __( 'Name', 'flux-importer' ),
 	ai: __( 'AI', 'flux-importer' ),
 	template: __( 'Template', 'flux-importer' ),
+	preset: __( 'Preset', 'flux-importer' ),
 } );
 
 /**

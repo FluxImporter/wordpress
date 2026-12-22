@@ -1,0 +1,631 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\Unit\Template;
+
+use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Sources\Readers\ReaderFactory;
+use FluxImporter\Template\MapContext;
+use FluxImporter\Template\MappedRecord;
+use FluxImporter\Template\Presets;
+use FluxImporter\Template\SiteInterface;
+use FluxImporter\Template\Template;
+use FluxImporter\Template\TemplateEngine;
+use FluxImporter\Template\TemplateValidator;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The preset mechanism (Wave 1 design appendix §2, `docs/shared/presets/README.md`): a preset file's problems, the
+ * variant a staged feed matches, and the template a preset gives on a post type. The shipped presets and the sample
+ * feeds are the pinned shared copies (`tests/Fixtures/shared-presets/`, `tests/Fixtures/shared/presets/`).
+ */
+final class PresetsTest extends TestCase
+{
+    private const PRESETS = __DIR__ . '/../../Fixtures/shared-presets/';
+
+    private const FEEDS = __DIR__ . '/../../Fixtures/shared/presets/';
+
+    /** The clock the feeds are read at: after every date in them, so none is in the future. */
+    private const NOW = '2026-12-01T00:00:00Z';
+
+    protected function setUp(): void
+    {
+        $GLOBALS['wp_test_calls'] = [];
+    }
+
+    protected function tearDown(): void
+    {
+        unset($GLOBALS['wp_test_filters'][Presets::FILTER]);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function shippedPresets(): array
+    {
+        $rows = [];
+        foreach ((array) glob(self::PRESETS . '*.json') as $file) {
+            $rows[basename((string) $file, '.json')] = [(string) $file];
+        }
+
+        return $rows;
+    }
+
+    public function test_both_shipped_presets_are_pinned(): void
+    {
+        self::assertSame(['google-merchant', 'rss'], array_keys(self::shippedPresets()));
+    }
+
+    #[DataProvider('shippedPresets')]
+    public function test_a_shipped_preset_has_no_problems(string $file): void
+    {
+        $preset = self::preset(basename($file, '.json'));
+
+        self::assertSame([], Presets::problems($preset));
+        self::assertSame(basename($file, '.json'), $preset['id']);
+    }
+
+    public function test_a_preset_decoded_with_assoc_arrays_has_no_problems(): void
+    {
+        // Pro loads its files with json_decode(…, true): empty objects are empty arrays there.
+        $preset = json_decode((string) file_get_contents(self::PRESETS . 'rss.json'), true);
+
+        self::assertSame([], Presets::problems($preset));
+    }
+
+    /**
+     * @return array<string, array{0: callable(array<string, mixed>): array<string, mixed>, 1: string}>
+     */
+    public static function brokenPresets(): array
+    {
+        return [
+            'not an object' => [static fn (array $p): array => ['rss'], '(root): A preset is an object'],
+            'wrong format' => [
+                static fn (array $p): array => ['format' => 'fluximporter.template'] + $p,
+                'format: Expected "fluximporter.preset"',
+            ],
+            'wrong format version' => [
+                static fn (array $p): array => ['formatVersion' => 2] + $p,
+                'formatVersion: Expected 1',
+            ],
+            'bad id' => [static fn (array $p): array => ['id' => 'RSS feed'] + $p, 'id: Use 1 to 64 characters of a-z, 0-9 and -'],
+            'empty label' => [static fn (array $p): array => ['label' => ''] + $p, 'label: Use 1 to 100 characters'],
+            'long description' => [
+                static fn (array $p): array => ['description' => str_repeat('a', 301)] + $p,
+                'description: Use 1 to 300 characters',
+            ],
+            'unknown key' => [static fn (array $p): array => $p + ['icon' => 'rss'], 'icon: Unknown key'],
+            'no variants' => [static fn (array $p): array => ['variants' => []] + $p, 'variants: Give 1 to 8 variants'],
+            'nine variants' => [
+                static fn (array $p): array => ['variants' => array_map(
+                    static fn (int $i): array => ['id' => 'v' . $i] + $p['variants'][0],
+                    range(1, 9),
+                )] + $p,
+                'variants: Give 1 to 8 variants',
+            ],
+            'repeated variant id' => [
+                static fn (array $p): array => ['variants' => [$p['variants'][0], $p['variants'][0]]] + $p,
+                'variants[1].id: "rss2" is given twice',
+            ],
+            'requires not paths' => [
+                static fn (array $p): array => self::withVariant($p, ['requires' => ['', 3]]),
+                'variants[0].requires: Give paths as text',
+            ],
+            'template sets collection' => [
+                static fn (array $p): array => self::withTemplate($p, ['collection' => 'posts']),
+                'variants[0].template.collection: A preset template takes no collection',
+            ],
+            'template sets target' => [
+                static fn (array $p): array => self::withTemplate($p, ['target' => ['entity' => 'post', 'postType' => 'post']]),
+                'variants[0].template.target: A preset template takes no target',
+            ],
+            'field not a role' => [
+                static fn (array $p): array => self::withTemplate($p, ['fields' => ['teaser' => ['type' => 'text', 'from' => 'description']]]),
+                'variants[0].template.fields.teaser: "teaser" is not a role in roles',
+            ],
+            'taxonomy not a taxonomy role' => [
+                static fn (array $p): array => self::withTemplate($p, ['taxonomies' => ['tags' => ['from' => 'category']]]),
+                'variants[0].template.taxonomies.tags: "tags" is not a taxonomy role in taxonomies',
+            ],
+            'invalid template' => [
+                static fn (array $p): array => self::withTemplate($p, ['fields' => ['title' => ['type' => 'text', 'expr' => 'title(']]]),
+                'variants[0].template.fields.title.expr: ',
+            ],
+            'bad role name' => [
+                static fn (array $p): array => ['roles' => ['Title' => $p['roles']['title']] + $p['roles']] + $p,
+                'roles.Title: A role is named like a field slug',
+            ],
+            'role without match' => [
+                static fn (array $p): array => self::withRole($p, 'title', ['match' => []]),
+                'roles.title.match: Give 1 to 12 names',
+            ],
+            'role with unknown key' => [
+                static fn (array $p): array => self::withRole($p, 'title', ['emdash' => 'title']),
+                'roles.title.emdash: Unknown key',
+            ],
+            'role mapped to a core field it can not be' => [
+                static fn (array $p): array => self::withRole($p, 'title', ['wordpress' => 'post_name']),
+                'roles.title.wordpress: Map to post_title, post_content, post_excerpt, post_thumbnail or a meta:<key>',
+            ],
+            'role mapped to an ACF field' => [
+                static fn (array $p): array => self::withRole($p, 'title', ['wordpress' => 'acf:title']),
+                'roles.title.wordpress: Map to post_title, post_content, post_excerpt, post_thumbnail or a meta:<key>',
+            ],
+            'taxonomy role mapped to a bad taxonomy name' => [
+                static fn (array $p): array => ['taxonomies' => ['categories' => ['wordpress' => 'Post Tags'] + $p['taxonomies']['categories']]] + $p,
+                'taxonomies.categories.wordpress: Use 1 to 32 characters of a-z, 0-9, _ and -',
+            ],
+        ];
+    }
+
+    /**
+     * @param callable(array<string, mixed>): array<string, mixed> $break
+     */
+    #[DataProvider('brokenPresets')]
+    public function test_a_broken_preset_has_a_problem(callable $break, string $problem): void
+    {
+        $problems = Presets::problems($break(self::preset('rss')));
+
+        self::assertNotSame([], $problems);
+        self::assertStringStartsWith($problem, $problems[0], implode("\n", $problems));
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: ?string}>
+     */
+    public static function feedVariants(): array
+    {
+        return [
+            'rss2-basic' => ['rss2-basic', 'rss', 'rss2'],
+            'rss2-no-guid' => ['rss2-no-guid', 'rss', 'rss2'],
+            'rss2-dates' => ['rss2-dates', 'rss', 'rss2'],
+            'rss2-podcast' => ['rss2-podcast', 'rss', 'rss2'],
+            'rss1-rdf' => ['rss1-rdf', 'rss', 'rss1'],
+            'atom-basic' => ['atom-basic', 'rss', 'atom'],
+            'atom-xhtml' => ['atom-xhtml', 'rss', 'atom'],
+            'not-a-feed' => ['not-a-feed', 'rss', null],
+            'merchant-rss' => ['merchant-rss', 'google-merchant', 'rss2'],
+            'merchant-atom' => ['merchant-atom', 'google-merchant', 'atom'],
+            'merchant-prices' => ['merchant-prices', 'google-merchant', 'rss2'],
+            'an RSS feed is no Merchant feed' => ['rss2-basic', 'google-merchant', null],
+        ];
+    }
+
+    #[DataProvider('feedVariants')]
+    public function test_a_feed_matches_its_variant(string $feed, string $presetId, ?string $variant): void
+    {
+        $preset = self::preset($presetId);
+
+        $chosen = Presets::chooseVariant($preset, Presets::sample($preset, self::FEEDS . $feed . '.xml', new ReaderFactory()));
+
+        self::assertSame($variant, $chosen['id'] ?? null);
+    }
+
+    public function test_the_first_variant_that_reads_records_and_finds_its_required_paths_wins(): void
+    {
+        $preset = self::preset('google-merchant');
+        $records = ['rss2' => [['title' => 'No id']], 'atom' => [['title' => 'Also no id'], ['g:id' => 'A-1']]];
+
+        self::assertSame('atom', Presets::chooseVariant($preset, $records)['id'] ?? null);
+        self::assertNull(Presets::chooseVariant($preset, ['rss2' => [['g:id' => '  ']], 'atom' => []]));
+        self::assertSame('rss2', Presets::chooseVariant($preset, ['rss2' => [['g:id' => 'R-1']], 'atom' => [['g:id' => 'A-1']]])['id'] ?? null);
+    }
+
+    public function test_no_match_names_the_preset_and_its_variants(): void
+    {
+        self::assertSame(
+            'This feed doesn\'t look like RSS or Atom feed: none of RSS 2.0, RSS 1.0 (RDF) or Atom 1.0 found records',
+            Presets::noMatchMessage(self::preset('rss')),
+        );
+    }
+
+    public function test_merchant_prices_follow_the_contract(): void
+    {
+        $records = self::read('merchant-prices', 'google-merchant');
+
+        $prices = array_map(
+            static fn (MappedRecord $r): array => [
+                $r->key,
+                $r->fields['price'] ?? null,
+                $r->fields['currency'] ?? null,
+                array_column($r->errors, 'code', 'field'),
+            ],
+            $records,
+        );
+        self::assertSame([
+            ['P-1', 15, 'USD', []],
+            ['P-2', null, 'USD', ['price' => 'invalid_number']],
+            ['P-3', null, 'EUR', ['price' => 'invalid_number']],
+            ['P-4', 1299, 'EUR', []],
+            ['P-5', null, null, ['price' => 'invalid_number']],
+            ['P-6', null, null, []],
+            ['P-7', null, 'EUR', ['price' => 'invalid_number']],
+        ], $prices);
+    }
+
+    public function test_merchant_rss_reads_categories_availability_currency_and_gallery(): void
+    {
+        $flat = self::read('merchant-rss', 'google-merchant');
+        $nested = self::read('merchant-rss', 'google-merchant', ['product_categories' => true]);
+
+        self::assertSame([['Home > Lighting > Lamps']], $flat[0]->taxonomies['product_categories']);
+        self::assertSame([['Home', 'Lighting', 'Lamps']], $nested[0]->taxonomies['product_categories']);
+        self::assertSame(['in_stock', 'out_of_stock', 'preorder'], array_map(
+            static fn (MappedRecord $r): mixed => $r->fields['availability'],
+            $flat,
+        ));
+        self::assertSame('USD', $flat[2]->fields['currency']);
+        self::assertSame('Brass desk lamp, black shade', $flat[1]->fields['title']);
+        self::assertSame(
+            '<p><img src="https://shop.example.com/images/lamp-100-side.jpg"></p>'
+            . '<p><img src="https://shop.example.com/images/lamp-100.jpg?size=large&amp;q=%2280%22"></p>',
+            $flat[0]->fields['gallery'],
+        );
+        self::assertSame(10, substr_count((string) $flat[2]->fields['gallery'], '<img'));
+    }
+
+    public function test_rss_dates_follow_the_contract(): void
+    {
+        $records = self::read('rss2-dates', 'rss');
+
+        self::assertSame([
+            'gmt' => '2026-11-20T09:30:00.000Z',
+            'offset' => '2026-11-20T09:30:00.000Z',
+            'est' => '2026-11-20T09:30:00.000Z',
+            'one-digit-day' => '2026-11-06T09:30:00.000Z',
+            'no-weekday' => '2026-11-20T09:30:00.000Z',
+            'wrong-weekday' => '2026-11-20T09:30:00.000Z',
+            'two-digit-year' => '2026-11-20T09:30:00.000Z',
+            'not-a-date' => null,
+        ], array_combine(
+            array_map(static fn (MappedRecord $r): string => (string) $r->key, $records),
+            array_map(static fn (MappedRecord $r): ?string => $r->publishedAt, $records),
+        ));
+        self::assertSame([['field' => 'publishedAt', 'code' => 'invalid_date']], array_map(
+            static fn (array $e): array => ['field' => $e['field'], 'code' => $e['code']],
+            $records[7]->errors,
+        ));
+    }
+
+    public function test_rss2_basic_reads_guids_categories_and_images(): void
+    {
+        $records = self::read('rss2-basic', 'rss');
+
+        self::assertSame(
+            ['https://blog.example.com/?p=101', 'https://blog.example.com/workshop-news/', 'https://blog.example.com/a-short-note/'],
+            array_map(static fn (MappedRecord $r): ?string => $r->key, $records),
+        );
+        self::assertSame([['Guides'], ['Desk lamps']], $records[0]->taxonomies['categories']);
+        self::assertSame('https://blog.example.com/media/desk-lamp-cover.jpg', $records[0]->fields['image']['url']);
+        self::assertSame('https://blog.example.com/media/workshop.jpg', $records[1]->fields['image']['url']);
+        self::assertSame('https://blog.example.com/media/note-thumb.png', $records[2]->fields['image']['url']);
+        self::assertSame('Ada Lovelace', $records[0]->fields['author']);
+        self::assertSame('editor@example.com (The Editor)', $records[1]->fields['author']);
+    }
+
+    public function test_atom_xhtml_content_is_left_empty(): void
+    {
+        $records = self::read('atom-xhtml', 'rss');
+
+        self::assertNull($records[0]->fields['content']);
+        self::assertSame([], $records[0]->errors);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function expectedFeeds(): array
+    {
+        $rows = [];
+        foreach ((array) glob(self::FEEDS . '*.xml') as $file) {
+            $rows[basename((string) $file, '.xml')] = [basename((string) $file, '.xml')];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The generated `<feed>.expected.json` (EmDash's engine): the variant chosen, or PRESET_NO_MATCH, and each
+     * record's key, slug, publishedAt, role values and taxonomy terms, read through Template with no target.
+     */
+    #[DataProvider('expectedFeeds')]
+    public function test_a_feed_reads_as_its_expected_fixture(string $feed): void
+    {
+        $file = self::FEEDS . $feed . '.expected.json';
+        if (! is_file($file)) {
+            self::markTestSkipped($feed . '.expected.json is not in the pinned fixtures yet');
+        }
+        $expected = JsonValue::decode((string) file_get_contents($file));
+        self::assertIsArray($expected);
+        $presetId = (string) ($expected['preset'] ?? (str_starts_with($feed, 'merchant-') ? 'google-merchant' : 'rss'));
+        $preset = self::preset($presetId);
+        $variant = Presets::chooseVariant($preset, Presets::sample($preset, self::FEEDS . $feed . '.xml', new ReaderFactory()));
+        if (null === $variant) {
+            self::assertSame('PRESET_NO_MATCH', $expected['variant'] ?? $expected['error'] ?? null);
+            return;
+        }
+        self::assertSame($expected['variant'], $variant['id']);
+        $records = self::read($feed, $presetId);
+        $actual = array_map(static fn (MappedRecord $r): array => self::expectedShape($r), $records);
+        self::assertSame(JsonValue::encode($expected['records']), JsonValue::encode($actual));
+    }
+
+    public function test_maps_rss_roles_to_post_title_post_content_post_excerpt_and_post_thumbnail_on_a_post_type_with_thumbnails(): void
+    {
+        $preset = self::preset('rss');
+        $variant = $preset['variants'][0];
+
+        $applied = Presets::apply($preset, $variant, 'post', self::site(thumbnails: true, taxonomies: ['category', 'post_tag']));
+
+        $fields = $applied['template']['fields'];
+        self::assertSame(
+            ['post_title', 'meta:source_url', 'post_excerpt', 'post_content', 'meta:updated', 'post_thumbnail'],
+            array_keys($fields),
+        );
+        self::assertSame($variant['template']['fields']['title'], $fields['post_title']);
+        self::assertSame($variant['template']['fields']['content'], $fields['post_content']);
+        self::assertSame($variant['template']['fields']['summary'], $fields['post_excerpt']);
+        self::assertSame($variant['template']['fields']['image'], $fields['post_thumbnail']);
+        self::assertSame(['category' => $variant['template']['taxonomies']['categories']], $applied['template']['taxonomies']);
+        self::assertSame(['entity' => 'post', 'postType' => 'post'], $applied['template']['target']);
+        self::assertSame($variant['template']['source'], $applied['template']['source']);
+        self::assertSame($variant['template']['key'], $applied['template']['key']);
+        self::assertSame($variant['template']['slug'], $applied['template']['slug']);
+        self::assertSame($variant['template']['publishedAt'], $applied['template']['publishedAt']);
+        self::assertSame(['author', 'enclosure'], $applied['unmatched']);
+        self::assertSame([], array_map('strval', (new TemplateValidator(self::site(true, ['category'])))->validate($applied['template'])));
+    }
+
+    public function test_leaves_post_thumbnail_unmatched_on_a_post_type_without_thumbnail_support(): void
+    {
+        $preset = self::preset('rss');
+
+        $applied = Presets::apply($preset, $preset['variants'][0], 'page', self::site(thumbnails: false, taxonomies: []));
+
+        self::assertArrayNotHasKey('post_thumbnail', $applied['template']['fields']);
+        self::assertArrayNotHasKey('taxonomies', $applied['template']);
+        self::assertSame(['author', 'image', 'enclosure', 'categories'], $applied['unmatched']);
+        self::assertSame(['entity' => 'post', 'postType' => 'page'], $applied['template']['target']);
+    }
+
+    public function test_a_variant_s_missing_roles_are_neither_mapped_nor_unmatched(): void
+    {
+        $preset = self::preset('rss');
+        $rss1 = $preset['variants'][1];
+
+        $applied = Presets::apply($preset, $rss1, 'post', self::site(thumbnails: true, taxonomies: ['category']));
+
+        self::assertSame(['author'], $applied['unmatched']);
+        self::assertSame(['post_title', 'meta:source_url', 'post_excerpt', 'post_content', 'meta:updated'], array_keys($applied['template']['fields']));
+    }
+
+    public function test_merchant_roles_map_to_meta_and_leave_gallery_and_categories_unmatched(): void
+    {
+        $preset = self::preset('google-merchant');
+
+        $applied = Presets::apply($preset, $preset['variants'][0], 'post', self::site(thumbnails: true, taxonomies: ['category']));
+
+        self::assertSame([
+            'post_title', 'post_content', 'meta:link', 'post_thumbnail', 'meta:price', 'meta:currency', 'meta:sale_price',
+            'meta:availability', 'meta:brand', 'meta:gtin', 'meta:mpn', 'meta:condition', 'meta:product_type',
+            'meta:item_group_id',
+        ], array_keys($applied['template']['fields']));
+        self::assertSame(['gallery', 'product_categories'], $applied['unmatched']);
+        self::assertArrayNotHasKey('publishedAt', $applied['template']);
+        self::assertSame([], array_map('strval', (new TemplateValidator(self::site(true, ['category'])))->validate($applied['template'])));
+    }
+
+    public function test_never_sets_rules_missing(): void
+    {
+        $preset = self::withTemplate(self::preset('rss'), [
+            'rules' => ['mode' => 'upsert', 'missing' => ['action' => 'trash']],
+        ]);
+
+        $applied = Presets::apply($preset, $preset['variants'][0], 'post', self::site(thumbnails: true, taxonomies: []));
+
+        self::assertSame(['mode' => 'upsert'], $applied['template']['rules']);
+        foreach (['rss', 'google-merchant'] as $id) {
+            $shipped = self::preset($id);
+            foreach ($shipped['variants'] as $variant) {
+                $rules = Presets::apply($shipped, $variant, 'post', self::site(true, ['category']))['template']['rules'];
+                self::assertSame(['mode' => 'upsert'], $rules, $id . ' ' . $variant['id']);
+            }
+        }
+    }
+
+    public function test_the_filter_lists_valid_presets_and_leaves_out_broken_and_repeated_ones(): void
+    {
+        $require = static fn (): ?\WP_Error => null;
+        add_filter(Presets::FILTER, static fn (array $presets): array => [
+            ...$presets,
+            ['file' => self::preset('rss'), 'require' => $require],
+            ['file' => ['id' => 'broken'], 'require' => $require],
+            ['file' => self::preset('rss'), 'require' => $require],
+            ['file' => self::preset('google-merchant')],
+            'not an item',
+            ['file' => self::preset('google-merchant'), 'require' => $require],
+        ]);
+
+        $registered = Presets::registered();
+
+        self::assertSame(['rss', 'google-merchant'], array_keys($registered));
+        self::assertSame($require, $registered['rss']['require']);
+        $wrong = $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? [];
+        self::assertCount(4, $wrong);
+        self::assertSame([Presets::FILTER], array_values(array_unique(array_column($wrong, 'function_name'))));
+    }
+
+    public function test_no_listener_lists_no_presets(): void
+    {
+        self::assertSame([], Presets::registered());
+    }
+
+    /**
+     * A shipped preset as a template is read (`JsonValue::decodeTemplate`).
+     *
+     * @return array<string, mixed>
+     */
+    private static function preset(string $id): array
+    {
+        $preset = JsonValue::decodeTemplate((string) file_get_contents(self::PRESETS . $id . '.json'));
+        self::assertIsArray($preset);
+
+        return $preset;
+    }
+
+    /**
+     * The feed's records mapped by the variant it matches, with no target, at NOW. Portable Text is read as text:
+     * its conversion needs WordPress's kses, and the shared fixtures compare the source as `value-cases.json` does.
+     *
+     * @param  array<string, bool> $hierarchical
+     * @return list<MappedRecord>
+     */
+    private static function read(string $feed, string $presetId, array $hierarchical = []): array
+    {
+        $preset = self::preset($presetId);
+        $sample = Presets::sample($preset, self::FEEDS . $feed . '.xml', new ReaderFactory());
+        $variant = Presets::chooseVariant($preset, $sample);
+        self::assertNotNull($variant, $feed . ' matches no variant');
+        $template = json_decode(JsonValue::encode($variant['template']), true);
+        foreach ($template['fields'] as $role => $mapping) {
+            if ('portableText' === $mapping['type']) {
+                $template['fields'][$role] = array_intersect_key($mapping, ['from' => 1, 'expr' => 1]) + ['type' => 'text'];
+            }
+        }
+        $t = Template::fromValidated($template);
+        $engine = new TemplateEngine();
+        $context = new MapContext('UTC', (int) strtotime(self::NOW) * 1000, true, $hierarchical);
+        $records = [];
+        foreach ((new ReaderFactory())->for('xml')->records(self::FEEDS . $feed . '.xml', $template['source'], []) as $record) {
+            if ($record instanceof \FluxImporter\Sources\Readers\ReaderError) {
+                continue;
+            }
+            $records[] = $engine->map($t, $record, $context);
+        }
+
+        return $records;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function expectedShape(MappedRecord $r): array
+    {
+        $errors = array_column($r->errors, 'code', 'field');
+        $roles = [];
+        foreach ($r->fields as $role => $value) {
+            $roles[(string) $role] = is_array($value) && isset($value['url']) ? $value['url'] : $value;
+        }
+        foreach ($errors as $field => $code) {
+            if (! in_array($field, ['key', 'slug', 'publishedAt'], true) && ! str_starts_with((string) $field, 'taxonomies.')) {
+                $roles[(string) $field] = ['error' => $code];
+            }
+        }
+
+        return [
+            'key' => $r->key,
+            'slug' => $r->slug,
+            'publishedAt' => isset($errors['publishedAt']) ? ['error' => $errors['publishedAt']] : $r->publishedAt,
+            'roles' => $roles,
+            'taxonomies' => $r->taxonomies,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed> $preset
+     * @param  array<string, mixed> $patch
+     * @return array<string, mixed>
+     */
+    private static function withVariant(array $preset, array $patch): array
+    {
+        $preset['variants'][0] = $patch + $preset['variants'][0];
+
+        return $preset;
+    }
+
+    /**
+     * @param  array<string, mixed> $preset
+     * @param  array<string, mixed> $patch
+     * @return array<string, mixed>
+     */
+    private static function withTemplate(array $preset, array $patch): array
+    {
+        $preset['variants'][0]['template'] = $patch + $preset['variants'][0]['template'];
+
+        return $preset;
+    }
+
+    /**
+     * @param  array<string, mixed> $preset
+     * @param  array<string, mixed> $patch
+     * @return array<string, mixed>
+     */
+    private static function withRole(array $preset, string $role, array $patch): array
+    {
+        $preset['roles'][$role] = $patch + $preset['roles'][$role];
+
+        return $preset;
+    }
+
+    /**
+     * @param list<string> $taxonomies
+     */
+    private static function site(bool $thumbnails, array $taxonomies): SiteInterface
+    {
+        return new class ($thumbnails, $taxonomies) implements SiteInterface {
+            /**
+             * @param list<string> $taxonomies
+             */
+            public function __construct(private readonly bool $thumbnails, private readonly array $taxonomies)
+            {
+            }
+
+            public function postTypeExists(string $postType): bool
+            {
+                return true;
+            }
+
+            public function taxonomyExists(string $taxonomy): bool
+            {
+                return in_array($taxonomy, $this->taxonomies, true);
+            }
+
+            public function taxonomiesOf(string $postType): array
+            {
+                return $this->taxonomies;
+            }
+
+            public function isHierarchical(string $taxonomy): bool
+            {
+                return 'category' === $taxonomy;
+            }
+
+            public function acfActive(): bool
+            {
+                return false;
+            }
+
+            public function supportsThumbnails(string $postType): bool
+            {
+                return $this->thumbnails;
+            }
+
+            public function layout(string $pattern): ?array
+            {
+                return null;
+            }
+
+            public function timezone(): string
+            {
+                return 'UTC';
+            }
+
+            public function isCapabilityMeta(string $key): bool
+            {
+                return false;
+            }
+        };
+    }
+}

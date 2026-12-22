@@ -320,7 +320,16 @@ final class JobsApiTest extends TestCase
         $repository = Plugin::getInstance()->container()->get(TemplateRepository::class);
         $validator = new TemplateValidator($site);
         $schedules = Plugin::getInstance()->container()->get(ScheduleRepository::class);
-        $endpoint = new TemplatesEndpoint($repository, $validator, new TemplateFiles($repository, $schedules, $validator));
+        $container = Plugin::getInstance()->container();
+        $endpoint = new TemplatesEndpoint(
+            $repository,
+            $validator,
+            new TemplateFiles($repository, $schedules, $validator),
+            new \FluxImporter\Sources\Readers\ReaderFactory(),
+            $container->get(FileRepository::class),
+            $container->get(\FluxImporter\Storage\Repositories\SourceRepository::class),
+            $container->get(\FluxImporter\Sources\StagedFiles::class),
+        );
         $request = new WP_REST_Request('POST', '/flux-importer/v1/templates');
         $request->set_header('Content-Type', 'application/json');
         $request->set_body((string) wp_json_encode(['name' => 'Site check throws', 'template' => self::template()]));

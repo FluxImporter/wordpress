@@ -157,8 +157,8 @@ directory listing point at fluximporter.com/wordpress/):
   after an administrator sets it up.
 - [x] **No `Update URI` header, and no Pro code or licence calls** in the free plugin: `grep -ri "licen[cs]e\|update uri"`
   over `src/` and `fluximporter.php` finds only the GPL header. The free plugin offers extension points
-  (`flux_importer/source_providers`, `flux_importer/source_setups`) that Flux Importer Pro uses; it contains no Pro
-  code.
+  (`flux_importer/source_providers`, `flux_importer/source_setups`, `flux_importer/presets`) that Flux Importer Pro
+  uses; it contains no Pro code and no presets of its own, so without an add-on the wizard shows no preset group.
 - [x] **Upsells: only P19's line, and notices.** The one mention of Pro is the Sources tab's empty state, "FTP, FTPS,
   SFTP and SQL Server sources come with Flux Importer Pro.", linking to fluximporter.com/pricing, and it is hidden
   while a provider adds kinds. The plugin shows two admin notices, neither promotional, and both can be dismissed:

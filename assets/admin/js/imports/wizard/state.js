@@ -48,6 +48,12 @@ export const initialState = {
 	sampleAsk: 0,
 	/** The saved template the draft started from: `{ id, name, revision, template, needsRemap }`. */
 	base: null,
+	/**
+	 * The preset the draft starts from (design appendix §2.5): `{ id, label, variant, applied,
+	 * unmatched, problem }`, or null. Map applies it once (`applied`), when it opens with nothing
+	 * mapped; `unmatched` lists the roles it left without a field, `problem` why it couldn't apply.
+	 */
+	preset: null,
 	/** A needs-remap template's open questions: `{ fields: [{key, type, mapping}], answers }`. */
 	remap: null,
 	/** The job option `publish` (posts): false writes drafts. */
@@ -626,6 +632,7 @@ export function pagedFetchFor( state ) {
 
 /** Actions that leave the draft as it is; every other one discards the dry run. */
 const KEEPS_DRAFT = new Set( [
+	'presetRefused',
 	'sourceFetched',
 	'formatConfirmed',
 	'pagingRefused',
@@ -841,6 +848,8 @@ function apply( state, action ) {
 			return {
 				...state,
 				source: action.source,
+				// Other data: a preset chosen for the last data is chosen again for this one.
+				preset: null,
 				delimiter: action.delimiter ?? '',
 				template: { ...state.template, source: action.sourceBlock },
 				sample: null,
@@ -902,6 +911,7 @@ function apply( state, action ) {
 		case 'sampleRead':
 			return { ...state, sample: action.sample };
 		case 'templateLoaded': {
+			// A saved template replaces a preset chosen before it.
 			const { template, remap } = openRemap(
 				action.base.template,
 				action.base.needsRemap ? action.base.remap : null
@@ -919,6 +929,7 @@ function apply( state, action ) {
 					? withoutConfirm( state.source )
 					: state.source,
 				base: action.base,
+				preset: null,
 				template: {
 					...template,
 					// The data chosen on Source is read with the template's own settings.
@@ -935,6 +946,70 @@ function apply( state, action ) {
 				step: remap ? 'map' : state.step,
 			};
 		}
+		case 'presetChosen':
+			// A preset starts the draft afresh: its variant says how to read the data.
+			return {
+				...state,
+				source: state.source?.formatToConfirm
+					? withoutConfirm( state.source )
+					: state.source,
+				preset: {
+					id: action.preset.id,
+					label: action.preset.label,
+					variant: action.variant,
+					applied: false,
+					unmatched: [],
+					problem: null,
+				},
+				base: null,
+				remap: null,
+				template: {
+					version: 1,
+					source: action.sourceBlock,
+					target: state.template.target,
+					fields: {},
+				},
+				meta: {},
+				save: { kind: 'none', name: '' },
+				ownerText: null,
+				ownerTyped: false,
+				suggestion: { status: 'idle', by: '' },
+				sample: null,
+				sampleAsk: state.sampleAsk + 1,
+			};
+		case 'presetApplied': {
+			const template = {
+				...action.template,
+				// The data is read as Source reads it now.
+				source: state.template.source,
+			};
+			return {
+				...state,
+				template,
+				meta: Object.fromEntries(
+					mappedRows( template ).map( ( row ) => [
+						row,
+						{ origin: 'preset' },
+					] )
+				),
+				preset: {
+					...state.preset,
+					applied: true,
+					unmatched: action.unmatched ?? [],
+				},
+				suggestion: { status: 'done', by: 'preset' },
+			};
+		}
+		case 'presetRefused':
+			// Map goes on as it would without a preset: suggestions, then the admin's choices.
+			return {
+				...state,
+				preset: {
+					...state.preset,
+					applied: true,
+					problem: action.problem,
+				},
+			};
 		case 'targetChanged': {
 			const template = withTarget(
 				state.template,
@@ -1110,6 +1185,22 @@ function apply( state, action ) {
 		default:
 			return state;
 	}
+}
+
+/**
+ * Whether Map is to apply the chosen preset (design appendix §2.5): one is chosen and not yet
+ * applied, the draft maps nothing, and it imports posts. Suggestions wait while it does.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it is.
+ */
+export function presetPending( state ) {
+	return (
+		null !== state.preset &&
+		! state.preset.applied &&
+		'post' === state.template.target?.entity &&
+		0 === mappedRows( state.template ).length
+	);
 }
 
 /**
