@@ -40,6 +40,9 @@ final class TemplateValidator
 
     private const MAX_TAXONOMIES = 20;
 
+    /** At most this many child maps (template-format.md §13, EmDash's `MAX_CHILD_MAPS`). */
+    public const MAX_CHILD_MAPS = 2;
+
     private const XLSX_MAX_ROWS = 1048576;
 
     private const FORMATS = ['csv', 'json', 'jsonl', 'xml', 'xlsx'];
@@ -249,8 +252,37 @@ final class TemplateValidator
                 $this->site->timezone(),
             ));
         }
+        foreach (array_keys($t->children()) as $name) {
+            $problems = array_merge($problems, $this->checkChild($t->child($name), 'children.' . $name));
+        }
 
         return $problems;
+    }
+
+    /**
+     * A child map's problems on this site (template-format.md §13.6): its target present and registered, and its
+     * fields and parent link as `checkSite()` judges a template's fields, at the map's paths.
+     *
+     * @return list<Problem>
+     */
+    private function checkChild(Template $child, string $at): array
+    {
+        if (null === $child->target()) {
+            return [
+                new Problem($at . '.target', 'A child map needs a target on WordPress: a post type', 'target_required'),
+            ];
+        }
+        $parent = $child->parentField();
+        $out = [];
+        foreach ($this->checkSite($child) as $problem) {
+            $own = 'fields.' . $parent;
+            $path = null !== $parent && ($problem->path === $own || str_starts_with($problem->path, $own . '.'))
+                ? 'parent' . substr($problem->path, strlen($own))
+                : $problem->path;
+            $out[] = new Problem($at . '.' . $path, $problem->message, $problem->code);
+        }
+
+        return $out;
     }
 
     /**
@@ -450,6 +482,7 @@ final class TemplateValidator
                 'tz' => fn (mixed $x, string $q) => $this->timezone($x, $q),
             ]),
             'rules' => fn (mixed $v, string $p) => $this->rules($v, $p),
+            'children' => fn (mixed $v, string $p) => $this->children($v, $p),
         ];
         $this->shape($t, '', $shape, ['version', 'key', 'fields']);
     }
@@ -1044,6 +1077,117 @@ final class TemplateValidator
         return $ok;
     }
 
+    /**
+     * `children` (template-format.md §13): at most `MAX_CHILD_MAPS` maps, each named by the rule of an EmDash field
+     * slug and holding exactly one of `from` and `expr`, a key, fields and a parent link. `target` is optional here,
+     * as a template's own is: `checkSite()` requires it on WordPress.
+     */
+    private function children(mixed $value, string $path): bool
+    {
+        $maps = $this->object($value, $path);
+        if (null === $maps) {
+            return false;
+        }
+        $ok = true;
+        if (count($maps) > self::MAX_CHILD_MAPS) {
+            $this->problem($path, sprintf('Map at most %d child maps', self::MAX_CHILD_MAPS));
+            $ok = false;
+        }
+        foreach ($maps as $name => $map) {
+            $name = (string) $name;
+            $at = self::join($path, $name);
+            if (1 !== preg_match(self::SLUG_RE, $name)) {
+                $this->problem($at, sprintf('Invalid child map name "%s"', $name));
+                $ok = false;
+                continue;
+            }
+            $ok = $this->childMap($map, $at) && $ok;
+        }
+
+        return $ok;
+    }
+
+    private function childMap(mixed $value, string $path): bool
+    {
+        $m = $this->object($value, $path);
+        if (null === $m) {
+            return false;
+        }
+        $string = fn (int $min, ?int $max = null) => fn (mixed $v, string $p) => $this->string($v, $p, $min, $max);
+        $ok = $this->shape($m, $path, [
+            'from' => $string(1),
+            'expr' => $string(1),
+            'collection' => fn (mixed $v, string $p) => $this->string($v, $p, 1, null, self::SLUG_RE),
+            'locale' => $string(1),
+            'target' => fn (mixed $v, string $p) => $this->childTarget($v, $p),
+            'key' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, []),
+            'slug' => fn (mixed $v, string $p) => $this->valueMapping($v, $p, []),
+            'fields' => fn (mixed $v, string $p) => $this->fields($v, $p, ['target' => $m['target'] ?? null]),
+            'parent' => $string(1, 200),
+            'missing' => fn (mixed $v, string $p) => $this->enum($v, $p, ['leave', 'unpublish', 'trash']),
+            'maxPercent' => fn (mixed $v, string $p) => $this->integer($v, $p, 0, 100),
+        ], ['key', 'fields', 'parent']);
+        if (! $ok) {
+            return false;
+        }
+        $ok = $this->oneSource($m, $path);
+        $parent = (string) $m['parent'];
+        $fields = $m['fields'] instanceof stdClass ? get_object_vars($m['fields']) : (array) $m['fields'];
+        if (array_key_exists($parent, $fields)) {
+            $this->problem(self::join($path, 'parent'), 'the parent field is also mapped in fields');
+            $ok = false;
+        } else {
+            $problem = $this->parentProblem($parent, $m['target'] ?? null);
+            if (null !== $problem) {
+                $this->problem(self::join($path, 'parent'), $problem);
+                $ok = false;
+            }
+        }
+        if (array_key_exists('maxPercent', $m) && ! in_array($m['missing'] ?? 'leave', ['unpublish', 'trash'], true)) {
+            $this->problem(self::join($path, 'maxPercent'), 'maxPercent needs missing unpublish or trash');
+            $ok = false;
+        }
+
+        return $ok;
+    }
+
+    /**
+     * A child map's `target`: only a post target, since the parent link holds a post ID (§13).
+     */
+    private function childTarget(mixed $value, string $path): bool
+    {
+        if (! $this->target($value, $path)) {
+            return false;
+        }
+        $target = $value instanceof stdClass ? get_object_vars($value) : (array) $value;
+        if ('post' !== ($target['entity'] ?? null)) {
+            $this->problem(self::join($path, 'entity'), 'A child is a post: users and terms can\'t be children');
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Why `$parent` can't hold a child's parent link on WordPress (§13.2), or null: `post_parent`, `meta:<key>`,
+     * `acf:<field>` or a registered `<prefix>:<name>`. Without a target the key form alone is judged.
+     */
+    private function parentProblem(string $parent, mixed $target): ?string
+    {
+        $parsed = FieldTarget::parse($parent, 'post', $this->prefixes());
+        if (is_string($parsed)) {
+            $target = $target instanceof stdClass ? get_object_vars($target) : $target;
+            $emdashForm = FieldTarget::validForSomeEntity($parent, $this->prefixes())
+                || 1 === preg_match(self::SLUG_RE, $parent);
+            return is_array($target) || ! $emdashForm ? $parsed : null;
+        }
+        if ('core' === $parsed->kind && 'post_parent' !== $parsed->name) {
+            return sprintf('%s can\'t hold the parent link; use post_parent, a meta:, acf: or prefixed field', $parent);
+        }
+
+        return null;
+    }
+
     private function rules(mixed $value, string $path): bool
     {
         $rules = $this->object($value, $path);
@@ -1199,6 +1343,90 @@ final class TemplateValidator
             $this->dateFormat($mapping['format'] ?? null, 'fields.' . $name . '.format');
             $this->dateFormat($mapping['output'] ?? null, 'fields.' . $name . '.output', true);
         }
+        $this->fitChildren($t);
+    }
+
+    /**
+     * What a template with `children` must fit (template-format.md §13.1, §13.6): a json, jsonl or xml source, a
+     * post target on WordPress, each map's post type its own, and each map's paths, caps and date formats as at the
+     * top level.
+     */
+    private function fitChildren(Template $t): void
+    {
+        $maps = $t->children();
+        if ([] === $maps) {
+            return;
+        }
+        $format = $t->format();
+        if (! in_array($format, ['json', 'jsonl', 'xml'], true)) {
+            // EmDash words it with its path, though the message names it too.
+            $this->problems[] = new Problem(
+                'children',
+                'children needs a json, jsonl or xml source; CSV and XLSX records are flat',
+                null,
+                true,
+            );
+        }
+        if (! in_array($t->entity(), ['post', null], true)) {
+            $this->problem('children', 'children applies only to a post target');
+        }
+        $own = 'post' === $t->entity() ? (string) ($t->target()['postType'] ?? '') : null;
+        $taken = [];
+        foreach ($maps as $name => $map) {
+            $at = 'children.' . $name;
+            $target = $map['target'] ?? null;
+            $target = $target instanceof stdClass ? get_object_vars($target) : $target;
+            $postType = is_array($target) && is_string($target['postType'] ?? null) ? $target['postType'] : null;
+            if (null !== $postType && $postType === $own) {
+                $this->problem($at . '.target', 'a child map can\'t write to the template\'s post type');
+            } elseif (null !== $postType && isset($taken[$postType])) {
+                $this->problem($at . '.target', sprintf(
+                    'a child map can\'t write to the same post type as child map "%s"',
+                    $taken[$postType],
+                ));
+            }
+            if (null !== $postType) {
+                $taken[$postType] ??= $name;
+            }
+            if (in_array($format, ['json', 'jsonl', 'xml'], true)) {
+                $paths = [];
+                if (is_string($map['from'] ?? null)) {
+                    $paths[] = [$at . '.from', $map['from']];
+                }
+                foreach (self::paths($t->child($name)) as [$where, $path]) {
+                    $paths[] = [$at . '.' . $where, $path];
+                }
+                foreach ($paths as [$where, $path]) {
+                    $problem = SourcePaths::pathProblem($path, $format);
+                    if (null !== $problem) {
+                        $this->problem($where, $problem);
+                    }
+                }
+            }
+            $fields = $t->child($name)->fields();
+            $types = array_map(static fn (array $m): string => (string) ($m['type'] ?? ''), $fields);
+            $media = count(array_filter(
+                $types,
+                static fn (string $type): bool => in_array($type, ['image', 'file'], true),
+            ));
+            if ($media > self::MAX_MEDIA_MAPPINGS) {
+                $this->problem($at . '.fields', sprintf(
+                    'The child map maps %d image and file fields; at most %d are allowed',
+                    $media,
+                    self::MAX_MEDIA_MAPPINGS,
+                ));
+            }
+            foreach ($fields as $field => $mapping) {
+                if ('blocks' === ($mapping['type'] ?? null)) {
+                    // A block layout is the job's, read once for the template's own records (parity slice 10).
+                    $this->problem($at . '.fields.' . $field, 'A child map can\'t fill a block layout');
+                }
+                if ('date' === ($mapping['type'] ?? null)) {
+                    $this->dateFormat($mapping['format'] ?? null, $at . '.fields.' . $field . '.format');
+                    $this->dateFormat($mapping['output'] ?? null, $at . '.fields.' . $field . '.output', true);
+                }
+            }
+        }
     }
 
     /**
@@ -1304,7 +1532,14 @@ final class TemplateValidator
     {
         $t = Template::fromValidated($raw);
         $compiler = new ExpressionCompiler();
-        $compile = function (string $label, mixed $mapping, string $key = 'expr') use ($compiler): void {
+        $compile = function (
+            string $label,
+            mixed $mapping,
+            string $key = 'expr',
+            bool $inChild = false
+        ) use (
+            $compiler,
+        ): void {
             $mapping = $mapping instanceof stdClass ? get_object_vars($mapping) : $mapping;
             if (! is_array($mapping) || ! is_string($mapping[$key] ?? null)) {
                 return;
@@ -1312,6 +1547,9 @@ final class TemplateValidator
             $result = $compiler->compile($mapping[$key]);
             if (! $result instanceof CompiledExpression) {
                 $this->problem($label, $result);
+            } elseif (! $inChild && $result->readsParent()) {
+                // template-format.md §13.1: only a child map binds $parent.
+                $this->problem($label, '$parent is only available in a child map');
             }
         };
         $compile('source.filter', $t->source(), 'filter');
@@ -1330,6 +1568,18 @@ final class TemplateValidator
             $compile('taxonomies.' . $name . '.expr', $mapping);
         }
         $compile('bylines.expr', $raw['bylines'] ?? null);
+        foreach ($t->children() as $name => $map) {
+            $at = 'children.' . $name;
+            $compile($at . '.expr', $map, 'expr', true);
+            $compile($at . '.key.expr', $map['key'] ?? null, 'expr', true);
+            $compile($at . '.slug.expr', $map['slug'] ?? null, 'expr', true);
+            foreach ($t->child($name)->fields() as $field => $mapping) {
+                $compile($at . '.fields.' . $field . '.expr', $mapping, 'expr', true);
+                if ('image' === ($mapping['type'] ?? null)) {
+                    $compile($at . '.fields.' . $field . '.alt.expr', $mapping['alt'] ?? null, 'expr', true);
+                }
+            }
+        }
     }
 
     /**

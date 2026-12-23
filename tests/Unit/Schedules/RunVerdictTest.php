@@ -35,6 +35,20 @@ final class RunVerdictTest extends TestCase
         );
     }
 
+    public function test_a_refused_child_map_pauses_as_missing_refused(): void
+    {
+        $stats = ['childSlots' => 1024, 'childMissing' => ['stage' => 'done', 'refused' => ['sessions']]];
+        self::assertSame(
+            ['outcome' => 'missing_refused', 'pause' => 'missing_refused'],
+            RunVerdict::of(self::job('completed', ['cursor' => ['offset' => 9, 'seq' => 2], 'stats' => $stats])),
+        );
+        $stats['childMissing']['refused'] = [];
+        self::assertSame(
+            ['outcome' => 'completed', 'pause' => null],
+            RunVerdict::of(self::job('completed', ['cursor' => ['offset' => 9, 'seq' => 2], 'stats' => $stats])),
+        );
+    }
+
     public function test_completed_cancelled_empty_and_refused(): void
     {
         self::assertSame(

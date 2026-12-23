@@ -703,6 +703,12 @@
 	overflow-wrap: anywhere;
 }
 
+/* A child record's row sits under its parent's, indented (template-format.md §13). */
+.flux-imports-plan__child .column-primary {
+	padding-inline-start: 32px;
+	border-inline-start: 3px solid var(--fx-line);
+}
+
 .flux-imports-changes {
 	margin: 0;
 }
@@ -1037,6 +1043,27 @@
 	font-family: var(--fx-font-display);
 	font-size: 15px;
 	font-weight: 600;
+}
+
+.flux-wizard-children {
+	margin-top: 20px;
+}
+
+.flux-wizard-children__map {
+	margin: 12px 0 0;
+}
+
+.flux-wizard-children__map > legend {
+	font-weight: 600;
+}
+
+.flux-wizard-children__fields {
+	margin: 12px 0;
+}
+
+.flux-wizard-children__fields th[scope="row"] {
+	font-weight: 400;
+	overflow-wrap: anywhere;
 }
 
 /* Pages (Task 28): its hint above the settings. */

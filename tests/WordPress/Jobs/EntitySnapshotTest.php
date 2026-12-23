@@ -39,6 +39,7 @@ final class EntitySnapshotTest extends TestCase
                 '_flux_importer_job',
                 '_flux_importer_written',
                 '_flux_importer_missing',
+                '_flux_importer_parent',
                 'price',
                 'colour',
                 '_colour',

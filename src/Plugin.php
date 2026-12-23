@@ -60,6 +60,10 @@ final class Plugin
         add_filter('cron_schedules', [self::class, 'cronSchedules']); // phpcs:ignore WordPress.WP.CronInterval
         add_action(\FluxImporter\Schedules\Scheduler::HOOK, [$this, 'tick']);
         add_action('init', [self::class, 'scheduleTick']);
+        // Parity slice 15 (review I3): a child's link lookup key follows its link, whatever writes it.
+        foreach (['added_post_meta', 'updated_post_meta', 'deleted_post_meta'] as $hook) {
+            add_action($hook, [\FluxImporter\Jobs\Owner::class, 'metaChanged'], 10, 3);
+        }
         // A rollback keeps the imported users who have signed in (WordPress Ruling 30).
         add_action('wp_login', [self::class, 'signedIn'], 10, 2);
         add_action('after_password_reset', [\FluxImporter\Jobs\Revert::class, 'signedIn']);

@@ -39,6 +39,36 @@ final class TemplateValidatorSiteTest extends TestCase
         ], array_map('strval', self::validator()->checkSite($t)));
     }
 
+    public function test_a_child_map_is_checked_on_the_site_at_its_own_paths(): void
+    {
+        $t = self::template([
+            'source' => ['format' => 'json'],
+            'target' => ['entity' => 'post', 'postType' => 'post'],
+            'children' => [
+                'sessions' => [
+                    'from' => 'sessions',
+                    'target' => ['entity' => 'post', 'postType' => 'session'],
+                    'key' => ['from' => 'id'],
+                    'fields' => ['acf:room' => ['type' => 'text', 'from' => 'room']],
+                    'parent' => 'acf:course',
+                ],
+                'notes' => [
+                    'from' => 'notes',
+                    'key' => ['from' => 'id'],
+                    'fields' => ['post_title' => ['type' => 'text', 'from' => 'title']],
+                    'parent' => 'post_parent',
+                ],
+            ],
+        ]);
+
+        self::assertSame([
+            'children.sessions.target.postType: Post type "session" is not registered',
+            'children.sessions.fields.acf:room: Advanced Custom Fields is not active',
+            'children.sessions.parent: Advanced Custom Fields is not active',
+            'children.notes.target: A child map needs a target on WordPress: a post type',
+        ], array_map('strval', self::validator()->checkSite($t)));
+    }
+
     public function test_numeric_taxonomy_names_are_checked_as_text(): void
     {
         // PHP keeps the keys "0" and "2024" as integers; the site is asked about them, and answers, as text.

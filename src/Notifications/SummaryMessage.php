@@ -288,6 +288,10 @@ final class SummaryMessage
             'conflict' => __('Changed on the site, left alone', 'flux-importer'),
             'locked' => __('Locked', 'flux-importer'),
             'filtered' => __('Filtered out', 'flux-importer'),
+            // Parity slice 15: a template with children counts them apart.
+            'childrenCreated' => __('Children created', 'flux-importer'),
+            'childrenUpdated' => __('Children updated', 'flux-importer'),
+            'childrenRemoved' => __('Children removed', 'flux-importer'),
         ];
         $counts = [];
         foreach ($labels as $key => $label) {

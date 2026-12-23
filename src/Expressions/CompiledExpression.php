@@ -37,10 +37,36 @@ final class CompiledExpression
     }
 
     /**
-     * Evaluates against one record. Never throws: a failure comes back as `ok: false`, with `limit`
-     * when a step, time, depth or sequence limit stopped it.
+     * Whether the expression reads the variable `$parent`, which only a child map binds (template-format.md §13.1;
+     * EmDash's `readsParent`): any variable node of that name, as EmDash looks for it.
      */
-    public function evaluate(mixed $input): Evaluation
+    public function readsParent(): bool
+    {
+        $stack = [$this->ast];
+        while ([] !== $stack) {
+            $node = array_pop($stack);
+            if ('variable' === ($node['type'] ?? null) && '$parent' === ($node['name'] ?? null)) {
+                return true;
+            }
+            foreach ($node as $child) {
+                if (is_array($child)) {
+                    $stack[] = $child;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Evaluates against one record. Never throws: a failure comes back as `ok: false`, with `limit`
+     * when a step, time, depth or sequence limit stopped it. `$bindings` holds a child map's `$parent`
+     * (`['parent' => <the parent record>]`, template-format.md §13.1).
+     *
+     * @param mixed                     $input    The record, as `JsonValue::decode` reads it.
+     * @param array<string, mixed>|null $bindings The names bound for the expression, without their `$`.
+     */
+    public function evaluate(mixed $input, ?array $bindings = null): Evaluation
     {
         // A PHP warning or notice inside the engine fails this evaluation instead of reaching the
         // site's log; deprecations go on as usual.
@@ -55,16 +81,24 @@ final class CompiledExpression
         );
 
         try {
-            return $this->evaluateRecord($input);
+            return $this->evaluateRecord($input, $bindings ?? []);
         } finally {
             restore_error_handler();
         }
     }
 
-    private function evaluateRecord(mixed $input): Evaluation
+    /**
+     * @param mixed                $input    The record.
+     * @param array<string, mixed> $bindings The names bound for the expression, without their `$`.
+     */
+    private function evaluateRecord(mixed $input, array $bindings): Evaluation
     {
         try {
-            if (self::arrayDepth($input) > ExpressionLimits::ARRAY_MAX_DEPTH) {
+            $deepest = self::arrayDepth($input);
+            foreach ($bindings as $bound) {
+                $deepest = max($deepest, self::arrayDepth($bound));
+            }
+            if ($deepest > ExpressionLimits::ARRAY_MAX_DEPTH) {
                 return new Evaluation(
                     false,
                     null,
@@ -81,7 +115,7 @@ final class CompiledExpression
                 sequence: ExpressionLimits::SEQUENCE,
                 hooks: new EvaluationGuard(ExpressionLimits::STEPS),
             );
-            $value = $this->engine->evaluateParsed($this->ast, $input, [], $options, $undefined);
+            $value = $this->engine->evaluateParsed($this->ast, $input, $bindings, $options, $undefined);
 
             return $value === $undefined ? new Evaluation(true, null, true) : new Evaluation(true, $value);
         } catch (ExpressionLimitReached $e) {

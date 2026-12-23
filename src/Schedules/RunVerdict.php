@@ -10,7 +10,8 @@ use FluxImporter\Jobs\MinRecords;
  * A scheduled run's outcome and the pause it causes (EmDash `schedules.ts` `runVerdict`; WordPress Task 27, carried
  * from Task 26): a failure is `job_failed`, except `TOO_FEW_RECORDS`, which is `too_few_records` unless the count read
  * no record at all, which is an empty feed (as when no `minRecords` is set); a cancel is `cancelled`; a completed run
- * whose first pass read nothing is an empty feed, and one whose missing phase refused is `missing_refused`.
+ * whose first pass read nothing is an empty feed, and one whose missing phase (or a child map's threshold) refused is
+ * `missing_refused`.
  */
 final class RunVerdict
 {
@@ -49,6 +50,10 @@ final class RunVerdict
             return ['outcome' => 'empty_feed', 'pause' => 'empty_feed'];
         }
         if (is_array($missing) && 'refused' === ($missing['verdict'] ?? null)) {
+            return ['outcome' => 'missing_refused', 'pause' => 'missing_refused'];
+        }
+        // Parity slice 15 (template-format.md §13.4 "The threshold"): a child map's refusal pauses as the phase's does.
+        if ([] !== (array) ($job['stats']['childMissing']['refused'] ?? [])) {
             return ['outcome' => 'missing_refused', 'pause' => 'missing_refused'];
         }
 

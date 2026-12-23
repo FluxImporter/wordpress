@@ -76,6 +76,54 @@ final class Revert
      */
     public function row(array $row, array $job, Template $t, ?RecordRow $prior, Closure $mark): RecordRow
     {
+        $out = $this->outcome($row, $job, $t, $prior, $mark);
+        $orphaned = $this->parentRemoved($row, $out);
+        if (null !== $orphaned) {
+            $out->warnings[] = $orphaned;
+        }
+
+        return $out;
+    }
+
+    /**
+     * A child the rollback leaves as it is, whose parent the import created (template-format.md §13.5, review I2):
+     * it keeps its link to that parent, which the rollback reaches after it (newest first) and removes unless the
+     * parent changed since, so the warning says so (EmDash's `rollback_parent_removed`).
+     *
+     * @param  Row $row
+     * @return array{code: string, message: string}|null
+     */
+    private function parentRemoved(array $row, RecordRow $out): ?array
+    {
+        if (null === $row['childMap'] || null === $row['parentKey']) {
+            return null;
+        }
+        if (in_array($out->status, [RecordRow::REVERTED, RecordRow::WRITING], true)) {
+            return null;
+        }
+        if (RecordRow::PLANNED === $out->status && in_array($out->action, ['delete', 'restore', 'recover'], true)) {
+            return null;
+        }
+        if (! $this->journal->created($row['jobId'], 'post', $row['parentKey'])) {
+            return null;
+        }
+
+        return [
+            'code' => 'rollback_parent_removed',
+            'message' => sprintf(
+                'Kept its link to its parent %s, which this rollback removes unless the parent changed since',
+                $row['parentKey'],
+            ),
+        ];
+    }
+
+    /**
+     * @param Row                      $row
+     * @param array<string, mixed>     $job      The rollback job.
+     * @param Closure(RecordRow): bool $mark
+     */
+    private function outcome(array $row, array $job, Template $t, ?RecordRow $prior, Closure $mark): RecordRow
+    {
         $resuming = null !== $prior && RecordRow::WRITING === $prior->status;
         $finishing = $resuming && 'delete' === $prior->action;
         if (Journal::ATTACHMENT === $row['kind']) {
@@ -168,7 +216,7 @@ final class Revert
         $id = (int) $row['objectId'];
         $key = $row['sourceKey'];
         $entity = $row['entity'];
-        $builtOn = $this->builtOn($entity, $id, (int) $row['jobId']);
+        $builtOn = $this->builtOn($entity, $id, (int) $row['jobId'], (int) $job['id']);
         if (null !== $builtOn) {
             return new RecordRow(RecordRow::CONFLICT, $key, $id, 'delete', [], [[
                 'code' => 'rollback_has_content',
@@ -197,8 +245,10 @@ final class Revert
      * What others have built on the created entity since (Ruling 30), or null: a post's comments, menu items or child
      * posts; a user's posts, comments or sign-ins; a term's objects. The attachments the import itself stored for the
      * post (parity slice 9, spec I17) are not built on it: the media phase deletes them when nothing else uses them.
+     * Nor are the child posts this rollback has removed or plans to remove before reaching their parent (parity slice
+     * 15, review I1: children linked through `post_parent`, undone first, wait in the Trash).
      */
-    private function builtOn(string $entity, int $id, int $importId): ?string
+    private function builtOn(string $entity, int $id, int $importId, int $rollbackId): ?string
     {
         global $wpdb;
         if ('user' === $entity) {
@@ -240,7 +290,8 @@ final class Revert
             $id,
         ));
         $children = array_values(array_map('intval', is_array($children) ? $children : []));
-        $children = count(array_diff($children, $this->journal->attachments($importId, $children)));
+        $children = array_values(array_diff($children, $this->journal->attachments($importId, $children)));
+        $children = count(array_diff($children, $this->records->removedBy($rollbackId, $children)));
 
         return $children > 0 ? sprintf('The post has %d child entries', $children) : null;
     }
@@ -342,7 +393,7 @@ final class Revert
                 'message' => 'The journal can\'t show the import created it; it is kept',
             ]]);
         }
-        $builtOn = $this->builtOn('post', $found, (int) $row['jobId']);
+        $builtOn = $this->builtOn('post', $found, (int) $row['jobId'], (int) $job['id']);
         if (null !== $builtOn) {
             return new RecordRow(RecordRow::CONFLICT, $key, $found, 'delete', [], [[
                 'code' => 'rollback_has_content',
@@ -573,7 +624,7 @@ final class Revert
      * @param  list<array{field: string, before: mixed, after: mixed}> $changes
      * @return array{entity: string, action: string, job_id: int, template_id: string, schedule_id: ?string,
      *     owner: string, key: ?string, changes: list<array{field: string, before: mixed, after: mixed}>,
-     *     rollback_of: int}
+     *     rollback_of: int, parent_id?: int}
      */
     private static function context(array $row, array $job, Template $t, string $action, array $changes): array
     {
@@ -587,7 +638,24 @@ final class Revert
             'key' => $row['sourceKey'],
             'changes' => $changes,
             'rollback_of' => (int) $row['jobId'],
-        ];
+        ] + self::parentOf($row);
+    }
+
+    /**
+     * A child's `parent_id` for its hooks (template-format.md §13.6, review Minor 6): the parent post its link names,
+     * while the post keeps the link.
+     *
+     * @param  Row $row
+     * @return array{parent_id?: int}
+     */
+    private static function parentOf(array $row): array
+    {
+        if (null === $row['childMap'] || null === $row['objectId']) {
+            return [];
+        }
+        $parent = Owner::linkedParent($row['objectId'], $row['childMap']);
+
+        return null === $parent ? [] : ['parent_id' => $parent];
     }
 
     /**

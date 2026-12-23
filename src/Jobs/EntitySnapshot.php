@@ -76,6 +76,7 @@ final class EntitySnapshot
         Owner::META_JOB,
         Owner::META_WRITTEN,
         Owner::META_MISSING,
+        Owner::META_PARENT,
     ];
 
     /** @var array<string, list<string>> The core fields always kept, whatever the template maps: what a recover needs. */

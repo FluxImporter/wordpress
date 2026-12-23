@@ -220,7 +220,6 @@ final class MigrationTest extends TestCase
         (new Migrator(Migrator::RETIRED_AI_KEYS_VERSION))->run();
 
         self::assertSame(20, Migrator::RETIRED_AI_KEYS_VERSION);
-        self::assertSame(Migrator::RETIRED_AI_KEYS_VERSION, FLUX_IMPORTER_DB_VERSION);
         self::assertSame(
             [
                 'ai'      => ['instructions' => 'Be brief'],
@@ -232,6 +231,30 @@ final class MigrationTest extends TestCase
         );
         self::assertSame(Migrator::RETIRED_AI_KEYS_VERSION, (int) get_option(Migrator::OPTION_NAME));
         delete_option(SettingsSchema::OPTION_NAME);
+    }
+
+    public function test_version_21_adds_the_child_columns_and_the_journals_seq_index(): void
+    {
+        global $wpdb;
+        update_option(Migrator::OPTION_NAME, Migrator::RETIRED_AI_KEYS_VERSION);
+
+        (new Migrator(Migrator::CHILD_RECORDS_VERSION))->run();
+
+        $records = $wpdb->prefix . 'fluximporter_records';
+        $journal = $wpdb->prefix . 'fluximporter_journal';
+        $recordColumns = $wpdb->get_col("SHOW COLUMNS FROM {$records}"); // phpcs:ignore WordPress.DB
+        $journalColumns = $wpdb->get_col("SHOW COLUMNS FROM {$journal}"); // phpcs:ignore WordPress.DB
+        foreach (['child_map', 'parent_key', 'children'] as $column) {
+            self::assertContains($column, $recordColumns);
+        }
+        foreach (['child_map', 'parent_key'] as $column) {
+            self::assertContains($column, $journalColumns);
+        }
+        $indexes = $wpdb->get_col("SHOW INDEX FROM {$journal} WHERE Key_name = 'job_seq'", 4); // phpcs:ignore WordPress.DB
+        self::assertSame(['job_id', 'seq', 'id'], $indexes, 'rollbacks read the journal newest seq first');
+        self::assertSame(21, Migrator::CHILD_RECORDS_VERSION);
+        self::assertSame(Migrator::CHILD_RECORDS_VERSION, FLUX_IMPORTER_DB_VERSION);
+        self::assertSame(Migrator::CHILD_RECORDS_VERSION, (int) get_option(Migrator::OPTION_NAME));
     }
 
     public function test_v5_importer_rows_become_templates(): void

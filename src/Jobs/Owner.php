@@ -28,6 +28,20 @@ final class Owner
     /** The missing phase's mark: `{jobId, action, at}`. */
     public const META_MISSING = '_flux_importer_missing';
 
+    /**
+     * A child's import link to its parent (template-format.md §13.4, parity slice 15): `<map>:<parent post ID>`, set
+     * by each write of the child through its map, and cleared by any other write of the entity (another map's, a
+     * record's of any template), so only the map's own children under that parent are its to remove.
+     */
+    public const META_PARENT = '_flux_importer_parent';
+
+    /**
+     * The prefix of a child's link lookup key, `_flux_importer_parent:<map>:<parent post ID>` (parity slice 15, review
+     * I3): the link as a meta key, which `wp_postmeta`'s `meta_key` index finds, so a parent's children are found
+     * without reading every link on the site. `syncLink()` keeps it equal to `META_PARENT` on every write.
+     */
+    public const LINK_PREFIX = '_flux_importer_parent:';
+
     /** The written state's own entries for a post. */
     public const STATUS = '@status';
     public const MODIFIED = '@modified';
@@ -47,12 +61,18 @@ final class Owner
 
     /**
      * After a write (or a refresh): the job, the written state and, for a create from a saved source, that source;
-     * any missing mark goes.
+     * any missing mark goes. A child's write sets its parent link (`$parentLink`); any other write clears one.
      *
      * @param array<string, string> $written
      */
-    public static function stamp(string $entity, int $id, int $jobId, array $written, ?string $createdFrom = null): void
-    {
+    public static function stamp(
+        string $entity,
+        int $id,
+        int $jobId,
+        array $written,
+        ?string $createdFrom = null,
+        ?string $parentLink = null
+    ): void {
         if (null !== $createdFrom && '' !== (string) get_metadata($entity, $id, Migrator::META_OWNER, true)) {
             update_metadata($entity, $id, self::META_SOURCE, $createdFrom);
         }
@@ -60,7 +80,72 @@ final class Owner
         update_metadata($entity, $id, self::META_WRITTEN, $written);
         if ('post' === $entity) {
             delete_post_meta($id, self::META_MISSING);
+            if (null === $parentLink) {
+                delete_post_meta($id, self::META_PARENT);
+            } else {
+                update_post_meta($id, self::META_PARENT, $parentLink);
+            }
         }
+    }
+
+    /**
+     * The lookup key of a link value.
+     */
+    public static function linkKey(string $link): string
+    {
+        return self::LINK_PREFIX . $link;
+    }
+
+    /**
+     * Hooked on a post's meta being added, updated or deleted: a change of `META_PARENT`, by whatever wrote it (a
+     * write, a rollback's restore, a deletion), sets the lookup key to match.
+     */
+    public static function metaChanged(mixed $metaIds, mixed $postId, mixed $metaKey): void
+    {
+        if (self::META_PARENT === $metaKey && is_numeric($postId)) {
+            self::syncLink((int) $postId);
+        }
+    }
+
+    /**
+     * Makes the post's link lookup key match its `META_PARENT`: none without a link.
+     */
+    public static function syncLink(int $postId): void
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the cache is cleared below
+        $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key LIKE %s",
+            $postId,
+            $wpdb->esc_like(self::LINK_PREFIX) . '%',
+        ));
+        wp_cache_delete($postId, 'post_meta');
+        $link = (string) get_post_meta($postId, self::META_PARENT, true);
+        if ('' !== $link) {
+            add_post_meta($postId, self::linkKey($link), '1');
+        }
+    }
+
+    /**
+     * A child's parent link value: the map and the parent post.
+     */
+    public static function parentLink(string $map, int $parentId): string
+    {
+        return $map . ':' . $parentId;
+    }
+
+    /**
+     * The parent post a child's link names under the map, or null when it names none or another map.
+     */
+    public static function linkedParent(int $id, string $map): ?int
+    {
+        $link = (string) get_post_meta($id, self::META_PARENT, true);
+        if (! str_starts_with($link, $map . ':')) {
+            return null;
+        }
+        $parent = (int) substr($link, strlen($map) + 1);
+
+        return $parent > 0 ? $parent : null;
     }
 
     /**

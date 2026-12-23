@@ -48,6 +48,22 @@ describe( 'RecordCounts', () => {
 		expect( container ).toHaveTextContent( /^8 unchanged$/ );
 	} );
 
+	it( 'shows child counts in the run summary', () => {
+		const { container } = render(
+			<RecordCounts
+				counts={ {
+					created: 1,
+					childrenCreated: 4,
+					childrenUpdated: 1,
+					childrenRemoved: 2,
+				} }
+			/>
+		);
+		expect( container ).toHaveTextContent(
+			'1 created · 4 children created · 1 child updated · 2 children removed'
+		);
+	} );
+
 	it( 'uses plural forms', () => {
 		const { container } = render(
 			<RecordCounts counts={ { conflict: 1 } } />

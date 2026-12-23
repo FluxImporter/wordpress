@@ -21,7 +21,8 @@ use Throwable;
  *     owner: string,
  *     key: ?string,
  *     changes: list<array{field: string, before: mixed, after: mixed}>,
- *     rollback_of?: int
+ *     rollback_of?: int,
+ *     parent_id?: int
  * }
  * @phpstan-type Summary array{
  *     status: string,

@@ -35,6 +35,15 @@ const COUNTS = {
 	failed: ( n ) =>
 		/* translators: %s: a number of records. */
 		_nx( '%s failed', '%s failed', n, 'records', 'flux-importer' ),
+	childrenCreated: ( n ) =>
+		/* translators: %s: a number of child records (template-format.md §13). */
+		_n( '%s child created', '%s children created', n, 'flux-importer' ),
+	childrenUpdated: ( n ) =>
+		/* translators: %s: a number of child records. */
+		_n( '%s child updated', '%s children updated', n, 'flux-importer' ),
+	childrenRemoved: ( n ) =>
+		/* translators: %s: a number of child records an import unpublished or moved to the Trash. */
+		_n( '%s child removed', '%s children removed', n, 'flux-importer' ),
 };
 
 /** The order counts are read in, wherever they appear. */
@@ -46,6 +55,9 @@ const ORDER = [
 	'recovered',
 	'kept',
 	'removed',
+	'childrenCreated',
+	'childrenUpdated',
+	'childrenRemoved',
 	'unchanged',
 	'filtered',
 	'conflict',

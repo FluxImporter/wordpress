@@ -19,6 +19,7 @@ use FluxImporter\Importer\JobException;
 use FluxImporter\Importer\LinkResolver;
 use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Importer\StepBudget;
+use FluxImporter\Media\AttachmentRefresher;
 use FluxImporter\Media\MediaConfigError;
 use FluxImporter\Media\MediaDeferred;
 use FluxImporter\Media\MediaImporter;
@@ -152,6 +153,24 @@ final class JobRunner
 
     /** Whether the record just decided read a published date that named no timezone (template-format.md §11.1). */
     private bool $zoneless = false;
+
+    /**
+     * The child being processed (parity slice 15, template-format.md §13.3): its map, its parent's record (bound as
+     * `$parent`), key, post (null for a dry run's planned create) and row seq. Null while a record is processed.
+     *
+     * @var array{map: string, parentValue: mixed, parentKey: string, parentId: ?int, parentSeq: int}|null
+     */
+    private ?array $childOf = null;
+
+    /**
+     * The maps a parent record being processed read (`TemplateEngine::mapsRead()`), for its row.
+     *
+     * @var array<string, string>|null
+     */
+    private ?array $parentMaps = null;
+
+    /** Row seqs a job of a template with children keeps for each record read: its own, then its children's. */
+    public const CHILD_SLOTS = 1024;
 
     /**
      * @param (Closure(): float)|null $clock  Unix seconds; `microtime(true)` by default. Leases and stored times.
@@ -292,7 +311,7 @@ final class JobRunner
             'format' => $template->format(),
             'status' => 'created',
             'record_total' => $recordTotal,
-            'counters' => JobCounters::of([]),
+            'counters' => JobCounters::of([], [] !== $template->children()),
             'warnings' => $warnings,
             'stats' => array_filter([
                 'launch' => is_string($options['launch'] ?? null) ? $options['launch'] : null,
@@ -316,6 +335,8 @@ final class JobRunner
                 'onlyKey' => $onlyKey,
                 // Parity slice 14 (spec D9): an agent's time per step, in milliseconds; its real run inherits it.
                 'budgetMs' => self::budgetMs($options['budgetMs'] ?? null),
+                // Parity slice 15: a record's children take the row seqs after its own (`CHILD_SLOTS`).
+                'childSlots' => [] === $template->children() ? null : self::CHILD_SLOTS,
             ], static fn (mixed $v): bool => null !== $v),
             'created_by' => get_current_user_id(),
         ]);
@@ -446,7 +467,7 @@ final class JobRunner
             'format' => $dry['format'],
             'status' => 'created',
             'record_total' => (int) $dry['cursor']['seq'],
-            'counters' => JobCounters::of([]),
+            'counters' => JobCounters::of([], isset($dry['stats']['childSlots'])),
             // The dry run's missing phase is its own: its warning and state stay with it.
             'warnings' => array_values(array_filter(
                 (array) $dry['warnings'],
@@ -458,7 +479,9 @@ final class JobRunner
             ) + array_diff_key(
                 $dry['stats'],
                 // The real run counts its records again (`count()`), as EmDash's real job does.
-                ['launch' => true, 'announced' => true, 'run' => true, 'missing' => true, 'counted' => true],
+                ['launch' => true, 'announced' => true, 'run' => true, 'missing' => true, 'counted' => true]
+                // Parity slice 15: where the dry run's children and child step were are its own too.
+                + ['childCursor' => true, 'childListed' => true, 'childMissing' => true],
             ),
             'created_by' => get_current_user_id(),
         ]);
@@ -839,6 +862,10 @@ final class JobRunner
             $budget = $this->budget($seconds, $stopAt);
             return $this->missingStep($job, $template, $holder, $budget, $job['counters']);
         }
+        if (in_array($job['stats']['childMissing']['stage'] ?? null, ['count', 'act'], true)) {
+            // Parity slice 15 (template-format.md §13.4): the child step, after the missing phase.
+            return $this->childStep($job, $template, $holder, $this->budget($seconds, $stopAt), $job['counters']);
+        }
         $path = $this->path($job);
         if (null === $path) {
             return $this->fail($job, $holder, 'source_missing', 'The file this job reads is no longer stored');
@@ -894,6 +921,8 @@ final class JobRunner
         $onlyKey = is_string($job['stats']['onlyKey'] ?? null) ? $job['stats']['onlyKey'] : null;
         // Where the records an `onlyKey` job read past end: kept with the next row, or when the step ends.
         $passed = null;
+        $slots = self::slots($job);
+        $hasChildren = [] !== $template->children();
 
         foreach ($reader->records($path, $template->source(), $options) as $seq => $value) {
             if ($value instanceof ReaderError && $value->fatal) {
@@ -901,7 +930,10 @@ final class JobRunner
                 $this->keepCursor($id, $holder, $passed);
                 return $this->fail($job, $holder, $value->code, $value->message);
             }
-            if (null !== $onlyKey && $this->otherKey($template, $value, $onlyKey)) {
+            // Parity slice 15: a parent whose children an earlier step stopped in is written, and counted, already.
+            $resumed = $job['stats']['childCursor'] ?? null;
+            $resumed = is_array($resumed) && (int) ($resumed['seq'] ?? -1) === (int) $seq ? $resumed : null;
+            if (null === $resumed && null !== $onlyKey && $this->otherKey($template, $value, $onlyKey)) {
                 // EmDash's `otherKey`: a record without the key is read past, with no row and no counter.
                 $passed = $reader->position();
                 $read = (int) $passed['seq'];
@@ -916,12 +948,13 @@ final class JobRunner
             }
             $passed = null;
             $this->zoneless = false;
+            $rowSeq = (int) $seq * $slots;
             try {
-                $counter = $this->record($job, $template, $ctx, (int) $seq, $value, $media);
+                $counter = null === $resumed ? $this->record($job, $template, $ctx, $rowSeq, $value, $media) : null;
             } catch (MediaDeferred $e) {
                 // The record waits for the next step, which reads it again (EmDash's `MediaDeferred`), with what failed
                 // for good (fix round 1, I2).
-                $job['stats']['mediaCarried'] = ['seq' => (int) $seq, 'failed' => $e->failed];
+                $job['stats']['mediaCarried'] = ['seq' => $rowSeq, 'failed' => $e->failed];
                 if (null !== $refresher) {
                     $job['stats']['refreshes'] = $refresher->made();
                 }
@@ -940,6 +973,28 @@ final class JobRunner
             if (null !== $counter) {
                 $counters[$counter] = ($counters[$counter] ?? 0) + 1;
             }
+            $parent = $hasChildren ? $this->records->find($id, $rowSeq) : null;
+            if (null !== $parent && self::parentWrote($parent)) {
+                // Template-format.md §13.3: the parent's children, each one unit of the step, after the parent.
+                $stopped = $this->children(
+                    $job,
+                    $template,
+                    $ctx,
+                    (int) $seq,
+                    $value,
+                    $parent,
+                    null === $resumed ? 0 : (int) ($resumed['next'] ?? 0),
+                    null === $resumed,
+                    $media,
+                    $budget,
+                    $counters,
+                    $holder,
+                    $refresher,
+                );
+                if (null !== $stopped) {
+                    return $stopped;
+                }
+            }
             $at = $reader->position();
             $read = (int) $at['seq'];
             $patch = [
@@ -947,6 +1002,10 @@ final class JobRunner
                 'cursor_seq' => $at['seq'],
                 'counters' => $counters,
             ];
+            if (array_key_exists('childCursor', $job['stats'])) {
+                unset($job['stats']['childCursor']);
+                $patch['stats'] = $job['stats'];
+            }
             if (null !== $refresher && $refresher->made() !== (int) ($job['stats']['refreshes'] ?? 0)) {
                 $job['stats']['refreshes'] = $refresher->made();
                 $patch['stats'] = $job['stats'];
@@ -985,23 +1044,247 @@ final class JobRunner
         $limit = $job['stats']['missingLimit'] ?? null;
         if (is_array($limit)) {
             $whole = Missing::wholeFeed($job);
-            $unkeyed = $this->records->unkeyed($id, $read) + (int) ($job['stats']['skipped'] ?? 0);
+            $unkeyed = $this->records->unkeyed($id, $read * $slots) + (int) ($job['stats']['skipped'] ?? 0);
             $entry = null === $whole
                 ? Missing::entry(['maxPercent' => (int) ($limit['maxPercent'] ?? 0)], $unkeyed, $counters)
                 : ['enter' => false, 'warning' => $whole];
             if ($entry['enter']) {
-                $job['stats'] = ['missing' => Missing::start($read)] + $job['stats'];
+                $job['stats'] = ['missing' => Missing::start($read * $slots)] + $job['stats'];
                 if (! $this->jobs->update($id, ['stats' => $job['stats']], $holder, ['running'])) {
                     return self::progress((array) $this->jobs->find($id), false);
                 }
                 return $this->missingStep($job, $template, $holder, $budget, $counters);
             }
             if (null !== $entry['warning']) {
-                return $this->complete($job, $holder, $counters, Missing::skipped($read, $entry['warning']));
+                $skipped = Missing::skipped($read * $slots, $entry['warning']);
+                return $this->afterMissing($job, $template, $holder, $budget, $counters, $skipped);
             }
         }
 
-        return $this->complete($job, $holder, $counters, null);
+        return $this->afterMissing($job, $template, $holder, $budget, $counters, null);
+    }
+
+    /**
+     * After the missing phase, or a first pass that had none: the child step when the template's children leave
+     * (template-format.md §13.4 "When"), else the job completes. Not for an agent's job, which never removes.
+     *
+     * @param array<string, mixed>      $job
+     * @param array<string, int>        $counters
+     * @param array<string, mixed>|null $missing The missing phase's last state, when it had one.
+     */
+    private function afterMissing(
+        array $job,
+        Template $template,
+        string $holder,
+        ImportBudget $budget,
+        array $counters,
+        ?array $missing
+    ): JobProgress {
+        if ('agent' === $job['origin'] || [] === ChildMissing::removingMaps($template)) {
+            return $this->complete($job, $holder, $counters, $missing);
+        }
+        $id = (int) $job['id'];
+        $now = (array) $this->jobs->find($id);
+        $stats = $now['stats'];
+        $warnings = (array) $now['warnings'];
+        if (null !== $missing) {
+            $stats = ['missing' => $missing] + $stats;
+            if (is_string($missing['warning'] ?? null) && ! in_array($missing['warning'], $warnings, true)) {
+                $warnings[] = $missing['warning'];
+            }
+        }
+        $firstPass = (int) $now['cursor']['seq'] * self::slots($now);
+        $missingEnd = null === $missing ? 0 : (int) $missing['fromSeq'] + (int) $missing['rows'] * Missing::block($now);
+        $stats['childMissing'] = ChildMissing::start(max($firstPass, $missingEnd), $firstPass);
+        $patch = ['counters' => $counters, 'stats' => $stats, 'warnings' => $warnings];
+        if (! $this->jobs->update($id, $patch, $holder, ['running'])) {
+            return self::progress((array) $this->jobs->find($id), false);
+        }
+
+        return $this->childStep((array) $this->jobs->find($id), $template, $holder, $budget, $counters);
+    }
+
+    /**
+     * The child step's work (template-format.md §13.4), within the budget left; completes the job once done.
+     *
+     * @param array<string, mixed> $job
+     * @param array<string, int>   $counters
+     */
+    private function childStep(
+        array $job,
+        Template $template,
+        string $holder,
+        ImportBudget $budget,
+        array $counters
+    ): JobProgress {
+        $id = (int) $job['id'];
+        $this->missing ??= new Missing($GLOBALS['wpdb'], $this->records, $this->journal, $this->planner);
+        $step = new ChildMissing($this->records, $this->missing);
+        $save = function (array $c, array $counters, array $warnings) use ($id, $holder, &$job): bool {
+            $job['stats'] = ['childMissing' => $c] + $job['stats'];
+            $job['warnings'] = $warnings;
+            return $this->jobs->update($id, [
+                'counters' => $counters,
+                'stats' => $job['stats'],
+                'warnings' => $warnings,
+            ], $holder, ['running']);
+        };
+        $result = $step->run($job, $template, $job['stats']['childMissing'], $counters, $budget, $save);
+        if ($result['stopped'] || ! $result['done']) {
+            $now = (array) $this->jobs->find($id);
+            if ($result['stopped'] && in_array($now['status'], ['cancelled', 'failed'], true)) {
+                $this->settleHeld($now, $holder);
+                $now = (array) $this->jobs->find($id);
+            }
+            return self::progress($now, ! $result['stopped'] && 'running' === $now['status']);
+        }
+
+        return $this->complete((array) $this->jobs->find($id), $holder, $result['counters'], null);
+    }
+
+    /**
+     * Row seqs a record read takes (parity slice 15): `CHILD_SLOTS` for a job of a template with children, whose
+     * record `n` has the row `n × CHILD_SLOTS` and its children the rows after it; 1 for any other job.
+     *
+     * @param array<string, mixed> $job
+     */
+    public static function slots(array $job): int
+    {
+        return max(1, (int) ($job['stats']['childSlots'] ?? 1));
+    }
+
+    /**
+     * Whether a parent's row wrote or matched its entry (template-format.md §13.2, EmDash's `parentWrote`): created,
+     * updated or unchanged, or a dry run's plan to; only then are its children written.
+     */
+    public static function parentWrote(RecordRow $row): bool
+    {
+        if (in_array($row->status, [RecordRow::CREATED, RecordRow::UPDATED, RecordRow::UNCHANGED], true)) {
+            return true;
+        }
+
+        return RecordRow::PLANNED === $row->status && in_array($row->action, ['create', 'update', 'unchanged'], true);
+    }
+
+    /**
+     * The children of the record `$value` read at `$seq`, whose row `$parent` wrote or matched its entry (template-
+     * format.md §13.3, EmDash's `processChildren`), from the child at `$from`: each one unit of the step, saved and
+     * counted as it ends. Where they stop is the job's `stats.childCursor`, `{seq, next}`, so the next step writes the
+     * child `next` first and never the parent again. Returns the step's progress when it stops, null once every child
+     * is done. `$tookUnit`: the step wrote the parent, so its budget may already be spent.
+     *
+     * @param array<string, mixed> $job
+     * @param array<string, int>   $counters
+     */
+    private function children(
+        array &$job,
+        Template $template,
+        MapContext $ctx,
+        int $seq,
+        mixed $value,
+        RecordRow $parent,
+        int $from,
+        bool $tookUnit,
+        ?MediaImporter $media,
+        ImportBudget $budget,
+        array &$counters,
+        string $holder,
+        ?AttachmentRefresher $refresher
+    ): ?JobProgress {
+        $id = (int) $job['id'];
+        $read = $this->engine->children($template, $value);
+        if (! $read['ok']) {
+            // The parent's row read the same children and failed: never reached.
+            return null;
+        }
+        $slots = self::slots($job);
+        $listed = array_values(array_map('strval', (array) ($job['stats']['childListed'] ?? [])));
+        foreach ($read['lists'] as $name => $items) {
+            if (null !== $items && [] !== $items && ! in_array($name, $listed, true)) {
+                // §13.4 "An empty map": a map some record listed a child of.
+                $listed[] = $name;
+            }
+        }
+        $job['stats']['childListed'] = $listed;
+        $zoneless = $this->zoneless;
+        $save = function (
+            int $next,
+            ?array $carried = null
+        ) use (
+            &$job,
+            &$counters,
+            &$zoneless,
+            $id,
+            $seq,
+            $holder,
+            $refresher,
+        ): bool {
+            $job['stats']['childCursor'] = ['seq' => $seq, 'next' => $next];
+            if (null !== $carried) {
+                $job['stats']['mediaCarried'] = $carried;
+            }
+            if (null !== $refresher) {
+                $job['stats']['refreshes'] = $refresher->made();
+            }
+            if ($zoneless && ! in_array(PublishedAt::NO_TIMEZONE_WARNING, (array) $job['warnings'], true)) {
+                $job['warnings'] = array_merge((array) $job['warnings'], [PublishedAt::NO_TIMEZONE_WARNING]);
+            }
+            return $this->jobs->update($id, [
+                'counters' => $counters,
+                'stats' => $job['stats'],
+                'warnings' => $job['warnings'],
+            ], $holder, ['running']);
+        };
+        $items = $read['items'];
+        $total = count($items);
+        for ($i = $from; $i < $total; ++$i) {
+            if ($i === $from && ! $save($i)) {
+                return self::progress((array) $this->jobs->find($id), false);
+            }
+            // A step does at least one unit: a resumed parent's first child is written whatever the budget.
+            if (($tookUnit || $i > $from) && $budget->exhausted()) {
+                $job = (array) $this->jobs->find($id);
+                return self::progress($job, 'running' === $job['status']);
+            }
+            $item = $items[$i];
+            $childSeq = $seq * $slots + $item['index'] + 1;
+            $this->childOf = [
+                'map' => $item['map'],
+                'parentValue' => $value,
+                'parentKey' => (string) $parent->sourceKey,
+                'parentId' => $parent->entityId,
+                'parentSeq' => $seq * $slots,
+            ];
+            $this->zoneless = false;
+            try {
+                $counter = RecordRow::childCounter(
+                    $this->record($job, $template->child($item['map']), $ctx, $childSeq, $item['item'], $media),
+                );
+            } catch (MediaDeferred $e) {
+                // The child waits for the next step, which writes it first (EmDash's `processChildren`).
+                $saved = $save($i, ['seq' => $childSeq, 'failed' => $e->failed]);
+                $job = (array) $this->jobs->find($id);
+                return self::progress($job, $saved && 'running' === $job['status']);
+            } catch (MediaConfigError $e) {
+                $job['counters'] = $counters;
+                return $this->fail($job, $holder, MediaConfigError::CODE, $e->getMessage());
+            } finally {
+                $this->childOf = null;
+            }
+            $zoneless = $zoneless || $this->zoneless;
+            if (null !== $counter) {
+                $counters[$counter] = ($counters[$counter] ?? 0) + 1;
+            }
+            if (! $save($i + 1)) {
+                return self::progress((array) $this->jobs->find($id), false);
+            }
+            if (0 === ($i % 10) && wp_cache_supports('flush_runtime')) {
+                wp_cache_flush_runtime();
+            }
+        }
+        $this->zoneless = $zoneless;
+
+        return null;
     }
 
     /**
@@ -1180,7 +1463,7 @@ final class JobRunner
             return self::progress($now, ! $result['stopped'] && 'running' === $now['status']);
         }
 
-        return $this->complete($job, $holder, $result['counters'], $result['m']);
+        return $this->afterMissing($job, $template, $holder, $budget, $result['counters'], $result['m']);
     }
 
     /**
@@ -1192,7 +1475,8 @@ final class JobRunner
     public function settle(int $jobId): void
     {
         $job = $this->jobs->find($jobId);
-        if (null === $job || ! Missing::settles($job) || in_array($job['status'], ['created', 'running'], true)) {
+        $settles = null !== $job && (Missing::settles($job) || ChildMissing::settles($job));
+        if (null === $job || ! $settles || in_array($job['status'], ['created', 'running'], true)) {
             return;
         }
         $holder = bin2hex(random_bytes(8));
@@ -1212,7 +1496,9 @@ final class JobRunner
      */
     private function settleHeld(array $job, string $holder): void
     {
-        if (! Missing::settles($job)) {
+        $missing = Missing::settles($job);
+        $children = ChildMissing::settles($job);
+        if (! $missing && ! $children) {
             return;
         }
         try {
@@ -1221,11 +1507,24 @@ final class JobRunner
             return;
         }
         $this->missing ??= new Missing($GLOBALS['wpdb'], $this->records, $this->journal, $this->planner);
-        [$m, $counters, $moved] = $this->missing->settle($job, $template, $job['stats']['missing'], $job['counters']);
+        $counters = $job['counters'];
+        $stats = $job['stats'];
+        $moved = false;
+        if ($missing) {
+            [$m, $counters, $moved] = $this->missing->settle($job, $template, $stats['missing'], $counters);
+            $stats = ['missing' => $m] + $stats;
+        }
+        if ($children) {
+            // Parity slice 15: the child step's act stage settles the same way.
+            $step = new ChildMissing($this->records, $this->missing);
+            [$c, $counters, $stepMoved] = $step->settle($job, $template, $stats['childMissing'], $counters);
+            $stats = ['childMissing' => $c] + $stats;
+            $moved = $moved || $stepMoved;
+        }
         if ($moved) {
             $this->jobs->update((int) $job['id'], [
                 'counters' => $counters,
-                'stats' => ['missing' => $m] + $job['stats'],
+                'stats' => $stats,
             ], $holder, [(string) $job['status']]);
         }
     }
@@ -1240,9 +1539,8 @@ final class JobRunner
     private function complete(array $job, string $holder, array $counters, ?array $missing): JobProgress
     {
         $id = (int) $job['id'];
-        $patch = ['status' => 'completed', 'finished_at' => gmdate('Y-m-d H:i:s')];
+        $patch = ['status' => 'completed', 'finished_at' => gmdate('Y-m-d H:i:s'), 'counters' => $counters];
         if (null !== $missing) {
-            $patch['counters'] = $counters;
             $patch['stats'] = ['missing' => $missing] + $job['stats'];
             if (is_string($missing['warning'] ?? null)) {
                 $patch['warnings'] = array_merge((array) $job['warnings'], [$missing['warning']]);
@@ -1317,15 +1615,13 @@ final class JobRunner
             throw $e;
         } catch (Throwable $e) {
             $error = ['code' => 'internal', 'message' => $e->getMessage()];
-            $this->records->put($id, $seq, new RecordRow(
-                RecordRow::FAILED,
-                $prior?->sourceKey,
-                $prior?->entityId,
-                $prior?->action,
-                [],
-                [$error],
-            ));
-            return 'failed';
+            $failed = new RecordRow(RecordRow::FAILED, $prior?->sourceKey, $prior?->entityId, $prior?->action, [], [
+                $error,
+            ]);
+            $failed->childMap = $this->childOf['map'] ?? null;
+            $failed->parentKey = $this->childOf['parentKey'] ?? null;
+            $this->records->put($id, $seq, $failed);
+            return (string) $failed->counter();
         }
     }
 
@@ -1347,7 +1643,10 @@ final class JobRunner
                 ['code' => $value->code, 'message' => $value->message],
             ]), 'failed');
         }
-        $mapped = $this->engine->map($template, $value, $ctx);
+        $child = $this->childOf;
+        $this->parentMaps = null;
+        $bindings = null === $child ? null : ['parent' => $child['parentValue']];
+        $mapped = $this->engine->map($template, $value, $ctx, $bindings);
         // §11.1: the job is told when a date read named no timezone, whether or not the record writes it.
         $this->zoneless = $mapped->publishedAtNoTimezone;
         if ($mapped->filtered) {
@@ -1355,15 +1654,40 @@ final class JobRunner
         }
         $entity = $template->entity() ?? 'post';
         $owner = $template->owner();
-        if (! $mapped->failed()) {
+        // Template-format.md §13.1: the children are read, and their count checked, before anything is written. A
+        // record's `too_many_children` names no field.
+        $childrenError = null;
+        if (! $mapped->failed() && null === $child && [] !== $template->children()) {
+            $read = $this->engine->children($template, $value);
+            if (! $read['ok'] && isset($read['error'])) {
+                $childrenError = $read['error'];
+            } else {
+                $this->parentMaps = $this->engine->mapsRead($template, $read['lists'], $value);
+            }
+        }
+        if (null === $childrenError && ! $mapped->failed() && null !== $child && null !== $mapped->key) {
+            if ($this->records->childKeyTaken($id, $child['map'], $mapped->key, $seq)) {
+                $mapped->addError('key', 'child_key_repeated', sprintf(
+                    'Another child in this import has the key "%s"; make child keys unique, for example with $parent',
+                    $mapped->key,
+                ));
+            }
+        }
+        $mapFailed = null !== $childrenError || $mapped->failed();
+        if (! $mapFailed) {
             // Parity slice 11 (spec D11): references, authors, parents and roles, looked up before anything is planned.
+            $map = $template->childMap();
             $planned = $job['dryRun']
-                ? fn (string $key): bool => $this->records->plannedCreate($id, $seq, $key)
+                ? fn (string $key): bool => $this->records->plannedCreate($id, $seq, $key, $map)
                 : null;
             $this->links->resolve($template, $mapped, $planned);
         }
+        if (! $mapped->failed() && null !== $child) {
+            // §13.2: the parent link holds the parent post's ID; a dry run's planned parent, which has none, its key.
+            $mapped->fields[(string) $template->parentField()] = $child['parentId'] ?? $child['parentKey'];
+        }
         // Parity slice 9 (spec I12): the record's media, looked up without the network.
-        $files = $mapped->failed() ? null : RecordMedia::of($template, $mapped);
+        $files = $mapFailed || $mapped->failed() ? null : RecordMedia::of($template, $mapped);
         if (null !== $files) {
             if (null === $media) {
                 $mapped->addError('media', 'media_config', 'This site can\'t import media from URLs');
@@ -1373,14 +1697,14 @@ final class JobRunner
             }
         }
         // Parity slice 10 (spec B10): the block layout, filled with lookups only for the provisional plan.
-        $layout = $mapped->failed() ? null : $this->layout($job, $template, $mapped);
+        $layout = $mapFailed || $mapped->failed() ? null : $this->layout($job, $template, $mapped);
         $fill = null;
         if (null !== $layout) {
             $media?->at($seq);
             $fill = $this->filler->fill($layout, $value, $template->format(), new FillContext(0, $media, true));
             self::filled($mapped, $fill);
         }
-        $unmapped = function () use ($job, $template, $mapped, $entity, $owner, $id, $seq): string {
+        $unmapped = function () use ($job, $template, $mapped, $entity, $owner, $id, $seq, $childrenError): string {
             $found = null === $mapped->key ? null : $this->writer->find($template, $mapped->key);
             if (! $job['dryRun'] && null !== $found) {
                 // A record of another owner takes the stamp away whatever its outcome (parity slice 8, spec M5).
@@ -1393,15 +1717,16 @@ final class JobRunner
                 $found,
                 null,
                 [],
-                $mapped->errors,
+                null === $childrenError ? $mapped->errors : [...$mapped->errors, $childrenError],
                 $mapped->warnings,
             ), 'failed');
         };
-        if ($mapped->failed()) {
+        if (null !== $childrenError || $mapped->failed()) {
             return $unmapped();
         }
         $parents = $this->plannedParents($job, $template, $seq);
         $plan = $this->planner->decide($template, $mapped, $prior, (bool) $job['publish'], $parents);
+        $moved = null === $child ? null : $this->moved($child, $plan['entityId']);
         // Task 24d (EmDash's `isLocked`, `engine/batch.ts`): checked before any download, so a locked post costs none.
         $locked = $this->locked($job, $entity, $owner, $mapped, $plan, $seq);
         if (null !== $locked) {
@@ -1439,6 +1764,10 @@ final class JobRunner
             }
         }
         $warnings = array_merge($mapped->warnings, $plan['warnings']);
+        if (null !== $moved && in_array($plan['action'], ['create', 'update'], true)) {
+            // §13.1: a write that links the child to another parent than before.
+            $warnings[] = $moved;
+        }
         $written = null !== $plan['entityId'] && 'conflict' !== $plan['action']
             && ('unchanged' !== $plan['action'] || $plan['refresh']);
         if (! $job['dryRun'] && null !== $plan['entityId'] && ! $written) {
@@ -1514,7 +1843,10 @@ final class JobRunner
                 $marked->writeAfter = $this->writer->watermark($template);
             }
             // Write-ahead (parity slice 7, spec R3): what the entity holds before the job's first write to it.
-            $refused = $journaled ? $this->journal->begin($id, $seq, $template, $key, $entityId) : null;
+            $parentKey = $child['parentKey'] ?? null;
+            $refused = $journaled
+                ? $this->journal->begin($id, $seq, $template, $key, $entityId, Journal::UPDATE, $parentKey)
+                : null;
             if (null !== $refused) {
                 return $this->saved($id, $seq, new RecordRow(
                     RecordRow::FAILED,
@@ -1576,7 +1908,7 @@ final class JobRunner
             'owner' => (string) ($template->owner() ?? ''),
             'key' => $mapped->key,
             'changes' => $changes,
-        ]);
+        ] + (null === $child ? [] : ['parent_id' => (int) $child['parentId']]));
         if (null !== $failed) {
             $warnings[] = $failed;
         }
@@ -1611,6 +1943,10 @@ final class JobRunner
         if (! $job['dryRun'] || null === $field || ! array_key_exists($field, $template->fields())) {
             return [];
         }
+        if (null !== $template->childMap()) {
+            // A child's parent field links it to its parent record's post, which is no hierarchy of its own type.
+            return [];
+        }
         $id = (int) $job['id'];
         $overlay = $this->plannedParents;
         if (null === $overlay || $id !== $overlay['job'] || $overlay['through'] > $seq) {
@@ -1636,13 +1972,45 @@ final class JobRunner
     {
         $entity = $template->entity() ?? 'post';
         $base = $created ? null : Owner::written($entity, $entityId);
+        $child = $this->childOf;
         Owner::stamp(
             $entity,
             $entityId,
             (int) $job['id'],
             $this->planner->writtenState($template, $entityId, array_values(array_unique($names)), $base),
             $created && JobSource::SOURCE === $job['sourceKind'] ? (string) $job['sourceRef'] : null,
+            null === $child || null === $child['parentId']
+                ? null
+                : Owner::parentLink($child['map'], $child['parentId']),
         );
+    }
+
+    /**
+     * The warning `child_moved` (template-format.md §13.1) when the child's post is linked, through its map, to
+     * another parent than the one it is written under now, else null.
+     *
+     * @param array{map: string, parentValue: mixed, parentKey: string, parentId: ?int, parentSeq: int} $child
+     * @return array{code: string, message: string}|null
+     */
+    private function moved(array $child, ?int $entityId): ?array
+    {
+        $was = null === $entityId ? null : Owner::linkedParent($entityId, $child['map']);
+        if (null === $was || $was === $child['parentId']) {
+            return null;
+        }
+        $from = (string) get_post_meta($was, \FluxImporter\Storage\Database\Migrator::META_KEY, true);
+        if ($from === $child['parentKey']) {
+            return null;
+        }
+
+        return [
+            'code' => 'child_moved',
+            'message' => sprintf(
+                'Moved from parent %s to %s',
+                '' === $from ? (string) $was : $from,
+                $child['parentKey'],
+            ),
+        ];
     }
 
     /**
@@ -1749,14 +2117,20 @@ final class JobRunner
             }
             return true;
         };
+        // Parity slice 15: a child's row is undone with its map's template (template-format.md §13.5).
+        $own = null !== $row['childMap'] && isset($template->children()[$row['childMap']])
+            ? $template->child($row['childMap'])
+            : $template;
         try {
-            $result = $this->revert->row($row, $job, $template, $prior, $mark);
+            $result = $this->revert->row($row, $job, $own, $prior, $mark);
         } catch (Throwable $e) {
             $result = new RecordRow(RecordRow::FAILED, $row['sourceKey'], $row['objectId'], $prior?->action, [], [
                 ['code' => 'internal', 'message' => $e->getMessage()],
             ]);
         }
         $result->seq = $seq;
+        $result->childMap = $row['childMap'];
+        $result->parentKey = $row['parentKey'];
         $counter = (string) $result->counter();
         if (RecordRow::FAILED === $this->saved($id, $seq, $result, $counter) && RecordRow::FAILED !== $counter) {
             // The row was refused: it counts as failed, as `saved()` wrote it.
@@ -1807,6 +2181,14 @@ final class JobRunner
      */
     private function saved(int $id, int $seq, RecordRow $row, string $counter): string
     {
+        if (null !== $this->childOf) {
+            // Template-format.md §13.3: a child's row names its map and its parent's key.
+            $row->childMap = $this->childOf['map'];
+            $row->parentKey = $this->childOf['parentKey'];
+        } elseif (null !== $this->parentMaps && self::parentWrote($row)) {
+            // §13.4 "Which parents": a parent that wrote or matched its entry keeps the maps it read.
+            $row->children = $this->parentMaps;
+        }
         if ($this->records->put($id, $seq, $row)) {
             return $counter;
         }
@@ -1814,6 +2196,8 @@ final class JobRunner
             . $this->records->lastError()];
         $failed = new RecordRow(RecordRow::FAILED, $row->sourceKey, $row->entityId, $row->action, [], [$error]);
         $failed->warnings = $row->warnings;
+        $failed->childMap = $row->childMap;
+        $failed->parentKey = $row->parentKey;
         $this->records->put($id, $seq, $failed);
 
         return RecordRow::FAILED;
@@ -2306,7 +2690,7 @@ final class JobRunner
             'updatedAt' => $job['updatedAt'],
             'startedAt' => $job['startedAt'],
             'finishedAt' => $job['finishedAt'],
-        ];
+        ] + (1 < self::slots($job) ? ['childSlots' => self::slots($job)] : []);
     }
 
     /**

@@ -56,6 +56,111 @@ describe( 'Plan', () => {
 		).toBeInTheDocument();
 	} );
 
+	it( 'shows child rows under their parent in Preview', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [
+				{
+					seq: 0,
+					sourceKey: 'C-101',
+					action: 'create',
+					status: 'planned',
+					changes: [],
+				},
+				{
+					seq: 1,
+					sourceKey: 'C-101-1',
+					action: 'create',
+					status: 'planned',
+					changes: [],
+					childMap: 'sessions',
+					parentKey: 'C-101',
+				},
+				{
+					seq: 2,
+					sourceKey: 'C-101-2',
+					action: 'create',
+					status: 'planned',
+					changes: [],
+					childMap: 'sessions',
+					parentKey: 'C-101',
+				},
+				{
+					seq: 1024,
+					sourceKey: 'C-102',
+					action: 'create',
+					status: 'planned',
+					changes: [],
+				},
+			],
+			hasMore: false,
+			total: 4,
+		} );
+		render(
+			<Plan
+				job={ {
+					id: 4,
+					status: 'completed',
+					read: 2,
+					childSlots: 1024,
+					counters: { created: 2, childrenCreated: 2 },
+				} }
+				name="Courses"
+			/>
+		);
+
+		expect( await screen.findByText( 'C-101-1' ) ).toBeInTheDocument();
+		const rows = screen.getAllByRole( 'row' ).slice( 1 );
+		expect(
+			rows.map( ( r ) =>
+				r.className.includes( 'flux-imports-plan__child' )
+			)
+		).toEqual( [ false, true, true, false ] );
+		expect( rows[ 1 ] ).toHaveTextContent( 'sessions of C-101' );
+		// A record's number counts records, not the slots its children take.
+		expect( rows[ 3 ] ).toHaveTextContent( 'Record 2' );
+		expect( document.body ).toHaveTextContent( '2 children to create' );
+	} );
+
+	it( 'numbers no row past the records read', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [
+				{
+					seq: 0,
+					sourceKey: 'C-101',
+					action: 'unchanged',
+					status: 'unchanged',
+					changes: [],
+				},
+				{
+					seq: 3145727,
+					sourceKey: 'C-102',
+					action: 'trash',
+					status: 'planned',
+					changes: [],
+				},
+			],
+			hasMore: false,
+			total: 2,
+		} );
+		render(
+			<Plan
+				job={ {
+					id: 4,
+					status: 'completed',
+					read: 1,
+					childSlots: 1024,
+					counters: { unchanged: 1, removed: 1 },
+				} }
+				name="Courses"
+			/>
+		);
+
+		expect( await screen.findByText( 'C-102' ) ).toBeInTheDocument();
+		const rows = screen.getAllByRole( 'row' ).slice( 1 );
+		expect( rows[ 0 ] ).toHaveTextContent( 'Record 1' );
+		expect( rows[ 1 ] ).not.toHaveTextContent( 'Record' );
+	} );
+
 	it( 'names the published date in words', async () => {
 		apiFetch.mockResolvedValue( {
 			items: [

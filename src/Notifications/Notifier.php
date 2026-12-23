@@ -125,7 +125,8 @@ final class Notifier
             if (null === $kind) {
                 return true;
             }
-            $failed = (int) ($job['counters']['failed'] ?? 0) > 0 ? $this->failedRows($jobId) : [];
+            $slots = max(1, (int) ($job['stats']['childSlots'] ?? 1));
+            $failed = (int) ($job['counters']['failed'] ?? 0) > 0 ? $this->failedRows($jobId, $slots) : [];
             $message = SummaryMessage::run($kind, $job, $row, self::site(), [
                 'failedRows' => $failed,
                 'source' => $this->sourceLabel((string) $row['sourceId']),
@@ -326,17 +327,18 @@ final class Notifier
     }
 
     /**
-     * The job's first failed rows: key, seq and errors (EmDash `failedRows`).
+     * The job's first failed rows: key, seq and errors (EmDash `failedRows`). `seq` is the record's position read; a
+     * job of a template with children keeps `$slots` row seqs a record (parity slice 15).
      *
      * @return list<array{key: ?string, seq: int, message: string}>
      */
-    private function failedRows(int $jobId): array
+    private function failedRows(int $jobId, int $slots = 1): array
     {
         $rows = $this->records->page($jobId, -1, SummaryMessage::FAILED_ROWS_LISTED, RecordRow::FAILED);
 
         return array_map(static fn (RecordRow $row): array => [
             'key' => null === $row->sourceKey || '' === $row->sourceKey ? null : $row->sourceKey,
-            'seq' => $row->seq,
+            'seq' => intdiv($row->seq, $slots),
             'message' => implode('; ', array_map(
                 static fn (array $e): string => isset($e['field']) ? $e['field'] . ': ' . $e['message'] : $e['message'],
                 $row->errors,

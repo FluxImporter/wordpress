@@ -97,4 +97,40 @@ final class TemplateTest extends TestCase
 
         self::assertSame(['UTC', 0, true, []], [$ctx->timezone, $ctx->nowMs, $ctx->publish, $ctx->hierarchical]);
     }
+
+    public function test_a_child_template_drops_the_filter_and_links_its_parent(): void
+    {
+        $t = Template::fromValidated([
+            'version' => 1,
+            'source' => ['format' => 'json', 'records' => 'courses', 'filter' => "status = 'open'"],
+            'target' => ['entity' => 'post', 'postType' => 'course'],
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'title']],
+            'rules' => ['owner' => 'courses', 'mode' => 'upsert', 'protectEdited' => true, 'missing' => ['action' => 'trash']],
+            'children' => [
+                'sessions' => [
+                    'from' => 'sessions',
+                    'target' => ['entity' => 'post', 'postType' => 'session'],
+                    'key' => ['expr' => "\$parent.id & '-' & id"],
+                    'fields' => ['meta:seats' => ['type' => 'number', 'from' => 'seats']],
+                    'parent' => 'meta:_course_id',
+                    'missing' => 'trash',
+                ],
+            ],
+        ]);
+        $child = $t->child('sessions');
+
+        self::assertSame(['sessions'], array_keys($t->children()));
+        self::assertNull($t->childMap());
+        self::assertSame('sessions', $child->childMap());
+        self::assertSame(['format' => 'json', 'records' => 'courses'], $child->source(), 'the filter selects parents only');
+        self::assertNull($child->filter());
+        self::assertSame(['mode' => 'upsert', 'protectEdited' => true], $child->rules());
+        self::assertNull($child->owner());
+        self::assertSame(['entity' => 'post', 'postType' => 'session'], $child->target());
+        self::assertSame('meta:_course_id', $child->parentField());
+        self::assertSame(['meta:seats', 'meta:_course_id'], array_keys($child->fields()));
+        self::assertSame([], $child->children());
+        self::assertSame($child, $t->child('sessions'), 'built once');
+    }
 }

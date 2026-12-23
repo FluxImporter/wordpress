@@ -480,3 +480,28 @@ describe( 'a preset', () => {
 		).toBeNull();
 	} );
 } );
+
+describe( 'Child records', () => {
+	it( 'sets the child maps, which the dry run and the saved template carry, and a new dry run is made', () => {
+		const children = {
+			sessions: {
+				from: 'sessions',
+				target: { entity: 'post', postType: 'session' },
+				key: { from: 'id' },
+				fields: { post_title: { type: 'text', from: 'title' } },
+				parent: 'meta:_course_id',
+			},
+		};
+		let state = { ...initialState, template: { ...TEMPLATE } };
+		state = reducer( state, { type: 'childrenChanged', children } );
+		expect( state.template.children ).toBe( children );
+		expect( draftOf( state ).children ).toBe( children );
+		expect( state.generation ).toBe( initialState.generation + 1 );
+
+		state = reducer( state, {
+			type: 'childrenChanged',
+			children: undefined,
+		} );
+		expect( 'children' in state.template ).toBe( false );
+	} );
+} );

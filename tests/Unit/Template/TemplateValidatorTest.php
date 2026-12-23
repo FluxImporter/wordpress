@@ -166,6 +166,73 @@ final class TemplateValidatorTest extends TestCase
         self::assertSame($problems, self::strings((new TemplateValidator())->validate($template)));
     }
 
+    public function test_child_maps_wordpress_only_problems(): void
+    {
+        $map = static fn (array $extra): array => $extra + [
+            'from' => 'items',
+            'target' => ['entity' => 'post', 'postType' => 'item'],
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'title']],
+            'parent' => 'meta:_owner',
+        ];
+        $template = static fn (array $target, array $children): array => [
+            'version' => 1,
+            'source' => ['format' => 'json'],
+            'target' => $target,
+            'key' => ['from' => 'id'],
+            'fields' => ['post_title' => ['type' => 'text', 'from' => 'title']],
+            'children' => $children,
+        ];
+        $validator = new TemplateValidator();
+
+        self::assertSame([], self::strings($validator->validate($template(
+            ['entity' => 'post', 'postType' => 'post'],
+            ['items' => $map([])],
+        ))));
+        $term = ['fields' => ['name' => ['type' => 'text', 'from' => 'title']]] + $template(
+            ['entity' => 'term', 'taxonomy' => 'category'],
+            ['items' => $map([])],
+        );
+        self::assertSame(['children applies only to a post target'], self::strings($validator->validate($term)));
+        self::assertSame(
+            ["children.items.target: a child map can't write to the template's post type"],
+            self::strings($validator->validate($template(['entity' => 'post', 'postType' => 'item'], [
+                'items' => $map([]),
+            ]))),
+        );
+        self::assertSame(
+            ['children.more.target: a child map can\'t write to the same post type as child map "items"'],
+            self::strings($validator->validate($template(['entity' => 'post', 'postType' => 'post'], [
+                'items' => $map([]),
+                'more' => $map([]),
+            ]))),
+        );
+        self::assertSame(
+            ["children.items.target.entity: A child is a post: users and terms can't be children"],
+            self::strings($validator->validate($template(
+                ['entity' => 'post', 'postType' => 'post'],
+                ['items' => $map([
+                    'target' => ['entity' => 'user'],
+                    'fields' => ['meta:x' => ['type' => 'text', 'from' => 'x']],
+                ])],
+            ))),
+        );
+        self::assertSame(
+            ["children.items.parent: post_title can't hold the parent link; use post_parent, a meta:, acf: or prefixed field"],
+            self::strings($validator->validate($template(
+                ['entity' => 'post', 'postType' => 'post'],
+                ['items' => $map(['parent' => 'post_title', 'fields' => ['meta:x' => ['type' => 'text', 'from' => 'x']]])],
+            ))),
+        );
+        self::assertSame(
+            ["children.items.fields.post_content: A child map can't fill a block layout"],
+            self::strings($validator->validate($template(
+                ['entity' => 'post', 'postType' => 'post'],
+                ['items' => $map(['fields' => ['post_content' => ['type' => 'blocks', 'layout' => ['pattern' => 'a/b']]]])],
+            ))),
+        );
+    }
+
     public function test_keeps_collection_locale_bylines_translationOf(): void
     {
         $template = [
