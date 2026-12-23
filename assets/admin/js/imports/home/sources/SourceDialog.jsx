@@ -17,6 +17,7 @@ import {
 	updateSource,
 } from './api.js';
 import { credentialsOf, isUrlKind, URL_KIND } from './display.js';
+import { isOAuth, oauthUse, profileOf } from './oauth.js';
 import {
 	fieldOfMessage,
 	initialValues,
@@ -28,6 +29,46 @@ import {
 
 /** `sources/create`'s longest name. */
 const NAME_MAX = 100;
+
+/**
+ * A URL source's credential as its select lists it: the name, and the header it is sent in or
+ * how it signs in.
+ *
+ * @param {Object} c A saved credential.
+ * @return {string} The label.
+ */
+function urlCredentialLabel( c ) {
+	if ( isOAuth( c ) ) {
+		return sprintf(
+			/* translators: 1: a credential's name, 2: how it signs in. */
+			__( '%1$s (%2$s)', 'flux-importer' ),
+			c.name,
+			oauthUse( c )
+		);
+	}
+	if ( ! c.header ) {
+		return c.name;
+	}
+	return sprintf(
+		/* translators: 1: a credential's name, 2: the header it is sent in. */
+		__( '%1$s (%2$s)', 'flux-importer' ),
+		c.name,
+		c.header
+	);
+}
+
+/**
+ * Whether a URL source can send a credential: a header, or an OAuth token as a Bearer header
+ * from a generic credential or a Google sign-in (`SourcesEndpoint`).
+ *
+ * @param {Object} c A saved credential.
+ * @return {boolean} Whether it can be chosen.
+ */
+const urlCredential = ( c ) =>
+	'header' === c.kind ||
+	( 'oauth2-client' === c.kind && 'generic' === profileOf( c ) ) ||
+	( 'oauth2-code' === c.kind &&
+		[ 'generic', 'google' ].includes( profileOf( c ) ) );
 
 /** A setup's value in Kind, before its id: kinds never contain a colon. */
 const SETUP = 'setup:';
@@ -401,7 +442,9 @@ export function SourceDialog( {
 		}
 	};
 
-	const headers = credentials.filter( ( c ) => 'header' === c.kind );
+	// What a URL source can send: a header, or an OAuth token as `Authorization: Bearer` (not
+	// Shopify's, which goes in its own header).
+	const headers = credentials.filter( urlCredential );
 	if (
 		source?.credential &&
 		! headers.some( ( c ) => c.name === source.credential )
@@ -490,6 +533,7 @@ export function SourceDialog( {
 						values={ values }
 						stored={ stored }
 						errors={ fieldErrors }
+						credentials={ credentials }
 						onChange={ ( v ) => {
 							setValues( v );
 							setFieldErrors( {} );
@@ -509,7 +553,7 @@ export function SourceDialog( {
 							__nextHasNoMarginBottom
 							label={ __( 'Credential', 'flux-importer' ) }
 							help={ __(
-								'A header sent with each fetch, such as an API key. Add one under Credentials, below the sources.',
+								'A header sent with each fetch, such as an API key, or an OAuth token. Add one under Credentials, below the sources.',
 								'flux-importer'
 							) }
 							value={ credential }
@@ -524,17 +568,7 @@ export function SourceDialog( {
 								},
 								...headers.map( ( c ) => ( {
 									value: c.name,
-									label: c.header
-										? sprintf(
-												/* translators: 1: a credential's name, 2: the header it is sent in. */
-												__(
-													'%1$s (%2$s)',
-													'flux-importer'
-												),
-												c.name,
-												c.header
-										  )
-										: c.name,
+									label: urlCredentialLabel( c ),
 								} ) ),
 							] }
 						/>

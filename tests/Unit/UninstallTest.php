@@ -79,6 +79,8 @@ final class UninstallTest extends TestCase
             'DROP TABLE IF EXISTS `wp_fluximporter_logs`',
             "DELETE FROM wp_options WHERE option_name LIKE 'flux\\\\_importer\\\\_schedule\\\\_lock\\\\_%'",
             "DELETE FROM wp_options WHERE option_name LIKE 'flux\\\\_importer\\\\_job\\\\_lock\\\\_%'",
+            // OAuth tokens, their locks and the sign-in state records.
+            "DELETE FROM wp_options WHERE option_name LIKE 'flux\\\\_importer\\\\_oauth\\\\_%'",
             // Its own transients only: the re-import failures, one per user, by their prefix.
             "DELETE FROM wp_options WHERE option_name LIKE '\\\\_transient\\\\_flux\\\\_importer\\\\_reimport\\\\_%'",
             "DELETE FROM wp_options WHERE option_name LIKE '\\\\_transient\\\\_timeout\\\\_flux\\\\_importer\\\\_reimport\\\\_%'",

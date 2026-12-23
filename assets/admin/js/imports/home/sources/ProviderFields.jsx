@@ -9,6 +9,7 @@ import { useEffect, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { pick } from './api.js';
 import { credentialsOf } from './display.js';
+import { isOAuth, profileOf } from './oauth.js';
 
 /**
  * A provider's form in the source dialog (EmDash `admin/home/sources/ProviderFields.tsx`): the
@@ -21,6 +22,10 @@ import { credentialsOf } from './display.js';
  * once each `after` entry has a value: a field, or any one of a list of fields (a typed or saved
  * secret counts), or a fixed list (`options`). With `allowOther` it also takes a value typed in
  * place of the list's.
+ *
+ * A credential field (`connectors.md` §10.2) is a select of the saved credentials of the kinds it
+ * takes (`kinds`) and, for an OAuth credential, its `profile`. The config names the chosen one in
+ * `credentials`, as a saved secret's.
  *
  * Values while the form is edited: `{ fields, secrets, cleared }`. `fields` holds each non-secret
  * field as text (text, textarea, number and choice fields) or true and false (a boolean);
@@ -35,6 +40,28 @@ const SECRET_TYPES = [ 'secret', 'secret-textarea' ];
  * @return {boolean} Whether it is a secret.
  */
 export const isSecret = ( f ) => SECRET_TYPES.includes( f.type );
+
+/**
+ * @param {Object} f A form field.
+ * @return {boolean} Whether it names a saved credential.
+ */
+const isCredential = ( f ) => 'credential' === f.type;
+
+/**
+ * The saved credentials a credential field can name: of a kind it takes and, when it asks for a
+ * profile, OAuth credentials of that profile only (a header or a secret has none, and
+ * `ProviderForm::checkCredentials()` refuses it).
+ *
+ * @param {Object}   f           The field.
+ * @param {Object[]} credentials The saved credentials.
+ * @return {Object[]} Those it can name.
+ */
+export const credentialsFor = ( f, credentials ) =>
+	credentials.filter(
+		( c ) =>
+			( f.kinds ?? [] ).includes( c.kind ) &&
+			( ! f.profile || ( isOAuth( c ) && profileOf( c ) === f.profile ) )
+	);
 
 /**
  * @param {Object} f A form field.
@@ -73,6 +100,10 @@ export function initialValues( form, stored ) {
 	const fields = {};
 	for ( const f of form.fields ) {
 		if ( isSecret( f ) ) {
+			continue;
+		}
+		if ( isCredential( f ) ) {
+			fields[ f.name ] = credentialMap( stored )[ f.name ] ?? '';
 			continue;
 		}
 		const value =
@@ -121,7 +152,7 @@ function configOf( form, values, stored ) {
 	const initial =
 		undefined === stored ? undefined : initialValues( form, stored );
 	for ( const f of form.fields ) {
-		if ( isSecret( f ) ) {
+		if ( isSecret( f ) || isCredential( f ) ) {
 			continue;
 		}
 		if ( f.readOnly ) {
@@ -229,6 +260,13 @@ export function providerSave( form, values, opts ) {
 	const credentials = {};
 	const writes = [];
 	for ( const f of form.fields ) {
+		if ( isCredential( f ) ) {
+			const chosen = String( values.fields[ f.name ] ?? '' );
+			if ( '' !== chosen ) {
+				credentials[ f.name ] = chosen;
+			}
+			continue;
+		}
 		if ( ! isSecret( f ) ) {
 			continue;
 		}
@@ -292,6 +330,9 @@ export function providerReady( form, values, stored ) {
 		const value = values.fields[ f.name ] ?? '';
 		if ( 'boolean' === typeof value ) {
 			return true;
+		}
+		if ( isCredential( f ) ) {
+			return ! f.required || '' !== value;
 		}
 		if ( isNumber( f ) ) {
 			const n = numberOf( value );
@@ -368,6 +409,13 @@ export function pickerRequest( form, field, values, stored ) {
 	for ( const f of form.fields ) {
 		if ( f === field ) {
 			before = false;
+			continue;
+		}
+		if ( isCredential( f ) ) {
+			const chosen = String( values.fields[ f.name ] ?? '' );
+			if ( '' !== chosen ) {
+				credentials[ f.name ] = chosen;
+			}
 			continue;
 		}
 		if ( isSecret( f ) ) {
@@ -724,11 +772,12 @@ const labelOf = ( f ) =>
  * The form's notice and fields.
  *
  * @param {Object}   props
- * @param {Object}   props.form     The provider's form.
- * @param {Object}   props.values   The values.
- * @param {Object}   [props.stored] The saved config, for an edit.
- * @param {Object}   [props.errors] A server message by field name.
- * @param {Function} props.onChange Called with the new values.
+ * @param {Object}   props.form          The provider's form.
+ * @param {Object}   props.values        The values.
+ * @param {Object}   [props.stored]      The saved config, for an edit.
+ * @param {Object}   [props.errors]      A server message by field name.
+ * @param {Object[]} [props.credentials] The saved credentials, for a credential field.
+ * @param {Function} props.onChange      Called with the new values.
  * @return {JSX.Element} The fields.
  */
 export function ProviderFields( {
@@ -736,6 +785,7 @@ export function ProviderFields( {
 	values,
 	stored,
 	errors = {},
+	credentials = [],
 	onChange,
 } ) {
 	const storedNames = credentialMap( stored );
@@ -945,9 +995,55 @@ export function ProviderFields( {
 		);
 	};
 
+	const credentialField = ( f ) => {
+		const chosen = String( values.fields[ f.name ] ?? '' );
+		const options = credentialsFor( f, credentials ).map( ( c ) => ( {
+			value: c.name,
+			label: c.name,
+		} ) );
+		if ( '' !== chosen && ! options.some( ( o ) => o.value === chosen ) ) {
+			options.push( {
+				value: chosen,
+				label: sprintf(
+					/* translators: %s: a credential's name. */
+					__( '%s (missing)', 'flux-importer' ),
+					chosen
+				),
+			} );
+		}
+		return (
+			<div key={ f.name } className={ errorClass( f ) }>
+				<SelectControl
+					__nextHasNoMarginBottom
+					label={ labelOf( f ) }
+					help={ withError(
+						f,
+						f.help ??
+							__(
+								'Add one under Credentials, below the sources.',
+								'flux-importer'
+							)
+					) }
+					value={ chosen }
+					options={ [
+						{
+							value: '',
+							label: __( 'Choose a credential', 'flux-importer' ),
+						},
+						...options,
+					] }
+					onChange={ ( v ) => setField( f.name, v ) }
+				/>
+			</div>
+		);
+	};
+
 	const field = ( f ) => {
 		if ( f.readOnly ) {
 			return readOnlyField( f );
+		}
+		if ( isCredential( f ) ) {
+			return credentialField( f );
 		}
 		if ( isSecret( f ) ) {
 			return secretField( f );

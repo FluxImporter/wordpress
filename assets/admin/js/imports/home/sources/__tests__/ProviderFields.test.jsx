@@ -8,6 +8,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from '@wordpress/element';
 import {
 	credentialNameFor,
+	credentialsFor,
 	fieldOfMessage,
 	initialValues,
 	numberOf,
@@ -1045,5 +1046,113 @@ describe( 'choice fields', () => {
 		expect( providerReady( CHOICE_FORM, values ) ).toBe( false );
 		values.fields.base = 'appA';
 		expect( providerReady( CHOICE_FORM, values ) ).toBe( true );
+	} );
+} );
+
+describe( 'the credential field', () => {
+	const SHEETS = {
+		label: 'Sheets',
+		fields: [
+			{
+				name: 'account',
+				label: 'Google account',
+				type: 'credential',
+				kinds: [ 'oauth2-code' ],
+				profile: 'google',
+				required: true,
+			},
+		],
+	};
+	const SAVED = [
+		{
+			name: 'sheets-sign-in',
+			kind: 'oauth2-code',
+			fields: { profile: 'google', clientId: 'test-client-not-real' },
+		},
+		{
+			name: 'api-sign-in',
+			kind: 'oauth2-code',
+			fields: { profile: 'generic', clientId: 'test-client-not-real' },
+		},
+		{
+			name: 'shop-client',
+			kind: 'oauth2-client',
+			fields: { profile: 'shopify', clientId: 'test-client-not-real' },
+		},
+		{ name: 'feed-key', kind: 'header', header: 'X-Api-Key' },
+		{ name: 'sftp-key', kind: 'secret' },
+	];
+
+	function Fields( { stored } ) {
+		const [ values, setValues ] = useState( () =>
+			initialValues( SHEETS, stored )
+		);
+		latest = values;
+		return (
+			<ProviderFields
+				form={ SHEETS }
+				values={ values }
+				stored={ stored }
+				credentials={ SAVED }
+				onChange={ setValues }
+			/>
+		);
+	}
+
+	it( 'the credential field lists only matching credentials', () => {
+		render( <Fields /> );
+		const select = screen.getByRole( 'combobox', {
+			name: 'Google account (required)',
+		} );
+		const options = Array.from( select.options ).map( ( o ) => o.value );
+		expect( options ).toEqual( [ '', 'sheets-sign-in' ] );
+		expect(
+			screen.getByText( 'Add one under Credentials, below the sources.' )
+		).toBeInTheDocument();
+		expect( providerReady( SHEETS, latest ) ).toBe( false );
+
+		fireEvent.change( select, { target: { value: 'sheets-sign-in' } } );
+
+		expect( providerReady( SHEETS, latest ) ).toBe( true );
+		const { config, writes } = providerSave( SHEETS, latest, {
+			sourceName: 'Catalogue',
+			credentials: SAVED,
+			sources: [],
+		} );
+		expect( config ).toEqual( {
+			credentials: { account: 'sheets-sign-in' },
+		} );
+		expect( writes ).toEqual( [] );
+	} );
+
+	it( 'a field that asks for a profile lists no header or secret, even of a kind it takes', () => {
+		const field = {
+			...SHEETS.fields[ 0 ],
+			kinds: [ 'header', 'secret', 'oauth2-code' ],
+		};
+		expect( credentialsFor( field, SAVED ).map( ( c ) => c.name ) ).toEqual(
+			[ 'sheets-sign-in' ]
+		);
+		expect(
+			credentialsFor( { ...field, profile: undefined }, SAVED ).map(
+				( c ) => c.name
+			)
+		).toEqual( [
+			'sheets-sign-in',
+			'api-sign-in',
+			'feed-key',
+			'sftp-key',
+		] );
+	} );
+
+	it( 'keeps a saved choice, and names one no longer saved', () => {
+		render( <Fields stored={ { credentials: { account: 'gone' } } } /> );
+		const select = screen.getByRole( 'combobox', {
+			name: 'Google account (required)',
+		} );
+		expect( select.value ).toBe( 'gone' );
+		expect(
+			screen.getByRole( 'option', { name: 'gone (missing)' } )
+		).toBeInTheDocument();
 	} );
 } );

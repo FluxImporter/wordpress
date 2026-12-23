@@ -44,11 +44,18 @@ final class SourcesHarness
 
     public int $resolverCalls = 0;
 
+    /** With `$oauth`: the OAuth machinery the runner uses, a protocol registered. */
+    public readonly ?OAuthHarness $oauth;
+
+    /** @var list<float> The runner's waits for a step's `retryAt`. */
+    public array $slept = [];
+
     public function __construct(
         public int $maxBytes = 1_000_000,
         public float $stepSeconds = 20.0,
         string $keyMaterial = 'test key material, at least 32 characters long',
-        bool $allowPrivateNetwork = false
+        bool $allowPrivateNetwork = false,
+        bool $oauth = false
     ) {
         $this->dir = sys_get_temp_dir() . '/flux-sources-' . bin2hex(random_bytes(6));
         if (! mkdir($this->dir, 0700, true) && ! is_dir($this->dir)) {
@@ -56,10 +63,13 @@ final class SourcesHarness
         }
         $this->clock = new FakeClock();
         $this->server = new FakeServer($this->clock);
-        $GLOBALS['wpdb'] = new wpdb();
+        $this->oauth = $oauth ? new OAuthHarness(true, $this->clock) : null;
+        $GLOBALS['wpdb'] = null === $this->oauth ? new wpdb() : $this->oauth->db;
         $this->sources = new SourceRepository($GLOBALS['wpdb']);
         $this->staged = new StagedFiles($this->dir . '/flux-importer');
-        $this->credentials = new CredentialStore(static fn (): SecretBox => SecretBox::fromMaterial($keyMaterial));
+        $this->credentials = null === $this->oauth
+            ? new CredentialStore(static fn (): SecretBox => SecretBox::fromMaterial($keyMaterial))
+            : $this->oauth->credentials;
         $this->guard = new UrlGuard($allowPrivateNetwork, function (string $host): array {
             $this->resolverCalls++;
             return $this->hosts[$host] ?? [self::PUBLIC_IP];
@@ -72,6 +82,11 @@ final class SourcesHarness
             $this->clock->reader(),
             fn (): float => $this->stepSeconds,
             fn (): int => $this->maxBytes,
+            $this->oauth?->tokens,
+            function (float $seconds): void {
+                $this->slept[] = $seconds;
+                $this->clock->advance($seconds);
+            },
         );
     }
 
@@ -133,6 +148,7 @@ final class SourcesHarness
 
     public function cleanup(): void
     {
+        $this->oauth?->cleanup();
         self::remove($this->dir);
     }
 

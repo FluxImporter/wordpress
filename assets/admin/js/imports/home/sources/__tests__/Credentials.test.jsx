@@ -445,3 +445,446 @@ describe( 'Credentials', () => {
 		).toHaveNoViolations();
 	} );
 } );
+
+describe( 'OAuth credentials', () => {
+	const OAUTH = {
+		profiles: {
+			'oauth2-client': [ 'generic', 'shopify' ],
+			'oauth2-code': [ 'generic', 'google', 'shopify' ],
+		},
+		redirectUri:
+			'https://cms.example.com/wp-admin/admin-post.php?action=flux_importer_oauth',
+	};
+	const SIGN_IN = {
+		name: 'api',
+		kind: 'oauth2-code',
+		fields: {
+			profile: 'generic',
+			authorizeUrl: 'https://auth.example.com/authorize',
+			tokenUrl: 'https://auth.example.com/token',
+			clientId: 'test-client-not-real',
+		},
+		hasSecret: true,
+		sources: 0,
+	};
+	const assign = jest.fn();
+	let realLocation;
+
+	beforeEach( () => {
+		window.sessionStorage.clear();
+		window.history.replaceState( null, '', '/wp-admin/admin.php' );
+		realLocation = window.location;
+		assign.mockReset();
+	} );
+
+	afterEach( () => {
+		if ( window.location !== realLocation ) {
+			Object.defineProperty( window, 'location', {
+				configurable: true,
+				value: realLocation,
+			} );
+		}
+		window.history.replaceState( null, '', '/' );
+	} );
+
+	function withOAuth( items, over = {} ) {
+		return answer( {
+			'GET credentials': () =>
+				Promise.resolve( {
+					items,
+					total: items.length,
+					oauth: OAUTH,
+				} ),
+			...over,
+		} );
+	}
+
+	it( 'Connect posts start, keeps the state and tab secret in sessionStorage, and navigates', async () => {
+		const writes = withOAuth( [ SIGN_IN ], {
+			'POST oauth/start': () =>
+				Promise.resolve( {
+					authorizeUrl:
+						'https://auth.example.com/authorize?state=test-state-1',
+					state: 'test-state-1',
+					tabSecret: 'test-tab-secret-not-real',
+				} ),
+		} );
+		Object.defineProperty( window, 'location', {
+			configurable: true,
+			value: { ...realLocation, assign },
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		const row = ( await within( region ).findByText( 'api' ) ).closest(
+			'tr'
+		);
+		expect( row ).toHaveTextContent( 'OAuth sign-in (Generic)' );
+		expect( row ).toHaveTextContent( 'Not connected yet' );
+
+		fireEvent.click(
+			within( row ).getByRole( 'button', { name: 'Connect api' } )
+		);
+
+		await waitFor( () => expect( assign ).toHaveBeenCalled() );
+		expect( writes ).toEqual( [
+			{ key: 'POST oauth/start', data: { credential: 'api' } },
+		] );
+		expect(
+			JSON.parse(
+				window.sessionStorage.getItem(
+					'fluximporter.oauth.test-state-1'
+				)
+			)
+		).toEqual( {
+			state: 'test-state-1',
+			tabSecret: 'test-tab-secret-not-real',
+			credential: 'api',
+		} );
+		expect( assign ).toHaveBeenCalledWith(
+			'https://auth.example.com/authorize?state=test-state-1'
+		);
+	} );
+
+	it( 'the Sources tab completes a state it started and strips the query', async () => {
+		window.sessionStorage.setItem(
+			'fluximporter.oauth.test-state-2',
+			JSON.stringify( {
+				state: 'test-state-2',
+				tabSecret: 'test-tab-secret-not-real',
+				credential: 'api',
+			} )
+		);
+		window.history.replaceState(
+			null,
+			'',
+			'/wp-admin/admin.php?page=flux-importer&tab=sources&oauth=complete&state=test-state-2'
+		);
+		const writes = withOAuth( [ SIGN_IN ], {
+			'POST oauth/complete': () =>
+				Promise.resolve( { result: 'connected' } ),
+		} );
+
+		render( <SourcesTab list={ ready( [] ) } /> );
+
+		expect(
+			await screen.findByText(
+				'api: Connected. Sources that use this credential can fetch now.'
+			)
+		).toBeInTheDocument();
+		expect( writes ).toEqual( [
+			{
+				key: 'POST oauth/complete',
+				data: {
+					state: 'test-state-2',
+					tabSecret: 'test-tab-secret-not-real',
+				},
+			},
+		] );
+		expect(
+			window.sessionStorage.getItem( 'fluximporter.oauth.test-state-2' )
+		).toBeNull();
+		expect( window.location.search ).toBe(
+			'?page=flux-importer&tab=sources'
+		);
+	} );
+
+	it( "the Sources tab ignores a state it didn't start", async () => {
+		window.history.replaceState(
+			null,
+			'',
+			'/wp-admin/admin.php?page=flux-importer&tab=sources&oauth=complete&state=someone-elses'
+		);
+		withOAuth( [ SIGN_IN ] );
+
+		render( <SourcesTab list={ ready( [] ) } /> );
+		await section().catch( () => {} );
+		await screen.findByRole( 'region', { name: 'Credentials' } );
+
+		const posted = apiFetch.mock.calls.filter(
+			( [ request ] ) => 'GET' !== ( request.method ?? 'GET' )
+		);
+		expect( posted ).toEqual( [] );
+		expect( window.location.search ).toBe(
+			'?page=flux-importer&tab=sources'
+		);
+	} );
+
+	it( 'shows a failed callback in fixed words, never the provider text', async () => {
+		window.history.replaceState(
+			null,
+			'',
+			'/wp-admin/admin.php?page=flux-importer&tab=sources&oauth=denied'
+		);
+		withOAuth( [ SIGN_IN ] );
+
+		render( <SourcesTab list={ ready( [] ) } /> );
+
+		expect(
+			await screen.findByText(
+				'The sign-in was refused at the provider.'
+			)
+		).toBeInTheDocument();
+	} );
+
+	it( 'adds a Google sign-in with its client ID and secret, and shows the redirect URL', async () => {
+		const writes = withOAuth( [] );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		await within( region ).findByText( 'No credentials yet' );
+		fireEvent.click(
+			within( region ).getByRole( 'button', { name: 'Add a credential' } )
+		);
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Add a credential',
+		} );
+		fireEvent.change( within( dialog ).getByLabelText( /^Name/ ), {
+			target: { value: 'sheets' },
+		} );
+		fireEvent.click( within( dialog ).getByLabelText( 'OAuth sign-in' ) );
+		fireEvent.change( within( dialog ).getByLabelText( 'Provider' ), {
+			target: { value: 'google' },
+		} );
+		expect( within( dialog ).getByText( OAUTH.redirectUri ) ).toBeVisible();
+		const save = within( dialog ).getByRole( 'button', {
+			name: 'Save credential',
+		} );
+		fireEvent.change(
+			within( dialog ).getByLabelText( 'Client ID (required)' ),
+			{ target: { value: 'test-google-client-not-real' } }
+		);
+		expect( save ).toBeDisabled();
+		fireEvent.change( within( dialog ).getByLabelText( 'Client secret' ), {
+			target: { value: 'test-google-secret-not-real' },
+		} );
+		fireEvent.click( save );
+
+		await waitFor( () => expect( writes ).toHaveLength( 1 ) );
+		expect( writes[ 0 ] ).toEqual( {
+			key: 'PUT credentials/sheets',
+			data: {
+				kind: 'oauth2-code',
+				fields: {
+					profile: 'google',
+					clientId: 'test-google-client-not-real',
+				},
+				clientSecret: 'test-google-secret-not-real',
+			},
+		} );
+	} );
+
+	const SHEETS = {
+		name: 'sheets',
+		kind: 'oauth2-code',
+		fields: { profile: 'google', clientId: 'test-google-client-not-real' },
+		hasSecret: true,
+		connected: true,
+		sources: 0,
+	};
+
+	async function confirmDelete( name ) {
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		await within( region ).findByText( name );
+		fireEvent.click(
+			within( region ).getByRole( 'button', {
+				name: `Delete the credential ${ name }`,
+			} )
+		);
+		return {
+			region,
+			dialog: screen.getByRole( 'dialog', {
+				name: `Delete the credential ${ name }`,
+			} ),
+		};
+	}
+
+	it( 'deleting a revoked sign-in says only that it was deleted', async () => {
+		const writes = withOAuth( [ SHEETS ], {
+			'DELETE credentials/sheets': () =>
+				Promise.resolve( { deleted: true, revoke: 'revoked' } ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const { region, dialog } = await confirmDelete( 'sheets' );
+		expect(
+			within( dialog ).queryByText( /without Pro/ )
+		).not.toBeInTheDocument();
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+
+		await within( region ).findByText( 'Deleted the credential sheets.' );
+		expect( writes ).toEqual( [
+			{ key: 'DELETE credentials/sheets', data: undefined },
+		] );
+	} );
+
+	it( 'a revoke that failed is named in the notice, and the delete went ahead', async () => {
+		withOAuth( [ SHEETS ], {
+			'DELETE credentials/sheets': () =>
+				Promise.resolve( { deleted: true, revoke: 'failed' } ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const { region, dialog } = await confirmDelete( 'sheets' );
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+
+		await within( region ).findByText(
+			"Deleted the credential sheets. Google didn't confirm it revoked the sign-in. Remove its access in your Google account."
+		);
+	} );
+
+	it( 'without Pro, the delete confirmation says the sign-in is not revoked', async () => {
+		answer( {
+			'GET credentials': () =>
+				Promise.resolve( { items: [ SHEETS ], total: 1 } ),
+			'DELETE credentials/sheets': () =>
+				Promise.resolve( { deleted: true, revoke: 'unavailable' } ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const { region, dialog } = await confirmDelete( 'sheets' );
+		expect(
+			within( dialog ).getByText(
+				"Flux Importer can't revoke this sign-in without Pro. Remove its access in your Google account."
+			)
+		).toBeInTheDocument();
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+
+		await within( region ).findByText(
+			"Deleted the credential sheets. Flux Importer couldn't revoke the sign-in. Remove its access in your Google account."
+		);
+	} );
+
+	it( 'a sign-in with no revoke endpoint is never revoked, so both messages say to remove its access', async () => {
+		const generic = { ...SIGN_IN, connected: true };
+		const shop = {
+			name: 'shop',
+			kind: 'oauth2-code',
+			fields: {
+				profile: 'shopify',
+				shop: 'flux-fixture.myshopify.com',
+				clientId: 'test-shopify-client-not-real',
+			},
+			hasSecret: true,
+			connected: true,
+			sources: 0,
+		};
+		withOAuth( [ generic, shop ], {
+			'DELETE credentials/api': () =>
+				Promise.resolve( { deleted: true, revoke: 'unsupported' } ),
+			'DELETE credentials/shop': () =>
+				Promise.resolve( { deleted: true, revoke: 'unsupported' } ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+
+		let { region, dialog } = await confirmDelete( 'api' );
+		expect(
+			within( dialog ).getByText(
+				"Flux Importer can't revoke this sign-in. Remove its access in your auth.example.com account."
+			)
+		).toBeInTheDocument();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+		await within( region ).findByText(
+			"Deleted the credential api. Flux Importer couldn't revoke the sign-in. Remove its access in your auth.example.com account."
+		);
+
+		( { region, dialog } = await confirmDelete( 'shop' ) );
+		expect(
+			within( dialog ).getByText(
+				"Flux Importer can't revoke this sign-in. Uninstall the app from your Shopify store."
+			)
+		).toBeInTheDocument();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+		await within( region ).findByText(
+			"Deleted the credential shop. Flux Importer couldn't revoke the sign-in. Uninstall the app from your Shopify store."
+		);
+	} );
+
+	it( 'an identity edit that drops a generic grant says to remove its access, and a same-identity edit says nothing', async () => {
+		let revoke = 'unsupported';
+		const writes = withOAuth( [ { ...SIGN_IN, connected: true } ], {
+			'PUT credentials/api': () =>
+				Promise.resolve( {
+					name: 'api',
+					kind: 'oauth2-code',
+					...( revoke ? { revoke } : {} ),
+				} ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		await within( region ).findByText( 'api' );
+
+		const edit = async ( clientId ) => {
+			fireEvent.click(
+				within( region ).getByRole( 'button', {
+					name: 'Edit the credential api',
+				} )
+			);
+			const dialog = screen.getByRole( 'dialog', {
+				name: 'Edit the credential api',
+			} );
+			fireEvent.change(
+				within( dialog ).getByLabelText( 'Client ID (required)' ),
+				{ target: { value: clientId } }
+			);
+			// The save's answer and the list read it triggers settle inside act.
+			await act( async () => {
+				fireEvent.click(
+					within( dialog ).getByRole( 'button', {
+						name: 'Save credential',
+					} )
+				);
+			} );
+		};
+
+		await edit( 'another-client-not-real' );
+		await within( region ).findByText(
+			"Saved the credential api. Flux Importer couldn't revoke the sign-in. Remove its access in your auth.example.com account."
+		);
+		expect( writes[ 0 ].key ).toBe( 'PUT credentials/api' );
+
+		revoke = null;
+		await edit( 'test-client-not-real' );
+		await within( region ).findByText( 'Saved the credential api.' );
+	} );
+
+	it( 'a sign-in that was never connected has nothing to remove', async () => {
+		withOAuth( [ SIGN_IN ] );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const { dialog } = await confirmDelete( 'api' );
+		expect(
+			within( dialog ).queryByText( /revoke/ )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'offers no OAuth kind without Flux Importer Pro', async () => {
+		answer();
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await section();
+		fireEvent.click(
+			within( region ).getByRole( 'button', { name: 'Add a credential' } )
+		);
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Add a credential',
+		} );
+		expect(
+			within( dialog ).queryByLabelText( 'OAuth sign-in' )
+		).not.toBeInTheDocument();
+	} );
+} );

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Sources\Provider;
 
+use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\Provider\ProviderForm;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -222,12 +223,14 @@ final class ProviderFormTest extends TestCase
 
     public function test_choices_on_another_type_and_an_empty_suggest_are_left_out(): void
     {
-        self::assertSame(['label' => 'F', 'fields' => [['name' => 'host', 'label' => 'Host', 'type' => 'text']]],
+        self::assertSame(
+            ['label' => 'F', 'fields' => [['name' => 'host', 'label' => 'Host', 'type' => 'text']]],
             ProviderForm::of([
                 'label'   => 'F',
                 'suggest' => [],
                 'fields'  => [['name' => 'host', 'label' => 'Host', 'type' => 'text', 'choices' => ['route' => 'x']]],
-            ]));
+            ]),
+        );
     }
 
     public function test_a_form_without_a_notice_or_fields_is_fine(): void
@@ -410,5 +413,70 @@ final class ProviderFormTest extends TestCase
             return;
         }
         self::fail('The form should have been refused');
+    }
+
+    public function test_credential_field_refuses_wrong_kind_or_profile(): void
+    {
+        $form = ProviderForm::of([
+            'label'  => 'Sheets',
+            'fields' => [
+                ['name' => 'account', 'label' => 'Google account', 'type' => 'credential', 'kinds' => ['oauth2-code'], 'profile' => 'google', 'required' => true],
+                ['name' => 'proxy', 'label' => 'Proxy token', 'type' => 'credential', 'kinds' => ['header', 'secret', 'header']],
+            ],
+        ]);
+        self::assertSame(
+            ['name' => 'account', 'label' => 'Google account', 'type' => 'credential', 'required' => true, 'kinds' => ['oauth2-code'], 'profile' => 'google'],
+            $form['fields'][0],
+        );
+        self::assertSame(['header', 'secret'], $form['fields'][1]['kinds'], 'kinds are kept once each');
+        $infos = [
+            'google-sign-in'  => ['kind' => 'oauth2-code', 'fields' => ['profile' => 'google']],
+            'generic-sign-in' => ['kind' => 'oauth2-code', 'fields' => ['profile' => 'generic']],
+            'shared-secret'   => ['kind' => 'secret'],
+        ];
+        $infoOf = static fn (string $name): ?array => $infos[$name] ?? null;
+
+        ProviderForm::checkCredentials($form, ['account' => 'google-sign-in', 'proxy' => 'shared-secret'], $infoOf);
+        foreach (
+            [
+            [['account' => 'generic-sign-in'], 'google profile'],
+            [['account' => 'shared-secret'], 'must be oauth2-code'],
+            [['account' => 'google-sign-in', 'proxy' => 'google-sign-in'], 'must be header or secret'],
+            [[], 'Choose a credential'],
+            ] as [$map, $says]
+        ) {
+            try {
+                ProviderForm::checkCredentials($form, $map, $infoOf);
+                self::fail('Accepted ' . json_encode($map));
+            } catch (ProviderError $e) {
+                self::assertSame('BAD_CONFIG', $e->errorCode);
+                self::assertStringContainsString($says, $e->getMessage());
+            }
+        }
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, string}>
+     */
+    public static function badCredentialFields(): array
+    {
+        return [
+            'no kinds'         => [[], 'kinds'],
+            'an unknown kind'  => [['kinds' => ['password']], 'kinds'],
+            'an empty list'    => [['kinds' => []], 'kinds'],
+            'an unknown profile' => [['kinds' => ['oauth2-code'], 'profile' => 'github'], 'profile'],
+            'a default'        => [['kinds' => ['secret'], 'default' => 'x'], 'default'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $extra
+     */
+    #[DataProvider('badCredentialFields')]
+    public function test_a_malformed_credential_field_is_refused(array $extra, string $named): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/' . preg_quote($named, '/') . '/');
+        ProviderForm::of(['label' => 'X', 'fields' => [['name' => 'c', 'label' => 'C', 'type' => 'credential'] + $extra]]);
     }
 }

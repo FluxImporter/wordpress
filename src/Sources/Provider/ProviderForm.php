@@ -31,10 +31,20 @@ use InvalidArgumentException;
  *   holds the suggester's hints: `key`, the import key, `referenceMatch`, how a suggested reference matches, and
  *   `html` (Wave 3), the keys whose values are HTML, which the suggester maps to content as HTML with its images
  *   imported.
+ * - A `credential` field (connectors.md §10.2, design appendix §10.2, Wave 5) takes `kinds`, the credential kinds it
+ *   accepts (`header`, `secret`, `oauth2-client`, `oauth2-code`), and an optional `profile`. The dialog lists the saved
+ *   credentials of those kinds and that profile; the config names the chosen one in `credentials`, as a secret's.
+ *   Saving a source whose credential has another kind or profile is `BAD_CONFIG` (`checkCredentials()`).
  */
 final class ProviderForm
 {
-    public const TYPES = ['text', 'number', 'boolean', 'textarea', 'secret', 'secret-textarea', 'choice'];
+    public const TYPES = ['text', 'number', 'boolean', 'textarea', 'secret', 'secret-textarea', 'choice', 'credential'];
+
+    /** The kinds a `credential` field may accept. */
+    public const CREDENTIAL_KINDS = ['header', 'secret', 'oauth2-client', 'oauth2-code'];
+
+    /** The profiles a `credential` field may ask for. */
+    public const CREDENTIAL_PROFILES = ['generic', 'google', 'shopify'];
 
     public const SECRET_TYPES = ['secret', 'secret-textarea'];
 
@@ -345,7 +355,8 @@ final class ProviderForm
             throw new InvalidArgumentException($where . '\'s type must be one of ' . implode(', ', self::TYPES));
         }
         $out = ['name' => $name, 'label' => self::text($field, 'label', self::LABEL_MAX, $where), 'type' => $type];
-        $secret = in_array($type, self::SECRET_TYPES, true);
+        // A credential field names a credential, never shows one: like a secret, it has no default and isn't readOnly.
+        $secret = in_array($type, self::SECRET_TYPES, true) || 'credential' === $type;
         $choices = 'choice' === $type ? self::choices($field['choices'] ?? null, $where) : null;
         // A choice's value is a number when its valueType says so, else text.
         $valueType = 'choice' === $type && 'number' === ($choices['valueType'] ?? 'text') ? 'number' : $type;
@@ -386,8 +397,95 @@ final class ProviderForm
         if (null !== $choices) {
             $out['choices'] = $choices;
         }
+        if ('credential' === $type) {
+            $out += self::credentialRule($field, $where);
+        }
 
         return $out;
+    }
+
+    /**
+     * A `credential` field's `kinds` and `profile`.
+     *
+     * @param  array<array-key, mixed> $field
+     * @return array{kinds: list<string>, profile?: string}
+     * @throws InvalidArgumentException Saying what is wrong with them.
+     */
+    private static function credentialRule(array $field, string $where): array
+    {
+        $kinds = $field['kinds'] ?? null;
+        $refused = sprintf('%s\'s kinds must be a list of %s', $where, implode(', ', self::CREDENTIAL_KINDS));
+        if (! is_array($kinds) || [] === $kinds || ! array_is_list($kinds)) {
+            throw new InvalidArgumentException($refused);
+        }
+        $out = [];
+        foreach ($kinds as $kind) {
+            if (! is_string($kind) || ! in_array($kind, self::CREDENTIAL_KINDS, true)) {
+                throw new InvalidArgumentException($refused);
+            }
+            if (! in_array($kind, $out, true)) {
+                $out[] = $kind;
+            }
+        }
+        $rule = ['kinds' => $out];
+        if (array_key_exists('profile', $field)) {
+            $profile = $field['profile'];
+            if (! is_string($profile) || ! in_array($profile, self::CREDENTIAL_PROFILES, true)) {
+                throw new InvalidArgumentException(sprintf(
+                    '%s\'s profile must be one of %s',
+                    $where,
+                    implode(', ', self::CREDENTIAL_PROFILES),
+                ));
+            }
+            $rule['profile'] = $profile;
+        }
+
+        return $rule;
+    }
+
+    /**
+     * Refuses a config whose `credentials` name, for a `credential` field, a credential of a kind the field doesn't
+     * accept or of another profile, or names none for a required one (connectors.md §10.2).
+     *
+     * @param  array<string, mixed>                          $form   A form as `of()` gives it.
+     * @param  array<string, mixed>                          $map    The config's `credentials`.
+     * @param  \Closure(string): (array<string, mixed>|null) $infoOf A credential's kind and fields
+     *                                                               (`CredentialStore::info()`).
+     * @throws ProviderError BAD_CONFIG.
+     */
+    public static function checkCredentials(array $form, array $map, \Closure $infoOf): void
+    {
+        foreach (is_array($form['fields'] ?? null) ? $form['fields'] : [] as $field) {
+            if ('credential' !== ($field['type'] ?? null)) {
+                continue;
+            }
+            $name = $map[$field['name']] ?? null;
+            if (! is_string($name)) {
+                if (true === ($field['required'] ?? false)) {
+                    throw ProviderError::badConfig(sprintf('Choose a credential for "%s"', $field['name']));
+                }
+                continue;
+            }
+            $info = $infoOf($name);
+            $kind = is_array($info) ? ($info['kind'] ?? null) : null;
+            if (! in_array($kind, (array) $field['kinds'], true)) {
+                throw ProviderError::badConfig(sprintf(
+                    'Credential "%s" can\'t be used for "%s": it must be %s',
+                    $name,
+                    $field['name'],
+                    implode(' or ', (array) $field['kinds']),
+                ));
+            }
+            $profile = is_array($info['fields'] ?? null) ? ($info['fields']['profile'] ?? null) : null;
+            if (isset($field['profile']) && $profile !== $field['profile']) {
+                throw ProviderError::badConfig(sprintf(
+                    'Credential "%s" can\'t be used for "%s": it must have the %s profile',
+                    $name,
+                    $field['name'],
+                    $field['profile'],
+                ));
+            }
+        }
     }
 
     /**

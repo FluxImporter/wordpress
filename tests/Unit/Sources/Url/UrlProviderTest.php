@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Sources\Url;
 
+use FluxImporter\Security\OAuthProtocols;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Tests\Support\FakeFile;
 use FluxImporter\Tests\Support\FakeResponse;
@@ -152,6 +153,85 @@ final class UrlProviderTest extends TestCase
         self::assertSame('Bearer t0ken-value', $requests[0]['headers']['authorization'] ?? null);
         self::assertSame('Bearer t0ken-value', $requests[1]['headers']['authorization'] ?? null);
         self::assertArrayNotHasKey('authorization', $requests[2]['headers']);
+    }
+
+    public function test_oauth_url_source_without_protocol_is_pro_required_with_no_requests(): void
+    {
+        $h = new SourcesHarness(oauth: true);
+        try {
+            self::assertNotNull($h->oauth);
+            $h->oauth->signIn('api');
+            $h->oauth->connect('api', ['accessToken' => 't1', 'expiresAt' => (int) $h->clock->now + 3600]);
+            $h->server->serveFile(self::RELAY, new FakeFile("a\n"));
+            $id = $h->source(self::RELAY, 'api');
+            OAuthProtocols::clear();
+
+            try {
+                $h->runner->run($id);
+                self::fail('The fetch ran without Flux Importer Pro');
+            } catch (ProviderError $e) {
+                self::assertSame('PRO_REQUIRED', $e->errorCode);
+                self::assertSame(403, $e->httpStatus);
+            }
+            self::assertSame([], $h->server->requests);
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_oauth_bearer_sent_and_retried_once_after_401(): void
+    {
+        $h = new SourcesHarness(oauth: true);
+        try {
+            self::assertNotNull($h->oauth);
+            $h->oauth->signIn('api');
+            $h->oauth->connect('api', ['accessToken' => 't1', 'refreshToken' => 'r1', 'expiresAt' => (int) $h->clock->now + 3600]);
+            $h->oauth->protocol->onRefresh = static fn (): array => ['accessToken' => 't2', 'expiresAt' => 1_900_000_000];
+            $calls = 0;
+            $h->server->on(self::RELAY, static function () use (&$calls): FakeResponse {
+                return 1 === ++$calls
+                    ? new FakeResponse(401, ['Content-Type' => 'application/json'], '{"error":"expired"}')
+                    : new FakeResponse(302, ['Location' => 'https://relay.example.com/v1/x']);
+            });
+            $h->server->serveFile('https://relay.example.com/v1/x', new FakeFile("a\n"));
+            $id = $h->source(self::RELAY, 'api');
+
+            $outcome = $h->runner->run($id);
+
+            self::assertTrue($outcome->changed);
+            self::assertSame(
+                ['Bearer t1', 'Bearer t2', 'Bearer t2'],
+                array_map(static fn (array $r): ?string => $r['headers']['authorization'] ?? null, $h->server->requests),
+            );
+            self::assertSame(1, $h->oauth->protocol->calls['refresh']);
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_oauth_second_401_is_auth_failed(): void
+    {
+        $h = new SourcesHarness(oauth: true);
+        try {
+            self::assertNotNull($h->oauth);
+            $h->oauth->signIn('api');
+            $h->oauth->connect('api', ['accessToken' => 't1', 'refreshToken' => 'r1', 'expiresAt' => (int) $h->clock->now + 3600]);
+            $h->oauth->protocol->onRefresh = static fn (): array => ['accessToken' => 't2', 'expiresAt' => 1_900_000_000];
+            $h->server->on(self::RELAY, new FakeResponse(401));
+            $id = $h->source(self::RELAY, 'api');
+
+            try {
+                $h->runner->run($id);
+                self::fail('A second 401 was accepted');
+            } catch (ProviderError $e) {
+                self::assertSame('AUTH_FAILED', $e->errorCode);
+                self::assertStringNotContainsString('t2', $e->getMessage());
+            }
+            self::assertCount(2, $h->server->requests);
+            self::assertSame(1, $h->oauth->protocol->calls['refresh']);
+        } finally {
+            $h->cleanup();
+        }
     }
 
     public function test_more_than_five_redirects_is_too_many_redirects(): void

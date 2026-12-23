@@ -628,7 +628,8 @@ final class Scheduler
             return false;
         }
         if (! $outcome->done) {
-            return true;
+            // A step that waits on another request's OAuth refresh goes on at a later tick.
+            return null === $outcome->retryAt;
         }
         $fetch = $outcome->fetch;
         $path = null === $fetch ? null : $this->staged->path($fetch->stagedId);

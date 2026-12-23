@@ -615,4 +615,119 @@ final class FetchRunnerTest extends TestCase
             static fn (): int => 1_000_000,
         );
     }
+
+    public function test_waiter_yields_with_retry_at_not_sleep(): void
+    {
+        $h = new SourcesHarness(oauth: true);
+        try {
+            self::assertNotNull($h->oauth);
+            $h->oauth->signIn('api');
+            $h->oauth->connect('api', ['accessToken' => 'old-access', 'refreshToken' => 'old-refresh', 'expiresAt' => (int) $h->clock->now - 5]);
+            $h->server->serveFile(self::URL, new FakeFile("a\n"));
+            $id = $h->source(self::URL, 'api');
+            // Another request is refreshing the credential.
+            $held = $h->oauth->tokens->tryLock('api');
+            self::assertNotNull($held);
+            $now = $h->clock->now;
+
+            $outcome = $h->runner->step($id);
+
+            self::assertFalse($outcome->done);
+            self::assertSame($now + 2.0, $outcome->retryAt);
+            self::assertSame($now, $h->clock->now, 'the step did not sleep');
+            self::assertSame([], $h->slept);
+            self::assertSame([], $h->server->requests);
+            self::assertSame(0, $h->oauth->protocol->calls['refresh']);
+            // Epoch seconds for the CLI and the Scheduler; seconds from now for the admin's fetch loop.
+            self::assertSame($now + 2.0, $outcome->toArray()['retryAt'] ?? null);
+            self::assertSame(2.0, $outcome->toArray()['retryAfter'] ?? null);
+            $state = $h->row($id)['fetchState'];
+            self::assertIsArray($state);
+            self::assertArrayNotHasKey('lockUntil', $state, 'the lease is given up');
+
+            // Once the other request is done, run() goes on and fetches with the stored token.
+            $h->oauth->tokens->release('api', $held['token']);
+            $h->oauth->connect('api', ['accessToken' => 'their-access', 'expiresAt' => (int) $h->clock->now + 3600]);
+            $done = $h->runner->run($id);
+            self::assertTrue($done->changed);
+            self::assertSame('Bearer their-access', $h->server->requests[0]['headers']['authorization'] ?? null);
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_run_waits_for_retry_at(): void
+    {
+        $h = new SourcesHarness(oauth: true);
+        try {
+            self::assertNotNull($h->oauth);
+            $h->oauth->signIn('api');
+            $h->oauth->connect('api', ['accessToken' => 'old-access', 'refreshToken' => 'old-refresh', 'expiresAt' => (int) $h->clock->now - 5]);
+            $h->server->serveFile(self::URL, new FakeFile("a\n"));
+            $id = $h->source(self::URL, 'api');
+            $held = $h->oauth->tokens->tryLock('api');
+            self::assertNotNull($held);
+            $steps = 0;
+
+            $outcome = $h->runner->run($id, false, function () use ($h, $held, &$steps): void {
+                if (1 === ++$steps) {
+                    $h->oauth?->tokens->release('api', $held['token']);
+                }
+            });
+
+            self::assertTrue($outcome->done);
+            self::assertSame([2.0], $h->slept);
+            self::assertSame(1, $h->oauth->protocol->calls['refresh']);
+            self::assertSame('Bearer new-access', $h->server->requests[0]['headers']['authorization'] ?? null);
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_a_connector_gets_oauth_credentials_as_token_sources_with_kind_and_profile(): void
+    {
+        $h = new SourcesHarness(oauth: true);
+        try {
+            self::assertNotNull($h->oauth);
+            $h->oauth->credentials->setOAuth('sheets', 'oauth2-code', ['profile' => 'google', 'clientId' => 'test-google-client-not-real'], 'test-google-secret-not-real');
+            $h->oauth->connect('sheets', ['accessToken' => 'test-google-access-not-real', 'expiresAt' => (int) $h->clock->now + 3600]);
+            $h->credentials->set('proxy', 'test-proxy-secret-not-real', 'secret');
+            $seen = [];
+            $provider = self::provider('sheets', static function (FetchStepInput $in) use (&$seen): FetchStepResult {
+                $token = $in->tokens()['account'] ?? null;
+                $seen = [
+                    'secrets' => $in->secrets,
+                    'tokens'  => array_keys($in->tokens()),
+                    'kind'    => $token?->kind(),
+                    'profile' => $token?->profile(),
+                    'token'   => $token?->get(),
+                ];
+                return self::staging($in, "{\"_id\":\"a\"}\n");
+            });
+            $row = $h->sources->create(['name' => 'Sheet', 'kind' => 'sheets', 'config' => ['credentials' => ['account' => 'sheets', 'proxy' => 'proxy']]]);
+            self::assertIsArray($row);
+            $runner = new FetchRunner(
+                $h->sources,
+                new ProviderRegistry(new UrlProvider(new UrlGuard(false), $h->server), [$provider]),
+                $h->credentials,
+                $h->staged,
+                $h->clock->reader(),
+                static fn (): float => 20.0,
+                static fn (): int => 1_000_000,
+                $h->oauth->tokens,
+            );
+
+            $runner->run((string) $row['id']);
+
+            self::assertSame([
+                'secrets' => ['proxy' => 'test-proxy-secret-not-real'],
+                'tokens'  => ['account'],
+                'kind'    => 'oauth2-code',
+                'profile' => 'google',
+                'token'   => 'test-google-access-not-real',
+            ], $seen);
+        } finally {
+            $h->cleanup();
+        }
+    }
 }

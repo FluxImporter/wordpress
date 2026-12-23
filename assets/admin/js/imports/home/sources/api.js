@@ -10,11 +10,94 @@ import { listOrNone, NAMESPACE } from '../../api.js';
 export const listSources = () => listOrNone( 'sources' );
 
 /**
- * The named credentials, without their values: `GET flux-importer/v1/credentials`.
+ * The named credentials, without their values: `GET flux-importer/v1/credentials`. With Flux
+ * Importer Pro's OAuth protocol registered, `oauth` is `{profiles, redirectUri}`: the profiles
+ * each OAuth kind offers, and the redirect URL to register with a provider.
  *
- * @return {Promise<{items: Object[], total: number}>} The credentials.
+ * @return {Promise<{items: Object[], total: number, oauth?: Object}>} The credentials.
  */
-export const listCredentials = () => listOrNone( 'credentials' );
+export async function listCredentials() {
+	let answer;
+	try {
+		answer = await apiFetch( { path: `${ NAMESPACE }/credentials` } );
+	} catch ( error ) {
+		if ( 'rest_no_route' === error?.code ) {
+			return { items: [], total: 0 };
+		}
+		throw error;
+	}
+	if ( ! Array.isArray( answer?.items ) ) {
+		throw { code: 'invalid_answer', message: 'Not a list.' };
+	}
+	const oauth = answer.oauth;
+	return {
+		items: answer.items,
+		total: Number.isInteger( answer.total )
+			? answer.total
+			: answer.items.length,
+		...( oauth &&
+		'object' === typeof oauth &&
+		'string' === typeof oauth.redirectUri
+			? { oauth }
+			: {} ),
+	};
+}
+
+/** Where a tab keeps a sign-in it started, by state (`connectors.md` §10.3 step 1). */
+export const OAUTH_SESSION_PREFIX = 'fluximporter.oauth.';
+
+/**
+ * Starts an OAuth sign-in for a credential (`POST oauth/start`), keeps `{state, tabSecret}` in
+ * this tab's `sessionStorage`, and sends the window to the provider. Only the tab that started a
+ * sign-in can complete it: a callback link opened anywhere else finds no entry.
+ *
+ * @param {string} name The credential.
+ * @return {Promise<void>} Settles once the browser is on its way.
+ */
+export async function connectOAuth( name ) {
+	const started = await apiFetch( {
+		path: `${ NAMESPACE }/oauth/start`,
+		method: 'POST',
+		data: { credential: name },
+	} );
+	window.sessionStorage.setItem(
+		OAUTH_SESSION_PREFIX + started.state,
+		JSON.stringify( {
+			state: started.state,
+			tabSecret: started.tabSecret,
+			credential: name,
+		} )
+	);
+	window.location.assign( started.authorizeUrl );
+}
+
+/**
+ * Completes a sign-in this tab started (`POST oauth/complete`).
+ *
+ * @param {string} state     The sign-in's state.
+ * @param {string} tabSecret The secret this tab kept.
+ * @return {Promise<{result: string, message?: string}>} The result (`connectors.md` §10.8).
+ */
+export const completeOAuth = ( state, tabSecret ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/oauth/complete`,
+		method: 'POST',
+		data: { state, tabSecret },
+	} );
+
+/**
+ * Disconnects a sign-in (`POST oauth/disconnect`): its tokens are deleted, after Google's are
+ * revoked.
+ *
+ * @param {string} name The credential.
+ * @return {Promise<Object>} The answer.
+ */
+export const disconnectOAuth = ( name ) =>
+	apiFetch( {
+		path: `${ NAMESPACE }/oauth/disconnect`,
+		method: 'POST',
+		data: { credential: name },
+	} );
 
 /**
  * The source kinds besides URL, with their forms, and the add-ons' setup options:
@@ -152,10 +235,12 @@ export const setSecret = ( name, value ) =>
 
 /**
  * Adds or replaces a credential: `PUT credentials/{name}` with `{header, value}` (a header a URL
- * source sends) or `{kind: "secret", value}`. Write-only: the answer has no value.
+ * source sends), `{kind: "secret", value}`, or an OAuth credential's `{kind, fields,
+ * clientSecret?}` (a blank client secret keeps the saved one). Write-only: the answer has no
+ * value.
  *
  * @param {string} name The credential's name.
- * @param {Object} body `{header, value}` or `{kind: 'secret', value}`.
+ * @param {Object} body The credential.
  * @return {Promise<Object>} The credential, without its value.
  */
 export const setCredential = ( name, body ) =>

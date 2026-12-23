@@ -12,9 +12,11 @@ use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
+use FluxImporter\Sources\Provider\DescribesForm;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Sources\Provider\ProviderForm;
 use FluxImporter\Sources\Provider\ProviderRegistry;
 use FluxImporter\Sources\Provider\SourceProviderInterface;
 use FluxImporter\Sources\Readers\CsvReader;
@@ -471,6 +473,17 @@ final class SourcesEndpoint extends BaseEndpoint
                 throw ProviderError::badConfig(sprintf('Credential "%s" not found', $name));
             }
         }
+        if ($provider instanceof DescribesForm) {
+            try {
+                $form = ProviderForm::of($provider->form());
+            } catch (Throwable) {
+                $form = null;
+            }
+            if (null !== $form) {
+                $infoOf = fn (string $name): ?array => $this->credentials->info($name);
+                ProviderForm::checkCredentials($form, $map, $infoOf);
+            }
+        }
 
         return $parsed;
     }
@@ -487,6 +500,16 @@ final class SourcesEndpoint extends BaseEndpoint
         }
         if (null === $info) {
             return $this->error('credential_not_found', sprintf('Credential "%s" not found', $name), 404);
+        }
+        if (in_array($info['kind'], CredentialStore::OAUTH_KINDS, true)) {
+            // The URL source sends a Bearer token: not Shopify's, which goes in its own header (connectors.md §10.1).
+            $profile = $info['fields']['profile'] ?? 'generic';
+            $allowed = CredentialStore::OAUTH_CODE === $info['kind'] ? ['generic', 'google'] : ['generic'];
+            return in_array($profile, $allowed, true) ? null : $this->invalid(sprintf(
+                'Credential "%s" has the %s profile, which a URL source cannot send',
+                $name,
+                $profile,
+            ));
         }
         if (CredentialStore::HEADER !== $info['kind']) {
             return $this->invalid(sprintf(

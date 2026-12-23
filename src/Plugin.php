@@ -44,6 +44,8 @@ final class Plugin
         add_action('admin_notices', [$this, 'migrationNotice']);
         // WordPress Task 31: the import meta box and the Last import column, built only on admin requests.
         add_action('admin_init', [$this, 'registerPostImportInfo'], 0);
+        // Wave 5: the OAuth callback, `admin-post.php?action=flux_importer_oauth`, for a signed-in user only.
+        add_action('admin_post_' . \FluxImporter\Security\OAuthStart::ACTION, [$this, 'oauthCallback']);
         if (defined('WP_CLI') && WP_CLI && class_exists(\WP_CLI::class)) {
             \WP_CLI::add_command('flux-importer import', $this->container->get(\FluxImporter\Cli\ImportCommand::class));
             \WP_CLI::add_command('flux-importer fetch', $this->container->get(\FluxImporter\Cli\FetchCommand::class));
@@ -175,6 +177,14 @@ final class Plugin
     {
         $this->container->get(\FluxImporter\Admin\ImportMetaBox::class)->register();
         $this->container->get(\FluxImporter\Admin\ImportListColumn::class)->hook();
+    }
+
+    /**
+     * `admin_post_flux_importer_oauth` (connectors.md §10.3): built only when a provider calls back.
+     */
+    public function oauthCallback(): void
+    {
+        $this->container->get(\FluxImporter\Security\OAuthCallback::class)->handle();
     }
 
     public function registerRestRoutes(): void
@@ -639,6 +649,8 @@ final class Plugin
             \FluxImporter\Api\Endpoints\JobsEndpoint::class,
             \FluxImporter\Api\Endpoints\SourcesEndpoint::class,
             \FluxImporter\Api\Endpoints\CredentialsEndpoint::class,
+            \FluxImporter\Security\OAuthStart::class,
+            \FluxImporter\Security\OAuthComplete::class,
             \FluxImporter\Api\Endpoints\OwnersEndpoint::class,
             // Before SchedulesEndpoint: its `schedules/<id>` would take `schedules/trigger` as an id.
             \FluxImporter\Schedules\TriggerEndpoint::class,
@@ -777,8 +789,45 @@ final class Plugin
             static fn (): \FluxImporter\Sources\StagedFiles => \FluxImporter\Sources\StagedFiles::forSite(),
         );
         $this->container->set(
+            \FluxImporter\Security\OAuthTokenStore::class,
+            static fn (): \FluxImporter\Security\OAuthTokenStore => \FluxImporter\Security\OAuthTokenStore::forSite(),
+        );
+        $this->container->set(
             \FluxImporter\Security\CredentialStore::class,
-            static fn (): \FluxImporter\Security\CredentialStore => \FluxImporter\Security\CredentialStore::forSite(),
+            static fn (Container $c): \FluxImporter\Security\CredentialStore =>
+                new \FluxImporter\Security\CredentialStore(
+                    static fn (): \FluxImporter\Security\SecretBox => \FluxImporter\Security\SecretBox::fromWordPress(),
+                    $c->get(\FluxImporter\Security\OAuthTokenStore::class),
+                ),
+        );
+        // Wave 5, train 5A: the OAuth sign-in (connectors.md §10.3), dormant until Flux Importer Pro registers its
+        // protocol.
+        $this->container->set(
+            \FluxImporter\Security\OAuthStates::class,
+            static fn (): \FluxImporter\Security\OAuthStates => new \FluxImporter\Security\OAuthStates($wpdbRef),
+        );
+        $this->container->set(
+            \FluxImporter\Security\OAuthStart::class,
+            static fn (Container $c): \FluxImporter\Security\OAuthStart => new \FluxImporter\Security\OAuthStart(
+                $c->get(\FluxImporter\Security\CredentialStore::class),
+                $c->get(\FluxImporter\Security\OAuthTokenStore::class),
+                $c->get(\FluxImporter\Security\OAuthStates::class),
+            ),
+        );
+        $this->container->set(
+            \FluxImporter\Security\OAuthComplete::class,
+            static fn (Container $c): \FluxImporter\Security\OAuthComplete => new \FluxImporter\Security\OAuthComplete(
+                $c->get(\FluxImporter\Security\CredentialStore::class),
+                $c->get(\FluxImporter\Security\OAuthTokenStore::class),
+                $c->get(\FluxImporter\Security\OAuthStates::class),
+            ),
+        );
+        $this->container->set(
+            \FluxImporter\Security\OAuthCallback::class,
+            static fn (Container $c): \FluxImporter\Security\OAuthCallback => new \FluxImporter\Security\OAuthCallback(
+                $c->get(\FluxImporter\Security\OAuthStates::class),
+                $c->get(\FluxImporter\Security\CredentialStore::class),
+            ),
         );
         $this->container->set(
             \FluxImporter\Sources\Provider\ProviderRegistry::class,
@@ -796,6 +845,10 @@ final class Plugin
                     $c->get(\FluxImporter\Sources\Provider\ProviderRegistry::class),
                     $c->get(\FluxImporter\Security\CredentialStore::class),
                     $c->get(\FluxImporter\Sources\StagedFiles::class),
+                    null,
+                    null,
+                    null,
+                    $c->get(\FluxImporter\Security\OAuthTokenStore::class),
                 ),
         );
         $this->container->set(
