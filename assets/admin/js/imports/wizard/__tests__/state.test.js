@@ -481,7 +481,6 @@ describe( 'a preset', () => {
 	} );
 } );
 
-
 describe( 'Child records', () => {
 	it( 'sets the child maps, which the dry run and the saved template carry, and a new dry run is made', () => {
 		const children = {

@@ -33,6 +33,9 @@ final class ChildCasesTest extends TestCase
 
     private int $locker = 0;
 
+    /** The post a plugin refuses to trash (`block`), 0 for none. */
+    private int $blocked = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -41,11 +44,13 @@ final class ChildCasesTest extends TestCase
             register_post_type($type, ['public' => true, 'supports' => ['title', 'editor', 'custom-fields']]);
         }
         add_filter('wp_insert_post_empty_content', [$this, 'refuse'], 10, 2);
+        add_filter('pre_trash_post', [$this, 'block'], 10, 2);
     }
 
     protected function tearDown(): void
     {
         remove_filter('wp_insert_post_empty_content', [$this, 'refuse'], 10);
+        remove_filter('pre_trash_post', [$this, 'block'], 10);
         foreach (['courses', 'sessions', 'tutors'] as $type) {
             unregister_post_type($type);
         }
@@ -81,7 +86,7 @@ final class ChildCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(24 + 2, self::cases());
+        self::assertCount(27 + 2, self::cases());
     }
 
     /**
@@ -101,6 +106,8 @@ final class ChildCasesTest extends TestCase
                 $this->refused = null === $step['refuse'] ? [] : self::matching($case['steps'], $step['refuse']);
             } elseif (isset($step['lock'])) {
                 $this->lock((string) $step['lock']['collection'], (string) $step['lock']['key']);
+            } elseif (isset($step['block'])) {
+                $this->blocked = self::post((string) $step['block']['collection'], (string) $step['block']['key'])->ID;
             } elseif (isset($step['run'])) {
                 $jobId = $this->runStep($templateId, $step);
             }
@@ -173,6 +180,14 @@ final class ChildCasesTest extends TestCase
         }
 
         return $keys;
+    }
+
+    /**
+     * A plugin that refuses to trash the blocked post, as EmDash's `content:beforeDelete` plugin of the fixture does.
+     */
+    public function block(mixed $check, \WP_Post $post): mixed
+    {
+        return $post->ID === $this->blocked ? new \WP_Error('blocked', 'The course has enrolments') : $check;
     }
 
     private function lock(string $type, string $key): void

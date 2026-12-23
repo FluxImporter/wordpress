@@ -10,6 +10,7 @@ use FluxImporter\Importer\RecordWriter;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Template\Template;
 use Throwable;
+use WP_Error;
 use WP_Post;
 use wpdb;
 
@@ -968,7 +969,10 @@ final class Missing
             if ($trashed instanceof WP_Post || ! get_post($id) instanceof WP_Post) {
                 return null;
             }
-            return 'WordPress did not move the post to the Trash';
+            // A `pre_trash_post` filter may say why it refused with a WP_Error.
+            return $trashed instanceof WP_Error
+                ? $trashed->get_error_message()
+                : 'WordPress did not move the post to the Trash';
         }
 
         return RecordWriter::setStatus($id, 'draft');
