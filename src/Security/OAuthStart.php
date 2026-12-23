@@ -11,7 +11,6 @@ namespace FluxImporter\Security;
 use Closure;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Sources\Provider\ProviderError;
-use Throwable;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -150,15 +149,9 @@ final class OAuthStart extends BaseEndpoint
         $this->tokens->withLock($name, function () use ($protocol, $credential, $name): void {
             $stored = $this->tokens->read($name);
             $fields = $credential['fields'];
-            if (null !== $stored && 'google' === ($fields['profile'] ?? null)) {
-                $token = is_string($stored['refreshToken'] ?? null) ? $stored['refreshToken'] : $stored['accessToken'];
-                try {
-                    $clientSecret = $credential['clientSecret'];
-                    $protocol->revoke(['kind' => $credential['kind']] + $fields, $clientSecret, (string) $token);
-                } catch (Throwable) {
-                    // Whatever Google answers, the tokens go (connectors.md §10.5).
-                    unset($token);
-                }
+            if (null !== $stored && OAuthRevoke::revocable($credential['kind'], $fields)) {
+                // Whatever Google answers, the tokens go (connectors.md §10.5).
+                OAuthRevoke::attempt($protocol, $credential['kind'], $fields, $credential['clientSecret'], $stored);
             }
             $this->tokens->delete($name);
         });

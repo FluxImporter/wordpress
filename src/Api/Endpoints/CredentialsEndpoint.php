@@ -97,12 +97,15 @@ final class CredentialsEndpoint extends BaseEndpoint
             );
         }
         try {
-            $this->credentials->set($name, $value, $kind, CredentialStore::HEADER === $kind ? $header : null);
+            $header = CredentialStore::HEADER === $kind ? $header : null;
+            $revoked = $this->credentials->set($name, $value, $kind, $header);
         } catch (CredentialError $e) {
             return $this->error($e->errorCode, $e->getMessage(), $e->status);
         }
 
-        return new WP_REST_Response(['name' => $name] + (array) $this->credentials->info($name));
+        return new WP_REST_Response(
+            ['name' => $name] + (array) $this->credentials->info($name) + self::revokeOf($revoked),
+        );
     }
 
     public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error
@@ -119,13 +122,25 @@ final class CredentialsEndpoint extends BaseEndpoint
                 implode(', ', $users),
             ), 409, ['sources' => $users]);
         }
+        $revoked = null;
         try {
-            $this->credentials->delete($name);
+            $this->credentials->delete($name, $revoked);
         } catch (CredentialError $e) {
             return $this->error($e->errorCode, $e->getMessage(), $e->status);
         }
 
-        return new WP_REST_Response(['deleted' => true]);
+        return new WP_REST_Response(['deleted' => true] + self::revokeOf($revoked));
+    }
+
+    /**
+     * `revoke` in an answer, when a connected sign-in's grant was to be revoked: `revoked`, `failed` or
+     * `unavailable` (no Pro, or no licence). The admin's notice names a revoke that didn't happen.
+     *
+     * @return array{revoke?: string}
+     */
+    private static function revokeOf(?string $revoked): array
+    {
+        return null === $revoked ? [] : ['revoke' => $revoked];
     }
 
     /**
@@ -163,14 +178,16 @@ final class CredentialsEndpoint extends BaseEndpoint
                     $fields[$key] = $this->checkedUrl(trim($fields[$key]), 'tokenUrl' === $key);
                 }
             }
-            $this->credentials->setOAuth($name, $kind, $fields, '' === $secret ? null : $secret);
+            $revoked = $this->credentials->setOAuth($name, $kind, $fields, '' === $secret ? null : $secret);
         } catch (ProviderError $e) {
             return $this->error('BAD_CONFIG', $e->getMessage(), 400);
         } catch (CredentialError $e) {
             return $this->error($e->errorCode, $e->getMessage(), $e->status);
         }
 
-        return new WP_REST_Response(['name' => $name] + (array) $this->credentials->info($name));
+        return new WP_REST_Response(
+            ['name' => $name] + (array) $this->credentials->info($name) + self::revokeOf($revoked),
+        );
     }
 
     /**

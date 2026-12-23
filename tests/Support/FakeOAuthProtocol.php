@@ -108,7 +108,7 @@ final class FakeOAuthProtocol implements OAuthProtocol
     public function revoke(array $credential, ?string $clientSecret, string $token): void
     {
         $this->calls['revoke']++;
-        $this->revoked[] = ['credential' => $credential, 'token' => $token];
+        $this->revoked[] = ['credential' => $credential, 'token' => $token, 'clientSecret' => $clientSecret];
         if (null !== $this->onRevoke) {
             ($this->onRevoke)($token);
         }

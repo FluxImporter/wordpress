@@ -676,6 +676,110 @@ describe( 'OAuth credentials', () => {
 		} );
 	} );
 
+	const SHEETS = {
+		name: 'sheets',
+		kind: 'oauth2-code',
+		fields: { profile: 'google', clientId: 'test-google-client-not-real' },
+		hasSecret: true,
+		connected: true,
+		sources: 0,
+	};
+
+	async function confirmDelete( name ) {
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		await within( region ).findByText( name );
+		fireEvent.click(
+			within( region ).getByRole( 'button', {
+				name: `Delete the credential ${ name }`,
+			} )
+		);
+		return {
+			region,
+			dialog: screen.getByRole( 'dialog', {
+				name: `Delete the credential ${ name }`,
+			} ),
+		};
+	}
+
+	it( 'deleting a revoked sign-in says only that it was deleted', async () => {
+		const writes = withOAuth( [ SHEETS ], {
+			'DELETE credentials/sheets': () =>
+				Promise.resolve( { deleted: true, revoke: 'revoked' } ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const { region, dialog } = await confirmDelete( 'sheets' );
+		expect(
+			within( dialog ).queryByText( /without Pro/ )
+		).not.toBeInTheDocument();
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+
+		await within( region ).findByText( 'Deleted the credential sheets.' );
+		expect( writes ).toEqual( [
+			{ key: 'DELETE credentials/sheets', data: undefined },
+		] );
+	} );
+
+	it( 'a revoke that failed is named in the notice, and the delete went ahead', async () => {
+		withOAuth( [ SHEETS ], {
+			'DELETE credentials/sheets': () =>
+				Promise.resolve( { deleted: true, revoke: 'failed' } ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const { region, dialog } = await confirmDelete( 'sheets' );
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+
+		await within( region ).findByText(
+			"Deleted the credential sheets. Google didn't confirm it revoked the sign-in. Remove its access in your Google account."
+		);
+	} );
+
+	it( 'without Pro, the delete confirmation says the sign-in is not revoked', async () => {
+		answer( {
+			'GET credentials': () =>
+				Promise.resolve( { items: [ SHEETS ], total: 1 } ),
+			'DELETE credentials/sheets': () =>
+				Promise.resolve( { deleted: true, revoke: 'unavailable' } ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const { region, dialog } = await confirmDelete( 'sheets' );
+		expect(
+			within( dialog ).getByText(
+				"Flux Importer can't revoke this sign-in without Pro. Remove its access in your Google account."
+			)
+		).toBeInTheDocument();
+
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+
+		await within( region ).findByText(
+			"Deleted the credential sheets. Flux Importer couldn't revoke the sign-in. Remove its access in your Google account."
+		);
+	} );
+
+	it( 'a generic sign-in has no revoke warning', async () => {
+		answer( {
+			'GET credentials': () =>
+				Promise.resolve( {
+					items: [ { ...SIGN_IN, connected: true } ],
+					total: 1,
+				} ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const { dialog } = await confirmDelete( 'api' );
+		expect(
+			within( dialog ).queryByText( /without Pro/ )
+		).not.toBeInTheDocument();
+	} );
+
 	it( 'offers no OAuth kind without Flux Importer Pro', async () => {
 		answer();
 		render( <SourcesTab list={ ready( [] ) } /> );

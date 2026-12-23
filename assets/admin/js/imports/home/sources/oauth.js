@@ -201,3 +201,54 @@ export function resultWords( result, message = '' ) {
 			return null;
 	}
 }
+
+/**
+ * Whether deleting a credential, or changing its identity, revokes a grant first: a connected
+ * sign-in whose profile has revocation (Google; `OAuthRevoke::revocable()`).
+ *
+ * @param {?Object} c A credential from the list.
+ * @return {boolean} Whether it does.
+ */
+export const revocable = ( c ) =>
+	'oauth2-code' === c?.kind && 'google' === profileOf( c ) && !! c.connected;
+
+/**
+ * What a save or a delete adds when the server couldn't revoke a sign-in's grant (its `revoke`
+ * answer), or an empty string when it did or had none to revoke.
+ *
+ * @param {?string} revoke `revoked`, `failed`, `unavailable`, or none.
+ * @param {Object}  c      The credential as it was.
+ * @return {string} The words.
+ */
+export function revokeWords( revoke, c ) {
+	const provider = profileLabel( profileOf( c ) );
+	if ( 'failed' === revoke ) {
+		return sprintf(
+			/* translators: %s: the provider, such as Google. */
+			__(
+				"%1$s didn't confirm it revoked the sign-in. Remove its access in your %1$s account.",
+				'flux-importer'
+			),
+			provider
+		);
+	}
+	if ( 'unavailable' === revoke ) {
+		return sprintf(
+			/* translators: %s: the provider, such as Google. */
+			__(
+				"Flux Importer couldn't revoke the sign-in. Remove its access in your %s account.",
+				'flux-importer'
+			),
+			provider
+		);
+	}
+	return '';
+}
+
+/**
+ * Joins a notice's sentences, leaving out empty ones.
+ *
+ * @param {...string} parts The sentences.
+ * @return {string} The notice.
+ */
+export const sentences = ( ...parts ) => parts.filter( Boolean ).join( ' ' );

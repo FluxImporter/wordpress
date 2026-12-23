@@ -24,6 +24,10 @@ import {
 	oauthFields,
 	oauthUse,
 	profileLabel,
+	profileOf,
+	revocable,
+	revokeWords,
+	sentences,
 	SHOP,
 } from './oauth.js';
 
@@ -204,7 +208,7 @@ function oauthReady( { kind, profile, fields, value, hasSecret } ) {
  * @param {string[]} props.taken   The names already saved.
  * @param {Object}   [props.oauth] `{profiles, redirectUri}`, when OAuth can be used.
  * @param {Function} props.onClose Closes the dialog.
- * @param {Function} props.onSaved Called with the saved name.
+ * @param {Function} props.onSaved Called with the saved name, and the server's `revoke` answer.
  * @return {JSX.Element} The dialog.
  */
 function CredentialDialog( { editing, taken, oauth, onClose, onSaved } ) {
@@ -282,8 +286,10 @@ function CredentialDialog( { editing, taken, oauth, onClose, onSaved } ) {
 		setBusy( true );
 		setError( null );
 		let saved = false;
+		let revoke = null;
 		try {
-			await setCredential( name, body() );
+			const answer = await setCredential( name, body() );
+			revoke = answer?.revoke ?? null;
 			saved = true;
 		} catch ( e ) {
 			setError( failure( e ) );
@@ -294,7 +300,7 @@ function CredentialDialog( { editing, taken, oauth, onClose, onSaved } ) {
 			sending.current = false;
 		}
 		if ( saved ) {
-			onSaved( name );
+			onSaved( name, revoke );
 		}
 	};
 
@@ -552,6 +558,8 @@ function CredentialDialog( { editing, taken, oauth, onClose, onSaved } ) {
  *
  * @param {Object}   props
  * @param {string}   props.name      The credential.
+ * @param {?Object}  props.c         The credential as listed.
+ * @param {boolean}  props.pro       Whether the OAuth protocol is registered.
  * @param {string[]} props.users     The sources that use it.
  * @param {boolean}  props.busy      Whether the delete is under way.
  * @param {?string}  props.error     Why the last try failed.
@@ -559,7 +567,16 @@ function CredentialDialog( { editing, taken, oauth, onClose, onSaved } ) {
  * @param {Function} props.onConfirm Deletes it.
  * @return {JSX.Element} The dialog.
  */
-function ConfirmDelete( { name, users, busy, error, onCancel, onConfirm } ) {
+function ConfirmDelete( {
+	name,
+	c,
+	pro,
+	users,
+	busy,
+	error,
+	onCancel,
+	onConfirm,
+} ) {
 	return (
 		<Modal
 			title={ sprintf(
@@ -593,6 +610,20 @@ function ConfirmDelete( { name, users, busy, error, onCancel, onConfirm } ) {
 						</p>
 					</div>
 				) }
+				{ revocable( c ) && ! pro ? (
+					<div className="notice notice-warning inline flux-imports-notice">
+						<p>
+							{ sprintf(
+								/* translators: %s: the provider, such as Google. */
+								__(
+									"Flux Importer can't revoke this sign-in without Pro. Remove its access in your %s account.",
+									'flux-importer'
+								),
+								profileLabel( profileOf( c ) )
+							) }
+						</p>
+					</div>
+				) : null }
 				{ error ? (
 					<div
 						className="notice notice-error inline flux-imports-notice"
@@ -731,16 +762,22 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 		setDeleteError( null );
 		try {
 			// The dialog named the sources that use it: the route may delete it anyway.
-			await deleteCredential(
+			const answer = await deleteCredential(
 				deleting,
 				( inUse ?? usedBy( sources, deleting ) ).length > 0
 			);
 			setSaid( {
 				error: false,
-				text: sprintf(
-					/* translators: %s: a credential's name. */
-					__( 'Deleted the credential %s.', 'flux-importer' ),
-					deleting
+				text: sentences(
+					sprintf(
+						/* translators: %s: a credential's name. */
+						__( 'Deleted the credential %s.', 'flux-importer' ),
+						deleting
+					),
+					revokeWords(
+						answer?.revoke,
+						items.find( ( c ) => c.name === deleting )
+					)
 				),
 			} );
 			setDeleting( null );
@@ -1009,17 +1046,20 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 					taken={ items.map( ( c ) => c.name ) }
 					oauth={ oauth }
 					onClose={ () => setEditing( null ) }
-					onSaved={ ( name ) => {
+					onSaved={ ( name, revoke ) => {
 						setEditing( null );
 						setSaid( {
 							error: false,
-							text: sprintf(
-								/* translators: %s: a credential's name. */
-								__(
-									'Saved the credential %s.',
-									'flux-importer'
+							text: sentences(
+								sprintf(
+									/* translators: %s: a credential's name. */
+									__(
+										'Saved the credential %s.',
+										'flux-importer'
+									),
+									name
 								),
-								name
+								revokeWords( revoke, editing )
 							),
 						} );
 						onChanged();
@@ -1029,6 +1069,8 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 			{ null === deleting ? null : (
 				<ConfirmDelete
 					name={ deleting }
+					c={ items.find( ( c ) => c.name === deleting ) }
+					pro={ !! oauth }
 					users={ inUse ?? usedBy( sources, deleting ) }
 					busy={ busy }
 					error={ deleteError }

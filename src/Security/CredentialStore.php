@@ -106,11 +106,12 @@ final class CredentialStore
     }
 
     /**
-     * Adds or replaces a credential.
+     * Adds or replaces a credential. Replacing a connected sign-in revokes its grant first (`save()`).
      *
+     * @return string|null How the replaced sign-in's grant was revoked (an `OAuthRevoke` result), or null.
      * @throws CredentialError For a bad name, kind, header or value (invalid_credential), or without a usable key.
      */
-    public function set(string $name, string $value, string $kind, ?string $header = null): void
+    public function set(string $name, string $value, string $kind, ?string $header = null): ?string
     {
         if (1 !== preg_match(self::NAME, $name)) {
             throw CredentialError::invalid('Credential names are 1-64 characters from a-z, 0-9 and -');
@@ -123,18 +124,21 @@ final class CredentialStore
         if (self::HEADER === $kind) {
             $entry = ['kind' => $kind, 'header' => (string) $header, 'value' => $entry['value']];
         }
-        $this->save($name, $entry);
+
+        return $this->save($name, $entry);
     }
 
     /**
      * Adds or replaces an OAuth credential (connectors.md §10.2): its fields in clear, its client secret sealed. A
-     * null `$clientSecret` keeps the stored one, as the admin's form leaves a write-only field blank.
+     * null `$clientSecret` keeps the stored one, as the admin's form leaves a write-only field blank. A change to a
+     * connected sign-in's identity revokes its grant first (`save()`).
      *
      * @param  array<string, mixed> $fields
+     * @return string|null How the old sign-in's grant was revoked (an `OAuthRevoke` result), or null.
      * @throws CredentialError For a bad name or field (invalid_credential), without a usable key, or while a refresh
      *                         holds the credential's lock for more than 30 s (`OAUTH_BUSY`).
      */
-    public function setOAuth(string $name, string $kind, array $fields, ?string $clientSecret): void
+    public function setOAuth(string $name, string $kind, array $fields, ?string $clientSecret): ?string
     {
         if (1 !== preg_match(self::NAME, $name)) {
             throw CredentialError::invalid('Credential names are 1-64 characters from a-z, 0-9 and -');
@@ -157,7 +161,8 @@ final class CredentialStore
         if (null !== $sealed) {
             $entry['value'] = $sealed;
         }
-        $this->save($name, $entry);
+
+        return $this->save($name, $entry);
     }
 
     /**
@@ -317,12 +322,14 @@ final class CredentialStore
 
     /**
      * Writes one entry, deleting the credential's tokens under its lock when the entry's identity changes from or to
-     * an OAuth credential's.
+     * an OAuth credential's. A connected sign-in whose grant can be revoked is revoked first, best-effort: the
+     * answer never stops the write (connectors.md §10.4).
      *
-     * @param array<string, mixed>|null $entry Null deletes it.
+     * @param  array<string, mixed>|null $entry Null deletes it.
+     * @return string|null The revoke's `OAuthRevoke` result, or null when there was nothing to revoke.
      * @throws CredentialError OAUTH_BUSY.
      */
-    private function save(string $name, ?array $entry): void
+    private function save(string $name, ?array $entry): ?string
     {
         $write = function () use ($name, $entry): void {
             $all = $this->stored();
@@ -339,13 +346,43 @@ final class CredentialStore
         $after = self::entryIdentity($entry);
         if (null === $this->tokens || (null === $before && null === $after) || (null !== $old && $before === $after)) {
             $write();
-            return;
+            return null;
         }
         $tokens = $this->tokens;
-        $tokens->withLock($name, static function () use ($name, $write, $tokens): void {
+
+        return $tokens->withLock($name, function () use ($name, $old, $write, $tokens): ?string {
+            $revoked = null === $old ? null : $this->revokeStored($name, $old);
             $write();
             $tokens->delete($name);
+
+            return $revoked;
         });
+    }
+
+    /**
+     * Revokes a connected sign-in's grant, when its profile can be revoked; null when there is nothing to revoke.
+     *
+     * @param array<string, mixed> $old The stored entry.
+     */
+    private function revokeStored(string $name, array $old): ?string
+    {
+        $fields = is_array($old['fields'] ?? null) ? $old['fields'] : [];
+        if (! OAuthRevoke::revocable((string) $old['kind'], $fields) || null === $this->tokens) {
+            return null;
+        }
+        $stored = $this->tokens->read($name);
+        if (null === $stored) {
+            return null;
+        }
+        $secret = null;
+        try {
+            $secret = is_string($old['value'] ?? null) ? $this->box()->open($old['value']) : null;
+        } catch (CredentialError) {
+            // Google revokes by the token alone.
+            $secret = null;
+        }
+
+        return OAuthRevoke::attempt(OAuthProtocols::get(), (string) $old['kind'], $fields, $secret, $stored);
     }
 
     /**
@@ -439,14 +476,18 @@ final class CredentialStore
     }
 
     /**
+     * Deletes a credential. A connected sign-in's grant is revoked first, best-effort; `$revoked` is set to how
+     * (an `OAuthRevoke` result), or null when there was nothing to revoke.
+     *
      * @throws CredentialError OAUTH_BUSY while a refresh holds an OAuth credential's lock for more than 30 s.
      */
-    public function delete(string $name): bool
+    public function delete(string $name, ?string &$revoked = null): bool
     {
+        $revoked = null;
         if (! isset($this->stored()[$name])) {
             return false;
         }
-        $this->save($name, null);
+        $revoked = $this->save($name, null);
 
         return true;
     }
