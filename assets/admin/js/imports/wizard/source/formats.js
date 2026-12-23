@@ -68,12 +68,18 @@ export function formatOfType( type ) {
 }
 
 /**
+ * The SQL kinds (`connectors.md` §1): a query's rows, always written as JSON Lines.
+ */
+const SQL_KINDS = [ 'sqlserver', 'mysql', 'postgres' ];
+
+/**
  * The format a saved source is read in, and whether the admin must confirm it (`connectors.md`
  * §1, §2.8): the format its provider's form names, before every other rule (an API connector's
  * records are JSON Lines); a URL source's from its address, else from the media type its server
- * named (Flux Relay's `application/jsonl`); SQL Server's output is always JSON Lines, also from a
- * Pro plugin whose form names no format; a file connector's proposed from its path's extension
- * (CSV when it names none), for the admin to confirm.
+ * named (Flux Relay's `application/jsonl`); a SQL kind's output (SQL Server, MySQL and MariaDB,
+ * PostgreSQL) is always JSON Lines, also from a Pro plugin whose form names no format; a file
+ * connector's proposed from its path's extension (CSV when it names none), for the admin to
+ * confirm.
  *
  * @param {Object}    source  The source row.
  * @param {Object}    [last]  The fetch just made (`sources/fetch`), else the row's `lastFetch`.
@@ -98,7 +104,7 @@ export function formatOfSource( source, last, kinds = null ) {
 			confirm: false,
 		};
 	}
-	if ( 'sqlserver' === source.kind ) {
+	if ( SQL_KINDS.includes( source.kind ) ) {
 		return { format: 'jsonl', confirm: false };
 	}
 	const path = source.config?.path;

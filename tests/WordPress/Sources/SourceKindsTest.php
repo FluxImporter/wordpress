@@ -126,6 +126,56 @@ final class SourceKindsTest extends TestCase
         );
     }
 
+    public function test_a_sql_provider_s_form_keeps_its_format_through_the_route(): void
+    {
+        wp_set_current_user(1);
+        $form = [
+            'label'  => 'MySQL or MariaDB',
+            'fields' => [
+                ['name' => 'host', 'label' => 'Host', 'type' => 'text', 'required' => true],
+                ['name' => 'query', 'label' => 'Query', 'type' => 'textarea', 'required' => true],
+            ],
+            'format' => 'jsonl',
+        ];
+        add_filter(ProviderRegistry::FILTER, static fn (array $providers): array => array_merge($providers, [
+            new class ($form) implements SourceProviderInterface, DescribesForm {
+                /**
+                 * @param array<string, mixed> $form
+                 */
+                public function __construct(private readonly array $form)
+                {
+                }
+
+                public function kind(): string
+                {
+                    return 'mysql';
+                }
+
+                public function form(): array
+                {
+                    return $this->form;
+                }
+
+                public function parseConfig(array $config): array
+                {
+                    return $config;
+                }
+
+                public function fetchStep(FetchStepInput $in): FetchStepResult
+                {
+                    return FetchStepResult::more([]);
+                }
+            },
+        ]));
+
+        $kinds = $this->call('GET', '/sources/kinds')->get_data()['kinds'];
+
+        $mysql = array_column($kinds, null, 'kind')['mysql'] ?? null;
+        self::assertIsArray($mysql);
+        self::assertSame('jsonl', $mysql['form']['format'], 'The wizard proposes the format the form names.');
+        self::assertSame($form, $mysql['form']);
+    }
+
     public function test_a_setup_added_through_the_filter_is_listed_and_a_malformed_one_left_out(): void
     {
         wp_set_current_user(1);
