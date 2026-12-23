@@ -6,7 +6,7 @@ import { StepHeader } from '../StepHeader.jsx';
 import { applyPreset, detectSetup, pageData, suggestMappings } from '../api.js';
 import { useWizard } from '../context.js';
 import { CORE, coreLabel, lookupNote } from '../fields.js';
-import { mapBlocker, presetPending, rowOf } from '../state.js';
+import { mapBlocker, presetPending, presetResets, rowOf } from '../state.js';
 import { xmlRecordsPath } from '../source/formats.js';
 import { failure, presetFailure, Problem } from '../source/tabs.jsx';
 import { Fields } from './Fields.jsx';
@@ -627,9 +627,13 @@ export function MapStep() {
 			} else if ( 'term' === found.entity_type ) {
 				target = `term:${ found.taxonomy }`;
 			}
+			// A preset applied again for the new post type brings its own key.
+			const next = targetOf( target );
+			const reapplies =
+				presetResets( state, next ) && 'post' === next.entity;
 			changeTarget( target );
 			const key = found.unique_fields?.[ 0 ];
-			if ( key ) {
+			if ( key && ! reapplies ) {
 				dispatch( {
 					type: 'rowSet',
 					row: 'key',

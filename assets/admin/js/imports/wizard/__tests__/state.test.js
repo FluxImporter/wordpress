@@ -412,6 +412,53 @@ describe( 'a preset', () => {
 		expect( presetPending( kept ) ).toBe( false );
 	} );
 
+	it( 'is applied again on coming back to a post type, and keeps the rules set on Map', () => {
+		const state = chosen( {
+			...initialState,
+			source: { kind: 'upload', id: 9, label: 'feed.xml' },
+		} );
+		const applied = reducer(
+			reducer( state, {
+				type: 'presetApplied',
+				template: { ...TEMPLATE, rules: { mode: 'upsert' } },
+				unmatched: [],
+			} ),
+			{
+				type: 'rulesChanged',
+				patch: { owner: 'feed-posts' },
+			}
+		);
+		const users = reducer( applied, {
+			type: 'targetChanged',
+			target: { entity: 'user' },
+			postTypesOf: {},
+		} );
+		const mapped = reducer( users, {
+			type: 'rowSet',
+			row: 'field:meta:nickname',
+			mapping: { type: 'text', from: 'title' },
+		} );
+
+		const back = reducer( mapped, {
+			type: 'targetChanged',
+			target: { entity: 'post', postType: 'post' },
+			postTypesOf: {},
+		} );
+
+		expect( back.template.fields ).toEqual( {} );
+		expect( presetPending( back ) ).toBe( true );
+		expect( back.template.rules ).toEqual( applied.template.rules );
+		const again = reducer( back, {
+			type: 'presetApplied',
+			template: { ...TEMPLATE, rules: { mode: 'upsert' } },
+			unmatched: [],
+		} );
+		expect( again.template.rules ).toEqual( {
+			mode: 'upsert',
+			owner: 'feed-posts',
+		} );
+	} );
+
 	it( 'is dropped by other data or a saved template', () => {
 		const state = chosen( {
 			...initialState,

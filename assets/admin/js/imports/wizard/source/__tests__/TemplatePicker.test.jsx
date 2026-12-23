@@ -553,4 +553,65 @@ describe( 'Start from a preset', () => {
 			calls.filter( ( c ) => 'POST presets/apply' === c.key )
 		).toHaveLength( 3 );
 	} );
+
+	it( 'applies the preset again for the post type Detect with AI answers', async () => {
+		window.fluxImporterImports.aiConfigured = true;
+		const calls = answer( {
+			...ROUTES,
+			'GET destinations/post-types': {
+				success: true,
+				data: [
+					...ROUTES[ 'GET destinations/post-types' ].data,
+					NOTES,
+				],
+			},
+			'POST ai/detect-setup': {
+				success: true,
+				data: {
+					entity_type: 'post',
+					post_type: 'flux_note',
+					unique_fields: [ 'title' ],
+				},
+			},
+			'POST presets/apply': ( request ) =>
+				Promise.resolve(
+					'flux_note' === request.data.postType
+						? NOTE_APPLIED
+						: ROUTES[ 'POST presets/apply' ]( request )
+				),
+		} );
+		await openMapWithPreset();
+
+		await act( async () => {
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Detect with AI' } )
+			);
+		} );
+
+		const unmatched = await screen.findByRole( 'group', {
+			name: 'Not mapped by the preset',
+		} );
+		expect(
+			await within( unmatched ).findByText( 'Categories' )
+		).toBeInTheDocument();
+		const applies = calls.filter( ( c ) => 'POST presets/apply' === c.key );
+		expect( applies ).toHaveLength( 3 );
+		expect( applies[ 2 ].data.postType ).toBe( 'flux_note' );
+		expect(
+			screen.getByRole( 'combobox', { name: 'Import as' } )
+		).toHaveValue( 'post:flux_note' );
+		// The preset's rows are back, its key included, not the detected unique field.
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Key' } )
+		).toHaveValue( 'guid' );
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Title' } )
+		).toHaveValue( 'title' );
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Excerpt' } )
+		).toHaveValue( 'description' );
+		expect(
+			screen.getByText( 'Mapping from the preset RSS or Atom feed.' )
+		).toBeInTheDocument();
+	} );
 } );

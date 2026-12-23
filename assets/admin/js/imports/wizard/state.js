@@ -994,6 +994,13 @@ function apply( state, action ) {
 				source: state.template.source,
 				target: state.template.target,
 			};
+			if ( state.template.rules ) {
+				// Rules set on Map before a post type change stay over the preset's.
+				template.rules = {
+					...action.template.rules,
+					...state.template.rules,
+				};
+			}
 			return {
 				...state,
 				template,
@@ -1022,15 +1029,10 @@ function apply( state, action ) {
 				},
 			};
 		case 'targetChanged': {
-			const before = state.template.target;
-			if (
-				state.preset?.applied &&
-				null === state.preset.problem &&
-				( before?.entity !== action.target.entity ||
-					before?.postType !== action.target.postType )
-			) {
-				// What a preset maps depends on the post type (design appendix §2.4): its rows go, as
-				// EmDash clears the fields on a collection change, and Map applies it again.
+			if ( presetResets( state, action.target ) ) {
+				// What a preset maps depends on the post type (design appendix §2.4): the rows go, as
+				// EmDash clears the fields on a collection change, and Map applies it again on the
+				// next post type. The rules set on Map stay.
 				return {
 					...state,
 					template: {
@@ -1038,6 +1040,9 @@ function apply( state, action ) {
 						source: state.template.source,
 						target: action.target,
 						fields: {},
+						...( state.template.rules
+							? { rules: state.template.rules }
+							: {} ),
 					},
 					meta: {},
 					preset: {
@@ -1222,6 +1227,26 @@ function apply( state, action ) {
 		default:
 			return state;
 	}
+}
+
+/**
+ * Whether a new target clears the draft for the chosen preset to be applied again (design appendix
+ * §2.4): a preset is chosen and not refused, and the entity or post type changes. Every change
+ * clears, so going to Users and back to a post type applies the preset again.
+ *
+ * @param {Object} state  The wizard's state.
+ * @param {Object} target The new target.
+ * @return {boolean} Whether it does.
+ */
+export function presetResets( state, target ) {
+	const before = state.template.target;
+	return (
+		null !== state.preset &&
+		null === state.preset.problem &&
+		( before?.entity !== target.entity ||
+			before?.postType !== target.postType ||
+			before?.taxonomy !== target.taxonomy )
+	);
 }
 
 /**
