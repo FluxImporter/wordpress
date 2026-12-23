@@ -368,6 +368,67 @@ final class FetchRunnerTest extends TestCase
         self::assertEqualsWithDelta($start + 40.0, $this->h->clock->now, 1.5);
     }
 
+    public function test_a_step_killed_after_staging_starts_the_download_again(): void
+    {
+        // A connector that resumes as Airtable, Ghost, Google Sheets and Notion do: each step cuts the part file to the
+        // bytes its cursor counted (making it when it is missing) and appends a page; the second page ends the fetch.
+        $provider = self::provider('paged', static function (FetchStepInput $in): FetchStepResult {
+            $page = (int) ($in->cursor['page'] ?? 0) + 1;
+            $bytes = (int) ($in->cursor['bytes'] ?? 0);
+            clearstatcache(true, $in->partPath);
+            if (0 === $bytes || ! is_file($in->partPath)) {
+                file_put_contents($in->partPath, '');
+            } else {
+                $handle = fopen($in->partPath, 'r+b');
+                self::assertNotFalse($handle);
+                ftruncate($handle, $bytes);
+                fclose($handle);
+            }
+            file_put_contents($in->partPath, sprintf("{\"page\":%d}\n", $page), FILE_APPEND);
+            clearstatcache(true, $in->partPath);
+            if ($page < 2) {
+                return FetchStepResult::more(['page' => $page, 'bytes' => (int) filesize($in->partPath)]);
+            }
+            return FetchStepResult::changed(new LastFetch(
+                LastFetch::iso($in->now()),
+                200,
+                null,
+                null,
+                (string) hash_file('sha256', $in->partPath),
+                (int) filesize($in->partPath),
+                '',
+            ));
+        });
+        $id = $this->connectorSource('paged');
+        $runner = $this->runnerWith([$provider]);
+        self::assertFalse($runner->step($id)->done);
+
+        // Step 2 writes the second page and the runner stages the part file, then PHP's time limit kills the request
+        // before the row is saved: the row still holds step 1's cursor, and the part file is gone.
+        $row = $this->h->row($id);
+        $state = $row['fetchState'];
+        self::assertIsArray($state);
+        $part = $this->h->staged->partPath((string) $state['part']);
+        file_put_contents($part, "{\"page\":2}\n", FILE_APPEND);
+        $this->h->sources->update($id, (int) $row['revision'], ['fetchState' => array_merge($state, [
+            'step'          => (int) $state['step'] + 1,
+            'stepStartedAt' => $this->h->clock->now,
+            'stepSeconds'   => 20.0,
+            'lockUntil'     => $this->h->clock->now + 50.0,
+        ])]);
+        $this->h->staged->stage($part);
+
+        // Once the lease runs out, the rerun can't resume from the cursor: the first page would be missing.
+        $this->h->clock->advance(55.0);
+        $outcome = $runner->run($id);
+
+        self::assertTrue($outcome->changed);
+        $expected = "{\"page\":1}\n{\"page\":2}\n";
+        self::assertSame($expected, $this->h->stagedContent((string) $outcome->fetch?->stagedId));
+        self::assertSame(strlen($expected), $outcome->fetch?->bytes);
+        self::assertNull($this->h->row($id)['fetchState']);
+    }
+
     public function test_previous_file_is_the_staged_file_s_path_and_null_without_previous(): void
     {
         // Notion reuses unchanged pages' content from its last output (connectors.md §4.2).
