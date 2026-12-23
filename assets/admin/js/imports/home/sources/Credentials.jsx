@@ -24,11 +24,10 @@ import {
 	oauthFields,
 	oauthUse,
 	profileLabel,
-	profileOf,
-	revocable,
 	revokeWords,
 	sentences,
 	SHOP,
+	unrevokedWarning,
 } from './oauth.js';
 
 /** A credential's name (`CredentialStore::NAME`, EmDash `CREDENTIAL_NAME`). */
@@ -610,18 +609,9 @@ function ConfirmDelete( {
 						</p>
 					</div>
 				) }
-				{ revocable( c ) && ! pro ? (
+				{ unrevokedWarning( c, pro ) ? (
 					<div className="notice notice-warning inline flux-imports-notice">
-						<p>
-							{ sprintf(
-								/* translators: %s: the provider, such as Google. */
-								__(
-									"Flux Importer can't revoke this sign-in without Pro. Remove its access in your %s account.",
-									'flux-importer'
-								),
-								profileLabel( profileOf( c ) )
-							) }
-						</p>
+						<p>{ unrevokedWarning( c, pro ) }</p>
 					</div>
 				) : null }
 				{ error ? (

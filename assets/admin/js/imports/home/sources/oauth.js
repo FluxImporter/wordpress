@@ -213,33 +213,99 @@ export const revocable = ( c ) =>
 	'oauth2-code' === c?.kind && 'google' === profileOf( c ) && !! c.connected;
 
 /**
+ * Whether a connected sign-in's grant outlives its deletion: its profile has no revoke endpoint
+ * (generic or Shopify), so the admin must remove its access at the provider.
+ *
+ * @param {?Object} c A credential from the list.
+ * @return {boolean} Whether it does.
+ */
+export const outlivesDelete = ( c ) =>
+	'oauth2-code' === c?.kind && !! c.connected && ! revocable( c );
+
+/**
+ * Where an admin removes a sign-in's access: uninstalling the app for Shopify, else the account
+ * at the provider (named by its authorisation URL's host for a generic sign-in).
+ *
+ * @param {Object} c The credential.
+ * @return {string} The sentence.
+ */
+export function removeAccess( c ) {
+	const profile = profileOf( c );
+	if ( 'shopify' === profile ) {
+		return __(
+			'Uninstall the app from your Shopify store.',
+			'flux-importer'
+		);
+	}
+	let provider = profileLabel( profile );
+	if ( 'generic' === profile ) {
+		try {
+			provider = new URL( c.fields?.authorizeUrl ?? '' ).host;
+		} catch {
+			provider = __( 'provider', 'flux-importer' );
+		}
+	}
+	return sprintf(
+		/* translators: %s: the provider, such as Google or auth.example.com. */
+		__( 'Remove its access in your %s account.', 'flux-importer' ),
+		provider
+	);
+}
+
+/**
+ * What the delete confirmation warns about a sign-in that won't be revoked, or an empty string:
+ * a Google sign-in without Pro, or a profile with no revoke endpoint.
+ *
+ * @param {?Object} c   The credential as listed.
+ * @param {boolean} pro Whether the OAuth protocol is registered.
+ * @return {string} The words.
+ */
+export function unrevokedWarning( c, pro ) {
+	if ( revocable( c ) && ! pro ) {
+		return sentences(
+			__(
+				"Flux Importer can't revoke this sign-in without Pro.",
+				'flux-importer'
+			),
+			removeAccess( c )
+		);
+	}
+	if ( outlivesDelete( c ) ) {
+		return sentences(
+			__( "Flux Importer can't revoke this sign-in.", 'flux-importer' ),
+			removeAccess( c )
+		);
+	}
+	return '';
+}
+
+/**
  * What a save or a delete adds when the server couldn't revoke a sign-in's grant (its `revoke`
- * answer), or an empty string when it did or had none to revoke.
+ * answer), or the deleted sign-in's profile can't be revoked; an empty string when it was revoked
+ * or there was no grant.
  *
  * @param {?string} revoke `revoked`, `failed`, `unavailable`, or none.
  * @param {Object}  c      The credential as it was.
  * @return {string} The words.
  */
 export function revokeWords( revoke, c ) {
-	const provider = profileLabel( profileOf( c ) );
 	if ( 'failed' === revoke ) {
-		return sprintf(
-			/* translators: %s: the provider, such as Google. */
-			__(
-				"%1$s didn't confirm it revoked the sign-in. Remove its access in your %1$s account.",
-				'flux-importer'
+		return sentences(
+			sprintf(
+				/* translators: %s: the provider, such as Google. */
+				__(
+					"%s didn't confirm it revoked the sign-in.",
+					'flux-importer'
+				),
+				profileLabel( profileOf( c ) )
 			),
-			provider
+			removeAccess( c )
 		);
 	}
-	if ( 'unavailable' === revoke ) {
-		return sprintf(
-			/* translators: %s: the provider, such as Google. */
-			__(
-				"Flux Importer couldn't revoke the sign-in. Remove its access in your %s account.",
-				'flux-importer'
-			),
-			provider
+	if ( 'unavailable' === revoke || ( ! revoke && outlivesDelete( c ) ) ) {
+		return sentences(
+			__( "Flux Importer couldn't revoke the sign-in.", 'flux-importer' ),
+			removeAccess( c )
 		);
 	}
 	return '';

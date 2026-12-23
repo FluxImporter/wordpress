@@ -765,18 +765,56 @@ describe( 'OAuth credentials', () => {
 		);
 	} );
 
-	it( 'a generic sign-in has no revoke warning', async () => {
-		answer( {
-			'GET credentials': () =>
-				Promise.resolve( {
-					items: [ { ...SIGN_IN, connected: true } ],
-					total: 1,
-				} ),
-		} );
+	it( 'a sign-in with no revoke endpoint is never revoked, so both messages say to remove its access', async () => {
+		const generic = { ...SIGN_IN, connected: true };
+		const shop = {
+			name: 'shop',
+			kind: 'oauth2-code',
+			fields: {
+				profile: 'shopify',
+				shop: 'flux-fixture.myshopify.com',
+				clientId: 'test-shopify-client-not-real',
+			},
+			hasSecret: true,
+			connected: true,
+			sources: 0,
+		};
+		withOAuth( [ generic, shop ] );
+		render( <SourcesTab list={ ready( [] ) } /> );
+
+		let { region, dialog } = await confirmDelete( 'api' );
+		expect(
+			within( dialog ).getByText(
+				"Flux Importer can't revoke this sign-in. Remove its access in your auth.example.com account."
+			)
+		).toBeInTheDocument();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+		await within( region ).findByText(
+			"Deleted the credential api. Flux Importer couldn't revoke the sign-in. Remove its access in your auth.example.com account."
+		);
+
+		( { region, dialog } = await confirmDelete( 'shop' ) );
+		expect(
+			within( dialog ).getByText(
+				"Flux Importer can't revoke this sign-in. Uninstall the app from your Shopify store."
+			)
+		).toBeInTheDocument();
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Delete' } )
+		);
+		await within( region ).findByText(
+			"Deleted the credential shop. Flux Importer couldn't revoke the sign-in. Uninstall the app from your Shopify store."
+		);
+	} );
+
+	it( 'a sign-in that was never connected has nothing to remove', async () => {
+		withOAuth( [ SIGN_IN ] );
 		render( <SourcesTab list={ ready( [] ) } /> );
 		const { dialog } = await confirmDelete( 'api' );
 		expect(
-			within( dialog ).queryByText( /without Pro/ )
+			within( dialog ).queryByText( /revoke/ )
 		).not.toBeInTheDocument();
 	} );
 
