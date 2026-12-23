@@ -180,8 +180,28 @@ export const updateSource = ( id, patch ) =>
 export const FETCH_STEPS_MAX = 2000;
 
 /**
+ * The longest a fetch waits, in all, on another request's OAuth refresh: past the refresh lock's
+ * 90 s life, so a normal wait, even on a holder that died, never ends the fetch early.
+ */
+export const FETCH_WAIT_MAX_SECONDS = 180;
+
+/**
+ * Waits `seconds`.
+ *
+ * @param {number} seconds How long.
+ * @return {Promise<void>} Settles after it.
+ */
+const pause = ( seconds ) =>
+	new Promise( ( resolve ) => setTimeout( resolve, seconds * 1000 ) );
+
+/**
  * Fetches a saved source to its end, one step at a time: `POST sources/{id}/fetch`. With a
  * `source` block that pages, every page is fetched as one feed (WordPress Task 28).
+ *
+ * A step that finds another request refreshing the source's OAuth sign-in answers `retryAfter`,
+ * in seconds from now (`connectors.md` §10.5): the next step waits that long. Such steps fetched
+ * nothing, so they don't count toward `FETCH_STEPS_MAX`; their waits stop at
+ * `FETCH_WAIT_MAX_SECONDS` in all.
  *
  * @param {string}   id          The source.
  * @param {Function} onStep      Called with each step's answer.
@@ -195,25 +215,37 @@ export async function fetchSource(
 	goingOn = () => true,
 	sourceBlock = null
 ) {
+	const unfinished = () => ( {
+		code: 'fetch_unfinished',
+		message: __( 'The fetch did not finish. Try again.', 'flux-importer' ),
+	} );
 	let step;
 	let steps = 0;
+	let waited = 0;
 	do {
 		// The server ends a fetch after 120 s; this only stops a loop on an answer that never says done.
 		if ( steps >= FETCH_STEPS_MAX ) {
-			throw {
-				code: 'fetch_unfinished',
-				message: __(
-					'The fetch did not finish. Try again.',
-					'flux-importer'
-				),
-			};
+			throw unfinished();
 		}
-		steps++;
 		step = await call( `sources/${ encodeURIComponent( id ) }/fetch`, {
 			method: 'POST',
 			...( sourceBlock ? { data: { source: sourceBlock } } : {} ),
 		} );
 		onStep( step );
+		const wait = Number( step?.retryAfter );
+		if ( step.done || ! Number.isFinite( wait ) ) {
+			steps++;
+			continue;
+		}
+		if ( waited >= FETCH_WAIT_MAX_SECONDS ) {
+			throw unfinished();
+		}
+		// At most 10 s at a time: the server asks for 2 s.
+		const seconds = Math.min( Math.max( wait, 0 ), 10 );
+		waited += Math.max( seconds, 1 );
+		if ( goingOn() ) {
+			await pause( seconds );
+		}
 	} while ( ! step.done && goingOn() );
 	return step;
 }

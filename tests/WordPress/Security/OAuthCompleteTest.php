@@ -132,6 +132,45 @@ final class OAuthCompleteTest extends OAuthTestCase
         self::assertNotNull($this->states->read($signedIn['state']), 'the record stays, to expire');
     }
 
+    public function test_a_code_that_expires_during_the_lock_wait_is_expired(): void
+    {
+        $this->signIn();
+        $admin = $this->admin();
+        $signedIn = $this->signedIn($admin);
+        // 100 s of the code's 120 s pass; then a refresh holds the lock for 25 s.
+        $this->clock->advance(100.0);
+        $held = $this->tokens->tryLock('example-api');
+        self::assertNotNull($held);
+        $start = $this->clock->now;
+        $this->onSleep = function () use ($held, $start): void {
+            if ($this->clock->now >= $start + 25) {
+                $this->tokens->release('example-api', $held['token']);
+            }
+        };
+
+        $answer = $this->complete()->complete($signedIn['state'], $signedIn['tabSecret'], $admin);
+
+        self::assertSame(['result' => 'expired'], $answer);
+        self::assertSame(0, $this->protocol->calls['exchange']);
+        self::assertNull($this->states->read($signedIn['state']), 'claimed, so gone');
+    }
+
+    public function test_a_licence_check_that_throws_is_an_error_not_a_crash(): void
+    {
+        $this->signIn();
+        $admin = $this->admin();
+        $signedIn = $this->signedIn($admin);
+        $this->protocol->gate = static function (): void {
+            throw new \RuntimeException('licence server timed out');
+        };
+
+        $answer = $this->complete()->complete($signedIn['state'], $signedIn['tabSecret'], $admin);
+
+        self::assertSame('error', $answer['result']);
+        self::assertSame(0, $this->protocol->calls['exchange']);
+        self::assertNotNull($this->states->read($signedIn['state']), 'left to try again');
+    }
+
     public function test_edited_credential_keeps_no_tokens(): void
     {
         $this->signIn();

@@ -8,6 +8,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from '@wordpress/element';
 import {
 	credentialNameFor,
+	credentialsFor,
 	fieldOfMessage,
 	initialValues,
 	numberOf,
@@ -1122,6 +1123,26 @@ describe( 'the credential field', () => {
 			credentials: { account: 'sheets-sign-in' },
 		} );
 		expect( writes ).toEqual( [] );
+	} );
+
+	it( 'a field that asks for a profile lists no header or secret, even of a kind it takes', () => {
+		const field = {
+			...SHEETS.fields[ 0 ],
+			kinds: [ 'header', 'secret', 'oauth2-code' ],
+		};
+		expect( credentialsFor( field, SAVED ).map( ( c ) => c.name ) ).toEqual(
+			[ 'sheets-sign-in' ]
+		);
+		expect(
+			credentialsFor( { ...field, profile: undefined }, SAVED ).map(
+				( c ) => c.name
+			)
+		).toEqual( [
+			'sheets-sign-in',
+			'api-sign-in',
+			'feed-key',
+			'sftp-key',
+		] );
 	} );
 
 	it( 'keeps a saved choice, and names one no longer saved', () => {

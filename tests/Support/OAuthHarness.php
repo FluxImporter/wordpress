@@ -49,9 +49,19 @@ final class OAuthHarness
         }
     }
 
-    public function source(string $name): OAuthTokenSource
+    /**
+     * @param float|null $deadline The fetch's deadline, as `OAuthTokenSource` takes it.
+     */
+    public function source(string $name, ?float $deadline = null): OAuthTokenSource
     {
-        return new OAuthTokenSource($name, $this->credentials, $this->tokens, OAuthProtocols::get(), $this->clock->reader());
+        return new OAuthTokenSource(
+            $name,
+            $this->credentials,
+            $this->tokens,
+            OAuthProtocols::get(),
+            $this->clock->reader(),
+            $deadline,
+        );
     }
 
     /**

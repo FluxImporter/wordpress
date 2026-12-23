@@ -638,7 +638,9 @@ final class FetchRunnerTest extends TestCase
             self::assertSame([], $h->slept);
             self::assertSame([], $h->server->requests);
             self::assertSame(0, $h->oauth->protocol->calls['refresh']);
+            // Epoch seconds for the CLI and the Scheduler; seconds from now for the admin's fetch loop.
             self::assertSame($now + 2.0, $outcome->toArray()['retryAt'] ?? null);
+            self::assertSame(2.0, $outcome->toArray()['retryAfter'] ?? null);
             $state = $h->row($id)['fetchState'];
             self::assertIsArray($state);
             self::assertArrayNotHasKey('lockUntil', $state, 'the lease is given up');

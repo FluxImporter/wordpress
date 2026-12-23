@@ -31,13 +31,6 @@ import {
 const NAME_MAX = 100;
 
 /**
- * Whether a URL source can send a credential: a header, or an OAuth token as a Bearer header
- * from a generic credential or a Google sign-in (`SourcesEndpoint`).
- *
- * @param {Object} c A saved credential.
- * @return {boolean} Whether it can be chosen.
- */
-/**
  * A URL source's credential as its select lists it: the name, and the header it is sent in or
  * how it signs in.
  *
@@ -64,6 +57,13 @@ function urlCredentialLabel( c ) {
 	);
 }
 
+/**
+ * Whether a URL source can send a credential: a header, or an OAuth token as a Bearer header
+ * from a generic credential or a Google sign-in (`SourcesEndpoint`).
+ *
+ * @param {Object} c A saved credential.
+ * @return {boolean} Whether it can be chosen.
+ */
 const urlCredential = ( c ) =>
 	'header' === c.kind ||
 	( 'oauth2-client' === c.kind && 'generic' === profileOf( c ) ) ||

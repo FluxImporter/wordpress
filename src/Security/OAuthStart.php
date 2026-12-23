@@ -111,7 +111,7 @@ final class OAuthStart extends BaseEndpoint
         $state = self::random();
         $verifier = self::random();
         $tabSecret = self::random();
-        $challenge = self::base64url(hash('sha256', $verifier, true));
+        $challenge = self::challenge($verifier);
         $record = [
             'credential'    => $name,
             'identity'      => CredentialStore::identity($credential['kind'], $fields),
@@ -225,6 +225,14 @@ final class OAuthStart extends BaseEndpoint
         $name = is_array($body) ? ($body['credential'] ?? null) : null;
 
         return is_string($name) ? $name : '';
+    }
+
+    /**
+     * PKCE's S256 challenge for a verifier (RFC 7636 §4.2): base64url, without padding, of its SHA-256.
+     */
+    public static function challenge(string $verifier): string
+    {
+        return self::base64url(hash('sha256', $verifier, true));
     }
 
     private static function random(): string

@@ -89,6 +89,12 @@ final class OAuthComplete extends BaseEndpoint
             $protocol->requireLicence();
         } catch (ProviderError $e) {
             return self::failed($e);
+        } catch (Throwable) {
+            return [
+                'result'  => 'error',
+                'code'    => 'LICENCE_UNREACHABLE',
+                'message' => 'The licence could not be checked',
+            ];
         }
         $name = (string) ($record['credential'] ?? '');
         try {
@@ -109,7 +115,8 @@ final class OAuthComplete extends BaseEndpoint
      */
     private function claimed(OAuthProtocol $protocol, string $state, array $record, int $userId, float $deadline): array
     {
-        if (! $this->states->claim($state)) {
+        // The code's 120 s window is checked again: the lock wait may have taken up to 30 s of it.
+        if (! $this->states->claim($state) || $this->states->expired($record)) {
             return ['result' => 'expired'];
         }
         $name = (string) $record['credential'];

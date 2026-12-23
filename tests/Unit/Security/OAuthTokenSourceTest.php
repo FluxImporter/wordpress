@@ -5,7 +5,14 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Security;
 
 use DateTimeImmutable;
+use FluxImporter\Security\CredentialError;
+use FluxImporter\Security\CredentialStore;
+use FluxImporter\Security\OAuthCallback;
 use FluxImporter\Security\OAuthInvalidGrant;
+use FluxImporter\Security\OAuthStart;
+use FluxImporter\Security\OAuthStates;
+use FluxImporter\Security\OAuthTokenSource;
+use FluxImporter\Security\SecretBox;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Tests\Support\FakeClock;
 use FluxImporter\Tests\Support\OAuthHarness;
@@ -169,6 +176,127 @@ final class OAuthTokenSourceTest extends TestCase
         self::assertSame('t2', $source->invalidate());
         self::assertSame(1, $this->h->protocol->calls['refresh']);
         self::assertSame('r1', $this->h->tokens->read('api')['refreshToken'] ?? null, 'no refresh token in the answer: kept');
+    }
+
+    public function test_no_refresh_starts_near_the_deadline(): void
+    {
+        // 39 s left: less than a token request (30 s) and the write margin (10 s).
+        $source = $this->h->source('api', $this->h->clock->now + 39.0);
+
+        try {
+            $source->get();
+            self::fail('A refresh started near the deadline');
+        } catch (ProviderError $e) {
+            self::assertSame('CONNECT_FAILED', $e->errorCode);
+            self::assertStringContainsString('fetch again', $e->getMessage());
+        }
+        self::assertSame(0, $this->h->protocol->calls['refresh'], 'nothing was sent, so nothing was rotated');
+        self::assertSame('old-refresh', $this->h->tokens->read('api')['refreshToken'] ?? null);
+        $held = $this->h->tokens->tryLock('api');
+        self::assertNotNull($held, 'the lock was released');
+        $this->h->tokens->release('api', $held['token']);
+
+        // With 40 s left it starts.
+        $this->h->protocol->onRefresh = static fn (): array => ['accessToken' => 'new-access', 'refreshToken' => 'new-refresh'];
+        self::assertSame('new-access', $this->h->source('api', $this->h->clock->now + 40.0)->get());
+    }
+
+    public function test_a_refresh_answered_after_the_fetchs_deadline_still_writes_the_rotated_token(): void
+    {
+        $deadline = $this->h->clock->now + 45.0;
+        $this->h->protocol->onRefresh = function (): array {
+            // The provider answers 50 s later: past the fetch's deadline, still inside the lock's life.
+            $this->h->clock->advance(50.0);
+            return ['accessToken' => 'new-access', 'refreshToken' => 'rotated-refresh', 'expiresAt' => (int) $this->h->clock->now + 3600];
+        };
+
+        $token = $this->h->source('api', $deadline)->get();
+
+        self::assertSame('new-access', $token);
+        self::assertGreaterThan($deadline, $this->h->clock->now);
+        self::assertSame(1, $this->h->protocol->calls['refresh']);
+        self::assertSame('rotated-refresh', $this->h->tokens->read('api')['refreshToken'] ?? null, 'the rotated token is kept');
+    }
+
+    public function test_reconnect_error_survives_a_lost_needs_reconnect_write(): void
+    {
+        $this->h->protocol->onRefresh = function (): array {
+            $this->h->db->failUpserts = PHP_INT_MAX;
+            throw new OAuthInvalidGrant();
+        };
+
+        try {
+            $this->h->source('api')->get();
+            self::fail('The refresh should have failed');
+        } catch (ProviderError $e) {
+            self::assertSame('AUTH_FAILED', $e->errorCode, 'not the lost write\'s CONNECT_FAILED');
+            self::assertStringContainsString('Reconnect api', $e->getMessage());
+        }
+        $this->h->db->failUpserts = 0;
+        self::assertNotNull($this->h->tokens->tryLock('api'), 'the lock was released');
+    }
+
+    public function test_answer_times_become_epoch_seconds(): void
+    {
+        self::assertSame(1_796_130_000, OAuthTokenSource::epochSeconds(1_796_130_000));
+        self::assertSame(1_796_130_000, OAuthTokenSource::epochSeconds(1_796_130_000.75));
+        self::assertSame(1_796_130_000, OAuthTokenSource::epochSeconds('1796130000'));
+        self::assertSame(1_796_130_000, OAuthTokenSource::epochSeconds(1_796_130_000_123), 'milliseconds');
+        foreach ([null, 'soon', 0, -5, true, [], INF] as $none) {
+            self::assertNull(OAuthTokenSource::epochSeconds($none));
+        }
+        $tokens = OAuthTokenSource::fromAnswer(
+            ['accessToken' => 'a', 'refreshToken' => 'r', 'expiresAt' => 1_796_130_000_000, 'refreshExpiresAt' => '1796200000'],
+            null,
+            null,
+        );
+        self::assertSame(1_796_130_000, $tokens['expiresAt']);
+        self::assertSame(1_796_200_000, $tokens['refreshExpiresAt']);
+    }
+
+    public function test_pkce_challenge_matches_the_shared_vectors(): void
+    {
+        $vectors = self::json(__DIR__ . '/../../Fixtures/shared/oauth/pkce.json');
+        self::assertNotEmpty($vectors);
+        foreach ($vectors as $vector) {
+            self::assertSame($vector['challenge'], OAuthStart::challenge((string) $vector['verifier']), (string) $vector['name']);
+        }
+    }
+
+    public function test_disconnect_deletes_tokens_even_when_revoke_fails(): void
+    {
+        $this->h->credentials->setOAuth('sheets', 'oauth2-code', ['profile' => 'google', 'clientId' => 'test-google-client-not-real'], 'test-google-secret-not-real');
+        $this->h->connect('sheets', ['accessToken' => 'test-google-access-not-real', 'refreshToken' => 'test-google-refresh-not-real']);
+        $this->h->protocol->onRevoke = static function (): void {
+            throw new ProviderError('CONNECT_FAILED', 'oauth2.googleapis.com answered HTTP 500');
+        };
+        $start = new OAuthStart($this->h->credentials, $this->h->tokens, new OAuthStates($this->h->db, $this->h->clock->reader()), $this->h->clock->reader());
+
+        $start->disconnect('sheets');
+
+        self::assertSame('test-google-refresh-not-real', $this->h->protocol->revoked[0]['token'] ?? null);
+        self::assertNull($this->h->tokens->read('sheets'));
+    }
+
+    public function test_callback_answers_error_and_deletes_the_record_when_the_keys_cannot_open_the_secret(): void
+    {
+        $this->h->credentials->setOAuth('shop', 'oauth2-code', ['profile' => 'shopify', 'shop' => 'flux-fixture.myshopify.com', 'clientId' => 'test-shopify-client-not-real'], 'test-shopify-secret-not-real');
+        $states = new OAuthStates($this->h->db, $this->h->clock->reader());
+        $states->create('test-state', ['credential' => 'shop', 'profile' => 'shopify', 'shop' => 'flux-fixture.myshopify.com', 'userId' => 7, 'createdAt' => (int) $this->h->clock->now]);
+        $GLOBALS['wp_test_current_user_id'] = 7;
+        // The site's keys changed: nothing sealed opens.
+        $locked = new CredentialStore(static function (): SecretBox {
+            throw new CredentialError('CREDENTIALS_UNAVAILABLE', 'The site\'s keys are unusable', 500);
+        }, $this->h->tokens);
+
+        try {
+            $location = (new OAuthCallback($states, $locked))->respond('code=test-code-not-real&shop=flux-fixture.myshopify.com&state=test-state');
+        } finally {
+            unset($GLOBALS['wp_test_current_user_id']);
+        }
+
+        self::assertStringEndsWith('&oauth=error', $location);
+        self::assertNull($states->read('test-state'));
     }
 
     /**

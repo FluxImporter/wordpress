@@ -174,8 +174,8 @@ final class CredentialsEndpoint extends BaseEndpoint
     }
 
     /**
-     * An OAuth URL as stored: `https` (`http` on a development site), and for the token URL, which the site fetches,
-     * the URL guard's check (connectors.md §10.2). The authorisation URL only opens in the browser.
+     * An OAuth URL as stored: `https` (`http` for localhost on a development site), and for the token URL, which the
+     * site fetches, the URL guard's check (connectors.md §10.2). The authorisation URL only opens in the browser.
      *
      * @throws ProviderError URL_BLOCKED.
      */
@@ -183,8 +183,10 @@ final class CredentialsEndpoint extends BaseEndpoint
     {
         $guard = $this->guard ?? UrlGuard::forSite();
         $parsed = UrlGuard::parse($url);
-        if ('https' !== $parsed['scheme'] && ! $guard->allowsPrivateNetwork()) {
-            throw ProviderError::blocked('OAuth URLs must be https');
+        // connectors.md §10.2: `http` only for `localhost` or `127.0.0.1`, on a site that allows private networks.
+        $local = in_array(strtolower($parsed['host']), ['localhost', '127.0.0.1'], true);
+        if ('https' !== $parsed['scheme'] && ! ($local && $guard->allowsPrivateNetwork())) {
+            throw ProviderError::blocked('OAuth URLs must be https (http only for localhost on a development site)');
         }
 
         return $fetched ? $guard->checkWithoutDns($url) : $parsed['url'];

@@ -36,6 +36,9 @@ final class OAuthTokenSource implements TokenSource
     /** A waiter yields for this long. */
     public const RETRY_SECONDS = 2.0;
 
+    /** The longest a token request takes (connectors.md §10.5: capped at 30 s). */
+    public const TOKEN_REQUEST_SECONDS = 30;
+
     /** The token this source last answered, which `invalidate()` replaces. */
     private ?string $last = null;
 
@@ -43,14 +46,18 @@ final class OAuthTokenSource implements TokenSource
     private readonly Closure $now;
 
     /**
-     * @param Closure(): float|null $now The clock, in seconds.
+     * @param Closure(): float|null $now      The clock, in seconds.
+     * @param float|null            $deadline When the fetch using this source must end (epoch seconds), or null
+     *                                        outside a fetch. A token request doesn't start when less than its own
+     *                                        time and the write margin is left (connectors.md §10.4).
      */
     public function __construct(
         private readonly string $name,
         private readonly CredentialStore $credentials,
         private readonly OAuthTokenStore $store,
         private readonly ?OAuthProtocol $protocol,
-        ?Closure $now = null
+        ?Closure $now = null,
+        private readonly ?float $deadline = null
     ) {
         $this->now = $now ?? static fn (): float => microtime(true);
     }
@@ -95,11 +102,13 @@ final class OAuthTokenSource implements TokenSource
         } elseif (null !== $stored && is_string($stored['refreshToken'] ?? null)) {
             $out['refreshToken'] = $stored['refreshToken'];
         }
-        if (is_int($answer['expiresAt'] ?? null)) {
-            $out['expiresAt'] = $answer['expiresAt'];
+        $expiresAt = self::epochSeconds($answer['expiresAt'] ?? null);
+        if (null !== $expiresAt) {
+            $out['expiresAt'] = $expiresAt;
         }
-        if ($refresh && is_int($answer['refreshExpiresAt'] ?? null)) {
-            $out['refreshExpiresAt'] = $answer['refreshExpiresAt'];
+        $refreshExpiresAt = self::epochSeconds($answer['refreshExpiresAt'] ?? null);
+        if ($refresh && null !== $refreshExpiresAt) {
+            $out['refreshExpiresAt'] = $refreshExpiresAt;
         } elseif (! $refresh && null !== $stored && is_int($stored['refreshExpiresAt'] ?? null)) {
             $out['refreshExpiresAt'] = $stored['refreshExpiresAt'];
         }
@@ -116,6 +125,25 @@ final class OAuthTokenSource implements TokenSource
         }
 
         return $out;
+    }
+
+    /**
+     * A time the protocol answered, as the epoch seconds the store keeps: an int, a float or a numeric string, and a
+     * value past 1e11 (a time in milliseconds, around 1.8e12 today) divided by 1,000. Anything else is no time.
+     */
+    public static function epochSeconds(mixed $value): ?int
+    {
+        if (is_string($value) && is_numeric($value)) {
+            $value = (float) $value;
+        }
+        if (! is_int($value) && ! is_float($value)) {
+            return null;
+        }
+        if (! is_finite((float) $value) || $value <= 0) {
+            return null;
+        }
+
+        return (int) floor($value >= 1e11 ? $value / 1000 : $value);
     }
 
     /**
@@ -182,6 +210,7 @@ final class OAuthTokenSource implements TokenSource
         $call = ['kind' => $credential['kind']] + $fields;
         $identity = CredentialStore::identity($credential['kind'], $fields);
         if (CredentialStore::OAUTH_CLIENT === $credential['kind']) {
+            $this->checkTimeLeft();
             $answer = $protocol->clientCredentials($call, (string) $credential['clientSecret']);
             $tokens = self::fromAnswer($answer, null, self::requestedScope($fields, $protocol));
         } else {
@@ -195,6 +224,9 @@ final class OAuthTokenSource implements TokenSource
                 $this->markReconnect($state, $identity, $deadline);
                 throw $this->reconnect();
             }
+            // Before sending: once sent, the provider may rotate the refresh token, so the answer is always written,
+            // under the lock's own deadline, however late it comes.
+            $this->checkTimeLeft();
             try {
                 $answer = $protocol->refresh($call, $credential['clientSecret'], $state['refreshToken']);
             } catch (OAuthInvalidGrant) {
@@ -217,11 +249,35 @@ final class OAuthTokenSource implements TokenSource
     }
 
     /**
+     * Fails, before anything is sent, when the fetch's deadline leaves less than a token request and the write margin.
+     *
+     * @throws ProviderError CONNECT_FAILED.
+     */
+    private function checkTimeLeft(): void
+    {
+        $needed = self::TOKEN_REQUEST_SECONDS + OAuthTokenStore::WRITE_MARGIN_SECONDS;
+        if (null !== $this->deadline && $this->clock() + $needed > $this->deadline) {
+            throw new ProviderError('CONNECT_FAILED', sprintf(
+                'Too little of the fetch\'s time was left to refresh the sign-in for %s; fetch again',
+                $this->name,
+            ));
+        }
+    }
+
+    /**
+     * Marks the credential as needing a new sign-in. A write that doesn't land changes nothing for the caller: the
+     * provider refused the sign-in either way, so the reconnect error still goes out, and the next use asks again.
+     *
      * @param array<string, mixed> $state
      */
     private function markReconnect(array $state, string $identity, float $deadline): void
     {
-        $this->store->write($this->name, ['needsReconnect' => true] + $state, $identity, $deadline);
+        try {
+            $this->store->write($this->name, ['needsReconnect' => true] + $state, $identity, $deadline);
+        } catch (ProviderError $e) {
+            // Past the write deadline: see above.
+            unset($e);
+        }
     }
 
     /**

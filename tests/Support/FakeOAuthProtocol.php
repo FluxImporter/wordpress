@@ -31,6 +31,9 @@ final class FakeOAuthProtocol implements OAuthProtocol
     /** @var (Closure(): void)|null */
     public ?Closure $gate = null;
 
+    /** @var (Closure(string): void)|null Runs on revoke, with the token; may throw, as a failing revoke would. */
+    public ?Closure $onRevoke = null;
+
     /** @var array<string, string> */
     public array $fixedScopes = [
         'google'  => 'https://www.googleapis.com/auth/spreadsheets.readonly',
@@ -106,6 +109,9 @@ final class FakeOAuthProtocol implements OAuthProtocol
     {
         $this->calls['revoke']++;
         $this->revoked[] = ['credential' => $credential, 'token' => $token];
+        if (null !== $this->onRevoke) {
+            ($this->onRevoke)($token);
+        }
     }
 
     public function requireLicence(): void

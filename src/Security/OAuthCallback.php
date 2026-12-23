@@ -37,20 +37,17 @@ final class OAuthCallback
     ) {
     }
 
-    public function register(): void
-    {
-        add_action('admin_post_' . OAuthStart::ACTION, [$this, 'handle']);
-    }
-
     /**
      * `admin_post_flux_importer_oauth`: answers `303` to the Sources tab.
      */
     public function handle(): void
     {
         // The raw query, byte for byte: Shopify's hmac is over it, and a parsed map loses repeated keys and re-encodes
-        // values (connectors.md §10.9). Nothing in it is echoed: only the fixed results reach the Location.
-        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
-        $raw = isset($_SERVER['QUERY_STRING']) && is_string($_SERVER['QUERY_STRING']) ? $_SERVER['QUERY_STRING'] : '';
+        // values (connectors.md §10.9). `wp_unslash()` takes off the slashes `wp_magic_quotes()` added, giving back
+        // the bytes received. Nothing in it is echoed: only the fixed results reach the Location.
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+        $query = isset($_SERVER['QUERY_STRING']) ? wp_unslash($_SERVER['QUERY_STRING']) : '';
+        $raw = is_string($query) ? $query : '';
         wp_safe_redirect($this->respond($raw), 303);
         exit;
     }
@@ -121,7 +118,12 @@ final class OAuthCallback
             if (! is_string($record['shop'] ?? null) || ! hash_equals($record['shop'], $shop)) {
                 return 'shop_mismatch';
             }
-            $credential = $this->credentials->oauth((string) ($record['credential'] ?? ''));
+            try {
+                $credential = $this->credentials->oauth((string) ($record['credential'] ?? ''));
+            } catch (CredentialError) {
+                // The site's keys can't open it (connectors.md §10.3: every failure deletes the record).
+                return 'error';
+            }
             $secret = $credential['clientSecret'] ?? null;
             if (null === $secret) {
                 return 'expired';

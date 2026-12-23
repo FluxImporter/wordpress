@@ -553,6 +553,117 @@ final class PagingTest extends TestCase
         self::assertNotSame(Paging::key($a), Paging::key(self::paged(['kind' => 'page', 'param' => 'p'], 'data')));
     }
 
+    public function test_oauth_bearer_on_every_page_and_invalidates_once_after_401(): void
+    {
+        $h = $this->oauthHarness();
+        try {
+            $page2 = 0;
+            $h->server->on(self::API . '?page=1', self::page(['items' => [1]]));
+            $h->server->on(self::API . '?page=2', static function () use (&$page2): FakeResponse {
+                return 1 === ++$page2 ? new FakeResponse(401) : self::page(['items' => [2]]);
+            });
+            $h->server->on(self::API . '?page=3', self::page(['items' => [3]]));
+            $h->server->on(self::API . '?page=4', self::page(['items' => []]));
+            $id = $h->source(self::API, 'api');
+
+            $outcome = $h->runner->run($id, false, null, self::paged(['kind' => 'page', 'param' => 'page'], 'items'));
+
+            self::assertSame('{"items":[1,2,3]}', $h->stagedContent((string) $outcome->fetch?->stagedId));
+            self::assertSame(
+                [
+                    [self::API . '?page=1', 'Bearer t1'],
+                    [self::API . '?page=2', 'Bearer t1'],
+                    [self::API . '?page=2', 'Bearer t2'],
+                    [self::API . '?page=3', 'Bearer t2'],
+                    [self::API . '?page=4', 'Bearer t2'],
+                ],
+                array_map(static fn (array $r): array => [$r['url'], $r['headers']['authorization'] ?? null], $h->server->requests),
+            );
+            self::assertSame(1, $h->oauth?->protocol->calls['refresh']);
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_oauth_repeated_401_on_a_page_is_auth_failed(): void
+    {
+        $h = $this->oauthHarness();
+        try {
+            $h->server->on(self::API . '?page=1', self::page(['items' => [1]]));
+            $h->server->on(self::API . '?page=2', new FakeResponse(401));
+            $id = $h->source(self::API, 'api');
+
+            try {
+                $h->runner->run($id, false, null, self::paged(['kind' => 'page', 'param' => 'page'], 'items'));
+                self::fail('A second 401 was accepted');
+            } catch (ProviderError $e) {
+                self::assertSame('AUTH_FAILED', $e->errorCode);
+                self::assertStringNotContainsString('t1', $e->getMessage());
+                self::assertStringNotContainsString('t2', $e->getMessage());
+            }
+            self::assertSame(
+                ['Bearer t1', 'Bearer t1', 'Bearer t2'],
+                array_map(static fn (array $r): ?string => $r['headers']['authorization'] ?? null, $h->server->requests),
+            );
+            self::assertSame(1, $h->oauth?->protocol->calls['refresh']);
+            self::assertSame([], $h->stagedFiles());
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_oauth_refresh_does_not_start_with_too_little_of_the_fetch_left(): void
+    {
+        // One step for the whole fetch, so no page is cut at a step's end and asked for again.
+        $h = $this->oauthHarness(120.0);
+        try {
+            $clock = $h->clock;
+            // Seven pages take 84 s of the fetch's 120 s, leaving 36 s: less than a token request and the write margin.
+            for ($n = 1; $n <= 7; $n++) {
+                $h->server->on(self::API . '?page=' . $n, static function () use ($clock, $n): FakeResponse {
+                    $clock->advance(12.0);
+                    return self::page(['items' => [$n]]);
+                });
+            }
+            $h->server->on(self::API . '?page=8', new FakeResponse(401));
+            $id = $h->source(self::API, 'api');
+
+            try {
+                $h->runner->run($id, false, null, self::paged(['kind' => 'page', 'param' => 'page'], 'items'));
+                self::fail('The fetch should have failed');
+            } catch (ProviderError $e) {
+                self::assertSame('CONNECT_FAILED', $e->errorCode, $e->getMessage());
+                self::assertStringContainsString('fetch again', $e->getMessage());
+            }
+            self::assertSame(0, $h->oauth?->protocol->calls['refresh'], 'no refresh was sent');
+            self::assertSame('r1', $h->oauth?->tokens->read('api')['refreshToken'] ?? null);
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    /**
+     * A harness whose `api` credential is a connected OAuth sign-in holding `t1`, which a refresh replaces with `t2`.
+     */
+    private function oauthHarness(float $stepSeconds = 20.0): SourcesHarness
+    {
+        $h = new SourcesHarness(stepSeconds: $stepSeconds, oauth: true);
+        self::assertNotNull($h->oauth);
+        $h->oauth->signIn('api');
+        $h->oauth->connect('api', ['accessToken' => 't1', 'refreshToken' => 'r1', 'expiresAt' => (int) $h->clock->now + 3600]);
+        $h->oauth->protocol->onRefresh = static fn (): array => ['accessToken' => 't2', 'expiresAt' => 1_900_000_000];
+
+        return $h;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private static function page(array $body): FakeResponse
+    {
+        return new FakeResponse(200, ['Content-Type' => 'application/json'], (string) json_encode($body));
+    }
+
     /**
      * @param  array<string, mixed> $paging
      * @return array{format: string, records: ?string, paging: array<string, mixed>}

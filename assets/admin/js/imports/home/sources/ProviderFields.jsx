@@ -48,8 +48,9 @@ export const isSecret = ( f ) => SECRET_TYPES.includes( f.type );
 const isCredential = ( f ) => 'credential' === f.type;
 
 /**
- * The saved credentials a credential field can name: of a kind it takes and, for an OAuth
- * credential, of the profile it asks for.
+ * The saved credentials a credential field can name: of a kind it takes and, when it asks for a
+ * profile, OAuth credentials of that profile only (a header or a secret has none, and
+ * `ProviderForm::checkCredentials()` refuses it).
  *
  * @param {Object}   f           The field.
  * @param {Object[]} credentials The saved credentials.
@@ -59,7 +60,7 @@ export const credentialsFor = ( f, credentials ) =>
 	credentials.filter(
 		( c ) =>
 			( f.kinds ?? [] ).includes( c.kind ) &&
-			( ! f.profile || ! isOAuth( c ) || profileOf( c ) === f.profile )
+			( ! f.profile || ( isOAuth( c ) && profileOf( c ) === f.profile ) )
 	);
 
 /**

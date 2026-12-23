@@ -292,13 +292,6 @@ final class FetchRunner
                 409,
             );
         }
-        [$config, $secrets, $tokens] = $this->inputs($row, $provider);
-        if (UrlProvider::KIND === $kind && is_array($state['paged'] ?? null)) {
-            $config['paged'] = $state['paged'];
-        }
-        $force = true === $state['force'];
-        $last = $row['lastFetch'];
-        $previous = $last instanceof LastFetch && ! $force && $this->staged->exists($last->stagedId) ? $last : null;
         $limits = new FetchLimits(
             ($this->maxBytes)(),
             (float) $state['stepSeconds'],
@@ -306,6 +299,16 @@ final class FetchRunner
             totalSeconds: $provider instanceof DeclaresLimits ? $provider->totalSeconds() : FetchLimits::TOTAL_SECONDS,
             yieldSeconds: $yieldSeconds,
         );
+        // The fetch's deadline, which an OAuth refresh must leave room in before it starts (connectors.md §10.4): the
+        // whole fetch's, not the step's, since a host's short PHP limit would otherwise block every refresh.
+        $deadline = (float) $state['stepStartedAt'] + $limits->remainingSeconds();
+        [$config, $secrets, $tokens] = $this->inputs($row, $provider, $deadline);
+        if (UrlProvider::KIND === $kind && is_array($state['paged'] ?? null)) {
+            $config['paged'] = $state['paged'];
+        }
+        $force = true === $state['force'];
+        $last = $row['lastFetch'];
+        $previous = $last instanceof LastFetch && ! $force && $this->staged->exists($last->stagedId) ? $last : null;
         if ($limits->remainingSeconds() <= 0.0) {
             throw ProviderError::fetchFailed(sprintf('The download did not finish within %d s', $limits->totalSeconds));
         }
@@ -399,7 +402,9 @@ final class FetchRunner
         clearstatcache(true, $partPath);
         $bytes = is_file($partPath) ? (int) filesize($partPath) : 0;
 
-        return new FetchOutcome(false, (int) $state['step'], $bytes, null, null, $retryAt);
+        $after = round(max(0.0, $retryAt - $this->clock()), 3);
+
+        return new FetchOutcome(false, (int) $state['step'], $bytes, null, null, $retryAt, $after);
     }
 
     /**
@@ -430,17 +435,18 @@ final class FetchRunner
      * `:718-722`), an OAuth credential as a token source.
      *
      * @param  array<string, mixed> $row
+     * @param  float|null           $deadline The fetch's deadline, for the token sources; null outside a fetch.
      * @return array{array<string, mixed>, array<string, string>, array<string, TokenSource>}
      * @throws ProviderError CREDENTIAL_MISSING, CREDENTIALS_UNAVAILABLE.
      */
-    private function inputs(array $row, SourceProviderInterface $provider): array
+    private function inputs(array $row, SourceProviderInterface $provider, ?float $deadline = null): array
     {
         if (UrlProvider::KIND === $provider->kind()) {
             // The source's id names it in a message that tells how to fetch it with WP-CLI.
             $config = ['url' => (string) $row['url'], 'sourceId' => (string) $row['id']];
             $secrets = [];
             if (is_string($row['credential']) && $this->isOAuth($row['credential'])) {
-                return [$config, $secrets, ['credential' => $this->tokenSource($row['credential'])]];
+                return [$config, $secrets, ['credential' => $this->tokenSource($row['credential'], $deadline)]];
             }
             if (is_string($row['credential'])) {
                 $credential = $this->credential($row['credential']);
@@ -460,7 +466,7 @@ final class FetchRunner
         $tokens = [];
         foreach (is_array($config['credentials'] ?? null) ? $config['credentials'] : [] as $secret => $name) {
             if ($this->isOAuth((string) $name)) {
-                $tokens[(string) $secret] = $this->tokenSource((string) $name);
+                $tokens[(string) $secret] = $this->tokenSource((string) $name, $deadline);
                 continue;
             }
             $secrets[(string) $secret] = $this->credential((string) $name)['value'];
@@ -479,14 +485,14 @@ final class FetchRunner
     /**
      * @throws ProviderError PRO_REQUIRED without a protocol, before any request.
      */
-    private function tokenSource(string $name): TokenSource
+    private function tokenSource(string $name, ?float $deadline): TokenSource
     {
         $protocol = OAuthProtocols::get();
         if (null === $protocol || null === $this->oauth) {
             throw ProviderError::proRequired();
         }
 
-        return new OAuthTokenSource($name, $this->credentials, $this->oauth, $protocol, $this->now);
+        return new OAuthTokenSource($name, $this->credentials, $this->oauth, $protocol, $this->now, $deadline);
     }
 
     /**
