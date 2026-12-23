@@ -79,6 +79,174 @@ describe( 'lookup fields are never suggested (Ruling 58)', () => {
 	} );
 } );
 
+describe( 'a provider’s referenceMatch (connectors.md §2.8)', () => {
+	// Airtable's linked records: `_id` keys, a link names the linked record's `_id`.
+	const hints = { key: '_id', referenceMatch: 'key' };
+	const airtable = { ...posts, source: { format: 'jsonl' } };
+
+	it( 'suggests a post’s Parent by name as a reference with the hinted match', () => {
+		const out = byName(
+			airtable,
+			[ '_id', 'Name', 'Parent', 'Author' ],
+			[],
+			hints
+		);
+
+		expect( out ).toContainEqual( [
+			'field:post_parent',
+			{ type: 'reference', from: 'Parent', match: 'key' },
+			'name',
+			true,
+		] );
+		// Author looks up a user, which a reference can't name: still left to the user.
+		expect( rows( out ) ).toEqual( [
+			'key',
+			'field:post_title',
+			'field:post_parent',
+		] );
+		for ( const match of [ 'id', 'slug' ] ) {
+			expect(
+				byName( airtable, [ 'post_parent' ], [], {
+					referenceMatch: match,
+				} )
+			).toEqual( [
+				[
+					'field:post_parent',
+					{ type: 'reference', from: 'post_parent', match },
+					'name',
+					true,
+				],
+			] );
+		}
+	} );
+
+	it( 'reads a dotted key, which the sample names in backticks, with an expression', () => {
+		expect( byName( airtable, [ '`Post.Parent`' ], [], hints ) ).toEqual( [
+			[
+				'field:post_parent',
+				{ type: 'reference', expr: '`Post.Parent`', match: 'key' },
+				'name',
+				true,
+			],
+		] );
+	} );
+
+	it( 'suggests no reference without the hint, or with one that isn’t a match', () => {
+		for ( const without of [
+			{},
+			{ key: '_id' },
+			{ referenceMatch: 'name' },
+			{ referenceMatch: [ 'key' ] },
+		] ) {
+			expect(
+				rows( byName( airtable, [ '_id', 'Parent' ], [], without ) )
+			).not.toContain( 'field:post_parent' );
+		}
+	} );
+
+	it( 'leaves a user’s Role out, and a term’s Parent as it was', () => {
+		expect(
+			rows( byName( users, [ 'login', 'email', 'role' ], [], hints ) )
+		).toEqual( [ 'field:user_login', 'field:user_email' ] );
+		expect(
+			byName( terms, [ 'parent' ], [], hints ).find(
+				( [ row ] ) => 'field:parent' === row
+			)[ 1 ]
+		).toEqual( { type: 'text', from: 'parent' } );
+	} );
+
+	it( 'keeps a Parent the draft already maps', () => {
+		const draft = {
+			...airtable,
+			fields: { post_parent: { type: 'number', from: 'parent_id' } },
+		};
+
+		expect(
+			rows( byName( draft, [ 'Parent', 'parent_id' ], [], hints ) )
+		).toEqual( [] );
+	} );
+
+	it( 'sends the hinted match and the Parent as kept, and refills it after the AI', () => {
+		const sample = {
+			columns: [ '_id', 'Parent', 'Summary' ].map( ( key ) => ( {
+				key,
+			} ) ),
+			records: [ { _id: 'rec1', Parent: [ 'rec0' ], Summary: 'S' } ],
+		};
+		const named = byName(
+			airtable,
+			[ '_id', 'Parent', 'Summary' ],
+			[],
+			hints
+		);
+		const body = aiRequest(
+			airtable,
+			named,
+			[ 'key', 'field:post_parent' ],
+			sample,
+			'jsonl',
+			hints
+		);
+
+		expect( body.reference_match ).toBe( 'key' );
+		expect( body.template.fields.post_parent ).toEqual( {
+			type: 'reference',
+			from: 'Parent',
+			match: 'key',
+		} );
+		expect(
+			aiRequest( airtable, [], [], sample, 'jsonl', { key: '_id' } )
+		).not.toHaveProperty( 'reference_match' );
+		expect(
+			aiRequest( airtable, [], [], sample, 'jsonl', {
+				referenceMatch: 'name',
+			} )
+		).not.toHaveProperty( 'reference_match' );
+
+		const answer = {
+			method: 'ai',
+			fields: [ { field: 'post_excerpt', from: 'Summary' } ],
+			template: {
+				fields: { post_excerpt: { type: 'text', from: 'Summary' } },
+			},
+		};
+		expect(
+			fromAi(
+				answer,
+				airtable,
+				{},
+				[ '_id', 'Parent', 'Summary' ],
+				[],
+				hints
+			)
+		).toContainEqual( [
+			'field:post_parent',
+			{ type: 'reference', from: 'Parent', match: 'key' },
+			'name',
+		] );
+	} );
+
+	it( 'says only Author isn’t suggested', () => {
+		expect( lookupNote( 'post', hints ) ).toBe(
+			'Author looks up existing users, so it isn’t suggested.'
+		);
+		expect( lookupNote( 'post', { referenceMatch: 'name' } ) ).toBe(
+			'Author and Parent look up existing users and posts, so they aren’t suggested.'
+		);
+		expect( lookupNote( 'user', hints ) ).toBe(
+			'Role looks up an existing role, so it isn’t suggested.'
+		);
+		expect( lookupNote( 'term', hints ) ).toBeNull();
+		expect( namesFor( 'field:post_parent' ) ).toEqual( [] );
+		expect( namesFor( 'field:post_parent', null, hints ) ).toEqual( [
+			'postparent',
+			'parent',
+		] );
+		// The AI is never asked about a reference, so its answer for one is still dropped.
+		expect( suggestable( 'post', 'post_parent' ) ).toBe( false );
+	} );
+} );
+
 describe( 'AI suggestions (parity slice 13)', () => {
 	const sample = {
 		columns: [ 'sku', 'title', 'name', 'body', 'cost' ].map( ( key ) => ( {

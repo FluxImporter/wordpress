@@ -492,6 +492,28 @@ final class FieldMappingSuggesterTest extends TestCase
         self::assertSame(['available' => true, 'provider' => 'wordpress'], $answer['ai']);
     }
 
+    public function test_a_reference_match_hint_leaves_only_the_lookups_that_are_not_references_out(): void
+    {
+        // connectors.md §2.8: with the provider's `referenceMatch`, name matching suggests a post's Parent as a
+        // reference (it links posts of the template's post type), so the warning names only Author. The AI is
+        // never asked about either.
+        $provider = FakeMappingProvider::replying(['key' => null, 'slug' => null, 'fields' => []]);
+        $suggester = $this->suggester($provider);
+        $sample = ['format' => 'jsonl', 'keys' => self::KEYS, 'records' => self::RECORDS];
+
+        $posts = $suggester->suggest(['entity' => 'post', 'postType' => 'post'], [], [], 'sku', $sample, [], 'key');
+        $users = $suggester->suggest(['entity' => 'user'], [], [], 'sku', $sample, [], 'key');
+        $unhinted = $suggester->suggest(['entity' => 'post', 'postType' => 'post'], [], [], 'sku', $sample);
+
+        self::assertContains(['code' => 'reference_not_suggested', 'fields' => ['post_author']], $posts['warnings']);
+        self::assertNotContains('post_parent', array_column(self::payload($provider)['fields'], 'slug'));
+        self::assertContains(['code' => 'reference_not_suggested', 'fields' => ['role']], $users['warnings']);
+        self::assertContains(
+            ['code' => 'reference_not_suggested', 'fields' => ['post_author', 'post_parent']],
+            $unhinted['warnings'],
+        );
+    }
+
     public function test_user_and_term_targets(): void
     {
         $GLOBALS['wp_test_taxonomies'] = [['name' => 'genre', 'label' => 'Genres', 'public' => true]];

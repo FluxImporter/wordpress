@@ -3,8 +3,10 @@ import {
 	CORE,
 	PUBLISHED_AT,
 	coreLabel,
+	isHintedReference,
 	namesFor,
 	normalise,
+	referenceMatchOf,
 	suggestable,
 } from '../fields.js';
 import { keyOf, mappingFor, rowOf, withRow } from '../state.js';
@@ -67,7 +69,8 @@ const HTML_OPTIONS = { format: 'html', images: 'import', imageErrors: 'drop' };
 /**
  * A row's mapping of `key` as the provider's hints say to read it: a key whose values are HTML,
  * mapped to a post's content or by a Portable Text mapping, is read as Portable Text from HTML,
- * with its images imported (`connectors.md` §2.8).
+ * with its images imported; a lookup that links posts is a reference matched as the provider's
+ * references are (`referenceMatch`; `connectors.md` §2.8).
  *
  * @param {string} row     The row id.
  * @param {Object} mapping The mapping.
@@ -76,6 +79,16 @@ const HTML_OPTIONS = { format: 'html', images: 'import', imageErrors: 'drop' };
  * @return {Object} The mapping.
  */
 function hinted( row, mapping, key, hints ) {
+	if (
+		row.startsWith( 'field:' ) &&
+		isHintedReference( row.slice( 6 ), hints )
+	) {
+		return {
+			...mapping,
+			type: 'reference',
+			match: referenceMatchOf( hints ),
+		};
+	}
 	const html = Array.isArray( hints?.html ) ? hints.html : [];
 	const content =
 		'field:post_content' === row || 'portableText' === mapping?.type;
@@ -90,8 +103,10 @@ function hinted( row, mapping, key, hints ) {
  * settled, as EmDash's exact-name match is (Ruling 51): the AI is not asked about it. The source's
  * provider can name its import key (`connectors.md` §2.8, `suggest.key`): an empty Key takes it,
  * settled, when the sample has it; and the keys whose values are HTML (`suggest.html`), which a
- * Portable Text mapping reads as HTML with its images imported. A quoted JSON key (one holding a
- * dot) is mapped with `expr`.
+ * Portable Text mapping reads as HTML with its images imported. With the provider's
+ * `referenceMatch`, a post's Parent is matched too, as a reference with that match, as EmDash
+ * matches a reference field (it is never sent to the AI). A quoted JSON key (one holding a dot) is
+ * mapped with `expr`.
  *
  * @param {Object}   template   The draft.
  * @param {string[]} keys       The sample's keys.
@@ -144,7 +159,7 @@ export function byName( template, keys, taxonomies, hints = {} ) {
 		const tax = row.startsWith( 'taxonomy:' )
 			? taxonomies.find( ( t ) => `taxonomy:${ t.slug }` === row )
 			: null;
-		for ( const name of namesFor( row, tax ) ) {
+		for ( const name of namesFor( row, tax, hints ) ) {
 			const key = byNorm.get( name );
 			if ( key && ! used.has( key ) ) {
 				used.add( key );
@@ -185,7 +200,7 @@ function settles( template, row, key ) {
 /**
  * What `ai/suggest-mappings` is sent (parity slice 13): the draft's kept mappings (those made by hand
  * or from a template, and the fields name matching settled), the custom fields the step lists, the key
- * column, the sample, and the keys the source's provider says hold HTML.
+ * column, the sample, the keys the source's provider says hold HTML, and how its references match.
  *
  * @param {Object}   base    The draft before name matching.
  * @param {Array[]}  named   Name matching's rows.
@@ -193,7 +208,7 @@ function settles( template, row, key ) {
  * @param {Object}   sample  The sample (`columns`, `records`).
  * @param {string}   format  The source format.
  * @param {Object}   [hints] The provider form's `suggest`: its `html` keys are sent, so an AI
- *                           mapping of one reads it as HTML too.
+ *                           mapping of one reads it as HTML too, and its `referenceMatch`.
  * @return {Object} The request.
  */
 export function aiRequest( base, named, rows, sample, format, hints = {} ) {
@@ -230,6 +245,9 @@ export function aiRequest( base, named, rows, sample, format, hints = {} ) {
 		...( Array.isArray( hints?.html ) && hints.html.length > 0
 			? { html: hints.html }
 			: {} ),
+		...( null === referenceMatchOf( hints )
+			? {}
+			: { reference_match: referenceMatchOf( hints ) } ),
 		sample: {
 			format,
 			keys,

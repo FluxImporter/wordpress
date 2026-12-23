@@ -106,6 +106,10 @@ final class AiEndpoint extends BaseEndpoint
             : null;
         // The source provider's `suggest.html` (connectors.md §2.8): keys of the sample whose values are HTML.
         $html = array_values(array_intersect($this->listOfStrings($body['html'] ?? null), $keys));
+        // Its `suggest.referenceMatch`: how its references match, which makes a post's Parent a suggested reference.
+        $referenceMatch = in_array($body['reference_match'] ?? null, FieldMappingSuggester::REFERENCE_MATCHES, true)
+            ? (string) $body['reference_match']
+            : null;
 
         if (function_exists('set_time_limit')) {
             // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions -- a provider call can outlast the host's default limit
@@ -123,6 +127,7 @@ final class AiEndpoint extends BaseEndpoint
             $keyColumn,
             ['format' => $format, 'keys' => $keys, 'records' => $records],
             array_values(array_unique($html)),
+            $referenceMatch,
         );
         // An empty mapping list is a JSON object, as a template's `fields` is.
         $answer['template']['fields'] = (object) $answer['template']['fields'];
