@@ -132,6 +132,7 @@ final class PresetsEndpointTest extends TestCase
         self::assertSame(403, $refused->get_status());
         self::assertSame('LICENCE_REQUIRED', $refused->get_data()['code']);
         self::assertSame('Activate Flux Importer Pro to use presets', $refused->get_data()['message']);
+        self::assertSame(['status' => 403, 'refusedBy' => 'extension'], $refused->get_data()['data']);
         self::assertSame(1, $asked);
     }
 
@@ -146,6 +147,7 @@ final class PresetsEndpointTest extends TestCase
 
         self::assertSame(403, $refused->get_status());
         self::assertSame('NOT_ACTIVATED', $refused->get_data()['code']);
+        self::assertSame('extension', $refused->get_data()['data']['refusedBy']);
     }
 
     public function test_applying_without_a_post_type_answers_the_variant_and_its_source_block(): void

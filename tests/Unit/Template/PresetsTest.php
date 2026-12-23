@@ -34,8 +34,9 @@ final class PresetsTest extends TestCase
     /**
      * Values the expression engine (fluximporter/jsonata-php 0.2.2) reads as nothing where jsonata-js reads a value,
      * by feed: [record, role]. A list of indexes such as `[[0..9]]` selects nothing from a single value that isn't in
-     * a list, so a Merchant product with one additional image gets no gallery. Remove an entry once the engine is
-     * fixed; the test fails while an entry is stale.
+     * a list. The Merchant `gallery` role has no `wordpress` target, so this shows only when an admin maps it by
+     * hand: then a product with one additional image gets no gallery. Remove an entry once the engine is fixed; the
+     * test fails while an entry is stale.
      */
     private const ENGINE_GAPS = ['merchant-atom' => [[0, 'gallery']]];
 
@@ -240,6 +241,17 @@ final class PresetsTest extends TestCase
         self::assertSame('atom', Presets::chooseVariant($preset, $records)['id'] ?? null);
         self::assertNull(Presets::chooseVariant($preset, ['rss2' => [['g:id' => '  ']], 'atom' => []]));
         self::assertSame('rss2', Presets::chooseVariant($preset, ['rss2' => [['g:id' => 'R-1']], 'atom' => [['g:id' => 'A-1']]])['id'] ?? null);
+    }
+
+    public function test_a_required_path_has_a_value_as_emdash_reads_one(): void
+    {
+        $preset = self::preset('google-merchant');
+        $chosen = static fn (mixed $id): ?string => Presets::chooseVariant($preset, ['rss2' => [['g:id' => $id]]])['id'] ?? null;
+
+        self::assertNull($chosen(['', '  ']), 'a list of blanks has no value');
+        self::assertNull($chosen([]));
+        self::assertSame('rss2', $chosen(['', 'R-1']));
+        self::assertSame('rss2', $chosen(['part' => '']), 'an object, even one of blanks, is a value');
     }
 
     public function test_no_match_names_the_preset_and_its_variants(): void
@@ -495,6 +507,23 @@ final class PresetsTest extends TestCase
         $wrong = $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? [];
         self::assertCount(4, $wrong);
         self::assertSame([Presets::FILTER], array_values(array_unique(array_column($wrong, 'function_name'))));
+    }
+
+    public function test_a_file_too_deep_to_normalise_is_left_out_with_a_notice(): void
+    {
+        $deep = 'leaf';
+        for ($i = 0; $i < 1200; $i++) {
+            $deep = [$deep];
+        }
+        $require = static fn (): ?\WP_Error => null;
+        add_filter(Presets::FILTER, static fn (array $presets): array => [
+            ...$presets,
+            ['file' => ['deep' => $deep] + self::preset('rss'), 'require' => $require],
+            ['file' => self::preset('google-merchant'), 'require' => $require],
+        ]);
+
+        self::assertSame(['google-merchant'], array_keys(Presets::registered()));
+        self::assertCount(1, $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? []);
     }
 
     public function test_no_listener_lists_no_presets(): void

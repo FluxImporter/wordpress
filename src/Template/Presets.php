@@ -71,8 +71,14 @@ final class Presets
                 self::wrong(sprintf('Item %s is left out: an item is {file, require}, with a callable require', $i));
                 continue;
             }
-            $file = self::normal($item['file']);
-            $problems = self::problems($file);
+            try {
+                $file = self::normal($item['file']);
+                $problems = self::problems($file);
+            } catch (Throwable) {
+                // Nested too deep, or holding a value JSON can't write.
+                self::wrong(sprintf('Item %s is left out: its file can\'t be read as JSON', $i));
+                continue;
+            }
             $id = is_array($file) && is_string($file['id'] ?? null) ? $file['id'] : (string) $i;
             if ([] !== $problems) {
                 self::wrong(sprintf('The preset "%s" is left out: %s', $id, $problems[0]));
@@ -468,11 +474,12 @@ final class Presets
         if (is_string($value)) {
             return '' !== ValueConverters::jsTrim($value);
         }
-        if (is_array($value)) {
-            return [] !== $value;
+        if (is_array($value) && array_is_list($value)) {
+            // As EmDash: a list has a value when one of its items has; any object is a value.
+            return [] !== array_filter($value, self::hasValue(...));
         }
 
-        return ! $value instanceof stdClass || [] !== get_object_vars($value);
+        return true;
     }
 
     private static function isId(mixed $value): bool

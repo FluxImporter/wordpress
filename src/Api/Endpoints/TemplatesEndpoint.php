@@ -97,9 +97,10 @@ final class TemplatesEndpoint extends BaseEndpoint
 
     /**
      * `presets/apply` (appendix §2.5): `{preset, fileId | sourceId, postType?}`. The preset's `require` is asked
-     * first, and its refusal answered with its status (403 when it names none). Then the variant the data matches
-     * (`PRESET_NO_MATCH` when none does), answered with its `source` block; with `postType`, also the template the
-     * preset gives there, the roles it left unmatched (`unmatched`) and each one's label and mapping (`roles`).
+     * first, and its refusal answered with its status (403 when it names none) and `refusedBy: "extension"`. Then
+     * the variant the data matches (`PRESET_NO_MATCH` when none does), answered with its `source` block; with
+     * `postType`, also the template the preset gives there, the roles it left unmatched (`unmatched`) and each
+     * one's label and mapping (`roles`).
      *
      * @param WP_REST_Request<array<string, mixed>> $request
      */
@@ -116,10 +117,11 @@ final class TemplatesEndpoint extends BaseEndpoint
         }
         $refusal = ($found['require'])();
         if ($refusal instanceof WP_Error) {
+            // Marked as the add-on's own refusal, whatever its status, so the wizard can say the preset is locked.
             $data = $refusal->get_error_data();
-            if (! is_array($data) || ! is_int($data['status'] ?? null)) {
-                $refusal->add_data(['status' => 403] + (is_array($data) ? $data : []));
-            }
+            $data = is_array($data) ? $data : [];
+            $status = is_int($data['status'] ?? null) ? $data['status'] : 403;
+            $refusal->add_data(['status' => $status, 'refusedBy' => 'extension'] + $data);
             return $refusal;
         }
         $preset = $found['file'];
