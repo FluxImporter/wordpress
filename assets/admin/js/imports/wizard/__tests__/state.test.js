@@ -6,6 +6,7 @@ import {
 	mapBlocker,
 	mappingFor,
 	mappingNames,
+	presetPending,
 	reducer,
 } from '../state.js';
 
@@ -262,5 +263,220 @@ describe( 'keys a mapping reads', () => {
 			undefined
 		);
 		expect( keyOf( { expr: '`a.b`' }, keys, 'csv' ) ).toBe( undefined );
+	} );
+} );
+
+describe( 'a preset', () => {
+	const chosen = ( state ) =>
+		reducer( state, {
+			type: 'presetChosen',
+			preset: { id: 'rss', label: 'RSS or Atom feed' },
+			variant: { id: 'rss2', label: 'RSS 2.0' },
+			sourceBlock: { format: 'xml', records: 'rss/channel/item' },
+		} );
+
+	it( 'starts the draft afresh, read with its variant’s source block, and waits for Map', () => {
+		const loaded = {
+			...initialState,
+			source: { kind: 'upload', id: 9, label: 'feed.xml' },
+			base: { id: 't1', name: 'Old', template: TEMPLATE },
+			template: TEMPLATE,
+			meta: { key: { origin: 'template' } },
+		};
+
+		const state = chosen( loaded );
+
+		expect( state.template ).toEqual( {
+			version: 1,
+			source: { format: 'xml', records: 'rss/channel/item' },
+			target: { entity: 'post', postType: 'post' },
+			fields: {},
+		} );
+		expect( state.base ).toBeNull();
+		expect( state.meta ).toEqual( {} );
+		expect( state.sample ).toBeNull();
+		expect( state.sampleAsk ).toBe( loaded.sampleAsk + 1 );
+		expect( presetPending( state ) ).toBe( true );
+		expect(
+			presetPending( {
+				...state,
+				template: { ...state.template, target: { entity: 'user' } },
+			} )
+		).toBe( false );
+	} );
+
+	it( 'is applied once, keeping the data as Source reads it, and a refusal leaves Map to suggestions', () => {
+		const state = chosen( {
+			...initialState,
+			source: { kind: 'upload', id: 9, label: 'feed.xml' },
+		} );
+		const typed = reducer( state, {
+			type: 'sourceBlockChanged',
+			sourceBlock: {
+				format: 'xml',
+				records: 'rss/channel/item',
+				filter: 'title',
+			},
+		} );
+
+		const applied = reducer( typed, {
+			type: 'presetApplied',
+			template: {
+				...TEMPLATE,
+				source: { format: 'xml', records: 'rss/channel/item' },
+				rules: { mode: 'upsert' },
+			},
+			unmatched: [ { role: 'author', label: 'Author', mapping: {} } ],
+		} );
+
+		expect( applied.template.source ).toEqual( {
+			format: 'xml',
+			records: 'rss/channel/item',
+			filter: 'title',
+		} );
+		expect( applied.template.rules ).toEqual( { mode: 'upsert' } );
+		expect( applied.meta.key ).toEqual( { origin: 'preset' } );
+		expect( applied.suggestion ).toEqual( {
+			status: 'done',
+			by: 'preset',
+		} );
+		expect( applied.preset.unmatched ).toHaveLength( 1 );
+		expect( presetPending( applied ) ).toBe( false );
+
+		const refused = reducer( state, {
+			type: 'presetRefused',
+			problem: 'The licence lapsed.',
+		} );
+		expect( presetPending( refused ) ).toBe( false );
+		expect( refused.preset.problem ).toBe( 'The licence lapsed.' );
+		expect( refused.suggestion.status ).toBe( 'idle' );
+	} );
+
+	it( 'is applied again in place of its rows when the post type changes, and a stale answer is dropped', () => {
+		const state = chosen( {
+			...initialState,
+			source: { kind: 'upload', id: 9, label: 'feed.xml' },
+		} );
+		const applied = reducer( state, {
+			type: 'presetApplied',
+			template: TEMPLATE,
+			unmatched: [ { role: 'author', label: 'Author', mapping: {} } ],
+		} );
+		const page = { entity: 'post', postType: 'page' };
+
+		const moved = reducer( applied, {
+			type: 'targetChanged',
+			target: page,
+			postTypesOf: {},
+		} );
+
+		expect( moved.template ).toEqual( {
+			version: 1,
+			source: applied.template.source,
+			target: page,
+			fields: {},
+		} );
+		expect( moved.meta ).toEqual( {} );
+		expect( moved.preset.applied ).toBe( false );
+		expect( moved.preset.unmatched ).toEqual( [] );
+		expect( presetPending( moved ) ).toBe( true );
+		expect(
+			reducer( moved, { type: 'presetApplied', template: TEMPLATE } )
+		).toBe( moved );
+		const again = reducer( moved, {
+			type: 'presetApplied',
+			template: { ...TEMPLATE, target: page },
+			unmatched: [],
+		} );
+		expect( again.template.target ).toEqual( page );
+		expect( again.preset.applied ).toBe( true );
+
+		// After a refusal the rows are the admin's own: a new post type keeps them.
+		const refused = reducer(
+			reducer( state, { type: 'presetRefused', problem: 'No.' } ),
+			{
+				type: 'rowSet',
+				row: 'field:post_title',
+				mapping: { type: 'text', from: 'title' },
+			}
+		);
+		const kept = reducer( refused, {
+			type: 'targetChanged',
+			target: page,
+			postTypesOf: {},
+		} );
+		expect( kept.template.fields.post_title ).toEqual( {
+			type: 'text',
+			from: 'title',
+		} );
+		expect( presetPending( kept ) ).toBe( false );
+	} );
+
+	it( 'is applied again on coming back to a post type, and keeps the rules set on Map', () => {
+		const state = chosen( {
+			...initialState,
+			source: { kind: 'upload', id: 9, label: 'feed.xml' },
+		} );
+		const applied = reducer(
+			reducer( state, {
+				type: 'presetApplied',
+				template: { ...TEMPLATE, rules: { mode: 'upsert' } },
+				unmatched: [],
+			} ),
+			{
+				type: 'rulesChanged',
+				patch: { owner: 'feed-posts' },
+			}
+		);
+		const users = reducer( applied, {
+			type: 'targetChanged',
+			target: { entity: 'user' },
+			postTypesOf: {},
+		} );
+		const mapped = reducer( users, {
+			type: 'rowSet',
+			row: 'field:meta:nickname',
+			mapping: { type: 'text', from: 'title' },
+		} );
+
+		const back = reducer( mapped, {
+			type: 'targetChanged',
+			target: { entity: 'post', postType: 'post' },
+			postTypesOf: {},
+		} );
+
+		expect( back.template.fields ).toEqual( {} );
+		expect( presetPending( back ) ).toBe( true );
+		expect( back.template.rules ).toEqual( applied.template.rules );
+		const again = reducer( back, {
+			type: 'presetApplied',
+			template: { ...TEMPLATE, rules: { mode: 'upsert' } },
+			unmatched: [],
+		} );
+		expect( again.template.rules ).toEqual( {
+			mode: 'upsert',
+			owner: 'feed-posts',
+		} );
+	} );
+
+	it( 'is dropped by other data or a saved template', () => {
+		const state = chosen( {
+			...initialState,
+			source: { kind: 'upload', id: 9, label: 'feed.xml' },
+		} );
+
+		expect(
+			reducer( state, {
+				type: 'sourceReady',
+				source: { kind: 'upload', id: 10, label: 'other.csv' },
+				sourceBlock: { format: 'csv' },
+			} ).preset
+		).toBeNull();
+		expect(
+			reducer( state, {
+				type: 'templateLoaded',
+				base: { id: 't1', name: 'Old', template: TEMPLATE },
+			} ).preset
+		).toBeNull();
 	} );
 } );

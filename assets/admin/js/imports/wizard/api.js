@@ -52,6 +52,46 @@ export function readSample( { source, sourceBlock, delimiter } ) {
 }
 
 export const listTemplates = () => listOrNone( 'templates' );
+
+/**
+ * The presets an add-on offers (`GET presets`); none when no add-on offers any (`NO_PRESETS`).
+ *
+ * @return {Promise<Object[]>} `{ id, label, description, variants }` each.
+ */
+export async function listPresets() {
+	try {
+		const answer = await call( 'presets' );
+		return Array.isArray( answer?.items ) ? answer.items : [];
+	} catch ( e ) {
+		if ( 'NO_PRESETS' === e?.code || 'rest_no_route' === e?.code ) {
+			return [];
+		}
+		throw e;
+	}
+}
+
+/**
+ * Applies a preset to the chosen data (`POST presets/apply`): without a post type, the variant the
+ * data matches and its `source` block; with one, also the template and the roles left unmatched.
+ *
+ * @param {Object}  query
+ * @param {string}  query.preset   The preset's id.
+ * @param {Object}  query.source   The wizard's source (`kind`, `id`).
+ * @param {string=} query.postType The post type to map onto.
+ * @return {Promise<Object>} `{ preset, variant, source, template?, unmatched?, roles? }`: `unmatched`
+ *                           names the roles left out, `roles` gives each one's label and mapping.
+ */
+export const applyPreset = ( { preset, source, postType } ) =>
+	call( 'presets/apply', {
+		method: 'POST',
+		data: {
+			preset,
+			...( 'saved' === source.kind
+				? { sourceId: source.id }
+				: { fileId: source.id } ),
+			...( postType ? { postType } : {} ),
+		},
+	} );
 export const getTemplate = ( id ) =>
 	call( `templates/${ encodeURIComponent( id ) }` );
 export const listSources = () => listOrNone( 'sources' );

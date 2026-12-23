@@ -1080,6 +1080,15 @@
 
 /* Map. */
 
+/* The roles a preset left without a field (design appendix §2.4). */
+.flux-wizard-unmatched ul {
+	margin: 8px 0 0;
+}
+
+.flux-wizard-unmatched code {
+	overflow-wrap: anywhere;
+}
+
 .flux-wizard-target {
 	display: flex;
 	flex-wrap: wrap;

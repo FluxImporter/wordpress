@@ -152,10 +152,10 @@ jobs:
             exit 0
           fi
           bin/sync-shared-fixtures.sh "$(cat tests/Fixtures/shared/SOURCE)"
-          git diff --exit-code tests/Fixtures/shared
-          untracked="$(git ls-files --others --exclude-standard tests/Fixtures/shared)"
+          git diff --exit-code -- tests/Fixtures/shared tests/Fixtures/shared-presets
+          untracked="$(git ls-files --others --exclude-standard tests/Fixtures/shared tests/Fixtures/shared-presets)"
           if [ -n "$untracked" ]; then
-            echo "::error::Files at SOURCE's commit are missing from tests/Fixtures/shared:"
+            echo "::error::Files at SOURCE's commit are missing from tests/Fixtures/shared or tests/Fixtures/shared-presets:"
             echo "$untracked"
             exit 1
           fi

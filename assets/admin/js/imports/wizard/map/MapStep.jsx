@@ -3,12 +3,12 @@ import { useEffect, useMemo, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { StepHeader } from '../StepHeader.jsx';
-import { detectSetup, pageData, suggestMappings } from '../api.js';
+import { applyPreset, detectSetup, pageData, suggestMappings } from '../api.js';
 import { useWizard } from '../context.js';
 import { CORE, coreLabel, lookupNote } from '../fields.js';
-import { mapBlocker, rowOf } from '../state.js';
+import { mapBlocker, presetPending, presetResets, rowOf } from '../state.js';
 import { xmlRecordsPath } from '../source/formats.js';
-import { failure, Problem } from '../source/tabs.jsx';
+import { failure, presetFailure, Problem } from '../source/tabs.jsx';
 import { Fields } from './Fields.jsx';
 import { Options } from './Options.jsx';
 import { saveChoice, saveRefusal } from './save.js';
@@ -347,17 +347,20 @@ function useSuggestions( extra ) {
 	};
 
 	const ready = ( state.sample?.records?.length ?? 0 ) > 0;
+	// A preset Map is about to apply suggests the mapping instead (design appendix §2.5).
+	const waiting = presetPending( state );
 	useEffect( () => {
 		if (
 			'idle' === state.suggestion.status &&
 			ready &&
-			destinations.ready
+			destinations.ready &&
+			! waiting
 		) {
 			ask( false );
 		}
 		// Asked once per target and sample: `ask` reads the state it needs when it runs.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [ state.suggestion.status, ready, destinations.ready ] );
+	}, [ state.suggestion.status, ready, destinations.ready, waiting ] );
 
 	// Leaving Map drops the AI's answer; the suggestions by name stand, and Ask again asks anew.
 	useEffect(
@@ -372,6 +375,109 @@ function useSuggestions( extra ) {
 	);
 
 	return ask;
+}
+
+/**
+ * Applies the chosen preset when Map opens with nothing mapped (design appendix §2.5): `presets/apply`
+ * with the post type, whose template becomes the draft, unsaved. Asked once; a refusal leaves Map
+ * to its suggestions and says why.
+ */
+function usePresetMapping() {
+	const { state, dispatch } = useWizard();
+	const pending = presetPending( state );
+	const postType = state.template.target?.postType;
+	useEffect( () => {
+		if ( ! pending ) {
+			return undefined;
+		}
+		// A post type changed while this is asked drops the answer (`live`, and `presetApplied`
+		// refuses one for another post type) and asks again for the new one.
+		let live = true;
+		applyPreset( {
+			preset: state.preset.id,
+			source: state.source,
+			postType,
+		} ).then(
+			( found ) =>
+				live &&
+				dispatch( {
+					type: 'presetApplied',
+					template: found.template,
+					unmatched: ( found.unmatched ?? [] ).map( ( role ) => ( {
+						role,
+						label: found.roles?.[ role ]?.label ?? role,
+						mapping: found.roles?.[ role ]?.mapping ?? {},
+					} ) ),
+				} ),
+			( e ) =>
+				live &&
+				dispatch( {
+					type: 'presetRefused',
+					problem: presetFailure( e ),
+				} )
+		);
+		return () => {
+			live = false;
+		};
+		// Asked once per post type while it is pending: the request reads the rest when it starts.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [ pending, postType ] );
+}
+
+/**
+ * The roles the preset could not place on this post type (design appendix §2.4), each with the
+ * value it reads, so a custom field can be added for it and mapped by hand.
+ *
+ * @param {Object}   props
+ * @param {Object[]} props.roles `{ role, label, mapping }` each.
+ * @return {JSX.Element} The list.
+ */
+function Unmatched( { roles } ) {
+	return (
+		<div
+			role="group"
+			className="flux-wizard-unmatched"
+			aria-labelledby="flux-wizard-unmatched-title"
+		>
+			<h3
+				id="flux-wizard-unmatched-title"
+				className="flux-wizard-section__title"
+			>
+				{ __( 'Not mapped by the preset', 'flux-importer' ) }
+			</h3>
+			<p className="description">
+				{ __(
+					'This post type has no field for these. To import one, add a custom field, or map a taxonomy the post type has, and give it the value shown.',
+					'flux-importer'
+				) }
+			</p>
+			<ul>
+				{ roles.map( ( r ) => {
+					const path =
+						'string' === typeof r.mapping?.from
+							? r.mapping.from
+							: null;
+					const expr =
+						'string' === typeof r.mapping?.expr
+							? r.mapping.expr
+							: null;
+					let kind = null;
+					if ( null !== path ) {
+						kind = __( 'Path:', 'flux-importer' );
+					} else if ( null !== expr ) {
+						kind = __( 'Expression:', 'flux-importer' );
+					}
+					return (
+						<li key={ r.role }>
+							<strong>{ r.label }</strong>
+							{ kind ? ` ${ kind } ` : ' ' }
+							<code>{ path ?? expr ?? '' }</code>
+						</li>
+					);
+				} ) }
+			</ul>
+		</div>
+	);
 }
 
 /**
@@ -402,6 +508,12 @@ function Status( { rows } ) {
 			/* translators: %s: the template's name. */
 			__( 'Mapping from the template %s.', 'flux-importer' ),
 			base.name
+		);
+	} else if ( 'preset' === suggestion.by && state.preset ) {
+		by = sprintf(
+			/* translators: %s: a preset's name, such as RSS or Atom feed. */
+			__( 'Mapping from the preset %s.', 'flux-importer' ),
+			state.preset.label
 		);
 	} else if ( 'detect' === suggestion.by ) {
 		by = __( 'Target and key detected by AI.', 'flux-importer' );
@@ -443,6 +555,7 @@ export function MapStep() {
 	const extraRef = useRef( extra );
 	extraRef.current = extra;
 	const ask = useSuggestions( extraRef );
+	usePresetMapping();
 	const ai = pageData().aiConfigured;
 
 	const names = useMemo(
@@ -514,9 +627,13 @@ export function MapStep() {
 			} else if ( 'term' === found.entity_type ) {
 				target = `term:${ found.taxonomy }`;
 			}
+			// A preset applied again for the new post type brings its own key.
+			const next = targetOf( target );
+			const reapplies =
+				presetResets( state, next ) && 'post' === next.entity;
 			changeTarget( target );
 			const key = found.unique_fields?.[ 0 ];
-			if ( key ) {
+			if ( key && ! reapplies ) {
 				dispatch( {
 					type: 'rowSet',
 					row: 'key',
@@ -611,6 +728,9 @@ export function MapStep() {
 				onNext={ next }
 			/>
 			{ problem ? <Problem text={ problem } /> : null }
+			{ state.preset?.problem ? (
+				<Problem text={ state.preset.problem } />
+			) : null }
 			{ false === state.remap?.targetAnswered ? null : (
 				<div className="flux-wizard-target">
 					<SelectControl
@@ -707,6 +827,9 @@ export function MapStep() {
 					)
 				}
 			/>
+			{ state.preset?.unmatched?.length > 0 ? (
+				<Unmatched roles={ state.preset.unmatched } />
+			) : null }
 			<Options />
 		</div>
 	);

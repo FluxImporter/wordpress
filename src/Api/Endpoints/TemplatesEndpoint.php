@@ -7,7 +7,13 @@ namespace FluxImporter\Api\Endpoints;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Jobs\Rules;
+use FluxImporter\Sources\Provider\LastFetch;
+use FluxImporter\Sources\Readers\ReaderFactory;
+use FluxImporter\Sources\StagedFiles;
+use FluxImporter\Storage\Repositories\FileRepository;
+use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\Presets;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateError;
 use FluxImporter\Template\TemplateFiles;
@@ -23,6 +29,9 @@ use WP_REST_Response;
  * `flux-importer/v1/templates` (slice 1 S16, slice 5 T10): the list in EmDash's paged shape, one template, saving a
  * new one with the problems this site finds in it (`createTemplate`, plugin/templates.ts), saving and deleting at a
  * revision, and the template as a file (export, import). The rules live in `TemplateFiles`.
+ *
+ * `presets` and `presets/apply` (Wave 1 design appendix §2.5, §2.6) list the presets an add-on supplies through
+ * `flux_importer/presets` and apply one to the data the wizard chose. Without one they answer `404 NO_PRESETS`.
  */
 final class TemplatesEndpoint extends BaseEndpoint
 {
@@ -36,7 +45,11 @@ final class TemplatesEndpoint extends BaseEndpoint
     public function __construct(
         private readonly TemplateRepository $templates,
         private readonly TemplateValidator $validator,
-        private readonly TemplateFiles $files
+        private readonly TemplateFiles $files,
+        private readonly ReaderFactory $readers,
+        private readonly FileRepository $uploads,
+        private readonly SourceRepository $sources,
+        private readonly StagedFiles $staged
     ) {
     }
 
@@ -51,6 +64,147 @@ final class TemplatesEndpoint extends BaseEndpoint
         $this->registerRoute($one, ['methods' => 'PATCH', 'callback' => [$this, 'update']]);
         $this->registerRoute($one, ['methods' => 'DELETE', 'callback' => [$this, 'delete']]);
         $this->registerRoute($one . '/export', ['methods' => 'GET', 'callback' => [$this, 'export']]);
+        $this->registerRoute('presets', ['methods' => 'GET', 'callback' => [$this, 'presets']]);
+        $this->registerRoute('presets/apply', ['methods' => 'POST', 'callback' => [$this, 'applyPreset']]);
+    }
+
+    /**
+     * `presets`: each preset's id, label, description and variants. Listing needs no add-on check, so the wizard can
+     * show what is offered; applying one asks it.
+     */
+    public function presets(): WP_REST_Response|WP_Error
+    {
+        $presets = Presets::registered();
+        if ([] === $presets) {
+            return $this->noPresets();
+        }
+        $items = [];
+        foreach ($presets as $preset) {
+            $file = $preset['file'];
+            $items[] = [
+                'id'          => $file['id'],
+                'label'       => $file['label'],
+                'description' => $file['description'],
+                'variants'    => array_map(
+                    static fn (array $v): array => ['id' => $v['id'], 'label' => $v['label']],
+                    $file['variants'],
+                ),
+            ];
+        }
+
+        return new WP_REST_Response(['items' => $items]);
+    }
+
+    /**
+     * `presets/apply` (appendix §2.5): `{preset, fileId | sourceId, postType?}`. The preset's `require` is asked
+     * first, and its refusal answered with its status (403 when it names none) and `refusedBy: "extension"`. Then
+     * the variant the data matches (`PRESET_NO_MATCH` when none does), answered with its `source` block; with
+     * `postType`, also the template the preset gives there, the roles it left unmatched (`unmatched`) and each
+     * one's label and mapping (`roles`).
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function applyPreset(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $presets = Presets::registered();
+        if ([] === $presets) {
+            return $this->noPresets();
+        }
+        $id = $request->get_param('preset');
+        $found = is_string($id) ? ($presets[$id] ?? null) : null;
+        if (null === $found) {
+            return $this->error('PRESET_NOT_FOUND', 'No preset has this id', 404);
+        }
+        $refusal = ($found['require'])();
+        if ($refusal instanceof WP_Error) {
+            // Marked as the add-on's own refusal, whatever its status, so the wizard can say the preset is locked.
+            $data = $refusal->get_error_data();
+            $data = is_array($data) ? $data : [];
+            $status = is_int($data['status'] ?? null) ? $data['status'] : 403;
+            $refusal->add_data(['status' => $status, 'refusedBy' => 'extension'] + $data);
+            return $refusal;
+        }
+        $preset = $found['file'];
+        $postType = $request->get_param('postType');
+        $target = ['entity' => 'post', 'postType' => $postType];
+        if (null !== $postType && (! is_string($postType) || ! $this->validator->siteHasTarget($target))) {
+            return $this->error('invalid_post_type', 'postType names no post type of this site', 400);
+        }
+        $path = $this->stagedPath($request);
+        if ($path instanceof WP_Error) {
+            return $path;
+        }
+        $variant = Presets::chooseVariant($preset, Presets::sample($preset, $path, $this->readers));
+        if (null === $variant) {
+            return $this->error('PRESET_NO_MATCH', Presets::noMatchMessage($preset), 400);
+        }
+        $answer = [
+            'preset'  => ['id' => $preset['id'], 'label' => $preset['label']],
+            'variant' => ['id' => $variant['id'], 'label' => $variant['label']],
+            'source'  => $variant['template']['source'],
+        ];
+        if (null === $postType) {
+            return new WP_REST_Response($answer);
+        }
+        $applied = Presets::apply($preset, $variant, $postType);
+        $template = JsonValue::decodeTemplate(JsonValue::encode($applied['template']));
+        $problems = array_map('strval', $this->validator->validate($template));
+        if ([] !== $problems) {
+            // A bug in the add-on's preset, which its own tests are there to catch.
+            return $this->error('PRESET_INVALID', 'The preset gives a template with problems', 500, [
+                'problems' => $problems,
+            ]);
+        }
+        $answer['template'] = $applied['template'];
+        // As EmDash answers: the unmatched role names, roles then taxonomy roles, and each one's label and its
+        // variant mapping, ready to map by hand.
+        $roles = [];
+        foreach ($applied['unmatched'] as $role) {
+            $taxonomy = ! isset($preset['roles'][$role]);
+            $roles[$role] = [
+                'label'   => ($taxonomy ? $preset['taxonomies'][$role] : $preset['roles'][$role])['label'],
+                'mapping' => $variant['template'][$taxonomy ? 'taxonomies' : 'fields'][$role],
+            ];
+        }
+        $answer['unmatched'] = $applied['unmatched'];
+        $answer['roles'] = [] === $roles ? JsonValue::emptyObject() : $roles;
+
+        return new WP_REST_Response($answer);
+    }
+
+    private function noPresets(): WP_Error
+    {
+        return $this->error('NO_PRESETS', 'No add-on offers presets on this site', 404);
+    }
+
+    /**
+     * The staged data to apply a preset to, as `sample` names it: the upload `fileId`, or the last fetch of the saved
+     * source `sourceId`.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    private function stagedPath(WP_REST_Request $request): string|WP_Error
+    {
+        $sourceId = $request->get_param('sourceId');
+        if (is_string($sourceId) && '' !== $sourceId) {
+            $row = $this->sources->find($sourceId);
+            if (null === $row) {
+                return $this->error('source_not_found', 'sourceId names no source', 404);
+            }
+            $fetch = $row['lastFetch'];
+            $path = $fetch instanceof LastFetch ? $this->staged->path($fetch->stagedId) : null;
+
+            return null === $path
+                ? $this->error('not_fetched', 'The source has no fetched file; fetch it first', 409)
+                : $path;
+        }
+        $fileId = $request->get_param('fileId');
+        $file = is_numeric($fileId) ? $this->uploads->find((int) $fileId) : null;
+        if (null === $file || ! is_file((string) $file['path'])) {
+            return $this->error('file_not_found', 'fileId names no uploaded file', 404);
+        }
+
+        return (string) $file['path'];
     }
 
     public function list(): WP_REST_Response

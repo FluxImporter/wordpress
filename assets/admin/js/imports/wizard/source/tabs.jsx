@@ -35,6 +35,25 @@ import { ACCEPT, formatOf, formatOfSource } from './formats.js';
 export const failure = ( error ) =>
 	error?.message || __( 'Something went wrong. Try again.', 'flux-importer' );
 
+/**
+ * A preset's refusal: the add-on's own (`refusedBy: "extension"`, whatever its status) says the
+ * preset is locked, then gives the add-on's message (design appendix §2.6); anything else as
+ * `failure`.
+ *
+ * @param {Object} error apiFetch's error.
+ * @return {string} The sentence.
+ */
+export function presetFailure( error ) {
+	if ( 'extension' !== error?.data?.refusedBy ) {
+		return failure( error );
+	}
+	const locked = __(
+		'This preset is not available on this site.',
+		'flux-importer'
+	);
+	return error.message ? `${ locked } ${ error.message }` : locked;
+}
+
 /** Mounted-ness, for answers that arrive after the tab is gone. */
 function useLive() {
 	const live = useRef( true );
