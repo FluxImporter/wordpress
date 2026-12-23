@@ -48,6 +48,7 @@ An update writes only the fields that changed, so one that changes only meta or 
 | `key` | `?string` | The record's key value |
 | `changes` | `list<array{field: string, before: mixed, after: mixed}>` | The fields the record changed; on a create, every field it set, with `before` null. A mapped `user_pass` is never passed: its `after` is the marker `"[set]"`, whatever type the template gives it |
 | `rollback_of` | `int` | Only for `restore`: the import the rollback undoes |
+| `parent_id` | `int` | Only for a child record (a template's `children`): the parent record's post, which the child's parent field links to. A child's `owner` is `''` and its `key` the child's own key |
 
 A listener that saves the post itself (`wp_update_post()`, or a change to a field the template maps) moves its
 modified time, so the post looks edited since the import: a later missing-entries phase then keeps it (`missing_edited`)
@@ -98,6 +99,11 @@ keyed record, or a schedule saved before it could choose a setting) fires nothin
 PHP stops a step between the change and the hook, the next step (or the cancel, or the rollback) finishes the removal
 and fires the hook: at least once for each removal, as for `record_written`. Rolling the import back brings each post back and fires
 `record_written` with `action` `restore`.
+
+A template with `children` writes each child record as a post of its map's post type, and fires `record_written` for
+it with `parent_id`, the parent's post. When the feed no longer lists a child under a parent it read, and the map says
+`missing: unpublish` or `trash`, the import's child step fires `record_removed` for it, with `parent_id`; so does the
+missing-entries phase for each child it takes along with a parent it removes (the milder of the two actions).
 
 No hook fires when an editor brings a trashed post back from the Trash; a listener that needs to know can use core's
 `untrashed_post` action.

@@ -23,6 +23,9 @@ final class TemplateEngine
 {
     public const MAX_KEY_LENGTH = 256;
 
+    /** A parent record lists at most this many children, all its maps together (§13.1, EmDash's `MAX_CHILDREN`). */
+    public const MAX_CHILDREN = 1000;
+
     private const MISSING_KEY = 'The key column is empty';
 
     /**
@@ -51,9 +54,15 @@ final class TemplateEngine
     /** What an error or warning about a mapped `user_pass` says in place of its own message, which may quote it. */
     public const PASSWORD_MESSAGE = 'The mapped password could not be read (%s); its value is not shown';
 
-    public function map(Template $t, mixed $record, MapContext $ctx): MappedRecord
+    /**
+     * `$parent`, for a child template (`Template::child()`), is the parent record as read from the source: every
+     * expression of the child map reads it as `$parent` (template-format.md §13.1). A child template has no filter.
+     *
+     * @param array<string, mixed>|null $bindings `['parent' => <the parent record>]` for a child.
+     */
+    public function map(Template $t, mixed $record, MapContext $ctx, ?array $bindings = null): MappedRecord
     {
-        $out = $this->mapRecord($t, $record, $ctx);
+        $out = $this->mapRecord($t, $record, $ctx, $bindings);
         if ('user' === $t->entity()) {
             // A password is write-only (Ruling 29): a message that may quote it doesn't reach rows, plans or the CLI.
             foreach (['errors', 'warnings'] as $list) {
@@ -145,12 +154,14 @@ final class TemplateEngine
     /**
      * The record's key as `map()` reads it, trimmed, or null when it can't be read: its expression fails, or the value
      * is not a scalar or is empty (EmDash's `recordKeyOf`, which a job's `onlyKey` compares). The filter is not asked.
+     *
+     * @param array<string, mixed>|null $bindings A child's `$parent` (`map()`).
      */
-    public function keyOf(Template $t, mixed $record): ?string
+    public function keyOf(Template $t, mixed $record, ?array $bindings = null): ?string
     {
         $key = $t->key();
         if (is_string($key['expr'] ?? null)) {
-            $result = $this->evaluate($t, 'key.expr', $key['expr'], $record);
+            $result = $this->evaluate($t, 'key.expr', $key['expr'], $record, $bindings);
             if (! $result->ok) {
                 return null;
             }
@@ -164,7 +175,10 @@ final class TemplateEngine
         return '' === $trimmed ? null : $trimmed;
     }
 
-    private function mapRecord(Template $t, mixed $record, MapContext $ctx): MappedRecord
+    /**
+     * @param array<string, mixed>|null $bindings
+     */
+    private function mapRecord(Template $t, mixed $record, MapContext $ctx, ?array $bindings): MappedRecord
     {
         $out = new MappedRecord();
         $filter = $t->filter();
@@ -190,12 +204,22 @@ final class TemplateEngine
         }
 
         $failed = new stdClass();
-        $read = function (string $field, array $mapping, string $label) use ($t, $record, $out, $failed): mixed {
+        $read = function (
+            string $field,
+            array $mapping,
+            string $label
+        ) use (
+            $t,
+            $record,
+            $out,
+            $failed,
+            $bindings,
+        ): mixed {
             $format = $t->format();
             if (! is_string($mapping['expr'] ?? null)) {
                 return SourcePaths::resolve($record, (string) ($mapping['from'] ?? ''), $format);
             }
-            $result = $this->evaluate($t, $label, $mapping['expr'], $record);
+            $result = $this->evaluate($t, $label, $mapping['expr'], $record, $bindings);
             if ($result->ok) {
                 return $result->undefined ? null : $result->value;
             }
@@ -273,7 +297,8 @@ final class TemplateEngine
         foreach ($t->fields() as $field => $mapping) {
             $field = (string) $field; // A numeric name such as "2024" is an integer key in PHP.
             $type = (string) ($mapping['type'] ?? '');
-            if (in_array($type, self::LATER, true)) {
+            if (in_array($type, self::LATER, true) || true === ($mapping[Template::PARENT_LINK] ?? false)) {
+                // A child's parent link is the parent post's ID, which the job sets (template-format.md §13.2).
                 continue;
             }
             $raw = $read($field, $mapping, 'fields.' . $field . '.expr');
@@ -451,8 +476,16 @@ final class TemplateEngine
      * Evaluates one of the template's expressions, compiled once per template. One that doesn't compile (a template
      * that skipped the validator) fails every evaluation with its message.
      */
-    private function evaluate(Template $t, string $label, string $source, mixed $record): Evaluation
-    {
+    /**
+     * @param array<string, mixed>|null $bindings
+     */
+    private function evaluate(
+        Template $t,
+        string $label,
+        string $source,
+        mixed $record,
+        ?array $bindings = null
+    ): Evaluation {
         $cache = $this->compiled[$t] ?? [];
         if (! isset($cache[$label])) {
             $cache[$label] = $this->compiler->compile($source);
@@ -461,8 +494,150 @@ final class TemplateEngine
         $compiled = $cache[$label];
 
         return $compiled instanceof CompiledExpression
-            ? $compiled->evaluate($record)
+            ? $compiled->evaluate($record, $bindings)
             : new Evaluation(false, null, false, false, $compiled);
+    }
+
+    /**
+     * A parent record's children (template-format.md §13.1, EmDash's `readChildren`), each map's `from` or `expr`
+     * read from the record in template order: a list gives its items, an object one child, `null` and `[]` none, a
+     * missing path or an expression that gives nothing `null` in `lists` (the record says nothing of this map).
+     * Anything else, or a list item that isn't an object, is `invalid_children` at `children.<map>`; a failed
+     * expression is `expr_error` or `expr_limit` there; more than `MAX_CHILDREN` across the maps is
+     * `too_many_children`. Pure: a resumed parent reads the same children.
+     *
+     * @return array{
+     *     ok: bool,
+     *     error?: array{field?: string, code: string, message: string},
+     *     lists: array<string, list<mixed>|null>,
+     *     items: list<array{map: string, index: int, item: mixed}>
+     * }
+     */
+    public function children(Template $t, mixed $record): array
+    {
+        $lists = [];
+        $items = [];
+        foreach ($t->children() as $name => $map) {
+            if (is_string($map['expr'] ?? null)) {
+                $result = $this->evaluate($t, 'children.' . $name . '.expr', $map['expr'], $record, [
+                    'parent' => $record,
+                ]);
+                if (! $result->ok) {
+                    $code = $result->limit ? 'expr_limit' : 'expr_error';
+                    return self::childrenError('children.' . $name, $code, $result->message);
+                }
+                $raw = $result->undefined ? $this : $result->value;
+            } else {
+                $raw = SourcePaths::resolve($record, (string) ($map['from'] ?? ''), $t->format(), $this);
+            }
+            if ($raw === $this) {
+                $lists[$name] = null;
+                continue;
+            }
+            if (null === $raw) {
+                $found = [];
+            } elseif (is_array($raw) && array_is_list($raw)) {
+                foreach ($raw as $i => $item) {
+                    if (! self::isObject($item)) {
+                        return self::childrenError('children.' . $name, 'invalid_children', sprintf(
+                            'Child %d of "%s" is %s, not an object',
+                            $i,
+                            $name,
+                            self::childKind($item),
+                        ));
+                    }
+                }
+                $found = $raw;
+            } elseif (self::isObject($raw)) {
+                $found = [$raw];
+            } else {
+                return self::childrenError('children.' . $name, 'invalid_children', sprintf(
+                    'Children "%s" must be a list of objects, not %s',
+                    $name,
+                    self::childKind($raw),
+                ));
+            }
+            $lists[$name] = $found;
+            foreach ($found as $item) {
+                $items[] = ['map' => $name, 'index' => count($items), 'item' => $item];
+            }
+        }
+        if (count($items) > self::MAX_CHILDREN) {
+            return [
+                'ok' => false,
+                'error' => ['code' => 'too_many_children', 'message' => sprintf(
+                    'The record has %d children; the limit is %s',
+                    count($items),
+                    number_format(self::MAX_CHILDREN),
+                )],
+                'lists' => [],
+                'items' => [],
+            ];
+        }
+
+        return ['ok' => true, 'lists' => $lists, 'items' => $items];
+    }
+
+    /**
+     * Each map a parent read (§13.4 "Which parents", EmDash's `mapsRead`): `read`, or `keyless` when one of its
+     * children has no readable key; a map whose array said nothing is left out.
+     *
+     * @param  array<string, list<mixed>|null> $lists
+     * @return array<string, string>
+     */
+    public function mapsRead(Template $t, array $lists, mixed $record): array
+    {
+        $maps = [];
+        foreach ($lists as $name => $items) {
+            if (null === $items) {
+                continue;
+            }
+            $maps[$name] = 'read';
+            $child = $t->child($name);
+            foreach ($items as $item) {
+                $key = $this->keyOf($child, $item, ['parent' => $record]);
+                if (null === $key || ValueConverters::utf16Length($key) > self::MAX_KEY_LENGTH) {
+                    $maps[$name] = 'keyless';
+                    break;
+                }
+            }
+        }
+
+        return $maps;
+    }
+
+    /**
+     * @return array{
+     *     ok: false,
+     *     error: array{field: string, code: string, message: string},
+     *     lists: array{},
+     *     items: array{}
+     * }
+     */
+    private static function childrenError(string $field, string $code, string $message): array
+    {
+        $error = ['field' => $field, 'code' => $code, 'message' => $message];
+
+        return ['ok' => false, 'error' => $error, 'lists' => [], 'items' => []];
+    }
+
+    private static function isObject(mixed $value): bool
+    {
+        return $value instanceof stdClass || (is_array($value) && ! array_is_list($value));
+    }
+
+    /**
+     * How `invalid_children` names a value's kind (§13.1).
+     */
+    private static function childKind(mixed $value): string
+    {
+        return match (true) {
+            null === $value => 'null',
+            is_array($value) => 'a list',
+            is_string($value) => 'text',
+            is_bool($value) => 'a boolean',
+            default => 'a number',
+        };
     }
 
     /**

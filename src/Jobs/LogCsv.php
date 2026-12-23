@@ -89,8 +89,16 @@ final class LogCsv
         $id = (int) $job['id'];
         $rollback = 'rollback' === ($job['kind'] ?? null);
         $stats = is_array($job['stats'] ?? null) ? $job['stats'] : [];
-        // The missing phase's rows read no record, so their record cell is left empty (EmDash `jobLogCsv`).
-        $missingFrom = ! $rollback && isset($stats['missing']['fromSeq']) ? (int) $stats['missing']['fromSeq'] : null;
+        // The missing phase's rows read no record, so their record cell is left empty (EmDash `jobLogCsv`), and so are
+        // the child step's (parity slice 15), which follow them.
+        $missingFrom = $stats['missing']['fromSeq'] ?? $stats['childMissing']['readEnd'] ?? null;
+        $missingFrom = ! $rollback && null !== $missingFrom ? (int) $missingFrom : null;
+        // A job of a template with children keeps `childSlots` row seqs a record: a child's row is its parent's record.
+        $slots = max(1, (int) ($stats['childSlots'] ?? 1));
+        if ($rollback) {
+            $import = $this->jobs->find((int) ($job['sourceRef'] ?? 0));
+            $slots = max(1, (int) ($import['stats']['childSlots'] ?? 1));
+        }
         fwrite($out, self::line(self::COLUMNS));
         $after = -1;
         do {
@@ -99,9 +107,9 @@ final class LogCsv
             $lines = '';
             foreach ($rows as $row) {
                 if ($rollback) {
-                    $record = isset($seqs[$row->seq]) ? $seqs[$row->seq] + 1 : null;
+                    $record = isset($seqs[$row->seq]) ? intdiv($seqs[$row->seq], $slots) + 1 : null;
                 } else {
-                    $record = null !== $missingFrom && $row->seq >= $missingFrom ? null : $row->seq + 1;
+                    $record = null !== $missingFrom && $row->seq >= $missingFrom ? null : intdiv($row->seq, $slots) + 1;
                 }
                 $lines .= self::line(self::cells($row, $record));
                 $after = $row->seq;

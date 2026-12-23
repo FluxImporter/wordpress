@@ -42,13 +42,15 @@ final class RecordRepository
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
             "INSERT INTO {$t} (job_id, seq, status, source_key, entity_id, action, changes, errors, warnings,"
-            . ' write_after, updated_at)'
+            . ' write_after, child_map, parent_key, children, updated_at)'
             // A record without a key keeps NULL, which `unkeyed()` counts (parity slice 8 fix round 1, C1).
-            . " VALUES (%d, %d, %s, NULLIF(%s, ''), {$entity}, %s, %s, %s, %s, {$after}, %s)"
+            . " VALUES (%d, %d, %s, NULLIF(%s, ''), {$entity}, %s, %s, %s, %s, {$after}, NULLIF(%s, ''),"
+            . " NULLIF(%s, ''), NULLIF(%s, ''), %s)"
             . ' ON DUPLICATE KEY UPDATE status = VALUES(status),'
             . ' source_key = VALUES(source_key), entity_id = VALUES(entity_id), action = VALUES(action),'
             . ' changes = VALUES(changes), errors = VALUES(errors), warnings = VALUES(warnings),'
-            . ' write_after = VALUES(write_after), updated_at = VALUES(updated_at)',
+            . ' write_after = VALUES(write_after), child_map = VALUES(child_map), parent_key = VALUES(parent_key),'
+            . ' children = VALUES(children), updated_at = VALUES(updated_at)',
             $jobId,
             $seq,
             $row->status,
@@ -57,6 +59,9 @@ final class RecordRepository
             JsonValue::encode(array_map([self::class, 'cutChange'], $row->changes)),
             JsonValue::encode(self::capped($row->errors, RecordRow::MAX_ERRORS, 'errors')),
             JsonValue::encode(self::capped($row->warnings, RecordRow::MAX_WARNINGS, 'warnings')),
+            $row->childMap ?? '',
+            $row->parentKey ?? '',
+            null === $row->children ? '' : JsonValue::encode((object) $row->children),
             gmdate('Y-m-d H:i:s'),
         );
 
@@ -131,22 +136,24 @@ final class RecordRepository
 
     /**
      * Whether a row of the job before `$beforeSeq` plans to create the entity with the key (parity slice 11, spec D6):
-     * a dry run's reference by import key to a post an earlier record of it would create counts as found.
+     * a dry run's reference by import key to a post an earlier record of it would create counts as found. A child
+     * template's references look among its own map's rows (`$childMap`), a template's among records' rows.
      *
      * @phpstan-impure
      */
-    public function plannedCreate(int $jobId, int $beforeSeq, string $key): bool
+    public function plannedCreate(int $jobId, int $beforeSeq, string $key, ?string $childMap = null): bool
     {
         $t = $this->table();
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
             "SELECT source_key FROM {$t} WHERE job_id = %d AND seq < %d AND source_key = %s AND status = %s"
-            . ' AND action = %s LIMIT 20',
+            . ' AND action = %s AND child_map <=> NULLIF(%s, \'\') LIMIT 20',
             $jobId,
             $beforeSeq,
             $key,
             RecordRow::PLANNED,
             'create',
+            $childMap ?? '',
         );
 
         // The column compares without case; a key is matched as written.
@@ -171,7 +178,7 @@ final class RecordRepository
             $sql = $this->wpdb->prepare(
                 // @phpstan-ignore argument.type
                 "SELECT seq, entity_id, changes FROM {$t} WHERE job_id = %d AND seq >= %d AND seq < %d AND status = %s"
-                . ' AND entity_id IS NOT NULL AND changes LIKE %s ORDER BY seq ASC LIMIT %d',
+                . ' AND entity_id IS NOT NULL AND child_map IS NULL AND changes LIKE %s ORDER BY seq ASC LIMIT %d',
                 $jobId,
                 $at,
                 $beforeSeq,
@@ -216,7 +223,8 @@ final class RecordRepository
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
             "SELECT COUNT(*) FROM {$t} WHERE job_id = %d AND seq < %d AND status = %s"
-            . " AND (source_key IS NULL OR source_key = '')",
+            // A child without a key never stops the missing phase (template-format.md §13.3).
+            . " AND (source_key IS NULL OR source_key = '') AND child_map IS NULL",
             $jobId,
             $beforeSeq,
             RecordRow::FAILED,
@@ -246,7 +254,7 @@ final class RecordRepository
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
             "SELECT entity_id, MAX(seq >= %d) AS own, MIN(seq) < %d AS imported FROM {$t}"
-            . " WHERE job_id = %d AND entity_id IN ({$in}) GROUP BY entity_id",
+            . " WHERE job_id = %d AND child_map IS NULL AND entity_id IN ({$in}) GROUP BY entity_id",
             $fromSeq,
             $fromSeq,
             $jobId,
@@ -287,7 +295,8 @@ final class RecordRepository
         // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- one %s a key
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
-            "SELECT DISTINCT source_key FROM {$t} WHERE job_id = %d AND seq < %d AND source_key IN ({$in})",
+            "SELECT DISTINCT source_key FROM {$t} WHERE job_id = %d AND seq < %d AND child_map IS NULL"
+            . " AND source_key IN ({$in})",
             $jobId,
             $beforeSeq,
             ...$keys,
@@ -319,6 +328,131 @@ final class RecordRepository
         }
 
         return $out;
+    }
+
+    /**
+     * Whether another child of the map took the key earlier in the job (template-format.md §13.1,
+     * `child_key_repeated`): a row of the map with the key before `$beforeSeq`, whatever its status.
+     *
+     * @phpstan-impure
+     */
+    public function childKeyTaken(int $jobId, string $map, string $key, int $beforeSeq): bool
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT source_key FROM {$t} WHERE job_id = %d AND source_key = %s AND child_map = %s AND seq < %d"
+            // A child refused as repeated takes no key (EmDash's `repeatedChild`).
+            . ' AND errors NOT LIKE %s LIMIT 20',
+            $jobId,
+            $key,
+            $map,
+            $beforeSeq,
+            '%' . $this->wpdb->esc_like('child_key_repeated') . '%',
+        );
+
+        // The column compares without case; a key is matched as written.
+        return in_array($key, array_map('strval', (array) $this->wpdb->get_col((string) $sql)), true);
+    }
+
+    /**
+     * Which of `$keys` a child row of the map has in the seq range `[$fromSeq, $beforeSeq)`, as stored: the children
+     * the feed had (the first pass) or the ones a step decided already (template-format.md §13.4).
+     *
+     * @param  list<string> $keys
+     * @return list<string>
+     */
+    public function childKeys(int $jobId, string $map, int $fromSeq, int $beforeSeq, array $keys): array
+    {
+        if ([] === $keys) {
+            return [];
+        }
+        $t = $this->table();
+        $in = implode(', ', array_fill(0, count($keys), '%s'));
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- one %s a key
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT DISTINCT source_key FROM {$t} WHERE job_id = %d AND child_map = %s AND seq >= %d AND seq < %d"
+            . " AND source_key IN ({$in})",
+            $jobId,
+            $map,
+            $fromSeq,
+            $beforeSeq,
+            ...$keys,
+        );
+        $found = array_values(array_map('strval', (array) $this->wpdb->get_col((string) $sql)));
+
+        return array_values(array_filter($keys, static fn (string $key): bool => in_array($key, $found, true)));
+    }
+
+    /**
+     * Whether a child row of the map is in the seq range: a parent read in the job listed one of its children.
+     *
+     * @phpstan-impure
+     */
+    public function childListed(int $jobId, string $map, int $beforeSeq): bool
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT 1 FROM {$t} WHERE job_id = %d AND child_map = %s AND seq < %d LIMIT 1",
+            $jobId,
+            $map,
+            $beforeSeq,
+        );
+
+        return null !== $this->wpdb->get_var((string) $sql);
+    }
+
+    /**
+     * The parent rows from `$fromSeq` up to `$beforeSeq` that read the map's children (template-format.md §13.4
+     * "Which parents"), at most `$limit`, by seq.
+     *
+     * @phpstan-impure
+     * @return list<RecordRow>
+     */
+    public function parentsReading(int $jobId, string $map, int $fromSeq, int $beforeSeq, int $limit): array
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT * FROM {$t} WHERE job_id = %d AND seq >= %d AND seq < %d AND child_map IS NULL"
+            . ' AND children LIKE %s ORDER BY seq ASC LIMIT %d',
+            $jobId,
+            $fromSeq,
+            $beforeSeq,
+            '%' . $this->wpdb->esc_like('"' . $map . '"') . '%',
+            max(1, $limit),
+        );
+        $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
+        $out = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $decoded = self::decode($row);
+            if (isset($decoded->children[$map])) {
+                $out[] = $decoded;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * How many child rows the seq range holds: a cascade's rows before its parent's (template-format.md §13.4).
+     *
+     * @phpstan-impure
+     */
+    public function childRowsIn(int $jobId, int $fromSeq, int $beforeSeq): int
+    {
+        $t = $this->table();
+        $sql = $this->wpdb->prepare(
+            // @phpstan-ignore argument.type
+            "SELECT COUNT(*) FROM {$t} WHERE job_id = %d AND seq >= %d AND seq < %d AND child_map IS NOT NULL",
+            $jobId,
+            $fromSeq,
+            $beforeSeq,
+        );
+
+        return (int) $this->wpdb->get_var((string) $sql);
     }
 
     /**
@@ -581,7 +715,29 @@ final class RecordRepository
             (int) $row['seq'],
             null === ($row['write_after'] ?? null) ? null : (int) $row['write_after'],
             self::time($row['updated_at'] ?? null),
+            '' === (string) ($row['child_map'] ?? '') ? null : (string) $row['child_map'],
+            '' === (string) ($row['parent_key'] ?? '') ? null : (string) $row['parent_key'],
+            self::children($row['children'] ?? null),
         );
+    }
+
+    /**
+     * A parent row's maps read, as stored, or null.
+     *
+     * @return array<string, string>|null
+     */
+    private static function children(mixed $json): ?array
+    {
+        $value = is_string($json) && '' !== $json ? json_decode($json, true) : null;
+        if (! is_array($value)) {
+            return null;
+        }
+        $out = [];
+        foreach ($value as $map => $read) {
+            $out[(string) $map] = (string) $read;
+        }
+
+        return $out;
     }
 
     /**

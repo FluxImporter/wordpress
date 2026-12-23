@@ -16,18 +16,19 @@ final class Problem implements Stringable
     public function __construct(
         public readonly string $path,
         public readonly string $message,
-        public readonly ?string $code = null
+        public readonly ?string $code = null,
+        public readonly bool $alwaysPrefixed = false
     ) {
     }
 
     /**
      * EmDash's text for the problem: `fields.price: thousands must differ from decimal`, `template: …` for the
      * template itself, and the message alone when it already names its path (`source.records is not allowed for
-     * jsonl`).
+     * jsonl`), unless EmDash prefixes it all the same (`$alwaysPrefixed`: `children: children needs …`).
      */
     public function __toString(): string
     {
-        if ('' !== $this->path && str_starts_with($this->message, $this->path . ' ')) {
+        if ('' !== $this->path && ! $this->alwaysPrefixed && str_starts_with($this->message, $this->path . ' ')) {
             return $this->message;
         }
 

@@ -28,6 +28,22 @@ const TILES = [
 		( n ) => _n( 'unchanged', 'unchanged', n, 'flux-importer' ),
 	],
 	[ 'removed', ( n ) => _n( 'to remove', 'to remove', n, 'flux-importer' ) ],
+	// Child records (`template-format.md` §13), counted apart from their parents.
+	[
+		'childrenCreated',
+		( n ) =>
+			_n( 'child to create', 'children to create', n, 'flux-importer' ),
+	],
+	[
+		'childrenUpdated',
+		( n ) =>
+			_n( 'child to update', 'children to update', n, 'flux-importer' ),
+	],
+	[
+		'childrenRemoved',
+		( n ) =>
+			_n( 'child to remove', 'children to remove', n, 'flux-importer' ),
+	],
 	[ 'conflict', ( n ) => _n( 'conflict', 'conflicts', n, 'flux-importer' ) ],
 	// Open in the editor (Task 24d): the run leaves it alone, as EmDash's Preview counts it.
 	[ 'locked', ( n ) => _n( 'locked', 'locked', n, 'flux-importer' ) ],
@@ -376,6 +392,8 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 		};
 	}, [ read, checking ] );
 
+	// A job of a template with children numbers its rows in slots: a record's children follow it.
+	const slots = job.childSlots ?? 1;
 	const counters = job.counters ?? {};
 	const tiles = TILES.filter( ( [ key ] ) => ( counters[ key ] ?? 0 ) > 0 );
 	// Unchanged and filtered-out records write nothing: a plan of only those changes nothing.
@@ -458,7 +476,14 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 						</thead>
 						<tbody>
 							{ rows.items.map( ( row ) => (
-								<tr key={ row.seq } className="is-expanded">
+								<tr
+									key={ row.seq }
+									className={
+										row.childMap
+											? 'is-expanded flux-imports-plan__child'
+											: 'is-expanded'
+									}
+								>
 									<td
 										className="column-primary"
 										data-seq={ row.seq }
@@ -474,14 +499,28 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 										) }
 										<br />
 										<span className="description">
-											{ sprintf(
-												/* translators: %s: the record's number in the source. */
-												__(
-													'Record %s',
-													'flux-importer'
-												),
-												formatNumber( row.seq + 1 )
-											) }
+											{ row.childMap
+												? sprintf(
+														/* translators: 1: a child map's name, such as sessions, 2: the parent record's key. */
+														__(
+															'%1$s of %2$s',
+															'flux-importer'
+														),
+														row.childMap,
+														row.parentKey ?? ''
+												  )
+												: sprintf(
+														/* translators: %s: the record's number in the source. */
+														__(
+															'Record %s',
+															'flux-importer'
+														),
+														formatNumber(
+															Math.floor(
+																row.seq / slots
+															) + 1
+														)
+												  ) }
 										</span>
 									</td>
 									<td

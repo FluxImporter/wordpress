@@ -103,6 +103,13 @@ final class Migrator
      */
     public const RETIRED_AI_KEYS_VERSION = 20;
 
+    /**
+     * Version 21 (parity slice 15): child records. A record row names a child's map and parent key (`child_map`,
+     * `parent_key`) and a parent's maps read (`children`); a journal row names a child's map and parent key, and the
+     * journal is read by `seq` (`job_seq`), so a rollback undoes a cascade's parent before its children.
+     */
+    public const CHILD_RECORDS_VERSION = 21;
+
     /** Jobs read per query while version 18 fills `entity` from their templates. */
     private const ENTITY_FILL_BATCH = 100;
 
@@ -311,6 +318,9 @@ final class Migrator
             errors longtext,
             warnings longtext,
             write_after bigint(20) unsigned,
+            child_map varchar(64),
+            parent_key varchar(1024),
+            children text,
             updated_at datetime NOT NULL,
             PRIMARY KEY  (job_id,seq),
             KEY idx_job_status (job_id, status),
@@ -332,11 +342,14 @@ final class Migrator
             scope longtext,
             prior longtext,
             written longtext,
+            child_map varchar(64),
+            parent_key varchar(1024),
             created_at datetime NOT NULL,
             updated_at datetime NOT NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY job_row (job_id,row_key),
             KEY job_id (job_id,id),
+            KEY job_seq (job_id,seq,id),
             KEY entity_object (entity,object_id)
         ) {$charsetCollate};";
 

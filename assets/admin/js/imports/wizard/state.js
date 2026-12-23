@@ -1185,6 +1185,14 @@ function apply( state, action ) {
 			}
 			return { ...state, template: { ...state.template, rules } };
 		}
+		case 'childrenChanged': {
+			// Child records (`template-format.md` §13): the maps as Map's Child records section left them.
+			const template = { ...state.template, children: action.children };
+			if ( undefined === action.children ) {
+				delete template.children;
+			}
+			return { ...state, template };
+		}
 		case 'publishChanged':
 			return state.publish === action.publish
 				? state

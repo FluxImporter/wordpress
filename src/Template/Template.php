@@ -11,6 +11,15 @@ namespace FluxImporter\Template;
  */
 final class Template
 {
+    /** A child template's mapping of its parent link: the job writes it, no source value is read (§13.2). */
+    public const PARENT_LINK = '__parentLink';
+
+    /** A child template's key naming its map (`child()`); never in a template a user saves. */
+    private const CHILD_OF = '__childOf';
+
+    /** @var array<string, self> */
+    private array $childTemplates = [];
+
     /**
      * @param array<int|string, mixed> $template
      */
@@ -159,6 +168,76 @@ final class Template
     public function has(string $key): bool
     {
         return array_key_exists($key, $this->template);
+    }
+
+    /**
+     * The child maps (template-format.md §13), by name in template order; empty without `children`.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function children(): array
+    {
+        $maps = [];
+        foreach (self::map($this->template['children'] ?? []) as $name => $map) {
+            $maps[(string) $name] = self::map($map);
+        }
+
+        return $maps;
+    }
+
+    /**
+     * The template a child map writes its children with (EmDash's `childTemplateOf`): the map's target, key, slug
+     * and fields, plus its `parent` field, which the job fills with the parent post's ID (`PARENT_LINK`); the
+     * template's `source` without its filter, which selects parent records only (§13.1, review C1); and of the rules
+     * only `mode` and `protectEdited` (§13.3). It has no owner, taxonomies, dates or children. Built once per map.
+     */
+    public function child(string $name): self
+    {
+        if (isset($this->childTemplates[$name])) {
+            return $this->childTemplates[$name];
+        }
+        $map = $this->children()[$name] ?? [];
+        $source = $this->source();
+        unset($source['filter']);
+        $fields = self::map($map['fields'] ?? []);
+        $parent = is_string($map['parent'] ?? null) ? $map['parent'] : '';
+        if ('' !== $parent) {
+            $fields[$parent] = ['type' => 'number', self::PARENT_LINK => true];
+        }
+        $rules = array_intersect_key($this->rules(), ['mode' => true, 'protectEdited' => true]);
+        $child = array_filter([
+            'version' => 1,
+            'source' => $source,
+            'target' => $map['target'] ?? null,
+            'key' => $map['key'] ?? [],
+            'slug' => $map['slug'] ?? null,
+            'fields' => $fields,
+            'rules' => [] === $rules ? null : $rules,
+            self::CHILD_OF => $name,
+        ], static fn (mixed $v): bool => null !== $v);
+        $this->childTemplates[$name] = new self($child);
+
+        return $this->childTemplates[$name];
+    }
+
+    /** The child map a child template writes for (`child()`), or null for a template of its own. */
+    public function childMap(): ?string
+    {
+        $name = $this->template[self::CHILD_OF] ?? null;
+
+        return is_string($name) ? $name : null;
+    }
+
+    /** A child template's parent link field (the map's `parent`), or null. */
+    public function parentField(): ?string
+    {
+        foreach ($this->fields() as $name => $mapping) {
+            if (true === ($mapping[self::PARENT_LINK] ?? false)) {
+                return (string) $name;
+            }
+        }
+
+        return null;
     }
 
     /**

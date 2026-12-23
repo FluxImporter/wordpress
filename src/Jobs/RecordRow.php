@@ -58,9 +58,14 @@ final class RecordRow
      * began, so a repair adopts only an entity created after it (`RecordWriter::adopt`). `$writeAt` is when the row was
      * last saved, read back (a `writing` row is saved as its write begins), in Unix seconds.
      *
+     * Parity slice 15 (template-format.md §13.3): a child's row names its map (`$childMap`) and its parent's key
+     * (`$parentKey`); a parent's row keeps, in `$children`, each map whose children it read (`read`, or `keyless`
+     * when one had no readable key), which the child step judges (§13.4).
+     *
      * @param list<array{field: string, before: mixed, after: mixed}>    $changes
      * @param list<array{field?: string, code: string, message: string}> $errors
      * @param list<array{field?: string, code: string, message: string}> $warnings
+     * @param array<string, string>|null                                 $children
      */
     public function __construct(
         public string $status,
@@ -72,14 +77,47 @@ final class RecordRow
         public array $warnings = [],
         public int $seq = 0,
         public ?int $writeAfter = null,
-        public ?int $writeAt = null
+        public ?int $writeAt = null,
+        public ?string $childMap = null,
+        public ?string $parentKey = null,
+        public ?array $children = null
     ) {
     }
 
+    /** A child's counters in place of a record's (§13.3): an unchanged child counts nowhere. */
+    private const CHILD_COUNTERS = [
+        'created' => 'childrenCreated',
+        'updated' => 'childrenUpdated',
+        'removed' => 'childrenRemoved',
+        'unchanged' => null,
+    ];
+
     /**
-     * The counter the row counts toward: its status, or a planned row's action (EmDash).
+     * The counter the row counts toward: its status, or a planned row's action (EmDash). A child's created, updated
+     * and removed count `childrenCreated`, `childrenUpdated` and `childrenRemoved`, its unchanged nowhere, and its
+     * failed, locked and conflict as a record's (§13.3).
      */
     public function counter(): ?string
+    {
+        $counter = $this->ownCounter();
+        if (null === $this->childMap || null === $counter || ! array_key_exists($counter, self::CHILD_COUNTERS)) {
+            return $counter;
+        }
+
+        return self::CHILD_COUNTERS[$counter];
+    }
+
+    /**
+     * The counter a child's record counter stands for (§13.3): `created` is `childrenCreated`, `unchanged` none.
+     */
+    public static function childCounter(?string $counter): ?string
+    {
+        return null !== $counter && array_key_exists($counter, self::CHILD_COUNTERS)
+            ? self::CHILD_COUNTERS[$counter]
+            : $counter;
+    }
+
+    private function ownCounter(): ?string
     {
         if (self::PLANNED === $this->status) {
             return match ($this->action) {
@@ -111,6 +149,6 @@ final class RecordRow
             'changes' => $this->changes,
             'errors' => $this->errors,
             'warnings' => $this->warnings,
-        ];
+        ] + (null === $this->childMap ? [] : ['childMap' => $this->childMap, 'parentKey' => $this->parentKey]);
     }
 }

@@ -29,7 +29,9 @@ use wpdb;
  *     sourceKey: ?string,
  *     scope: Scope,
  *     prior: Snapshot|null,
- *     written: array<string, string>|null
+ *     written: array<string, string>|null,
+ *     childMap: ?string,
+ *     parentKey: ?string
  * }
  */
 final class Journal
@@ -72,10 +74,11 @@ final class Journal
         Template $t,
         string $key,
         ?int $objectId,
-        string $kind = self::UPDATE
+        string $kind = self::UPDATE,
+        ?string $parentKey = null
     ): ?array {
         $entity = $t->entity() ?? 'post';
-        $rowKey = self::rowKey($entity, $key);
+        $rowKey = self::keyOf($t, $key);
         if (null !== $this->find($jobId, $rowKey)) {
             return null;
         }
@@ -109,8 +112,8 @@ final class Journal
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
             "INSERT INTO {$this->table()} (job_id, seq, row_key, kind, entity, object_id, source_key, scope, prior,"
-            . ' written, created_at, updated_at)'
-            . ' VALUES (%d, %d, %s, %s, %s, NULLIF(%d, 0), %s, %s, %s, NULL, %s, %s)'
+            . ' written, child_map, parent_key, created_at, updated_at)'
+            . " VALUES (%d, %d, %s, %s, %s, NULLIF(%d, 0), %s, %s, %s, NULL, NULLIF(%s, ''), NULLIF(%s, ''), %s, %s)"
             . ' ON DUPLICATE KEY UPDATE updated_at = updated_at',
             $jobId,
             $seq,
@@ -121,6 +124,8 @@ final class Journal
             $key,
             JsonValue::encode($scope),
             $priorJson ?? '',
+            $t->childMap() ?? '',
+            $parentKey ?? '',
             $now,
             $now,
         );
@@ -144,7 +149,7 @@ final class Journal
     public function wrote(int $jobId, Template $t, string $key, int $objectId): void
     {
         $entity = $t->entity() ?? 'post';
-        $stored = $this->find($jobId, self::rowKey($entity, $key));
+        $stored = $this->find($jobId, self::keyOf($t, $key));
         if (null === $stored) {
             return;
         }
@@ -187,7 +192,7 @@ final class Journal
             // @phpstan-ignore argument.type
             "DELETE FROM {$this->table()} WHERE job_id = %d AND row_key = %s AND written IS NULL",
             $jobId,
-            self::rowKey($t->entity() ?? 'post', $key),
+            self::keyOf($t, $key),
         );
         $this->wpdb->query((string) $sql);
     }
@@ -276,7 +281,10 @@ final class Journal
     }
 
     /**
-     * The job's rows newest first, below the row id `$beforeId` (0: from the newest): its entities, or its attachments.
+     * The job's rows newest first, after the row id `$beforeId` (0: from the newest): its entities, or its
+     * attachments. Newest is the highest `seq`, then the highest id (parity slice 15): a record's journal rows follow
+     * its records' order, and a cascade's children, which get the seqs just before their parent's, are undone after
+     * the parent they link to (template-format.md §13.5, review I1).
      *
      * @phpstan-impure
      * @return list<Row>
@@ -284,13 +292,21 @@ final class Journal
     public function next(int $jobId, bool $attachments, int $beforeId, int $limit): array
     {
         $kind = $attachments ? '=' : '<>';
+        $at = 0;
+        if ($beforeId > 0) {
+            // @phpstan-ignore argument.type
+            $sql = $this->wpdb->prepare("SELECT seq FROM {$this->table()} WHERE id = %d", $beforeId);
+            $at = (int) $this->wpdb->get_var((string) $sql);
+        }
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
-            "SELECT * FROM {$this->table()} WHERE job_id = %d AND kind {$kind} %s AND (%d = 0 OR id < %d)"
-            . ' ORDER BY id DESC LIMIT %d',
+            "SELECT * FROM {$this->table()} WHERE job_id = %d AND kind {$kind} %s"
+            . ' AND (%d = 0 OR seq < %d OR (seq = %d AND id < %d)) ORDER BY seq DESC, id DESC LIMIT %d',
             $jobId,
             self::ATTACHMENT,
             $beforeId,
+            $at,
+            $at,
             $beforeId,
             max(1, $limit),
         );
@@ -431,6 +447,17 @@ final class Journal
     }
 
     /**
+     * The row key of the template's entity with the key: a child template's keys are its map's (parity slice 15), so
+     * a child never shares a row with its parent or another map's child of the same key.
+     */
+    public static function keyOf(Template $t, string $key): string
+    {
+        $map = $t->childMap();
+
+        return self::rowKey(($t->entity() ?? 'post') . (null === $map ? '' : "\0child:" . $map), $key);
+    }
+
+    /**
      * @phpstan-impure
      * @return Row|null
      */
@@ -487,6 +514,8 @@ final class Journal
             ],
             'prior' => is_array($prior) ? self::snapshot($prior) : null,
             'written' => is_array($written) ? array_map('strval', $written) : null,
+            'childMap' => '' === (string) ($row['child_map'] ?? '') ? null : (string) $row['child_map'],
+            'parentKey' => '' === (string) ($row['parent_key'] ?? '') ? null : (string) $row['parent_key'],
         ];
     }
 

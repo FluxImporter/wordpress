@@ -9,6 +9,8 @@ import { CORE, coreLabel, lookupNote } from '../fields.js';
 import { mapBlocker, presetPending, presetResets, rowOf } from '../state.js';
 import { xmlRecordsPath } from '../source/formats.js';
 import { failure, presetFailure, Problem } from '../source/tabs.jsx';
+import { ChildRecords } from './ChildRecords.jsx';
+import { childBlocker } from './children.js';
 import { Fields } from './Fields.jsx';
 import { Options } from './Options.jsx';
 import { saveChoice, saveRefusal } from './save.js';
@@ -711,7 +713,8 @@ export function MapStep() {
 	} else if ( sampling.reading ) {
 		sampleBlock = __( 'Wait for the sample', 'flux-importer' );
 	}
-	const blocked = mapBlocker( state, names ) ?? sampleBlock;
+	const blocked =
+		mapBlocker( state, names ) ?? childBlocker( template ) ?? sampleBlock;
 
 	return (
 		<div className="flux-wizard-step">
@@ -830,6 +833,7 @@ export function MapStep() {
 			{ state.preset?.unmatched?.length > 0 ? (
 				<Unmatched roles={ state.preset.unmatched } />
 			) : null }
+			<ChildRecords />
 			<Options />
 		</div>
 	);

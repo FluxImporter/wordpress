@@ -20,7 +20,14 @@ use wpdb;
  * journalled first, marked after, and announced through `flux_importer/record_removed`.
  *
  * The phase's state is the job's `stats.missing`: `{stage, fromSeq, cursor, owned, found, rows, removed, verdict,
- * warning?}`.
+ * warning?, cascade?}`.
+ *
+ * Parity slice 15 (template-format.md §13.4 "With its parent"): a parent the act stage removes takes the children its
+ * maps linked to it along, each with the milder of the parent's action and its map's `missing`. The parent is decided
+ * first, and its children only once it was removed (or a dry run plans it), so a parent a plugin keeps keeps its
+ * children (review I1). A job of a template with children decides each parent in a block of `block()` row seqs: the
+ * parent at the block's end, its children from the block's start, so a rollback, newest first, restores the parent
+ * before them. Where a stopped step was among them is `cascade`: `{block, id, key, next}`.
  *
  * @phpstan-type State array{
  *     stage: string,
@@ -31,10 +38,12 @@ use wpdb;
  *     rows: int,
  *     removed: int,
  *     verdict: ?string,
- *     warning?: string
+ *     warning?: string,
+ *     cascade?: array{block: int, id: int, key: string, next: int}
  * }
  * @phpstan-type Candidate array{id: int, key: string, source: ?string, status: string}
  * @phpstan-type Page array{items: list<Candidate>, more: bool, last: int}
+ * @phpstan-type Child array{map: string, parentKey: string, parentId: int, action: string}
  */
 final class Missing
 {
@@ -300,9 +309,16 @@ final class Missing
                         return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => true];
                     }
                 }
+                // Parity slice 15: the children of a parent a stopped step removed go first (review I1).
+                $cascaded = $this->cascade($job, $t, $m, $counters, $budget, $save);
+                [$m, $counters] = [$cascaded['m'], $cascaded['counters']];
+                if (! $cascaded['done']) {
+                    return $cascaded;
+                }
                 $page = $this->candidates($job, $t, $m['cursor']);
                 $seen = $this->records->seen((int) $job['id'], $m['fromSeq'], $page['items']);
                 $decided = 0;
+                $block = self::block($job);
                 foreach ($page['items'] as $candidate) {
                     $m['cursor'] = $candidate['id'];
                     $id = $candidate['id'];
@@ -310,8 +326,9 @@ final class Missing
                         // In the feed, or decided by this phase already (a resumed step's row).
                         continue;
                     }
-                    $row = $this->decide($job, $t, $m, $candidate, $m['fromSeq'] + $m['rows']);
+                    $row = $this->decide($job, $t, $m, $candidate, $m['fromSeq'] + $m['rows'] * $block + $block - 1);
                     [$m, $counters] = self::tally($row, $m, $counters);
+                    $m = $this->cascadeFor($t, $m, $row, $m['rows']);
                     ++$m['rows'];
                     if (! $save($m, $counters)) {
                         return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => true];
@@ -320,8 +337,10 @@ final class Missing
                     if (0 === $decided % self::FLUSH_EVERY) {
                         self::flush();
                     }
-                    if ($budget->exhausted()) {
-                        return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => false];
+                    $cascaded = $this->cascade($job, $t, $m, $counters, $budget, $save);
+                    [$m, $counters] = [$cascaded['m'], $cascaded['counters']];
+                    if (! $cascaded['done'] || $budget->exhausted()) {
+                        return ['done' => false] + $cascaded;
                     }
                 }
                 // The raw page decides the last one (fix round 1, I1), however many of its posts were candidates.
@@ -495,7 +514,8 @@ final class Missing
      */
     private function repair(array $job, Template $t, array $m, array $counters, bool $restart): array
     {
-        foreach ($this->records->from((int) $job['id'], $m['fromSeq'] + $m['rows']) as $seq => $row) {
+        $block = self::block($job);
+        foreach ($this->records->from((int) $job['id'], $m['fromSeq'] + $m['rows'] * $block) as $seq => $row) {
             if (RecordRow::WRITING === $row->status) {
                 $row = $this->settleWriting($job, $t, $m, $seq, $row, $restart);
                 if (null === $row) {
@@ -503,10 +523,206 @@ final class Missing
                 }
             }
             [$m, $counters] = self::tally($row, $m, $counters);
-            $m['rows'] = max($m['rows'], $seq + 1 - $m['fromSeq']);
+            $at = intdiv($seq - $m['fromSeq'], $block);
+            if ($at >= $m['rows']) {
+                // A parent removed before its step stopped: its children go next (parity slice 15).
+                $m = $this->cascadeFor($t, $m, $row, $at);
+                $m['rows'] = $at + 1;
+            }
         }
 
         return [$m, $counters];
+    }
+
+    /**
+     * Row seqs the act stage gives each parent it decides (parity slice 15): 1 for a job of a template without
+     * children; for one with, `childSlots²`, room for the children a parent takes along before the parent's own row.
+     *
+     * @param array<string, mixed> $job
+     */
+    public static function block(array $job): int
+    {
+        $slots = max(1, (int) ($job['stats']['childSlots'] ?? 1));
+
+        return 1 === $slots ? 1 : $slots * $slots;
+    }
+
+    /**
+     * The state with the cascade of the parent the row `$row` decided at block `$at`, when it removed the parent (a
+     * dry run: plans to) and a child map's children go with it (template-format.md §13.4).
+     *
+     * @param  State $m
+     * @return State
+     */
+    private function cascadeFor(Template $t, array $m, RecordRow $row, int $at): array
+    {
+        $removes = RecordRow::REMOVED === $row->status
+            || (RecordRow::PLANNED === $row->status && in_array($row->action, ['trash', 'unpublish'], true));
+        if (! $removes || null !== $row->childMap || null === $row->entityId || null === $row->sourceKey) {
+            return $m;
+        }
+        if ([] === ChildMissing::cascadeMaps($t, self::action($t))) {
+            return $m;
+        }
+        $m['cascade'] = ['block' => $at, 'id' => $row->entityId, 'key' => $row->sourceKey, 'next' => 0];
+
+        return $m;
+    }
+
+    /**
+     * The children of the parent `cascade` names (template-format.md §13.4 "With its parent"), each linked to it
+     * through a map whose children go, decided with the milder of the parent's and the map's action, one row each from
+     * the parent's block's start; they count toward neither the parent's threshold nor a map's. A child decided
+     * already (a stopped step's row) is passed over. Stops when the budget is spent, with `cascade` kept for the next
+     * step.
+     *
+     * @param  array<string, mixed>                                    $job
+     * @param  State                                                   $m
+     * @param  array<string, int>                                      $counters
+     * @param  Closure(array<string, mixed>, array<string, int>): bool $save
+     * @return array{m: State, counters: array<string, int>, done: bool, stopped: bool}
+     */
+    private function cascade(
+        array $job,
+        Template $t,
+        array $m,
+        array $counters,
+        ImportBudget $budget,
+        Closure $save
+    ): array {
+        if (! isset($m['cascade'])) {
+            return ['m' => $m, 'counters' => $counters, 'done' => true, 'stopped' => false];
+        }
+        [$m, $counters] = $this->repairCascade($job, $t, $m, $counters, true);
+        $c = $m['cascade'] ?? ['block' => 0, 'id' => 0, 'key' => '', 'next' => 0];
+        $jobId = (int) $job['id'];
+        $block = self::block($job);
+        $start = $m['fromSeq'] + $c['block'] * $block;
+        $end = $start + $block - 1;
+        foreach (ChildMissing::cascadeMaps($t, self::action($t)) as $name => $action) {
+            $child = $t->child($name);
+            $after = 0;
+            do {
+                $page = $this->linkedChildren($job, $child, $name, $c['id'], $after);
+                $decided = $this->records->childKeys($jobId, $name, $start, $end, array_column($page['items'], 'key'));
+                foreach ($page['items'] as $candidate) {
+                    if (in_array($candidate['key'], $decided, true) || $start + $c['next'] >= $end) {
+                        continue;
+                    }
+                    $row = $this->decide($job, $child, $m, $candidate, $start + $c['next'], [
+                        'map' => $name,
+                        'parentKey' => $c['key'],
+                        'parentId' => $c['id'],
+                        'action' => $action,
+                    ]);
+                    [$m, $counters] = self::tally($row, $m, $counters);
+                    ++$c['next'];
+                    $m['cascade'] = $c;
+                    if (! $save($m, $counters)) {
+                        return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => true];
+                    }
+                    if ($budget->exhausted()) {
+                        return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => false];
+                    }
+                }
+                $after = $page['last'];
+            } while ($page['more']);
+        }
+        unset($m['cascade']);
+        if (! $save($m, $counters)) {
+            return ['m' => $m, 'counters' => $counters, 'done' => false, 'stopped' => true];
+        }
+
+        return ['m' => $m, 'counters' => $counters, 'done' => true, 'stopped' => false];
+    }
+
+    /**
+     * The cascade's rows a stopped step saved past its `next`: counted, settled, never overwritten (as `repair()`).
+     *
+     * @param  array<string, mixed> $job
+     * @param  State                $m
+     * @param  array<string, int>   $counters
+     * @return array{0: State, 1: array<string, int>}
+     */
+    private function repairCascade(array $job, Template $t, array $m, array $counters, bool $restart): array
+    {
+        if (! isset($m['cascade'])) {
+            return [$m, $counters];
+        }
+        $c = $m['cascade'];
+        $block = self::block($job);
+        $start = $m['fromSeq'] + $c['block'] * $block;
+        $maps = ChildMissing::cascadeMaps($t, self::action($t));
+        foreach ($this->records->from((int) $job['id'], $start + $c['next']) as $seq => $row) {
+            if ($seq >= $start + $block - 1) {
+                break;
+            }
+            $map = (string) $row->childMap;
+            if (RecordRow::WRITING === $row->status && isset($maps[$map])) {
+                $child = ['map' => $map, 'parentKey' => $c['key'], 'parentId' => $c['id'], 'action' => $maps[$map]];
+                $row = $this->settleWriting($job, $t->child($map), $m, $seq, $row, $restart, $child);
+                if (null === $row) {
+                    break;
+                }
+            }
+            [$m, $counters] = self::tally($row, $m, $counters);
+            $c['next'] = max($c['next'], $seq + 1 - $start);
+        }
+        $m['cascade'] = $c;
+
+        return [$m, $counters];
+    }
+
+    /**
+     * One page of the children the map linked to the parent post, after the post `$after` (template-format.md §13.4):
+     * posts of the map's type whose link names the map and the parent, unmarked, outside the Trash, written by no
+     * later job.
+     *
+     * @param  array<string, mixed> $job
+     * @return Page
+     */
+    public function linkedChildren(array $job, Template $child, string $map, int $parentId, int $after): array
+    {
+        $w = $this->wpdb;
+        $sql = $w->prepare(
+            // @phpstan-ignore argument.type
+            'SELECT p.ID AS id, p.post_status AS status, MAX(k.meta_value) AS skey, MAX(j.meta_value) AS job'
+            . " FROM {$w->posts} p"
+            . " JOIN {$w->postmeta} l ON l.post_id = p.ID AND l.meta_key = %s AND l.meta_value = %s"
+            . " JOIN {$w->postmeta} k ON k.post_id = p.ID AND k.meta_key = %s"
+            . " LEFT JOIN {$w->postmeta} j ON j.post_id = p.ID AND j.meta_key = %s"
+            . " LEFT JOIN {$w->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s"
+            . " WHERE p.post_type = %s AND p.post_status NOT IN ('auto-draft', 'inherit', 'trash')"
+            . ' AND m.meta_id IS NULL'
+            . ' AND p.ID > %d GROUP BY p.ID ORDER BY p.ID LIMIT %d',
+            Owner::META_PARENT,
+            Owner::parentLink($map, $parentId),
+            Migrator::META_KEY,
+            Owner::META_JOB,
+            Owner::META_MISSING,
+            RecordWriter::hint($child),
+            $after,
+            self::PAGE,
+        );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- prepared above, read fresh
+        $rows = $w->get_results((string) $sql, ARRAY_A);
+        $rows = is_array($rows) ? $rows : [];
+        $out = [];
+        $last = $after;
+        foreach ($rows as $row) {
+            $last = (int) $row['id'];
+            if (null !== $row['job'] && (int) $row['job'] > (int) $job['id']) {
+                continue;
+            }
+            $out[] = [
+                'id' => (int) $row['id'],
+                'key' => (string) $row['skey'],
+                'source' => null,
+                'status' => (string) $row['status'],
+            ];
+        }
+
+        return ['items' => $out, 'more' => count($rows) >= self::PAGE, 'last' => $last];
     }
 
     /**
@@ -521,10 +737,11 @@ final class Missing
      */
     public function settle(array $job, Template $t, array $m, array $counters): array
     {
-        $rows = $m['rows'];
+        $before = $m;
+        [$m, $counters] = $this->repairCascade($job, $t, $m, $counters, false);
         [$m, $counters] = $this->repair($job, $t, $m, $counters, false);
 
-        return [$m, $counters, $m['rows'] !== $rows];
+        return [$m, $counters, $m !== $before];
     }
 
     /**
@@ -532,68 +749,103 @@ final class Missing
      * stop after the mark), the row is finished, the hook fired again; the action shown and unmarked (a stop after the
      * call), it is finished; gone, marked by another job, or unmarked and written by a later job since or owned by
      * another template now (EmDash's `isCandidate`), `missing_unverified`, its journal row kept for a rollback;
-     * the call not landed, decided again with `$restart` (its journal row dropped), else null, left for a resume.
+     * the call not landed, decided again with `$restart` (its journal row dropped), else null, left for a resume. A
+     * child's row (parity slice 15) is settled with its map's template and the action it was decided with.
      *
      * @param array<string, mixed> $job
      * @param State                $m
+     * @param Child|null           $child
      */
-    private function settleWriting(
+    public function settleWriting(
         array $job,
         Template $t,
         array $m,
         int $seq,
         RecordRow $row,
-        bool $restart
+        bool $restart,
+        ?array $child = null
     ): ?RecordRow {
+        /** @var Child|null $child */
         $jobId = (int) $job['id'];
         $id = (int) $row->entityId;
         $key = (string) $row->sourceKey;
-        $action = self::action($t);
+        $action = $child['action'] ?? self::action($t);
         $post = $id > 0 ? get_post($id) : null;
         $mark = $post instanceof WP_Post ? Owner::mark($id) : null;
-        // Unmarked, and since written by a later job or taken by another owner (EmDash's `isCandidate`; spec I18).
+        // Unmarked, and since written by a later job or taken by another owner (EmDash's `isCandidate`; spec I18). A
+        // child has no owner: its link names its parent instead.
         $later = null === $mark && $post instanceof WP_Post && (
             (int) get_post_meta($id, Owner::META_JOB, true) > $jobId
-            || (string) get_post_meta($id, Migrator::META_OWNER, true) !== (string) $t->owner()
+            || (null === $child && (string) get_post_meta($id, Migrator::META_OWNER, true) !== (string) $t->owner())
         );
         if (! $post instanceof WP_Post || (null !== $mark && $mark['jobId'] !== $jobId) || $later) {
-            $unverified = new RecordRow(RecordRow::CONFLICT, $key, $id > 0 ? $id : null, $action, [], [
+            $unverified = self::named(new RecordRow(RecordRow::CONFLICT, $key, $id > 0 ? $id : null, $action, [], [
                 ['code' => 'missing_unverified', 'message' => self::UNVERIFIED_MESSAGE],
-            ]);
+            ]), $child);
             $this->records->put($jobId, $seq, $unverified);
             return $unverified;
         }
         if (null !== $mark || self::shows($post, $action)) {
-            return $this->finish($job, $t, $seq, $id, $key, $action, true, $row->changes);
+            return $this->finish($job, $t, $seq, $id, $key, $action, true, $row->changes, $child);
         }
         if (! $restart) {
             return null;
         }
         $this->journal->drop($jobId, $t, $key);
+        $candidate = ['id' => $id, 'key' => $key, 'source' => null, 'status' => ''];
 
-        return $this->decide($job, $t, $m, ['id' => $id, 'key' => $key, 'source' => null, 'status' => ''], $seq);
+        return $this->decide($job, $t, $m, $candidate, $seq, $child);
+    }
+
+    /**
+     * The row with a child's names (template-format.md §13.3): its map and its parent's key.
+     *
+     * @param Child|null $child
+     */
+    private static function named(RecordRow $row, ?array $child): RecordRow
+    {
+        if (null !== $child) {
+            $row->childMap = $child['map'];
+            $row->parentKey = $child['parentKey'];
+        }
+
+        return $row;
     }
 
     /**
      * Decides an unseen candidate and saves its row at `$seq` (EmDash's `decideNew`); a real run's removal is
      * journalled first (spec M13). The row names the post even when it is gone, so a resumed step knows it decided it.
      *
+     * A child (parity slice 15, `$child`) is decided with its map's template (`$t`) and the action it is given, under
+     * no count (its parent's threshold, or its map's, governs it); its rows name its map and parent, and its hook the
+     * parent post. A child found gone or in the Trash loses its link, so it stops being its map's child (review I3).
+     *
      * @param array<string, mixed> $job
      * @param State                $m
      * @param Candidate            $candidate
+     * @param Child|null           $child
      */
-    private function decide(array $job, Template $t, array $m, array $candidate, int $seq): RecordRow
-    {
+    public function decide(
+        array $job,
+        Template $t,
+        array $m,
+        array $candidate,
+        int $seq,
+        ?array $child = null
+    ): RecordRow {
         $jobId = (int) $job['id'];
         $id = $candidate['id'];
         $key = $candidate['key'];
-        $action = self::action($t);
+        $action = $child['action'] ?? self::action($t);
         $post = get_post($id);
-        $code = $this->verdict($t, $post, $action, $m);
+        $code = $this->verdict($t, $post, $action, $m, null !== $child);
         if (null !== $code) {
-            $row = new RecordRow(RecordRow::UNCHANGED, $key, $id, null, [], [], [
+            if (null !== $child && 'missing_gone' === $code && $post instanceof WP_Post && ! $job['dryRun']) {
+                delete_post_meta($id, Owner::META_PARENT);
+            }
+            $row = self::named(new RecordRow(RecordRow::UNCHANGED, $key, $id, null, [], [], [
                 ['code' => $code, 'message' => self::MESSAGES[$code]],
-            ]);
+            ]), $child);
             $this->records->put($jobId, $seq, $row);
             return $row;
         }
@@ -604,24 +856,27 @@ final class Missing
             'after' => 'trash' === $action ? 'trashed' : 'draft',
         ]];
         if ($job['dryRun']) {
-            $row = new RecordRow(RecordRow::PLANNED, $key, $id, $action, $changes);
+            $row = self::named(new RecordRow(RecordRow::PLANNED, $key, $id, $action, $changes), $child);
             $this->records->put($jobId, $seq, $row);
             return $row;
         }
         if (EditLock::holder($id) > 0) {
-            $row = new RecordRow(RecordRow::LOCKED, $key, $id, $action, [], [
+            $row = self::named(new RecordRow(RecordRow::LOCKED, $key, $id, $action, [], [
                 ['code' => 'locked', 'message' => self::LOCKED_MESSAGE],
-            ]);
+            ]), $child);
             $this->records->put($jobId, $seq, $row);
             return $row;
         }
-        $refused = $this->journal->begin($jobId, $seq, $t, $key, $id, Journal::REMOVE);
+        $refused = $this->journal->begin($jobId, $seq, $t, $key, $id, Journal::REMOVE, $child['parentKey'] ?? null);
         if (null !== $refused) {
-            $row = new RecordRow(RecordRow::FAILED, $key, $id, $action, [], [$refused]);
+            $row = self::named(new RecordRow(RecordRow::FAILED, $key, $id, $action, [], [$refused]), $child);
             $this->records->put($jobId, $seq, $row);
             return $row;
         }
-        $this->records->put($jobId, $seq, new RecordRow(RecordRow::WRITING, $key, $id, $action, $changes));
+        $this->records->put($jobId, $seq, self::named(
+            new RecordRow(RecordRow::WRITING, $key, $id, $action, $changes),
+            $child,
+        ));
         try {
             $error = self::send($id, $action);
         } catch (Throwable $e) {
@@ -629,9 +884,9 @@ final class Missing
             $now = get_post($id);
             if (! $now instanceof WP_Post || ! self::shows($now, $action)) {
                 $this->journal->drop($jobId, $t, $key);
-                $row = new RecordRow(RecordRow::FAILED, $key, $id, $action, [], [
+                $row = self::named(new RecordRow(RecordRow::FAILED, $key, $id, $action, [], [
                     ['code' => 'missing_blocked', 'message' => 'Not changed: a plugin failed: ' . $e->getMessage()],
-                ]);
+                ]), $child);
                 $this->records->put($jobId, $seq, $row);
                 return $row;
             }
@@ -640,14 +895,14 @@ final class Missing
         if (null !== $error) {
             // No call landed: the write-ahead row goes (EmDash's `dropJournal`), so a rollback never lists it.
             $this->journal->drop($jobId, $t, $key);
-            $row = new RecordRow(RecordRow::FAILED, $key, $id, $action, [], [
+            $row = self::named(new RecordRow(RecordRow::FAILED, $key, $id, $action, [], [
                 ['code' => 'missing_blocked', 'message' => 'Not changed: a plugin refused: ' . $error],
-            ]);
+            ]), $child);
             $this->records->put($jobId, $seq, $row);
             return $row;
         }
 
-        return $this->finish($job, $t, $seq, $id, $key, $action, get_post($id) instanceof WP_Post, $changes);
+        return $this->finish($job, $t, $seq, $id, $key, $action, get_post($id) instanceof WP_Post, $changes, $child);
     }
 
     /**
@@ -655,7 +910,7 @@ final class Missing
      *
      * @param State $m
      */
-    private function verdict(Template $t, ?WP_Post $post, string $action, array $m): ?string
+    private function verdict(Template $t, ?WP_Post $post, string $action, array $m, bool $child = false): ?string
     {
         if (! $post instanceof WP_Post || 'trash' === $post->post_status) {
             return 'missing_gone';
@@ -670,7 +925,8 @@ final class Missing
             return 'missing_not_live';
         }
 
-        return $m['removed'] >= $m['found'] ? 'missing_over_count' : null;
+        // A child counts toward no tally of this phase (template-format.md §13.4).
+        return ! $child && $m['removed'] >= $m['found'] ? 'missing_over_count' : null;
     }
 
     /**
@@ -725,6 +981,7 @@ final class Missing
      *
      * @param array<string, mixed>                                    $job
      * @param list<array{field: string, before: mixed, after: mixed}> $changes
+     * @param Child|null                                              $child
      */
     private function finish(
         array $job,
@@ -734,7 +991,8 @@ final class Missing
         string $key,
         string $action,
         bool $exists,
-        array $changes
+        array $changes,
+        ?array $child = null
     ): RecordRow {
         $jobId = (int) $job['id'];
         $warnings = [];
@@ -758,11 +1016,11 @@ final class Missing
             'owner' => (string) $t->owner(),
             'key' => $key,
             'changes' => $changes,
-        ]);
+        ] + (null === $child ? [] : ['parent_id' => $child['parentId']]));
         if (null !== $failed) {
             $warnings[] = $failed;
         }
-        $row = new RecordRow(RecordRow::REMOVED, $key, $id, $action, $changes, [], $warnings);
+        $row = self::named(new RecordRow(RecordRow::REMOVED, $key, $id, $action, $changes, [], $warnings), $child);
         $this->records->put($jobId, $seq, $row);
 
         return $row;
