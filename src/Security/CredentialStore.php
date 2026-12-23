@@ -360,19 +360,30 @@ final class CredentialStore
     }
 
     /**
-     * Revokes a connected sign-in's grant, when its profile can be revoked; null when there is nothing to revoke.
+     * Revokes a connected sign-in's grant, when its profile can be revoked: an `OAuthRevoke` result, UNSUPPORTED for a
+     * connected sign-in whose profile can't be, or null when there is no grant. Never throws, so it never blocks the
+     * write (connectors.md §10.4).
      *
      * @param array<string, mixed> $old The stored entry.
      */
     private function revokeStored(string $name, array $old): ?string
     {
         $fields = is_array($old['fields'] ?? null) ? $old['fields'] : [];
-        if (! OAuthRevoke::revocable((string) $old['kind'], $fields) || null === $this->tokens) {
+        $kind = (string) $old['kind'];
+        if (self::OAUTH_CODE !== $kind || null === $this->tokens || ! $this->tokens->has($name)) {
             return null;
         }
-        $stored = $this->tokens->read($name);
+        if (! OAuthRevoke::revocable($kind, $fields)) {
+            return OAuthRevoke::UNSUPPORTED;
+        }
+        try {
+            $stored = $this->tokens->read($name);
+        } catch (CredentialError) {
+            // No usable key (CREDENTIALS_UNAVAILABLE): the tokens can't be opened, so nothing can revoke them.
+            return OAuthRevoke::UNAVAILABLE;
+        }
         if (null === $stored) {
-            return null;
+            return OAuthRevoke::UNAVAILABLE;
         }
         $secret = null;
         try {
@@ -382,7 +393,7 @@ final class CredentialStore
             $secret = null;
         }
 
-        return OAuthRevoke::attempt(OAuthProtocols::get(), (string) $old['kind'], $fields, $secret, $stored);
+        return OAuthRevoke::attempt(OAuthProtocols::get(), $kind, $fields, $secret, $stored);
     }
 
     /**

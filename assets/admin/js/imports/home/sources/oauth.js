@@ -280,11 +280,12 @@ export function unrevokedWarning( c, pro ) {
 }
 
 /**
- * What a save or a delete adds when the server couldn't revoke a sign-in's grant (its `revoke`
- * answer), or the deleted sign-in's profile can't be revoked; an empty string when it was revoked
- * or there was no grant.
+ * What a save or a delete adds when the server dropped a sign-in's grant without revoking it (its
+ * `revoke` answer): the revoke failed, couldn't be asked, or the profile has no revoke endpoint.
+ * An empty string when it was revoked or there was no grant. A same-identity edit drops nothing,
+ * so only the server can tell.
  *
- * @param {?string} revoke `revoked`, `failed`, `unavailable`, or none.
+ * @param {?string} revoke `revoked`, `failed`, `unavailable`, `unsupported`, or none.
  * @param {Object}  c      The credential as it was.
  * @return {string} The words.
  */
@@ -302,7 +303,7 @@ export function revokeWords( revoke, c ) {
 			removeAccess( c )
 		);
 	}
-	if ( 'unavailable' === revoke || ( ! revoke && outlivesDelete( c ) ) ) {
+	if ( 'unavailable' === revoke || 'unsupported' === revoke ) {
 		return sentences(
 			__( "Flux Importer couldn't revoke the sign-in.", 'flux-importer' ),
 			removeAccess( c )

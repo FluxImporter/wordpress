@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Security;
 
 use FluxImporter\Api\Endpoints\CredentialsEndpoint;
+use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
 use FluxImporter\Security\OAuthProtocols;
 use FluxImporter\Security\OAuthRevoke;
+use FluxImporter\Security\OAuthTokenStore;
+use FluxImporter\Security\SecretBox;
 use FluxImporter\Security\UrlGuard;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Storage\Repositories\SourceRepository;
@@ -125,16 +128,51 @@ final class OAuthRevokeTest extends TestCase
         self::assertNull($this->h->tokens->read('sheets'));
     }
 
-    public function test_a_generic_sign_in_has_nothing_to_revoke(): void
+    public function test_a_sign_in_with_no_revoke_endpoint_is_unsupported_on_delete_and_identity_change(): void
     {
         $this->h->signIn('api');
         $this->h->connect('api', ['accessToken' => 'test-access-not-real', 'refreshToken' => 'test-refresh-not-real']);
+
+        // An identity change drops the grant without revoking it: the answer says so.
+        $edited = $this->h->credentials->setOAuth('api', CredentialStore::OAUTH_CODE, [
+            'authorizeUrl' => 'https://auth.example.com/oauth/authorize',
+            'tokenUrl'     => 'https://auth.example.com/oauth/token',
+            'clientId'     => 'another-client-not-real',
+        ], null);
+        self::assertSame(OAuthRevoke::UNSUPPORTED, $edited);
+        self::assertNull($this->h->tokens->read('api'));
+
+        // A same-identity edit (a new client secret) keeps the grant and says nothing.
+        $this->h->connect('api', ['accessToken' => 'test-access-not-real']);
+        self::assertNull($this->h->credentials->setOAuth('api', CredentialStore::OAUTH_CODE, [
+            'authorizeUrl' => 'https://auth.example.com/oauth/authorize',
+            'tokenUrl'     => 'https://auth.example.com/oauth/token',
+            'clientId'     => 'another-client-not-real',
+        ], 'test-new-secret-not-real'));
+
         $revoked = 'unset';
-
         self::assertTrue($this->h->credentials->delete('api', $revoked));
-
-        self::assertNull($revoked);
+        self::assertSame(OAuthRevoke::UNSUPPORTED, $revoked);
         self::assertSame(0, $this->h->protocol->calls['revoke']);
+    }
+
+    public function test_a_site_with_no_usable_key_still_deletes_a_connected_sign_in(): void
+    {
+        // The salts changed, or sodium went: nothing sealed can be opened.
+        $noKey = static function (): SecretBox {
+            throw new CredentialError('CREDENTIALS_UNAVAILABLE', 'The site has no usable encryption key', 500);
+        };
+        $tokens = new OAuthTokenStore($this->h->db, $noKey, $this->h->clock->reader(), static function (): void {
+        });
+        $credentials = new CredentialStore($noKey, $tokens);
+        $revoked = null;
+
+        self::assertTrue($credentials->delete('sheets', $revoked));
+
+        self::assertSame(OAuthRevoke::UNAVAILABLE, $revoked);
+        self::assertSame(0, $this->h->protocol->calls['revoke']);
+        self::assertFalse($credentials->has('sheets'));
+        self::assertFalse($tokens->has('sheets'), 'the sealed tokens are deleted too');
     }
 
     private function endpoint(): CredentialsEndpoint

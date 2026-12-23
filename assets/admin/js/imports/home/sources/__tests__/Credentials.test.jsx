@@ -779,7 +779,12 @@ describe( 'OAuth credentials', () => {
 			connected: true,
 			sources: 0,
 		};
-		withOAuth( [ generic, shop ] );
+		withOAuth( [ generic, shop ], {
+			'DELETE credentials/api': () =>
+				Promise.resolve( { deleted: true, revoke: 'unsupported' } ),
+			'DELETE credentials/shop': () =>
+				Promise.resolve( { deleted: true, revoke: 'unsupported' } ),
+		} );
 		render( <SourcesTab list={ ready( [] ) } /> );
 
 		let { region, dialog } = await confirmDelete( 'api' );
@@ -807,6 +812,56 @@ describe( 'OAuth credentials', () => {
 		await within( region ).findByText(
 			"Deleted the credential shop. Flux Importer couldn't revoke the sign-in. Uninstall the app from your Shopify store."
 		);
+	} );
+
+	it( 'an identity edit that drops a generic grant says to remove its access, and a same-identity edit says nothing', async () => {
+		let revoke = 'unsupported';
+		const writes = withOAuth( [ { ...SIGN_IN, connected: true } ], {
+			'PUT credentials/api': () =>
+				Promise.resolve( {
+					name: 'api',
+					kind: 'oauth2-code',
+					...( revoke ? { revoke } : {} ),
+				} ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		await within( region ).findByText( 'api' );
+
+		const edit = async ( clientId ) => {
+			fireEvent.click(
+				within( region ).getByRole( 'button', {
+					name: 'Edit the credential api',
+				} )
+			);
+			const dialog = screen.getByRole( 'dialog', {
+				name: 'Edit the credential api',
+			} );
+			fireEvent.change(
+				within( dialog ).getByLabelText( 'Client ID (required)' ),
+				{ target: { value: clientId } }
+			);
+			// The save's answer and the list read it triggers settle inside act.
+			await act( async () => {
+				fireEvent.click(
+					within( dialog ).getByRole( 'button', {
+						name: 'Save credential',
+					} )
+				);
+			} );
+		};
+
+		await edit( 'another-client-not-real' );
+		await within( region ).findByText(
+			"Saved the credential api. Flux Importer couldn't revoke the sign-in. Remove its access in your auth.example.com account."
+		);
+		expect( writes[ 0 ].key ).toBe( 'PUT credentials/api' );
+
+		revoke = null;
+		await edit( 'test-client-not-real' );
+		await within( region ).findByText( 'Saved the credential api.' );
 	} );
 
 	it( 'a sign-in that was never connected has nothing to remove', async () => {

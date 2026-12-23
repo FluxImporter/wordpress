@@ -149,6 +149,14 @@ final class OAuthTokenStore
      * Deletes the credential's tokens, whatever its identity (an edit or a delete of the credential). The caller
      * holds the credential's lock.
      */
+    /**
+     * Whether tokens are stored for the credential, without opening them (so without the site's key).
+     */
+    public function has(string $name): bool
+    {
+        return null !== $this->rawOption(self::optionName($name));
+    }
+
     public function delete(string $name): void
     {
         $option = self::optionName($name);

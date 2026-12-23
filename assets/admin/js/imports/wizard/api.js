@@ -199,8 +199,8 @@ const pause = ( seconds ) =>
  * `source` block that pages, every page is fetched as one feed (WordPress Task 28).
  *
  * A step that finds another request refreshing the source's OAuth sign-in answers `retryAfter`,
- * in seconds from now (`connectors.md` §10.5): the next step waits that long. Such steps fetched
- * nothing, so they don't count toward `FETCH_STEPS_MAX`; their waits stop at
+ * in seconds from now (`connectors.md` §10.5): the next step waits that long. Such steps end on a
+ * wait, not on the step limit: they don't count toward `FETCH_STEPS_MAX`, and their waits stop at
  * `FETCH_WAIT_MAX_SECONDS` in all.
  *
  * @param {string}   id          The source.
