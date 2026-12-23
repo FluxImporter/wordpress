@@ -39,6 +39,12 @@ use WP_Post;
  * A job's step works through a `session()`: its job, journal, author, upload limit and media deadline. Within one,
  * each URL is obtained once, a failing URL is fetched once, and a download other than the step's first needs at least
  * `MIN_LEFT_SECONDS` left, or `MediaDeferred` is thrown.
+ *
+ * Expiring links (template-format.md §12.2, Wave 3): with the job's `AttachmentRefresher` (`refreshWith()`), an
+ * attachment that has a `refresh` reference and isn't in the media map gets a fresh link before its download when its
+ * `expiresAt` is less than `AttachmentRefresher::LEAD_SECONDS` away, or once after a download refused with one of
+ * `AttachmentRefresher::STATUSES`. The fresh link is checked as any media URL; without one the download's message
+ * says the link may have expired. A refresh counts as part of its download against the step's time.
  */
 final class MediaImporter
 {
@@ -115,6 +121,9 @@ final class MediaImporter
     /** @var array<int, true> Attachments this session created. */
     private array $created = [];
 
+    /** The job's refresher for expiring links, or null for none. */
+    private ?AttachmentRefresher $refresher = null;
+
     /**
      * @param (Closure(): float)|null $clock  Unix seconds; `microtime(true)` by default.
      * @param (Closure(): float)|null $steady A steady clock in seconds, for the steady deadline; `hrtime()` by default.
@@ -161,6 +170,7 @@ final class MediaImporter
         $session->created = [];
         $session->dryRun = $dryRun;
         $session->carried = null;
+        $session->refresher = null;
 
         return $session;
     }
@@ -174,6 +184,14 @@ final class MediaImporter
     public function carry(int $seq, array $failed): void
     {
         $this->carried = ['seq' => $seq, 'failed' => array_slice($failed, 0, MediaDeferred::MAX_CARRIED, true)];
+    }
+
+    /**
+     * Asks `$refresher` for fresh links to the session's expiring attachments (Wave 3); null asks no one.
+     */
+    public function refreshWith(?AttachmentRefresher $refresher): void
+    {
+        $this->refresher = $refresher;
     }
 
     /**
@@ -223,7 +241,9 @@ final class MediaImporter
      *
      * An attachment object (template-format.md §12.2) gives its `$key`, which the map knows it by instead of the URL,
      * and its `$filename`, which names a new file. Its download refused with 403, 404 or 410 says the link may have
-     * expired.
+     * expired. Its `$refreshRef` and `$expiresAt` (Wave 3) let the session's refresher replace a link that expires
+     * or is refused; a download still refused after a refresh, or with no fresh link, says so for any of
+     * `AttachmentRefresher::STATUSES`.
      *
      * @throws MediaDeferred     When the step has no time left for this download.
      * @throws MediaConfigError When the site can't store uploads at all.
@@ -235,7 +255,9 @@ final class MediaImporter
         int $parentPostId,
         string $kind = 'image',
         ?string $key = null,
-        ?string $filename = null
+        ?string $filename = null,
+        ?string $refreshRef = null,
+        ?string $expiresAt = null
     ): MediaResult {
         try {
             $url = MediaUrl::normalize($url);
@@ -254,95 +276,139 @@ final class MediaImporter
         if (null !== $hit && (! $refresh || (int) ($hit['row']['jobId'] ?? 0) === $this->jobId)) {
             return $this->reuse($url, $hit['id'], $kind);
         }
-        $now = ($this->clock)();
-        $left = $this->left();
         $first = 0 === $this->downloads;
-        if (! $first && $left < self::MIN_LEFT_SECONDS) {
+        if (! $first && $this->left() < self::MIN_LEFT_SECONDS) {
             throw $this->deferred();
         }
+        // Only an attachment object's link is refreshed, and only when the job's source can.
+        $ref = null !== $key && null !== $refreshRef && true === $this->refresher?->active() ? $refreshRef : null;
+        $asked = false;
+        $expiry = null === $ref || null === $expiresAt ? null : Attachment::expiry($expiresAt);
+        if (null !== $ref && null !== $expiry && $expiry - ($this->clock)() < AttachmentRefresher::LEAD_SECONDS) {
+            $asked = true;
+            $url = $this->refreshed($ref) ?? $url;
+        }
         $this->downloads++;
-        $fetched = null;
-        try {
-            $fetched = $this->fetcher->fetch(
-                $url,
-                $kind,
-                $this->maxBytes,
-                // The step's first download always gets its chance, so every step makes progress.
-                $now + ($first ? max($left, self::MIN_LEFT_SECONDS) : $left),
-                null === $hit ? null : self::validator($hit['row']['etag'] ?? null),
-                null === $hit ? null : self::validator($hit['row']['lastModified'] ?? null),
-            );
-            if (304 === $fetched['status']) {
-                if (null === $hit) {
-                    return MediaResult::failed('media_http_error', 'The server answered HTTP 304');
+        while (true) {
+            $now = ($this->clock)();
+            $left = $this->left();
+            $fetched = null;
+            try {
+                $fetched = $this->fetcher->fetch(
+                    $url,
+                    $kind,
+                    $this->maxBytes,
+                    // The step's first download always gets its chance, so every step makes progress.
+                    $now + ($first ? max($left, self::MIN_LEFT_SECONDS) : $left),
+                    null === $hit ? null : self::validator($hit['row']['etag'] ?? null),
+                    null === $hit ? null : self::validator($hit['row']['lastModified'] ?? null),
+                );
+                if (304 === $fetched['status']) {
+                    if (null === $hit) {
+                        return MediaResult::failed('media_http_error', 'The server answered HTTP 304');
+                    }
+                    $this->remember($hit['id'], $url, ['jobId' => $this->jobId] + $hit['row'], $key);
+                    $this->obtained[$known] = $hit['id'];
+                    return $this->reuse($url, $hit['id'], $kind);
                 }
-                $this->remember($hit['id'], $url, ['jobId' => $this->jobId] + $hit['row'], $key);
-                $this->obtained[$known] = $hit['id'];
-                return $this->reuse($url, $hit['id'], $kind);
-            }
-            $type = MediaTypes::of($fetched['path'], $fetched['contentType'], $fetched['finalUrl']);
-            $mime = $type['ok'] ? $type['mime'] : null;
-            $problem = null === $mime ? ($type['message'] ?? '') : MediaTypes::problem($mime, $kind);
-            if (null === $mime || null !== $problem) {
-                $issue = ['code' => 'media_type_not_allowed', 'message' => $url . ': ' . $problem];
-                // A file no mapping can take is fetched once per session; one only an image mapping refuses is not.
-                if (null === $mime || null !== MediaTypes::problem($mime, 'file')) {
-                    $this->failed[$known] = $issue;
+                $type = MediaTypes::of($fetched['path'], $fetched['contentType'], $fetched['finalUrl']);
+                $mime = $type['ok'] ? $type['mime'] : null;
+                $problem = null === $mime ? ($type['message'] ?? '') : MediaTypes::problem($mime, $kind);
+                if (null === $mime || null !== $problem) {
+                    $issue = ['code' => 'media_type_not_allowed', 'message' => $url . ': ' . $problem];
+                    // A file no mapping can take is fetched once per session; one only an image mapping refuses is not.
+                    if (null === $mime || null !== MediaTypes::problem($mime, 'file')) {
+                        $this->failed[$known] = $issue;
+                    }
+                    return MediaResult::failed($issue['code'], $issue['message']);
                 }
-                return MediaResult::failed($issue['code'], $issue['message']);
-            }
-            $sha = (string) hash_file('sha256', $fetched['path']);
-            $id = $this->byHash($sha);
-            $new = null === $id;
-            if (null === $id) {
-                $name = MediaTypes::filename($fetched['finalUrl'], $mime, $filename);
-                $id = $this->store($fetched['path'], $name, $sha, $parentPostId);
-                if ($id instanceof MediaError) {
-                    $this->failed[$known] = $id->issue();
-                    return MediaResult::failed($id->errorCode, $id->getMessage());
+                $sha = (string) hash_file('sha256', $fetched['path']);
+                $id = $this->byHash($sha);
+                $new = null === $id;
+                if (null === $id) {
+                    $name = MediaTypes::filename($fetched['finalUrl'], $mime, $filename);
+                    $id = $this->store($fetched['path'], $name, $sha, $parentPostId);
+                    if ($id instanceof MediaError) {
+                        $this->failed[$known] = $id->issue();
+                        return MediaResult::failed($id->errorCode, $id->getMessage());
+                    }
+                    if ('image' === $kind && null !== $alt && '' !== $alt) {
+                        update_post_meta($id, '_wp_attachment_image_alt', wp_slash($alt));
+                    }
                 }
-                if ('image' === $kind && null !== $alt && '' !== $alt) {
-                    update_post_meta($id, '_wp_attachment_image_alt', wp_slash($alt));
+                if (null !== $hit && $hit['id'] !== $id) {
+                    // The URL (or key) now names other bytes: its map row moves, and the old attachment stays in the
+                    // library.
+                    $this->forget($hit['id'], $url, $key);
                 }
-            }
-            if (null !== $hit && $hit['id'] !== $id) {
-                // The URL (or key) now names other bytes: its map row moves, and the old attachment stays in the
-                // library.
-                $this->forget($hit['id'], $url, $key);
-            }
-            $this->remember($id, $url, [
-                'url' => $url,
-                'etag' => $fetched['etag'],
-                'lastModified' => $fetched['lastModified'],
-                'jobId' => $this->jobId,
-            ], $key);
-            $this->obtained[$known] = $id;
-            if ($new) {
-                // Tracked and mapped: now the sizes, unless the step is past its deadline (the step's first download
-                // always gets them), when the record waits and the next step makes them as it reuses the attachment.
-                if (! $first && $this->left() < 0.0) {
+                $this->remember($id, $url, [
+                    'url' => $url,
+                    'etag' => $fetched['etag'],
+                    'lastModified' => $fetched['lastModified'],
+                    'jobId' => $this->jobId,
+                ], $key);
+                $this->obtained[$known] = $id;
+                if ($new) {
+                    // Tracked and mapped: now the sizes, unless the step is past its deadline (the step's first
+                    // download always gets them), when the record waits and the next step makes them as it reuses
+                    // the attachment.
+                    if (! $first && $this->left() < 0.0) {
+                        throw $this->deferred();
+                    }
+                    $this->sizes($id);
+                }
+
+                return $this->reuse($url, $id, $kind);
+            } catch (MediaError $e) {
+                // A download the step's deadline cut short is not the file's fault: the next step tries again.
+                if ($e->deadline && ! $first) {
                     throw $this->deferred();
                 }
-                $this->sizes($id);
-            }
-
-            return $this->reuse($url, $id, $kind);
-        } catch (MediaError $e) {
-            // A download the step's deadline cut short is not the file's fault: the next step tries again.
-            if ($e->deadline && ! $first) {
-                throw $this->deferred();
-            }
-            $issue = $e->issue();
-            if (null !== $key && in_array($e->httpStatus, self::EXPIRED_STATUSES, true)) {
-                $issue['message'] .= '. ' . self::EXPIRED_HINT;
-            }
-            $this->failed[$known] = $issue;
-            return MediaResult::failed($issue['code'], $issue['message']);
-        } finally {
-            if (200 === ($fetched['status'] ?? null) && is_file($fetched['path'])) {
-                wp_delete_file($fetched['path']);
+                if (null !== $ref && ! $asked && in_array($e->httpStatus, AttachmentRefresher::STATUSES, true)) {
+                    // Refused: one fresh link, downloaded in this call, unless the step has no time left for it.
+                    if (! $first && $this->left() < self::MIN_LEFT_SECONDS) {
+                        throw $this->deferred();
+                    }
+                    $asked = true;
+                    $fresh = $this->refreshed($ref);
+                    if (null !== $fresh) {
+                        $url = $fresh;
+                        continue;
+                    }
+                }
+                $issue = $e->issue();
+                $expired = in_array($e->httpStatus, self::EXPIRED_STATUSES, true)
+                    || ($asked && in_array($e->httpStatus, AttachmentRefresher::STATUSES, true));
+                if (null !== $key && $expired) {
+                    $issue['message'] .= '. ' . self::EXPIRED_HINT;
+                }
+                $this->failed[$known] = $issue;
+                return MediaResult::failed($issue['code'], $issue['message']);
+            } finally {
+                if (200 === ($fetched['status'] ?? null) && is_file($fetched['path'])) {
+                    wp_delete_file($fetched['path']);
+                }
             }
         }
+    }
+
+    /**
+     * A fresh link for the refresh reference, checked as any media URL, or null when there is none.
+     */
+    private function refreshed(string $ref): ?string
+    {
+        $link = $this->refresher?->refresh($ref);
+        if (null === $link) {
+            return null;
+        }
+        try {
+            $url = MediaUrl::normalize($link['url']);
+            $this->fetcher->checkHost($url);
+        } catch (MediaError) {
+            return null;
+        }
+
+        return $url;
     }
 
     /**

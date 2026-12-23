@@ -532,6 +532,11 @@ final class Plugin
                         new \FluxImporter\Sources\Url\WpHttpTransport(),
                         $c->get(\FluxImporter\Jobs\Journal::class),
                     ),
+                    null,
+                    // Wave 3: a saved source's provider refreshes the job's expiring attachment links.
+                    static fn (string $sourceId, int $made): \FluxImporter\Media\AttachmentRefresher => $c
+                        ->get(\FluxImporter\Sources\Provider\FetchRunner::class)
+                        ->refresher($sourceId, $made),
                 );
             },
         );

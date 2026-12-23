@@ -10,6 +10,7 @@ namespace FluxImporter\Sources\Provider;
 
 use Closure;
 use FluxImporter\Importer\StepBudget;
+use FluxImporter\Media\AttachmentRefresher;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
 use FluxImporter\Sources\StagedFiles;
@@ -341,6 +342,28 @@ final class FetchRunner
         }
 
         return new FetchOutcome(true, (int) $state['step'], $fetch->bytes, true, $fetch);
+    }
+
+    /**
+     * The refresher of a job that reads the source (template-format.md §12.2, Wave 3): its provider, config and
+     * secrets, read now, when the provider refreshes attachments (`RefreshesAttachments`). A source that is gone, a
+     * kind no longer registered, or a credential that can't be read refreshes nothing, so the import falls back to the
+     * expired-link message. `$made` is the refreshes the job made so far.
+     */
+    public function refresher(string $sourceId, int $made = 0): AttachmentRefresher
+    {
+        $row = $this->sources->find($sourceId);
+        $provider = null === $row ? null : $this->providers->get((string) $row['kind']);
+        if (null === $row || ! $provider instanceof RefreshesAttachments) {
+            return AttachmentRefresher::forJob(null, [], [], $made);
+        }
+        try {
+            [$config, $secrets] = $this->inputs($row, $provider);
+        } catch (ProviderError) {
+            return AttachmentRefresher::forJob(null, [], [], $made);
+        }
+
+        return AttachmentRefresher::forJob($provider, $config, $secrets, $made);
     }
 
     /**

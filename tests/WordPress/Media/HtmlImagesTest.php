@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\WordPress\Media;
 
 use FluxImporter\Jobs\RecordRow;
+use FluxImporter\Media\MediaImporter;
 use FluxImporter\Tests\Support\MediaServer;
 use FluxImporter\Tests\WordPress\Jobs\JobFixtures;
 use FluxImporter\Tests\WordPress\TestCase;
@@ -93,6 +94,50 @@ final class HtmlImagesTest extends TestCase
         self::assertStringContainsString('href="' . $this->server?->url('/news/more/today') . '"', $content);
         self::assertSame('The sun', get_post_meta($id, '_wp_attachment_image_alt', true));
         self::assertSame(1, $this->server?->hits('/news/pics/sun.png'));
+    }
+
+    public function test_post_content_keeps_no_data_flux_attribute_after_import(): void
+    {
+        $html = '<p>Desk <img src="pics/sun.png" alt="Sun" data-flux-attachment-id="notion:b:sun"'
+            . ' data-flux-attachment-ref="block:sun" data-flux-attachment-expires="2099-01-01T00:00:00.000Z"></p>'
+            . '<p>Gone <img src="pics/gone.png" data-flux-attachment-id="notion:b:gone"></p>';
+
+        $imported = $this->saveTemplate('Html images attachment ids', $this->template());
+        $job = $this->import($imported, $this->upload(self::csv('X1', $html)));
+
+        self::assertSame(1, $job['counters']['created'], (string) wp_json_encode($job));
+        $content = self::postFor('X1')->post_content;
+        self::assertStringNotContainsString('data-flux', $content);
+        self::assertStringNotContainsString('gone.png', $content, 'the failed image is left out');
+        $ids = MediaImporterTest::importedIds();
+        self::assertCount(1, $ids);
+        self::assertSame(['a' . hash('sha256', 'notion:b:sun')], get_post_meta($ids[0], MediaImporter::META_MEDIA_KEY));
+        self::assertStringContainsString('wp-image-' . $ids[0], $content);
+
+        $skipped = $this->saveTemplate('Html images skipped', $this->template(['images' => 'skip']));
+        $job = $this->import($skipped, $this->upload(self::csv('X2', $html)));
+
+        self::assertSame(1, $job['counters']['created'], (string) wp_json_encode($job));
+        $content = self::postFor('X2')->post_content;
+        self::assertStringNotContainsString('data-flux', $content, 'skipped images are left out with their attributes');
+        self::assertStringNotContainsString('<img', $content);
+    }
+
+    public function test_an_image_with_a_known_attachment_id_is_reused_whatever_its_url(): void
+    {
+        $templateId = $this->saveTemplate('Html images reuse', $this->template());
+        $first = '<p><img src="pics/sun.png?sig=1" data-flux-attachment-id="notion:b:same"></p>';
+        $this->import($templateId, $this->upload(self::csv('R1', $first)));
+        self::assertSame(1, $this->server?->hits());
+
+        $second = '<p><img src="https://expired.test/x.png?sig=2" data-flux-attachment-id="notion:b:same"'
+            . ' data-flux-attachment-ref="block:same" data-flux-attachment-expires="2000-01-01T00:00:00Z"></p>';
+        $job = $this->import($templateId, $this->upload(self::csv('R2', $second)));
+
+        self::assertSame(1, $job['counters']['created'], (string) wp_json_encode($job));
+        self::assertSame(1, $this->server?->hits(), 'nothing is downloaded');
+        self::assertCount(1, MediaImporterTest::importedIds());
+        self::assertStringContainsString('wp-image-' . MediaImporterTest::importedIds()[0], self::postFor('R2')->post_content);
     }
 
     public function test_image_errors_drop_or_fail(): void

@@ -65,11 +65,12 @@ final class MediaUrl
     /**
      * The media request an `image` or `file` mapping's value gives (EmDash's `mediaUrlConverter`; template-format.md
      * §12.2): text is a URL; an attachment, or a list whose first item is one, is its URL keyed by its id, with its
-     * file name; empty text, null or an empty list is none (null). Any other value fails `not_scalar` (`$found` says
-     * what it is), and a URL that can't be used `invalid_media_url`.
+     * file name and, for a link that expires, its `expiresAt` and `refresh` (Wave 3); empty text, null or an empty list
+     * is none (null). Any other value fails `not_scalar` (`$found` says what it is), and a URL that can't be used
+     * `invalid_media_url`.
      *
      * @param  callable(mixed): string $found
-     * @return array{url: string, key: string, filename: ?string}|null
+     * @return array{url: string, key: string, filename: ?string, expiresAt: ?string, refresh: ?string}|null
      * @throws MediaError For a value that can't be used.
      */
     public static function request(mixed $raw, callable $found): ?array
@@ -88,8 +89,14 @@ final class MediaUrl
         $url = self::normalize($text);
 
         return null === $attachment
-            ? ['url' => $url, 'key' => self::key($url), 'filename' => null]
-            : ['url' => $url, 'key' => $attachment->key(), 'filename' => $attachment->filename];
+            ? ['url' => $url, 'key' => self::key($url), 'filename' => null, 'expiresAt' => null, 'refresh' => null]
+            : [
+                'url' => $url,
+                'key' => $attachment->key(),
+                'filename' => $attachment->filename,
+                'expiresAt' => $attachment->expiresAt,
+                'refresh' => $attachment->refresh,
+            ];
     }
 
     /**

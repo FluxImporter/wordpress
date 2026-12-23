@@ -157,6 +157,11 @@ final class JobRunner
      * @param (Closure(): float)|null $clock  Unix seconds; `microtime(true)` by default. Leases and stored times.
      * @param MediaImporter|null      $media  Media from URLs (parity slice 9); without it, a record's media fails.
      * @param (Closure(): float)|null $steady A steady clock in seconds, for steps' budgets; `hrtime()` by default.
+     *
+     * `$refreshers` gives the refresher of a saved source's job, from the source's id and the refreshes the job made
+     * so far (template-format.md §12.2, Wave 3); without it, no expiring link is refreshed.
+     *
+     * @phpstan-param (Closure(string, int): \FluxImporter\Media\AttachmentRefresher)|null $refreshers
      */
     public function __construct(
         private readonly TemplateRepository $templates,
@@ -175,7 +180,8 @@ final class JobRunner
         private readonly Revert $revert,
         ?Closure $clock = null,
         private readonly ?MediaImporter $media = null,
-        ?Closure $steady = null
+        ?Closure $steady = null,
+        private readonly ?Closure $refreshers = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
         $this->steady = $steady ?? static fn (): float => ImportBudget::steadyNow();
@@ -873,6 +879,14 @@ final class JobRunner
             (bool) $job['dryRun'],
             $steadyStart + $seconds + MediaImporter::DEADLINE_GRACE_SECONDS,
         );
+        $refresher = null;
+        $sourced = JobSource::SOURCE === $job['sourceKind'] && ! $job['dryRun'];
+        if (null !== $media && null !== $this->refreshers && $sourced) {
+            // Wave 3: the job's source provider refreshes expiring attachment links, at most
+            // `AttachmentRefresher::MAX` times over the job's steps (the count is kept in the job's stats).
+            $refresher = ($this->refreshers)((string) $job['sourceRef'], (int) ($job['stats']['refreshes'] ?? 0));
+            $media->refreshWith($refresher);
+        }
         $carried = $job['stats']['mediaCarried'] ?? null;
         if (null !== $media && is_array($carried) && is_array($carried['failed'] ?? null)) {
             $media->carry((int) ($carried['seq'] ?? -1), self::failures($carried['failed']));
@@ -908,6 +922,9 @@ final class JobRunner
                 // The record waits for the next step, which reads it again (EmDash's `MediaDeferred`), with what failed
                 // for good (fix round 1, I2).
                 $job['stats']['mediaCarried'] = ['seq' => (int) $seq, 'failed' => $e->failed];
+                if (null !== $refresher) {
+                    $job['stats']['refreshes'] = $refresher->made();
+                }
                 $saved = $this->jobs->update(
                     $id,
                     ['counters' => $counters, 'stats' => $job['stats']],
@@ -930,6 +947,10 @@ final class JobRunner
                 'cursor_seq' => $at['seq'],
                 'counters' => $counters,
             ];
+            if (null !== $refresher && $refresher->made() !== (int) ($job['stats']['refreshes'] ?? 0)) {
+                $job['stats']['refreshes'] = $refresher->made();
+                $patch['stats'] = $job['stats'];
+            }
             if ($this->zoneless && ! in_array(PublishedAt::NO_TIMEZONE_WARNING, (array) $job['warnings'], true)) {
                 // D17: the job is told once, in a dry run too.
                 $job['warnings'] = array_merge((array) $job['warnings'], [PublishedAt::NO_TIMEZONE_WARNING]);
