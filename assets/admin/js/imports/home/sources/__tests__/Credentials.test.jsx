@@ -445,3 +445,249 @@ describe( 'Credentials', () => {
 		).toHaveNoViolations();
 	} );
 } );
+
+describe( 'OAuth credentials', () => {
+	const OAUTH = {
+		profiles: {
+			'oauth2-client': [ 'generic', 'shopify' ],
+			'oauth2-code': [ 'generic', 'google', 'shopify' ],
+		},
+		redirectUri:
+			'https://cms.example.com/wp-admin/admin-post.php?action=flux_importer_oauth',
+	};
+	const SIGN_IN = {
+		name: 'api',
+		kind: 'oauth2-code',
+		fields: {
+			profile: 'generic',
+			authorizeUrl: 'https://auth.example.com/authorize',
+			tokenUrl: 'https://auth.example.com/token',
+			clientId: 'test-client-not-real',
+		},
+		hasSecret: true,
+		sources: 0,
+	};
+	const assign = jest.fn();
+	let realLocation;
+
+	beforeEach( () => {
+		window.sessionStorage.clear();
+		window.history.replaceState( null, '', '/wp-admin/admin.php' );
+		realLocation = window.location;
+		assign.mockReset();
+	} );
+
+	afterEach( () => {
+		if ( window.location !== realLocation ) {
+			Object.defineProperty( window, 'location', {
+				configurable: true,
+				value: realLocation,
+			} );
+		}
+		window.history.replaceState( null, '', '/' );
+	} );
+
+	function withOAuth( items, over = {} ) {
+		return answer( {
+			'GET credentials': () =>
+				Promise.resolve( {
+					items,
+					total: items.length,
+					oauth: OAUTH,
+				} ),
+			...over,
+		} );
+	}
+
+	it( 'Connect posts start, keeps the state and tab secret in sessionStorage, and navigates', async () => {
+		const writes = withOAuth( [ SIGN_IN ], {
+			'POST oauth/start': () =>
+				Promise.resolve( {
+					authorizeUrl:
+						'https://auth.example.com/authorize?state=test-state-1',
+					state: 'test-state-1',
+					tabSecret: 'test-tab-secret-not-real',
+				} ),
+		} );
+		Object.defineProperty( window, 'location', {
+			configurable: true,
+			value: { ...realLocation, assign },
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		const row = ( await within( region ).findByText( 'api' ) ).closest(
+			'tr'
+		);
+		expect( row ).toHaveTextContent( 'OAuth sign-in (Generic)' );
+		expect( row ).toHaveTextContent( 'Not connected yet' );
+
+		fireEvent.click(
+			within( row ).getByRole( 'button', { name: 'Connect api' } )
+		);
+
+		await waitFor( () => expect( assign ).toHaveBeenCalled() );
+		expect( writes ).toEqual( [
+			{ key: 'POST oauth/start', data: { credential: 'api' } },
+		] );
+		expect(
+			JSON.parse(
+				window.sessionStorage.getItem(
+					'fluximporter.oauth.test-state-1'
+				)
+			)
+		).toEqual( {
+			state: 'test-state-1',
+			tabSecret: 'test-tab-secret-not-real',
+			credential: 'api',
+		} );
+		expect( assign ).toHaveBeenCalledWith(
+			'https://auth.example.com/authorize?state=test-state-1'
+		);
+	} );
+
+	it( 'the Sources tab completes a state it started and strips the query', async () => {
+		window.sessionStorage.setItem(
+			'fluximporter.oauth.test-state-2',
+			JSON.stringify( {
+				state: 'test-state-2',
+				tabSecret: 'test-tab-secret-not-real',
+				credential: 'api',
+			} )
+		);
+		window.history.replaceState(
+			null,
+			'',
+			'/wp-admin/admin.php?page=flux-importer&tab=sources&oauth=complete&state=test-state-2'
+		);
+		const writes = withOAuth( [ SIGN_IN ], {
+			'POST oauth/complete': () =>
+				Promise.resolve( { result: 'connected' } ),
+		} );
+
+		render( <SourcesTab list={ ready( [] ) } /> );
+
+		expect(
+			await screen.findByText(
+				'api: Connected. Sources that use this credential can fetch now.'
+			)
+		).toBeInTheDocument();
+		expect( writes ).toEqual( [
+			{
+				key: 'POST oauth/complete',
+				data: {
+					state: 'test-state-2',
+					tabSecret: 'test-tab-secret-not-real',
+				},
+			},
+		] );
+		expect(
+			window.sessionStorage.getItem( 'fluximporter.oauth.test-state-2' )
+		).toBeNull();
+		expect( window.location.search ).toBe(
+			'?page=flux-importer&tab=sources'
+		);
+	} );
+
+	it( "the Sources tab ignores a state it didn't start", async () => {
+		window.history.replaceState(
+			null,
+			'',
+			'/wp-admin/admin.php?page=flux-importer&tab=sources&oauth=complete&state=someone-elses'
+		);
+		withOAuth( [ SIGN_IN ] );
+
+		render( <SourcesTab list={ ready( [] ) } /> );
+		await section().catch( () => {} );
+		await screen.findByRole( 'region', { name: 'Credentials' } );
+
+		const posted = apiFetch.mock.calls.filter(
+			( [ request ] ) => 'GET' !== ( request.method ?? 'GET' )
+		);
+		expect( posted ).toEqual( [] );
+		expect( window.location.search ).toBe(
+			'?page=flux-importer&tab=sources'
+		);
+	} );
+
+	it( 'shows a failed callback in fixed words, never the provider text', async () => {
+		window.history.replaceState(
+			null,
+			'',
+			'/wp-admin/admin.php?page=flux-importer&tab=sources&oauth=denied'
+		);
+		withOAuth( [ SIGN_IN ] );
+
+		render( <SourcesTab list={ ready( [] ) } /> );
+
+		expect(
+			await screen.findByText(
+				'The sign-in was refused at the provider.'
+			)
+		).toBeInTheDocument();
+	} );
+
+	it( 'adds a Google sign-in with its client ID and secret, and shows the redirect URL', async () => {
+		const writes = withOAuth( [] );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		await within( region ).findByText( 'No credentials yet' );
+		fireEvent.click(
+			within( region ).getByRole( 'button', { name: 'Add a credential' } )
+		);
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Add a credential',
+		} );
+		fireEvent.change( within( dialog ).getByLabelText( /^Name/ ), {
+			target: { value: 'sheets' },
+		} );
+		fireEvent.click( within( dialog ).getByLabelText( 'OAuth sign-in' ) );
+		fireEvent.change( within( dialog ).getByLabelText( 'Provider' ), {
+			target: { value: 'google' },
+		} );
+		expect( within( dialog ).getByText( OAUTH.redirectUri ) ).toBeVisible();
+		const save = within( dialog ).getByRole( 'button', {
+			name: 'Save credential',
+		} );
+		fireEvent.change(
+			within( dialog ).getByLabelText( 'Client ID (required)' ),
+			{ target: { value: 'test-google-client-not-real' } }
+		);
+		expect( save ).toBeDisabled();
+		fireEvent.change( within( dialog ).getByLabelText( 'Client secret' ), {
+			target: { value: 'test-google-secret-not-real' },
+		} );
+		fireEvent.click( save );
+
+		await waitFor( () => expect( writes ).toHaveLength( 1 ) );
+		expect( writes[ 0 ] ).toEqual( {
+			key: 'PUT credentials/sheets',
+			data: {
+				kind: 'oauth2-code',
+				fields: {
+					profile: 'google',
+					clientId: 'test-google-client-not-real',
+				},
+				clientSecret: 'test-google-secret-not-real',
+			},
+		} );
+	} );
+
+	it( 'offers no OAuth kind without Flux Importer Pro', async () => {
+		answer();
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await section();
+		fireEvent.click(
+			within( region ).getByRole( 'button', { name: 'Add a credential' } )
+		);
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Add a credential',
+		} );
+		expect(
+			within( dialog ).queryByLabelText( 'OAuth sign-in' )
+		).not.toBeInTheDocument();
+	} );
+} );

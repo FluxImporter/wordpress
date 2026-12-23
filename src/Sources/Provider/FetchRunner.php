@@ -13,6 +13,9 @@ use FluxImporter\Importer\StepBudget;
 use FluxImporter\Media\AttachmentRefresher;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
+use FluxImporter\Security\OAuthProtocols;
+use FluxImporter\Security\OAuthTokenSource;
+use FluxImporter\Security\OAuthTokenStore;
 use FluxImporter\Sources\StagedFiles;
 use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
@@ -42,6 +45,11 @@ use Throwable;
  * pin it refuses is dropped without failing the fetch. A result that doesn't check out (`PROVIDER_BAD_RESULT`) pins
  * nothing. The row's `pinnedKeys` lists the keys pinned this way, which a schedule's source pin leaves out
  * (`Scheduler::sourcePin`); the admin's Forget clears one through `PATCH sources/{id}`.
+ *
+ * **OAuth credentials** (connectors.md §10.5, Wave 5). A credential that is `oauth2-client` or `oauth2-code` reaches
+ * the provider as a token source (`FetchStepInput::tokens()`), never as a secret. A step whose token source finds
+ * another request refreshing the credential yields instead of sleeping: the step ends with `retryAt` 2 s later, its
+ * cursor and part file kept, and `run()` waits until then.
  */
 final class FetchRunner
 {
@@ -68,10 +76,15 @@ final class FetchRunner
     /** @var Closure(): int */
     private readonly Closure $maxBytes;
 
+    /** @var Closure(float): void */
+    private readonly Closure $sleep;
+
     /**
-     * @param Closure(): float|null $now         The clock, in seconds.
-     * @param Closure(): float|null $stepSeconds One step's length; `defaultStepSeconds()` by default.
-     * @param Closure(): int|null   $maxBytes    The size limit; `wp_max_upload_size()` by default.
+     * @param Closure(): float|null     $now         The clock, in seconds.
+     * @param Closure(): float|null     $stepSeconds One step's length; `defaultStepSeconds()` by default.
+     * @param Closure(): int|null       $maxBytes    The size limit; `wp_max_upload_size()` by default.
+     * @param OAuthTokenStore|null      $oauth       The OAuth tokens; none, and OAuth credentials can't be used.
+     * @param Closure(float): void|null $sleep       How `run()` waits for a step's `retryAt`.
      */
     public function __construct(
         private readonly SourceRepository $sources,
@@ -80,11 +93,16 @@ final class FetchRunner
         private readonly StagedFiles $staged,
         ?Closure $now = null,
         ?Closure $stepSeconds = null,
-        ?Closure $maxBytes = null
+        ?Closure $maxBytes = null,
+        private readonly ?OAuthTokenStore $oauth = null,
+        ?Closure $sleep = null
     ) {
         $this->now = $now ?? static fn (): float => microtime(true);
         $this->stepSeconds = $stepSeconds ?? static fn (): float => self::defaultStepSeconds();
         $this->maxBytes = $maxBytes ?? static fn (): int => (int) wp_max_upload_size();
+        $this->sleep = $sleep ?? static function (float $seconds): void {
+            usleep((int) round($seconds * 1_000_000));
+        };
     }
 
     /**
@@ -212,6 +230,9 @@ final class FetchRunner
             if (! $outcome->done && null !== $progress) {
                 $progress($outcome);
             }
+            if (null !== $outcome->retryAt && $outcome->retryAt > $this->clock()) {
+                ($this->sleep)($outcome->retryAt - $this->clock());
+            }
         } while (! $outcome->done);
 
         return $outcome;
@@ -271,7 +292,7 @@ final class FetchRunner
                 409,
             );
         }
-        [$config, $secrets] = $this->inputs($row, $provider);
+        [$config, $secrets, $tokens] = $this->inputs($row, $provider);
         if (UrlProvider::KIND === $kind && is_array($state['paged'] ?? null)) {
             $config['paged'] = $state['paged'];
         }
@@ -303,10 +324,14 @@ final class FetchRunner
             $limits,
             $this->now,
             null === $previous ? null : $this->staged->path($previous->stagedId),
+            $tokens,
         );
         try {
             $result = $provider->fetchStep($input);
         } catch (ProviderError $e) {
+            if (null !== $e->retryAt) {
+                return $this->waiting($row, $state, $partPath, $e->retryAt);
+            }
             throw $e->httpStatus >= 400 && $e->httpStatus <= 599
                 ? $e
                 : new ProviderError($e->errorCode, $e->getMessage(), 503, $e->responseStatus, $e->remote, $e->pin);
@@ -358,6 +383,26 @@ final class FetchRunner
     }
 
     /**
+     * Ends a step that waited on another request's OAuth refresh (connectors.md §10.5): the fetch stays where it was,
+     * its lease given up, and the next step goes on at `$retryAt`.
+     *
+     * @param  array<string, mixed> $row
+     * @param  array<string, mixed> $state
+     * @throws ProviderError CONFLICT.
+     */
+    private function waiting(array $row, array $state, string $partPath, float $retryAt): FetchOutcome
+    {
+        $used = max(0.0, $this->clock() - (float) $state['stepStartedAt']);
+        $state['usedSeconds'] = (float) $state['usedSeconds'] + $used;
+        unset($state['stepStartedAt'], $state['lockUntil']);
+        $this->save($row, ['fetchState' => $state]);
+        clearstatcache(true, $partPath);
+        $bytes = is_file($partPath) ? (int) filesize($partPath) : 0;
+
+        return new FetchOutcome(false, (int) $state['step'], $bytes, null, null, $retryAt);
+    }
+
+    /**
      * The refresher of a job that reads the source (template-format.md §12.2, Wave 3): its provider, config and
      * secrets, read now, when the provider refreshes attachments (`RefreshesAttachments`). A source that is gone, a
      * kind no longer registered, or a credential that can't be read refreshes nothing, so the import falls back to the
@@ -380,11 +425,12 @@ final class FetchRunner
     }
 
     /**
-     * The provider's config and secrets: for a URL source, its URL and its header credential; for another kind, its
-     * config and each credential `config.credentials` names (`plugin/sources.ts:527-546`, `:718-722`).
+     * The provider's config, secrets and token sources: for a URL source, its URL and its header or OAuth credential;
+     * for another kind, its config and each credential `config.credentials` names (`plugin/sources.ts:527-546`,
+     * `:718-722`), an OAuth credential as a token source.
      *
      * @param  array<string, mixed> $row
-     * @return array{array<string, mixed>, array<string, string>}
+     * @return array{array<string, mixed>, array<string, string>, array<string, TokenSource>}
      * @throws ProviderError CREDENTIAL_MISSING, CREDENTIALS_UNAVAILABLE.
      */
     private function inputs(array $row, SourceProviderInterface $provider): array
@@ -393,6 +439,9 @@ final class FetchRunner
             // The source's id names it in a message that tells how to fetch it with WP-CLI.
             $config = ['url' => (string) $row['url'], 'sourceId' => (string) $row['id']];
             $secrets = [];
+            if (is_string($row['credential']) && $this->isOAuth($row['credential'])) {
+                return [$config, $secrets, ['credential' => $this->tokenSource($row['credential'])]];
+            }
             if (is_string($row['credential'])) {
                 $credential = $this->credential($row['credential']);
                 if (CredentialStore::HEADER !== $credential['kind']) {
@@ -404,15 +453,40 @@ final class FetchRunner
                 $config['credentialHeader'] = (string) ($credential['header'] ?? '');
                 $secrets['credential'] = $credential['value'];
             }
-            return [$config, $secrets];
+            return [$config, $secrets, []];
         }
         $config = is_array($row['config']) ? $row['config'] : [];
         $secrets = [];
+        $tokens = [];
         foreach (is_array($config['credentials'] ?? null) ? $config['credentials'] : [] as $secret => $name) {
+            if ($this->isOAuth((string) $name)) {
+                $tokens[(string) $secret] = $this->tokenSource((string) $name);
+                continue;
+            }
             $secrets[(string) $secret] = $this->credential((string) $name)['value'];
         }
 
-        return [$config, $secrets];
+        return [$config, $secrets, $tokens];
+    }
+
+    private function isOAuth(string $name): bool
+    {
+        $info = $this->credentials->info($name);
+
+        return null !== $info && in_array($info['kind'], CredentialStore::OAUTH_KINDS, true);
+    }
+
+    /**
+     * @throws ProviderError PRO_REQUIRED without a protocol, before any request.
+     */
+    private function tokenSource(string $name): TokenSource
+    {
+        $protocol = OAuthProtocols::get();
+        if (null === $protocol || null === $this->oauth) {
+            throw ProviderError::proRequired();
+        }
+
+        return new OAuthTokenSource($name, $this->credentials, $this->oauth, $protocol, $this->now);
     }
 
     /**

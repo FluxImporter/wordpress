@@ -20,15 +20,18 @@ use Closure;
  * - `now`: the clock, in seconds.
  * - `previousFile()`: the absolute path of `previous`'s staged file, or null (connectors.md §4.2). Providers only read
  *   it: Notion reuses the content of unchanged pages from it.
+ * - `tokens()`: a token source for each credential that is an OAuth credential (connectors.md §10.5), by the same
+ *   secret name `secrets` would use (the URL source: `credential`). Such a credential has no entry in `secrets`.
  */
 final class FetchStepInput
 {
     /**
-     * @param array<string, mixed>      $config
-     * @param array<string, string>     $secrets
-     * @param array<string, mixed>|null $cursor
-     * @param Closure(): float          $now
-     * @param string|null               $previousPath `previous`'s staged file, when it has one.
+     * @param array<string, mixed>       $config
+     * @param array<string, string>      $secrets
+     * @param array<string, mixed>|null  $cursor
+     * @param Closure(): float           $now
+     * @param string|null                $previousPath `previous`'s staged file, when it has one.
+     * @param array<string, TokenSource> $tokens       The OAuth credentials' token sources.
      */
     public function __construct(
         public readonly array $config,
@@ -39,8 +42,17 @@ final class FetchStepInput
         public readonly string $partPath,
         public readonly FetchLimits $limits,
         public readonly Closure $now,
-        private readonly ?string $previousPath = null
+        private readonly ?string $previousPath = null,
+        private readonly array $tokens = []
     ) {
+    }
+
+    /**
+     * @return array<string, TokenSource>
+     */
+    public function tokens(): array
+    {
+        return $this->tokens;
     }
 
     /**

@@ -13,7 +13,13 @@ import { When } from '../../ui/When.jsx';
 import { PRICING_URL } from '../links.js';
 import { TabContent, TabSummary } from '../TabContent.jsx';
 import { fetchSource } from '../../wizard/api.js';
-import { listCredentials, listKindsAndSetups } from './api.js';
+import {
+	completeOAuth,
+	listCredentials,
+	listKindsAndSetups,
+	OAUTH_SESSION_PREFIX,
+} from './api.js';
+import { resultWords } from './oauth.js';
 import { Credentials } from './Credentials.jsx';
 import {
 	credentialsOf,
@@ -109,8 +115,9 @@ function useCredentials() {
 	useEffect( () => {
 		let live = true;
 		listCredentials().then(
-			( { items } ) =>
-				live && setState( { status: 'ready', items, error: null } ),
+			( { items, oauth } ) =>
+				live &&
+				setState( { status: 'ready', items, oauth, error: null } ),
 			( error ) =>
 				live &&
 				setState( ( was ) => ( {
@@ -129,6 +136,105 @@ function useCredentials() {
 		setAsked( ( n ) => n + 1 );
 	};
 	return { ...state, retry, refresh: () => setAsked( ( n ) => n + 1 ) };
+}
+
+/**
+ * Takes the `oauth` and `state` parameters off the page's address, so a reload doesn't act on
+ * them again.
+ */
+function stripOAuthQuery() {
+	const url = new URL( window.location.href );
+	url.searchParams.delete( 'oauth' );
+	url.searchParams.delete( 'state' );
+	window.history.replaceState(
+		window.history.state,
+		'',
+		url.pathname + url.search + url.hash
+	);
+}
+
+/**
+ * The sign-in this tab started for `state`, from its `sessionStorage`, or null.
+ *
+ * @param {string} state The state on the address.
+ * @return {Object|null} `{state, tabSecret, credential}`.
+ */
+function startedHere( state ) {
+	if ( '' === state ) {
+		return null;
+	}
+	let kept = null;
+	try {
+		kept = JSON.parse(
+			window.sessionStorage.getItem( OAUTH_SESSION_PREFIX + state ) ??
+				'null'
+		);
+	} catch {
+		return null;
+	}
+	return kept?.state === state && 'string' === typeof kept.tabSecret
+		? kept
+		: null;
+}
+
+/**
+ * The return from a provider's sign-in (`connectors.md` §10.3 step 3): the callback sends the
+ * browser to the Sources tab with `oauth=<result>`, and `state` with `complete`. Only a tab that
+ * started the sign-in has its state in `sessionStorage`, and only that tab posts completion; a
+ * link opened anywhere else completes nothing. The query is stripped either way.
+ *
+ * @param {Function} say     Shows `{text, error}`.
+ * @param {Function} changed Called once a sign-in completed, to read the credentials again.
+ */
+function useOAuthReturn( say, changed ) {
+	useEffect( () => {
+		const params = new URLSearchParams( window.location.search );
+		const result = params.get( 'oauth' );
+		if ( null === result ) {
+			return;
+		}
+		stripOAuthQuery();
+		if ( 'complete' !== result ) {
+			const words = resultWords( result );
+			if ( null !== words ) {
+				say( { error: true, text: words } );
+			}
+			return;
+		}
+		const state = params.get( 'state' ) ?? '';
+		const kept = startedHere( state );
+		if ( null === kept ) {
+			return;
+		}
+		window.sessionStorage.removeItem( OAUTH_SESSION_PREFIX + state );
+		completeOAuth( state, kept.tabSecret ).then(
+			( answer ) => {
+				const words =
+					resultWords( answer?.result, answer?.message ) ??
+					resultWords( 'error' );
+				say( {
+					error: 'connected' !== answer?.result,
+					text:
+						'connected' === answer?.result && kept.credential
+							? sprintf(
+									/* translators: 1: a credential's name, 2: what that means. */
+									__( '%1$s: %2$s', 'flux-importer' ),
+									kept.credential,
+									words
+							  )
+							: words,
+				} );
+				changed();
+			},
+			( e ) =>
+				say( {
+					error: true,
+					text: resultWords( 'error', e?.message ?? '' ),
+				} )
+		);
+		// Once, when the tab opens.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [] );
 }
 
 /**
@@ -333,6 +439,7 @@ export function SourcesTab( { list, schedules } ) {
 	const [ dialog, setDialog ] = useState( null );
 	const [ said, setSaid ] = useState( null );
 	const [ fetching, setFetching ] = useState( null );
+	useOAuthReturn( setSaid, () => credentials.refresh() );
 	// Fetch now stops stepping once the tab is gone, as the wizard's Saved tab does.
 	const live = useRef( true );
 	useEffect(

@@ -7,6 +7,10 @@ namespace FluxImporter\Api\Endpoints;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
+use FluxImporter\Security\OAuthProtocols;
+use FluxImporter\Security\OAuthStart;
+use FluxImporter\Security\UrlGuard;
+use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use WP_Error;
 use WP_REST_Request;
@@ -20,6 +24,11 @@ use WP_REST_Response;
  * Deleting a credential a source still uses is refused with `credential_in_use` (409) naming those sources, unless
  * the request sets `force`: the Sources tab names them first and then sends `force`, as EmDash's dialog warns before
  * its delete. Their fetches fail with CREDENTIAL_MISSING until the credential is set again.
+ *
+ * OAuth (connectors.md §10.2, Wave 5): `{kind: "oauth2-client" | "oauth2-code", fields, clientSecret?}` saves an OAuth
+ * credential while a protocol is registered (else `PRO_REQUIRED`); a blank `clientSecret` keeps the stored one. The
+ * token URL goes through the URL guard when saved. The list then adds `oauth: {profiles, redirectUri}`, which the
+ * Credentials dialog reads to offer the two kinds.
  */
 final class CredentialsEndpoint extends BaseEndpoint
 {
@@ -27,7 +36,8 @@ final class CredentialsEndpoint extends BaseEndpoint
 
     public function __construct(
         private readonly CredentialStore $credentials,
-        private readonly SourceRepository $sources
+        private readonly SourceRepository $sources,
+        private readonly ?UrlGuard $guard = null
     ) {
     }
 
@@ -47,11 +57,18 @@ final class CredentialsEndpoint extends BaseEndpoint
             $this->credentials->list(),
         );
 
-        return new WP_REST_Response(['items' => $items, 'hasMore' => false, 'total' => count($items)]);
+        $out = ['items' => $items, 'hasMore' => false, 'total' => count($items)];
+        $protocol = OAuthProtocols::get();
+        if (null !== $protocol) {
+            $out['oauth'] = ['profiles' => $protocol->profiles(), 'redirectUri' => OAuthStart::redirectUri()];
+        }
+
+        return new WP_REST_Response($out);
     }
 
     /**
-     * Adds or replaces a credential: `{header, value}` (a header credential) or `{kind: "secret", value}`.
+     * Adds or replaces a credential: `{header, value}` (a header credential), `{kind: "secret", value}`, or an OAuth
+     * credential (see the class).
      */
     public function set(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
@@ -67,6 +84,9 @@ final class CredentialsEndpoint extends BaseEndpoint
         $body = is_array($body) ? $body : [];
         $name = $this->routeParam($request, 'name');
         $kind = $body['kind'] ?? CredentialStore::HEADER;
+        if (in_array($kind, CredentialStore::OAUTH_KINDS, true)) {
+            return $this->setOAuth($name, (string) $kind, $body);
+        }
         $value = $body['value'] ?? null;
         $header = $body['header'] ?? null;
         if (! is_string($kind) || ! is_string($value) || (null !== $header && ! is_string($header))) {
@@ -99,9 +119,75 @@ final class CredentialsEndpoint extends BaseEndpoint
                 implode(', ', $users),
             ), 409, ['sources' => $users]);
         }
-        $this->credentials->delete($name);
+        try {
+            $this->credentials->delete($name);
+        } catch (CredentialError $e) {
+            return $this->error($e->errorCode, $e->getMessage(), $e->status);
+        }
 
         return new WP_REST_Response(['deleted' => true]);
+    }
+
+    /**
+     * @param string               $name The credential's name.
+     * @param string               $kind `oauth2-client` or `oauth2-code`.
+     * @param array<string, mixed> $body The request's body.
+     */
+    private function setOAuth(string $name, string $kind, array $body): WP_REST_Response|WP_Error
+    {
+        $protocol = OAuthProtocols::get();
+        if (null === $protocol) {
+            $e = ProviderError::proRequired();
+            return $this->error($e->errorCode, $e->getMessage(), $e->httpStatus);
+        }
+        $fields = $body['fields'] ?? null;
+        $secret = $body['clientSecret'] ?? null;
+        if (! is_array($fields) || (null !== $secret && ! is_string($secret))) {
+            return $this->error(
+                'invalid_credential',
+                'An OAuth credential is {kind, fields, clientSecret?}',
+                400,
+            );
+        }
+        $profile = is_string($fields['profile'] ?? null) ? $fields['profile'] : 'generic';
+        if (! in_array($profile, $protocol->profiles()[$kind] ?? [], true)) {
+            return $this->error('invalid_credential', sprintf(
+                'Flux Importer Pro offers no %s profile for %s',
+                $profile,
+                $kind,
+            ), 400);
+        }
+        try {
+            foreach (['tokenUrl', 'authorizeUrl'] as $key) {
+                if (is_string($fields[$key] ?? null) && '' !== trim($fields[$key])) {
+                    $fields[$key] = $this->checkedUrl(trim($fields[$key]), 'tokenUrl' === $key);
+                }
+            }
+            $this->credentials->setOAuth($name, $kind, $fields, '' === $secret ? null : $secret);
+        } catch (ProviderError $e) {
+            return $this->error('BAD_CONFIG', $e->getMessage(), 400);
+        } catch (CredentialError $e) {
+            return $this->error($e->errorCode, $e->getMessage(), $e->status);
+        }
+
+        return new WP_REST_Response(['name' => $name] + (array) $this->credentials->info($name));
+    }
+
+    /**
+     * An OAuth URL as stored: `https` (`http` on a development site), and for the token URL, which the site fetches,
+     * the URL guard's check (connectors.md §10.2). The authorisation URL only opens in the browser.
+     *
+     * @throws ProviderError URL_BLOCKED.
+     */
+    private function checkedUrl(string $url, bool $fetched): string
+    {
+        $guard = $this->guard ?? UrlGuard::forSite();
+        $parsed = UrlGuard::parse($url);
+        if ('https' !== $parsed['scheme'] && ! $guard->allowsPrivateNetwork()) {
+            throw ProviderError::blocked('OAuth URLs must be https');
+        }
+
+        return $fetched ? $guard->checkWithoutDns($url) : $parsed['url'];
     }
 
     /**

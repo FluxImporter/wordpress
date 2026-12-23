@@ -6,7 +6,8 @@ namespace FluxImporter\Sources\Provider;
 
 /**
  * What one fetch step did. While `done` is false, `bytes` is how much of the body is on disk so far; once done,
- * `changed` says whether new content was staged and `fetch` is the source's new `lastFetch`.
+ * `changed` says whether new content was staged and `fetch` is the source's new `lastFetch`. `retryAt` (seconds): the
+ * step waited on another request's OAuth refresh and yielded; the next step goes on no sooner (connectors.md §10.5).
  */
 final class FetchOutcome
 {
@@ -15,7 +16,8 @@ final class FetchOutcome
         public readonly int $step,
         public readonly int $bytes,
         public readonly ?bool $changed = null,
-        public readonly ?LastFetch $fetch = null
+        public readonly ?LastFetch $fetch = null,
+        public readonly ?float $retryAt = null
     ) {
     }
 
@@ -29,7 +31,11 @@ final class FetchOutcome
     public function toArray(): array
     {
         if (! $this->done || null === $this->fetch) {
-            return ['done' => false, 'step' => $this->step, 'bytes' => $this->bytes];
+            $out = ['done' => false, 'step' => $this->step, 'bytes' => $this->bytes];
+            if (null !== $this->retryAt) {
+                $out['retryAt'] = $this->retryAt;
+            }
+            return $out;
         }
 
         $out = [

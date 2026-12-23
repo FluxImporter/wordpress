@@ -3,6 +3,7 @@ import {
 	Modal,
 	Notice,
 	RadioControl,
+	SelectControl,
 	TextareaControl,
 	TextControl,
 } from '@wordpress/components';
@@ -10,8 +11,21 @@ import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../../ui/format.js';
 import { LoadFailed, LoadingRows } from '../../ui/states.jsx';
-import { deleteCredential, setCredential } from './api.js';
+import {
+	connectOAuth,
+	deleteCredential,
+	disconnectOAuth,
+	setCredential,
+} from './api.js';
 import { credentialsOf } from './display.js';
+import {
+	isOAuth,
+	needsSecret,
+	oauthFields,
+	oauthUse,
+	profileLabel,
+	SHOP,
+} from './oauth.js';
 
 /** A credential's name (`CredentialStore::NAME`, EmDash `CREDENTIAL_NAME`). */
 export const CREDENTIAL_NAME = /^[a-z0-9-]{1,64}$/;
@@ -39,6 +53,69 @@ export const usedBy = ( sources, name ) =>
 		.map( ( s ) => s.name );
 
 /**
+ * How a credential is used, for its row: a header's name, Secret, or how an OAuth credential
+ * signs in.
+ *
+ * @param {Object} c The credential.
+ * @return {string} The words.
+ */
+function credentialUse( c ) {
+	if ( isOAuth( c ) ) {
+		return oauthUse( c );
+	}
+	if ( 'secret' === c.kind ) {
+		return __( 'Secret, for connectors such as SFTP', 'flux-importer' );
+	}
+	return sprintf(
+		/* translators: %s: an HTTP header name, such as Authorization. */
+		__( 'Sent in the %s header', 'flux-importer' ),
+		c.header ?? ''
+	);
+}
+
+/**
+ * Replace's name for a credential: Edit for an OAuth credential, whose fields can change.
+ *
+ * @param {Object} c The credential.
+ * @return {string} The label.
+ */
+function editLabel( c ) {
+	if ( isOAuth( c ) ) {
+		return sprintf(
+			/* translators: %s: a credential's name. */
+			__( 'Edit the credential %s', 'flux-importer' ),
+			c.name
+		);
+	}
+	return sprintf(
+		/* translators: %s: a credential's name. */
+		__( 'Replace the credential %s', 'flux-importer' ),
+		c.name
+	);
+}
+
+/**
+ * Connect's accessible name: Reconnect once a sign-in was made.
+ *
+ * @param {Object} c The credential.
+ * @return {string} The label.
+ */
+function connectLabel( c ) {
+	if ( c.connected || c.needsReconnect ) {
+		return sprintf(
+			/* translators: %s: a credential's name. */
+			__( 'Reconnect %s', 'flux-importer' ),
+			c.name
+		);
+	}
+	return sprintf(
+		/* translators: %s: a credential's name. */
+		__( 'Connect %s', 'flux-importer' ),
+		c.name
+	);
+}
+
+/**
  * Why a credential request failed, in words: the server's message, else a general one.
  *
  * @param {Object} error apiFetch's error.
@@ -48,28 +125,108 @@ const failure = ( error ) =>
 	error?.message || __( 'The request failed.', 'flux-importer' );
 
 /**
+ * The redirect URL to register with a provider, with a Copy button (`connectors.md` §10.3).
+ *
+ * @param {Object} props
+ * @param {string} props.uri The site's redirect URL.
+ * @return {JSX.Element} The field.
+ */
+function RedirectUrl( { uri } ) {
+	const [ copied, setCopied ] = useState( false );
+	return (
+		<div className="flux-imports-field">
+			<p className="flux-imports-field__label">
+				{ __( 'Redirect URL', 'flux-importer' ) }
+			</p>
+			<p className="flux-imports-field__row">
+				<code className="flux-imports-field__pin">{ uri }</code>
+				<Button
+					variant="secondary"
+					size="small"
+					onClick={ () => {
+						window.navigator.clipboard?.writeText( uri ).then(
+							() => setCopied( true ),
+							() => {}
+						);
+					} }
+				>
+					{ copied
+						? __( 'Copied', 'flux-importer' )
+						: __( 'Copy', 'flux-importer' ) }
+				</Button>
+			</p>
+			<p className="description flux-imports-field__help">
+				{ __(
+					"Register this address with the provider as the app's redirect URL.",
+					'flux-importer'
+				) }
+			</p>
+		</div>
+	);
+}
+
+/**
+ * Whether an OAuth credential's fields can be saved: the required ones filled, a Shopify shop's
+ * domain well formed, and the client secret typed when it is needed and none is saved.
+ *
+ * @param {Object}  opts
+ * @param {string}  opts.kind      The kind.
+ * @param {string}  opts.profile   The profile.
+ * @param {Object}  opts.fields    The fields typed.
+ * @param {string}  opts.value     The client secret typed.
+ * @param {boolean} opts.hasSecret Whether one is saved.
+ * @return {boolean} Whether they are ready.
+ */
+function oauthReady( { kind, profile, fields, value, hasSecret } ) {
+	const filled = oauthFields( kind, profile ).every(
+		( f ) => ! f.required || '' !== ( fields[ f.name ] ?? '' ).trim()
+	);
+	const shopOk =
+		'shopify' !== profile ||
+		SHOP.test( ( fields.shop ?? '' ).trim().toLowerCase() );
+	const secretOk =
+		! needsSecret( kind, profile ) || hasSecret || '' !== value;
+	return filled && shopOk && secretOk;
+}
+
+/**
  * Adds a credential, or replaces one (EmDash `CredentialDialog` and `CredentialForm`). Replacing,
  * the name and kind are fixed and the value is focused; the header may change. A value is typed
  * into a password input (a textarea for a secret), sent once and cleared whatever the answer, and
  * never read back: no route returns it.
  *
+ * With Flux Importer Pro's OAuth protocol registered (`oauth`), the dialog also offers the two
+ * OAuth kinds: a profile the protocol offers, its fields (a shop for Shopify), the client secret
+ * (blank keeps the saved one), and for a sign-in the redirect URL to register.
+ *
  * @param {Object}   props
- * @param {Object}   props.editing `{name, header, secret, replacing}`.
+ * @param {Object}   props.editing `{name, kind, header, fields, hasSecret, replacing}`.
  * @param {string[]} props.taken   The names already saved.
+ * @param {Object}   [props.oauth] `{profiles, redirectUri}`, when OAuth can be used.
  * @param {Function} props.onClose Closes the dialog.
  * @param {Function} props.onSaved Called with the saved name.
  * @return {JSX.Element} The dialog.
  */
-function CredentialDialog( { editing, taken, onClose, onSaved } ) {
+function CredentialDialog( { editing, taken, oauth, onClose, onSaved } ) {
 	const { replacing } = editing;
 	const [ name, setName ] = useState( editing.name );
+	const [ kind, setKind ] = useState( editing.kind );
 	const [ header, setHeader ] = useState( editing.header );
-	const [ secret, setSecret ] = useState( editing.secret );
+	const [ profile, setProfile ] = useState(
+		editing.fields?.profile ?? 'generic'
+	);
+	const [ fields, setFields ] = useState( editing.fields ?? {} );
+	const [ clientAuth, setClientAuth ] = useState(
+		editing.fields?.clientAuth ?? 'basic'
+	);
 	const [ value, setValue ] = useState( '' );
 	const [ busy, setBusy ] = useState( false );
 	const [ error, setError ] = useState( null );
 	const sending = useRef( false );
 	const valueRef = useRef( null );
+	const secret = 'secret' === kind;
+	const oauthKind = isOAuth( { kind } );
+	const hasSecret = replacing && true === editing.hasSecret;
 
 	// Replacing, the name and header are known: the value is what to type.
 	useEffect( () => {
@@ -78,12 +235,43 @@ function CredentialDialog( { editing, taken, onClose, onSaved } ) {
 		}
 	}, [ replacing ] );
 
+	const profiles = oauthKind ? oauth?.profiles?.[ kind ] ?? [] : [];
+	const asked = oauthKind ? oauthFields( kind, profile ) : [];
+	// A generic credential chooses how the client authenticates; a sign-in only with a secret.
+	const choosesAuth =
+		oauthKind &&
+		'generic' === profile &&
+		( 'oauth2-client' === kind || hasSecret || '' !== value );
+
 	const clash = ! replacing && taken.includes( name );
-	const ready =
-		CREDENTIAL_NAME.test( name ) &&
-		! clash &&
-		( secret || HEADER_NAME.test( header ) ) &&
-		'' !== value;
+	let kindReady = ( secret || HEADER_NAME.test( header ) ) && '' !== value;
+	if ( oauthKind ) {
+		kindReady =
+			profiles.includes( profile ) &&
+			oauthReady( { kind, profile, fields, value, hasSecret } );
+	}
+	const ready = CREDENTIAL_NAME.test( name ) && ! clash && kindReady;
+
+	const body = () => {
+		if ( ! oauthKind ) {
+			return secret ? { kind: 'secret', value } : { header, value };
+		}
+		const sent = { profile };
+		for ( const f of asked ) {
+			const text = ( fields[ f.name ] ?? '' ).trim();
+			if ( '' !== text ) {
+				sent[ f.name ] = 'shop' === f.name ? text.toLowerCase() : text;
+			}
+		}
+		if ( choosesAuth ) {
+			sent.clientAuth = clientAuth;
+		}
+		return {
+			kind,
+			fields: sent,
+			...( '' === value ? {} : { clientSecret: value } ),
+		};
+	};
 
 	const save = async ( event ) => {
 		event.preventDefault();
@@ -95,10 +283,7 @@ function CredentialDialog( { editing, taken, onClose, onSaved } ) {
 		setError( null );
 		let saved = false;
 		try {
-			await setCredential(
-				name,
-				secret ? { kind: 'secret', value } : { header, value }
-			);
+			await setCredential( name, body() );
 			saved = true;
 		} catch ( e ) {
 			setError( failure( e ) );
@@ -124,17 +309,178 @@ function CredentialDialog( { editing, taken, onClose, onSaved } ) {
 		);
 	}
 
+	const kinds = [
+		{
+			value: 'header',
+			label: __( 'Sent as a header', 'flux-importer' ),
+		},
+		{
+			value: 'secret',
+			label: __( 'Secret', 'flux-importer' ),
+		},
+	];
+	if ( oauth ) {
+		kinds.push(
+			{
+				value: 'oauth2-client',
+				label: __( 'OAuth client credentials', 'flux-importer' ),
+			},
+			{
+				value: 'oauth2-code',
+				label: __( 'OAuth sign-in', 'flux-importer' ),
+			}
+		);
+	}
+
+	let title = __( 'Add a credential', 'flux-importer' );
+	if ( replacing ) {
+		title = editLabel( editing );
+	}
+
+	let valueFields;
+	if ( oauthKind ) {
+		let secretHelp = __(
+			'Stored on the site and never shown again.',
+			'flux-importer'
+		);
+		if ( hasSecret ) {
+			secretHelp = __(
+				'Leave blank to keep the saved one.',
+				'flux-importer'
+			);
+		} else if ( ! needsSecret( kind, profile ) ) {
+			secretHelp = __(
+				'Leave blank for a public client that signs in with PKCE alone.',
+				'flux-importer'
+			);
+		}
+		valueFields = (
+			<>
+				<SelectControl
+					__nextHasNoMarginBottom
+					label={ __( 'Provider', 'flux-importer' ) }
+					value={ profile }
+					disabled={ replacing }
+					options={ profiles.map( ( p ) => ( {
+						value: p,
+						label: profileLabel( p ),
+					} ) ) }
+					onChange={ setProfile }
+				/>
+				{ asked.map( ( f ) => (
+					<TextControl
+						key={ f.name }
+						__nextHasNoMarginBottom
+						label={
+							f.required
+								? sprintf(
+										/* translators: %s: a field's label. */
+										__( '%s (required)', 'flux-importer' ),
+										f.label
+								  )
+								: f.label
+						}
+						help={ f.help }
+						autoComplete="off"
+						spellCheck={ false }
+						value={ fields[ f.name ] ?? '' }
+						onChange={ ( v ) =>
+							setFields( { ...fields, [ f.name ]: v } )
+						}
+					/>
+				) ) }
+				<TextControl
+					__nextHasNoMarginBottom
+					ref={ valueRef }
+					label={ __( 'Client secret', 'flux-importer' ) }
+					help={ secretHelp }
+					type="password"
+					autoComplete="new-password"
+					spellCheck={ false }
+					value={ value }
+					onChange={ setValue }
+				/>
+				{ choosesAuth ? (
+					<SelectControl
+						__nextHasNoMarginBottom
+						label={ __( 'Client authentication', 'flux-importer' ) }
+						value={ clientAuth }
+						options={ [
+							{
+								value: 'basic',
+								label: __( 'HTTP Basic', 'flux-importer' ),
+							},
+							{
+								value: 'post',
+								label: __(
+									'In the request body',
+									'flux-importer'
+								),
+							},
+						] }
+						onChange={ setClientAuth }
+					/>
+				) : null }
+				{ 'oauth2-code' === kind && oauth?.redirectUri ? (
+					<RedirectUrl uri={ oauth.redirectUri } />
+				) : null }
+			</>
+		);
+	} else if ( secret ) {
+		valueFields = (
+			<TextareaControl
+				__nextHasNoMarginBottom
+				ref={ valueRef }
+				label={ __( 'Value', 'flux-importer' ) }
+				help={ __(
+					'Multi-line text, such as a private key. Stored on the site and never shown again.',
+					'flux-importer'
+				) }
+				rows={ 6 }
+				className="flux-imports-field__mono"
+				autoComplete="off"
+				spellCheck={ false }
+				value={ value }
+				onChange={ setValue }
+			/>
+		);
+	} else {
+		valueFields = (
+			<>
+				<TextControl
+					__nextHasNoMarginBottom
+					label={ __( 'Header', 'flux-importer' ) }
+					help={ __(
+						'The header the value is sent in, such as Authorization.',
+						'flux-importer'
+					) }
+					maxLength={ 100 }
+					autoComplete="off"
+					spellCheck={ false }
+					value={ header }
+					onChange={ setHeader }
+				/>
+				<TextControl
+					__nextHasNoMarginBottom
+					ref={ valueRef }
+					label={ __( 'Value', 'flux-importer' ) }
+					help={ __(
+						'Stored on the site and never shown again.',
+						'flux-importer'
+					) }
+					type="password"
+					autoComplete="new-password"
+					spellCheck={ false }
+					value={ value }
+					onChange={ setValue }
+				/>
+			</>
+		);
+	}
+
 	return (
 		<Modal
-			title={
-				replacing
-					? sprintf(
-							/* translators: %s: a credential's name. */
-							__( 'Replace the credential %s', 'flux-importer' ),
-							editing.name
-					  )
-					: __( 'Add a credential', 'flux-importer' )
-			}
+			title={ title }
 			onRequestClose={ busy ? () => {} : onClose }
 			className="flux-admin flux-imports-dialog"
 		>
@@ -162,70 +508,21 @@ function CredentialDialog( { editing, taken, onClose, onSaved } ) {
 					<RadioControl
 						className="flux-imports-dialog__choices"
 						label={ __( 'Kind', 'flux-importer' ) }
-						selected={ secret ? 'secret' : 'header' }
-						options={ [
-							{
-								value: 'header',
-								label: __(
-									'Sent as a header',
-									'flux-importer'
-								),
-							},
-							{
-								value: 'secret',
-								label: __( 'Secret', 'flux-importer' ),
-							},
-						] }
-						onChange={ ( kind ) => setSecret( 'secret' === kind ) }
+						selected={ kind }
+						options={ kinds }
+						onChange={ ( k ) => {
+							setKind( k );
+							const offered = oauth?.profiles?.[ k ] ?? [];
+							if (
+								offered.length > 0 &&
+								! offered.includes( profile )
+							) {
+								setProfile( offered[ 0 ] );
+							}
+						} }
 					/>
 				) }
-				{ secret ? (
-					<TextareaControl
-						__nextHasNoMarginBottom
-						ref={ valueRef }
-						label={ __( 'Value', 'flux-importer' ) }
-						help={ __(
-							'Multi-line text, such as a private key. Stored on the site and never shown again.',
-							'flux-importer'
-						) }
-						rows={ 6 }
-						className="flux-imports-field__mono"
-						autoComplete="off"
-						spellCheck={ false }
-						value={ value }
-						onChange={ setValue }
-					/>
-				) : (
-					<>
-						<TextControl
-							__nextHasNoMarginBottom
-							label={ __( 'Header', 'flux-importer' ) }
-							help={ __(
-								'The header the value is sent in, such as Authorization.',
-								'flux-importer'
-							) }
-							maxLength={ 100 }
-							autoComplete="off"
-							spellCheck={ false }
-							value={ header }
-							onChange={ setHeader }
-						/>
-						<TextControl
-							__nextHasNoMarginBottom
-							ref={ valueRef }
-							label={ __( 'Value', 'flux-importer' ) }
-							help={ __(
-								'Stored on the site and never shown again.',
-								'flux-importer'
-							) }
-							type="password"
-							autoComplete="new-password"
-							spellCheck={ false }
-							value={ value }
-							onChange={ setValue }
-						/>
-					</>
-				) }
+				{ valueFields }
 				<div className="flux-imports-dialog__actions">
 					<Button
 						variant="tertiary"
@@ -327,13 +624,54 @@ function ConfirmDelete( { name, users, busy, error, onCancel, onConfirm } ) {
 }
 
 /**
+ * An OAuth credential's state, under how it signs in: whether a sign-in is connected, or must be
+ * made again, and whether Flux Importer Pro is there to use it.
+ *
+ * @param {Object}  props
+ * @param {Object}  props.c   The credential.
+ * @param {boolean} props.pro Whether the OAuth protocol is registered.
+ * @return {JSX.Element|null} The note.
+ */
+function OAuthState( { c, pro } ) {
+	if ( ! pro ) {
+		return (
+			<span className="description flux-imports-note is-error">
+				{ __( 'Needs Flux Importer Pro to be used.', 'flux-importer' ) }
+			</span>
+		);
+	}
+	if ( 'oauth2-code' !== c.kind ) {
+		return null;
+	}
+	if ( c.needsReconnect ) {
+		return (
+			<span className="description flux-imports-note is-error">
+				{ __(
+					'The provider no longer accepts the saved sign-in: reconnect.',
+					'flux-importer'
+				) }
+			</span>
+		);
+	}
+	return (
+		<span className="description flux-imports-note">
+			{ c.connected
+				? __( 'Connected', 'flux-importer' )
+				: __( 'Not connected yet', 'flux-importer' ) }
+		</span>
+	);
+}
+
+/**
  * The credentials below the sources (Sources.dc.html, EmDash `home/sources/Credentials.tsx`):
- * each one's name, how it is sent (a header's name, or Secret), how many sources use it and a
- * masked value, with Replace and Delete. "Add a credential" and Replace open a dialog. No value
- * ever reaches the browser: the list route has none.
+ * each one's name, how it is sent (a header's name, Secret, or how an OAuth credential signs
+ * in), how many sources use it and a masked value, with Replace (Edit for OAuth) and Delete, and
+ * for an OAuth sign-in Connect, Reconnect and Disconnect. "Add a credential" and Replace open a
+ * dialog. No value ever reaches the browser: the list route has none.
  *
  * @param {Object}   props
- * @param {Object}   props.credentials `{status, items, error, retry}` from `useCredentials`.
+ * @param {Object}   props.credentials `{status, items, oauth?, error, retry}` from
+ *                                     `useCredentials`.
  * @param {Object[]} props.sources     The saved sources, to say which use each credential.
  * @param {Function} props.onChanged   Called after a save or a delete, to read the list again.
  * @param {Function} [props.onStale]   Called when the server knows of sources the tab doesn't.
@@ -347,8 +685,43 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 	const [ inUse, setInUse ] = useState( null );
 	const [ deleteError, setDeleteError ] = useState( null );
 	const [ busy, setBusy ] = useState( false );
+	// `{text, error}`: what the last action did.
 	const [ said, setSaid ] = useState( null );
+	const [ signing, setSigning ] = useState( null );
 	const items = credentials.items ?? [];
+	const oauth = credentials.oauth;
+
+	const connect = async ( name ) => {
+		setSaid( null );
+		setSigning( name );
+		try {
+			await connectOAuth( name );
+		} catch ( e ) {
+			setSigning( null );
+			setSaid( { error: true, text: failure( e ) } );
+		}
+	};
+
+	const disconnect = async ( name ) => {
+		setSaid( null );
+		setSigning( name );
+		try {
+			await disconnectOAuth( name );
+			setSaid( {
+				error: false,
+				text: sprintf(
+					/* translators: %s: a credential's name. */
+					__( 'Disconnected %s.', 'flux-importer' ),
+					name
+				),
+			} );
+			onChanged();
+		} catch ( e ) {
+			setSaid( { error: true, text: failure( e ) } );
+		} finally {
+			setSigning( null );
+		}
+	};
 
 	const remove = async () => {
 		if ( null === deleting || busy ) {
@@ -362,13 +735,14 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 				deleting,
 				( inUse ?? usedBy( sources, deleting ) ).length > 0
 			);
-			setSaid(
-				sprintf(
+			setSaid( {
+				error: false,
+				text: sprintf(
 					/* translators: %s: a credential's name. */
 					__( 'Deleted the credential %s.', 'flux-importer' ),
 					deleting
-				)
-			);
+				),
+			} );
 			setDeleting( null );
 			setInUse( null );
 			onChanged();
@@ -454,19 +828,10 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 									) : null }
 								</td>
 								<td data-colname={ col.use }>
-									{ 'secret' === c.kind
-										? __(
-												'Secret, for connectors such as SFTP',
-												'flux-importer'
-										  )
-										: sprintf(
-												/* translators: %s: an HTTP header name, such as Authorization. */
-												__(
-													'Sent in the %s header',
-													'flux-importer'
-												),
-												c.header ?? ''
-										  ) }
+									{ credentialUse( c ) }
+									{ isOAuth( c ) ? (
+										<OAuthState c={ c } pro={ !! oauth } />
+									) : null }
 									<span className="description flux-imports-note">
 										{ 0 === count
 											? __(
@@ -503,27 +868,68 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 									data-colname={ col.actions }
 									className="flux-imports-sources__actions"
 								>
+									{ oauth && 'oauth2-code' === c.kind ? (
+										<Button
+											variant="primary"
+											isBusy={ signing === c.name }
+											disabled={ null !== signing }
+											aria-label={ connectLabel( c ) }
+											onClick={ () => connect( c.name ) }
+										>
+											{ c.connected || c.needsReconnect
+												? __(
+														'Reconnect',
+														'flux-importer'
+												  )
+												: __(
+														'Connect',
+														'flux-importer'
+												  ) }
+										</Button>
+									) : null }
+									{ oauth &&
+									'oauth2-code' === c.kind &&
+									c.connected ? (
+										<Button
+											variant="secondary"
+											disabled={ null !== signing }
+											aria-label={ sprintf(
+												/* translators: %s: a credential's name. */
+												__(
+													'Disconnect %s',
+													'flux-importer'
+												),
+												c.name
+											) }
+											onClick={ () =>
+												disconnect( c.name )
+											}
+										>
+											{ __(
+												'Disconnect',
+												'flux-importer'
+											) }
+										</Button>
+									) : null }
 									<Button
 										variant="secondary"
-										aria-label={ sprintf(
-											/* translators: %s: a credential's name. */
-											__(
-												'Replace the credential %s',
-												'flux-importer'
-											),
-											c.name
-										) }
+										disabled={ isOAuth( c ) && ! oauth }
+										aria-label={ editLabel( c ) }
 										onClick={ () => {
 											setSaid( null );
 											setEditing( {
 												name: c.name,
+												kind: c.kind,
 												header: c.header ?? '',
-												secret: 'secret' === c.kind,
+												fields: c.fields ?? {},
+												hasSecret: true === c.hasSecret,
 												replacing: true,
 											} );
 										} }
 									>
-										{ __( 'Replace', 'flux-importer' ) }
+										{ isOAuth( c )
+											? __( 'Edit', 'flux-importer' )
+											: __( 'Replace', 'flux-importer' ) }
 									</Button>
 									<Button
 										variant="tertiary"
@@ -574,8 +980,9 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 						setSaid( null );
 						setEditing( {
 							name: '',
+							kind: 'header',
 							header: '',
-							secret: false,
+							fields: {},
 							replacing: false,
 						} );
 					} }
@@ -583,8 +990,15 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 					{ __( 'Add a credential', 'flux-importer' ) }
 				</Button>
 				{ said ? (
-					<p role="status" className="flux-imports-toolbar__status">
-						{ said }
+					<p
+						role={ said.error ? 'alert' : 'status' }
+						className={
+							said.error
+								? 'flux-imports-toolbar__status is-error'
+								: 'flux-imports-toolbar__status'
+						}
+					>
+						{ said.text }
 					</p>
 				) : null }
 			</div>
@@ -593,19 +1007,21 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 				<CredentialDialog
 					editing={ editing }
 					taken={ items.map( ( c ) => c.name ) }
+					oauth={ oauth }
 					onClose={ () => setEditing( null ) }
 					onSaved={ ( name ) => {
 						setEditing( null );
-						setSaid(
-							sprintf(
+						setSaid( {
+							error: false,
+							text: sprintf(
 								/* translators: %s: a credential's name. */
 								__(
 									'Saved the credential %s.',
 									'flux-importer'
 								),
 								name
-							)
-						);
+							),
+						} );
 						onChanged();
 					} }
 				/>

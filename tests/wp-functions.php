@@ -1784,3 +1784,20 @@ if (! function_exists('admin_url')) {
         return 'https://example.test/wp-admin/' . ltrim($path, '/');
     }
 }
+
+if (! function_exists('maybe_unserialize')) {
+    /** An options row's value as the options API reads it: unserialised when it was serialised. */
+    function maybe_unserialize(mixed $data): mixed
+    {
+        if (! is_string($data)) {
+            return $data;
+        }
+        $trimmed = trim($data);
+        if ('N;' === $trimmed || 1 === preg_match('/^[aObisd]:/', $trimmed)) {
+            $value = @unserialize($trimmed, ['allowed_classes' => false]); // phpcs:ignore
+            return false === $value && 'b:0;' !== $trimmed ? $data : $value;
+        }
+
+        return $data;
+    }
+}

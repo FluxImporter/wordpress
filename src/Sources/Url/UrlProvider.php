@@ -18,6 +18,7 @@ use FluxImporter\Sources\Provider\FetchStepResult;
 use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\Provider\SourceProviderInterface;
+use FluxImporter\Sources\Provider\TokenSource;
 use stdClass;
 
 /**
@@ -30,6 +31,10 @@ use stdClass;
  * with `Range` and `If-Range`. A part file is never complete until its byte count matches.
  *
  * Its config is `{url}`; at fetch time the runner adds `credentialHeader`, and the value is `secrets.credential`.
+ *
+ * An OAuth credential (connectors.md §10.5) comes as the token source `tokens().credential` instead: every request,
+ * every page included, sends `Authorization: Bearer <token>`, dropped like a header credential on a redirect to
+ * another origin. After a `401` the step calls `invalidate()` once and asks again; a second `401` is `AUTH_FAILED`.
  */
 final class UrlProvider implements SourceProviderInterface
 {
@@ -112,9 +117,12 @@ final class UrlProvider implements SourceProviderInterface
         }
 
         $headers = [];
-        $credentialHeader = $in->config['credentialHeader'] ?? null;
+        $tokens = self::tokenSource($in);
+        $credentialHeader = null === $tokens ? $in->config['credentialHeader'] ?? null : 'Authorization';
         $credentialHeader = is_string($credentialHeader) ? $credentialHeader : null;
-        if (null !== $credentialHeader && isset($in->secrets['credential'])) {
+        if (null !== $tokens) {
+            $headers['Authorization'] = 'Bearer ' . $tokens->get();
+        } elseif (null !== $credentialHeader && isset($in->secrets['credential'])) {
             $headers[$credentialHeader] = $in->secrets['credential'];
         }
         $conditional = false;
@@ -132,33 +140,43 @@ final class UrlProvider implements SourceProviderInterface
             $headers['If-Range'] = (string) $resumeTag;
         }
 
-        $url = (string) ($in->config['url'] ?? '');
-        $previousOrigin = null;
-        for ($hop = 0;; $hop++) {
-            $target = $this->guard->check($url);
-            if (null !== $previousOrigin && $target->origin() !== $previousOrigin && null !== $credentialHeader) {
-                unset($headers[$credentialHeader]);
+        for ($attempt = 0;; $attempt++) {
+            $url = (string) ($in->config['url'] ?? '');
+            $sent = $headers;
+            $previousOrigin = null;
+            for ($hop = 0;; $hop++) {
+                $target = $this->guard->check($url);
+                if (null !== $previousOrigin && $target->origin() !== $previousOrigin && null !== $credentialHeader) {
+                    unset($sent[$credentialHeader]);
+                }
+                $previousOrigin = $target->origin();
+                $r = $this->exchange($target, $sent, $headersDeadline, $stepDeadline, [
+                    'conditional' => $conditional,
+                    'resuming'    => $resuming,
+                    'offset'      => $offset,
+                    'total'       => $total,
+                    'etag'        => $resumeTag,
+                    'maxBytes'    => $limits->maxBytes,
+                    'part'        => $part,
+                    'yieldAt'     => null === $limits->yieldAfter() ? null : $start + $limits->yieldAfter(),
+                    'now'         => $in->now,
+                ]);
+                if ('redirect' !== $r->mode) {
+                    break;
+                }
+                if (UrlGuard::MAX_REDIRECTS === $hop) {
+                    $message = sprintf('More than %d redirects', UrlGuard::MAX_REDIRECTS);
+                    throw new ProviderError('TOO_MANY_REDIRECTS', $message);
+                }
+                $url = self::resolve((string) $r->location, $target->url);
             }
-            $previousOrigin = $target->origin();
-            $r = $this->exchange($target, $headers, $headersDeadline, $stepDeadline, [
-                'conditional' => $conditional,
-                'resuming'    => $resuming,
-                'offset'      => $offset,
-                'total'       => $total,
-                'etag'        => $resumeTag,
-                'maxBytes'    => $limits->maxBytes,
-                'part'        => $part,
-                'yieldAt'     => null === $limits->yieldAfter() ? null : $start + $limits->yieldAfter(),
-                'now'         => $in->now,
-            ]);
-            if ('redirect' !== $r->mode) {
+            if (null === $tokens || 'error' !== $r->mode || 401 !== $r->status) {
                 break;
             }
-            if (UrlGuard::MAX_REDIRECTS === $hop) {
-                $message = sprintf('More than %d redirects', UrlGuard::MAX_REDIRECTS);
-                throw new ProviderError('TOO_MANY_REDIRECTS', $message);
+            if ($attempt > 0) {
+                throw self::refused($target->host);
             }
-            $url = self::resolve((string) $r->location, $target->url);
+            $headers['Authorization'] = 'Bearer ' . $tokens->invalidate();
         }
 
         return $this->outcome($in, $r, $target, $start, $headersDeadline);
@@ -523,8 +541,11 @@ final class UrlProvider implements SourceProviderInterface
         }
 
         $headers = [];
+        $tokens = self::tokenSource($in);
         $credentialHeader = $in->config['credentialHeader'] ?? null;
-        if (is_string($credentialHeader) && isset($in->secrets['credential'])) {
+        if (null !== $tokens) {
+            $headers['Authorization'] = 'Bearer ' . $tokens->get();
+        } elseif (is_string($credentialHeader) && isset($in->secrets['credential'])) {
             $headers[$credentialHeader] = $in->secrets['credential'];
         }
         $maxPages = Paging::maxPages($paging);
@@ -535,7 +556,7 @@ final class UrlProvider implements SourceProviderInterface
             }
             $url = (string) $c['next'];
             $index = (int) $c['index'];
-            $page = $this->page($in, $url, $index, $headers, $stepDeadline, (int) $c['received']);
+            $page = $this->authorizedPage($in, $tokens, $url, $index, $headers, $stepDeadline, (int) $c['received']);
             if (null === $page) {
                 if ($limits->lastStep()) {
                     throw ProviderError::fetchFailed(sprintf(
@@ -637,7 +658,9 @@ final class UrlProvider implements SourceProviderInterface
         $left = min($limits->maxBytes - $received, $cap);
         $pageStart = $in->now();
         $headersDeadline = min($pageStart + $limits->connectSeconds, $stepDeadline);
-        $credentialHeader = $in->config['credentialHeader'] ?? null;
+        $credentialHeader = isset($in->tokens()['credential'])
+            ? 'Authorization'
+            : $in->config['credentialHeader'] ?? null;
         $tooLarge = $cap < $limits->maxBytes - $received
             ? new ProviderError(
                 'TOO_LARGE',
@@ -766,6 +789,61 @@ final class UrlProvider implements SourceProviderInterface
         }
 
         return ['status' => $r->status, 'headers' => $r->headers, 'body' => $r->body];
+    }
+
+    /**
+     * One page with an OAuth credential's token: after a `401`, the token source's `invalidate()` once and the page
+     * again, with the new token kept in `$headers` for the pages after it; a second `401` is `AUTH_FAILED`.
+     *
+     * @param  array<string, string> $headers
+     * @return array{status: int, headers: array<string, string>, body: string}|null
+     * @throws ProviderError As page() does, and AUTH_FAILED (`refused()`).
+     */
+    private function authorizedPage(
+        FetchStepInput $in,
+        ?TokenSource $tokens,
+        string $url,
+        int $index,
+        array &$headers,
+        float $stepDeadline,
+        int $received
+    ): ?array {
+        try {
+            return $this->page($in, $url, $index, $headers, $stepDeadline, $received);
+        } catch (ProviderError $e) {
+            if (null === $tokens || 'HTTP_ERROR' !== $e->errorCode || 401 !== $e->responseStatus) {
+                throw $e;
+            }
+        }
+        $headers['Authorization'] = 'Bearer ' . $tokens->invalidate();
+        try {
+            return $this->page($in, $url, $index, $headers, $stepDeadline, $received);
+        } catch (ProviderError $e) {
+            if ('HTTP_ERROR' === $e->errorCode && 401 === $e->responseStatus) {
+                $e = self::refused(self::hostOf($url));
+            }
+            throw $e;
+        }
+    }
+
+    private static function tokenSource(FetchStepInput $in): ?TokenSource
+    {
+        $tokens = $in->tokens()['credential'] ?? null;
+
+        return $tokens instanceof TokenSource ? $tokens : null;
+    }
+
+    /**
+     * A second `401` after a new token (connectors.md §10.5).
+     */
+    private static function refused(string $host): ProviderError
+    {
+        return new ProviderError(
+            'AUTH_FAILED',
+            sprintf('%s refused the sign-in (HTTP 401), even with a new token', $host),
+            403,
+            401,
+        );
     }
 
     /**

@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\Unit\Security;
 
+use FluxImporter\Api\Endpoints\CredentialsEndpoint;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
+use FluxImporter\Security\OAuthTokenStore;
 use FluxImporter\Security\SecretBox;
 use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Tests\Support\FakeFile;
+use FluxImporter\Tests\Support\OAuthHarness;
 use FluxImporter\Tests\Support\SourcesHarness;
 use PHPUnit\Framework\TestCase;
+use WP_Error;
+use WP_REST_Request;
 
 /**
  * Named credentials, sealed and write-only (spec U4-U7, plan P14, Review Focus 3).
@@ -181,6 +187,181 @@ final class CredentialStoreTest extends TestCase
             self::assertStringNotContainsString('t0ken', $e->getMessage());
         }
         self::assertSame([], $store->list());
+    }
+
+    public function test_oauth_credentials_round_trip_export_and_list_without_secrets(): void
+    {
+        $h = new OAuthHarness();
+        try {
+            $inputs = [
+                'example-api'   => [
+                    'kind'         => 'oauth2-code',
+                    'fields'       => [
+                        'profile'      => 'generic',
+                        'tokenUrl'     => 'https://auth.example.com/oauth/token',
+                        'authorizeUrl' => 'https://auth.example.com/oauth/authorize',
+                        'clientId'     => 'flux-fixture-client',
+                        'scope'        => 'catalog.read offline_access',
+                        'clientAuth'   => 'basic',
+                    ],
+                    'clientSecret' => 'test-client-secret-not-real',
+                ],
+                'shopify-store' => [
+                    'kind'         => 'oauth2-client',
+                    'fields'       => [
+                        'profile'    => 'shopify',
+                        'shop'       => 'flux-fixture.myshopify.com',
+                        'clientId'   => 'test-shopify-client-id-not-real',
+                        'clientAuth' => 'post',
+                    ],
+                    'clientSecret' => 'test-shopify-client-secret-not-real',
+                ],
+            ];
+            foreach ($inputs as $name => $input) {
+                $h->credentials->setOAuth($name, $input['kind'], $input['fields'], $input['clientSecret']);
+            }
+            $h->connect('example-api', ['accessToken' => 'test-access-token-1-not-real', 'refreshToken' => 'test-refresh-token-1-not-real', 'expiresAt' => 1_796_130_000, 'scope' => 'catalog.read']);
+
+            foreach ($inputs as $name => $input) {
+                unset($input['clientSecret']);
+                self::assertSame(
+                    json_encode($input, JSON_THROW_ON_ERROR),
+                    json_encode($h->credentials->info($name), JSON_THROW_ON_ERROR),
+                );
+            }
+            $list = $h->credentials->list();
+            self::assertSame(['example-api', 'shopify-store'], array_column($list, 'name'));
+            self::assertTrue($list[0]['connected']);
+            self::assertSame('catalog.read', $list[0]['scope']);
+            self::assertSame(gmdate('Y-m-d\TH:i:s\Z', 1_796_130_000), $list[0]['expiresAt']);
+            self::assertArrayNotHasKey('connected', $list[1], 'client credentials have no sign-in to show');
+            $json = (string) wp_json_encode($list);
+            foreach (['test-client-secret-not-real', 'test-shopify-client-secret-not-real', 'test-access-token-1-not-real', 'test-refresh-token-1-not-real'] as $secret) {
+                self::assertStringNotContainsString($secret, $json);
+            }
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_identity_change_deletes_tokens_and_secret_change_keeps_them(): void
+    {
+        $h = new OAuthHarness();
+        try {
+            $h->signIn('api');
+            $h->connect('api', ['accessToken' => 'test-access-token-1-not-real']);
+
+            $h->credentials->setOAuth('api', 'oauth2-code', [
+                'authorizeUrl' => 'https://auth.example.com/oauth/authorize',
+                'tokenUrl'     => 'https://auth.example.com/oauth/token',
+                'clientId'     => 'flux-fixture-client',
+                'scope'        => 'catalog.read',
+            ], 'test-rotated-client-secret-not-real');
+            self::assertSame('test-access-token-1-not-real', $h->tokens->read('api')['accessToken'] ?? null);
+            self::assertSame('test-rotated-client-secret-not-real', $h->credentials->oauth('api')['clientSecret'] ?? null);
+
+            // A blank secret keeps the stored one; the ID is part of the identity.
+            $h->credentials->setOAuth('api', 'oauth2-code', [
+                'authorizeUrl' => 'https://auth.example.com/oauth/authorize',
+                'tokenUrl'     => 'https://auth.example.com/oauth/token',
+                'clientId'     => 'another-fixture-client',
+                'scope'        => 'catalog.read',
+            ], null);
+            self::assertNull($h->tokens->read('api'));
+            self::assertSame('test-rotated-client-secret-not-real', $h->credentials->oauth('api')['clientSecret'] ?? null);
+
+            $h->connect('api', ['accessToken' => 'test-access-token-2-not-real']);
+            $h->credentials->delete('api');
+            self::assertNull($h->tokens->read('api'));
+            self::assertSame([], $h->db->names(OAuthTokenStore::OPTION_PREFIX), 'no token or lock row is left');
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_tokens_live_in_their_own_sealed_option_not_in_credentials(): void
+    {
+        $h = new OAuthHarness();
+        try {
+            $h->signIn('api');
+            $h->connect('api', ['accessToken' => 'test-access-token-1-not-real', 'refreshToken' => 'test-refresh-token-1-not-real']);
+
+            $credentials = (string) $h->db->raw(CredentialStore::OPTION);
+            self::assertStringNotContainsString('accessToken', $credentials);
+            self::assertStringNotContainsString('test-access-token-1-not-real', $credentials);
+            $raw = (string) $h->db->raw(OAuthTokenStore::optionName('api'));
+            self::assertStringStartsWith('fx1:', $raw);
+            self::assertStringNotContainsString('test-access-token-1-not-real', $raw);
+            self::assertStringNotContainsString('test-refresh-token-1-not-real', $raw);
+            self::assertSame('test-access-token-1-not-real', $h->tokens->read('api')['accessToken'] ?? null);
+
+            // Rotated salts: the tokens read as none.
+            $other = new OAuthTokenStore($h->db, static fn (): SecretBox => SecretBox::fromMaterial('other key material, at least 32 characters'));
+            self::assertNull($other->read('api'));
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_credential_save_during_refresh_waits_then_says_try_again(): void
+    {
+        $h = new OAuthHarness();
+        try {
+            $h->signIn('api');
+            $held = $h->tokens->tryLock('api');
+            self::assertNotNull($held, 'a refresh holds the lock');
+            $start = $h->clock->now;
+            $endpoint = new CredentialsEndpoint($h->credentials, new SourceRepository($h->db));
+            $request = new WP_REST_Request('PUT');
+            $request->set_url_params(['name' => 'api']);
+            foreach (['kind' => 'oauth2-code', 'fields' => ['authorizeUrl' => 'https://auth.example.com/oauth/authorize', 'tokenUrl' => 'https://auth.example.com/oauth/token', 'clientId' => 'edited-client']] as $key => $value) {
+                $request->set_param($key, $value);
+            }
+
+            $answer = $endpoint->set($request);
+
+            self::assertInstanceOf(WP_Error::class, $answer);
+            self::assertStringContainsString('try again', $answer->get_error_message());
+            self::assertGreaterThanOrEqual(30.0, $h->clock->now - $start, 'it waited 30 s');
+            self::assertLessThan(31.0, $h->clock->now - $start);
+            self::assertSame('flux-fixture-client', $h->credentials->info('api')['fields']['clientId'] ?? null, 'nothing saved');
+
+            // Once the refresh is done, the save goes through.
+            $h->tokens->release('api', $held['token']);
+            self::assertNotInstanceOf(WP_Error::class, $endpoint->set($request));
+            self::assertSame('edited-client', $h->credentials->info('api')['fields']['clientId'] ?? null);
+        } finally {
+            $h->cleanup();
+        }
+    }
+
+    public function test_oauth_fields_are_checked_per_profile(): void
+    {
+        $bad = [
+            ['oauth2-client', ['clientId' => 'c'], 's', 'tokenUrl'],
+            ['oauth2-client', ['profile' => 'google', 'clientId' => 'c'], 's', 'profile'],
+            ['oauth2-code', ['profile' => 'shopify', 'shop' => 'Not A Shop', 'clientId' => 'c'], 's', 'shop'],
+            ['oauth2-code', ['profile' => 'google', 'clientId' => 'c'], null, 'client secret'],
+            ['oauth2-code', ['profile' => 'google', 'clientId' => 'c', 'tokenUrl' => 'https://x.example'], 's', 'tokenUrl'],
+            ['oauth2-client', ['tokenUrl' => 'https://a.example/t', 'clientId' => 'c'], null, 'client secret'],
+            ['oauth2-code', ['tokenUrl' => 'https://a.example/t', 'authorizeUrl' => 'https://a.example/a', 'clientId' => 'c', 'clientAuth' => 'basic'], null, 'clientAuth'],
+            ['oauth2-client', ['tokenUrl' => 'https://a.example/t', 'clientId' => 'c', 'unknown' => 'x'], 's', 'unknown'],
+        ];
+        $store = self::store(self::KEY_A);
+        foreach ($bad as [$kind, $fields, $secret, $named]) {
+            try {
+                $store->setOAuth('x', $kind, $fields, $secret);
+                self::fail('Accepted ' . json_encode($fields));
+            } catch (CredentialError $e) {
+                self::assertSame('invalid_credential', $e->errorCode);
+                self::assertStringContainsString($named, $e->getMessage());
+            }
+        }
+        // A public client with PKCE only, and a shop lower-cased.
+        $store->setOAuth('public', 'oauth2-code', ['tokenUrl' => 'https://a.example/t', 'authorizeUrl' => 'https://a.example/a', 'clientId' => 'c'], null);
+        self::assertSame('none', $store->info('public')['fields']['clientAuth'] ?? null);
+        $store->setOAuth('shop', 'oauth2-code', ['profile' => 'shopify', 'shop' => 'Flux-Fixture.myshopify.com', 'clientId' => 'c'], 's');
+        self::assertSame('flux-fixture.myshopify.com', $store->info('shop')['fields']['shop'] ?? null);
     }
 
     private static function store(string $material): CredentialStore

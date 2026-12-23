@@ -14,6 +14,7 @@ use FluxImporter\Schedules\CronToken;
 use FluxImporter\Schedules\RunnerJobs;
 use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Security\CredentialStore;
+use FluxImporter\Security\OAuthTokenStore;
 use FluxImporter\Settings\SettingsSchema;
 use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Storage\Database\Migrator;
@@ -402,7 +403,13 @@ final class SiteLifecycle
         // and by the prefix of the re-import failures, one per user; another plugin's `flux_importer_…` ones stay.
         delete_transient(RunnerJobs::PRUNED_TRANSIENT);
         $failures = ImportMetaBox::FAILURE_TRANSIENT;
-        $prefixes = [Scheduler::lockName(''), JobRunner::LOCK_PREFIX, '_transient_' . $failures];
+        // OAuth tokens, their locks and the sign-in state records all start with `flux_importer_oauth_`.
+        $prefixes = [
+            Scheduler::lockName(''),
+            JobRunner::LOCK_PREFIX,
+            OAuthTokenStore::OPTION_PREFIX,
+            '_transient_' . $failures,
+        ];
         $prefixes[] = '_transient_timeout_' . $failures;
         foreach ($prefixes as $prefix) {
             $sql = $wpdb->prepare(
