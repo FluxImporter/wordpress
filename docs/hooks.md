@@ -103,13 +103,15 @@ and fires the hook: at least once for each removal, as for `record_written`. Rol
 A template with `children` writes each child record as a post of its map's post type, and fires `record_written` for
 it with `parent_id`, the parent's post. When the feed no longer lists a child under a parent it read, and the map says
 `missing: unpublish` or `trash`, the import's child step fires `record_removed` for it, with `parent_id`; so does the
-missing-entries phase for each child it takes along with a parent it removes (the milder of the two actions).
+missing-entries phase for each child it takes along with a parent it removes (the milder of the two actions). A
+rollback's `record_written` and `record_removed` for a child carry `parent_id` too, while the child's post still names
+its parent.
 
 No hook fires when an editor brings a trashed post back from the Trash; a listener that needs to know can use core's
 `untrashed_post` action.
 
 A rollback removes only what its journal shows the import created, and keeps an entity others have built on since: a
-post with comments, menu items or child entries, a user who has posts or comments or has ever signed in or set a
+post with comments, menu items or child entries (other than the child posts the same rollback removes first), a user who has posts or comments or has ever signed in or set a
 password (noted in the user meta `_flux_importer_signed_in`), a term with entries filed under it. The images and files the import itself stored for a post are not counted as built
 on it: once the posts are rolled back, each attachment the import created is deleted unless something else still uses
 it (another post's featured image, content, gallery or meta, a term's image, the site icon or logo, or another import

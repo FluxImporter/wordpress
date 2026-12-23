@@ -296,16 +296,24 @@ final class ChildMissing
             $c = self::nextMap($c);
         } elseif ($c['found'] * 100 > $maxPercent * $c['linked']) {
             $p = intdiv($c['found'] * 100 + $c['linked'] - 1, max(1, $c['linked']));
-            $warn(sprintf(
+            $what = sprintf(
                 '%d of the %d %s of the records read are not in the feed (%d%%), more than the limit of %d%%',
                 $c['found'],
                 $c['linked'],
                 $name,
                 $p,
                 $maxPercent,
-            ));
+            );
+            $dry = true === ($job['dryRun'] ?? false);
+            $warn($dry ? $what . ', so a real run would leave them alone' : $what);
             $c['refused'][] = $name;
-            $c = self::nextMap($c);
+            if ($dry) {
+                // A dry run still plans the rows, as the missing phase's does (EmDash, review Minor 4).
+                $c['stage'] = 'act';
+                $c['nextSeq'] = 0;
+            } else {
+                $c = self::nextMap($c);
+            }
         } else {
             $c['stage'] = 'act';
             $c['nextSeq'] = 0;
@@ -363,9 +371,12 @@ final class ChildMissing
                                 'parentKey' => (string) $parent->sourceKey,
                                 'parentId' => $parent->entityId,
                                 'action' => $action,
+                                'cap' => true,
                             ];
                             $seq = $c['fromSeq'] + $c['rows'];
-                            $row = $this->missing->decide($job, $child, Missing::start(0), $candidate, $seq, $named);
+                            // Never more removals than the count stage measured (review Minor 3).
+                            $tally = ['found' => $c['found'], 'removed' => $c['removed']] + Missing::start(0);
+                            $row = $this->missing->decide($job, $child, $tally, $candidate, $seq, $named);
                             [$c, $counters] = self::tally($row, $c, $counters);
                             ++$c['rows'];
                             if (! $save($c, $counters, $warnings)) {
@@ -378,16 +389,17 @@ final class ChildMissing
                         $after = $page['last'];
                     } while ($page['more']);
                 }
+                // Each parent is its own unit (review I3): the next seq saved, and the budget checked, after it.
                 $c['nextSeq'] = $parent->seq + 1;
+                if ($budget->exhausted()) {
+                    return ['c' => $c, 'counters' => $counters, 'done' => false, 'stopped' => false];
+                }
             }
             if (count($parents) < self::PARENTS) {
                 break;
             }
             if (! $save($c, $counters, $warnings)) {
                 return ['c' => $c, 'counters' => $counters, 'done' => false, 'stopped' => true];
-            }
-            if ($budget->exhausted()) {
-                return ['c' => $c, 'counters' => $counters, 'done' => false, 'stopped' => false];
             }
         }
 

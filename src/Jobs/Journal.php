@@ -450,6 +450,16 @@ final class Journal
      * The row key of the template's entity with the key: a child template's keys are its map's (parity slice 15), so
      * a child never shares a row with its parent or another map's child of the same key.
      */
+    /**
+     * Whether the job created the entity of that type and record key (a parent's journal row, parity slice 15).
+     *
+     * @phpstan-impure
+     */
+    public function created(int $jobId, string $entity, string $key): bool
+    {
+        return self::CREATE === ($this->find($jobId, self::rowKey($entity, $key))['kind'] ?? null);
+    }
+
     public static function keyOf(Template $t, string $key): string
     {
         $map = $t->childMap();

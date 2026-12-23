@@ -64,6 +64,10 @@ final class ChildCasesTest extends TestCase
     public function refuse(bool $empty, array $post): bool
     {
         $key = $post['meta_input'][Migrator::META_KEY] ?? null;
+        if (null === $key && isset($post['ID'])) {
+            // An update: the post's own key.
+            $key = (string) get_post_meta((int) $post['ID'], Migrator::META_KEY, true);
+        }
 
         return $empty || (is_string($key) && in_array(wp_unslash($key), $this->refused, true));
     }
@@ -86,7 +90,7 @@ final class ChildCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(27 + 2, self::cases());
+        self::assertCount(28 + 2, self::cases());
     }
 
     /**
@@ -103,7 +107,9 @@ final class ChildCasesTest extends TestCase
         $jobId = 0;
         foreach ($case['steps'] as $step) {
             if (array_key_exists('refuse', $step)) {
-                $this->refused = null === $step['refuse'] ? [] : self::matching($case['steps'], $step['refuse']);
+                $this->refused = null === $step['refuse']
+                    ? []
+                    : self::matching($case['steps'], $step['refuse'], (array) $case['template']['children']['sessions']['key']);
             } elseif (isset($step['lock'])) {
                 $this->lock((string) $step['lock']['collection'], (string) $step['lock']['key']);
             } elseif (isset($step['block'])) {
@@ -164,16 +170,19 @@ final class ChildCasesTest extends TestCase
      *
      * @param  list<array<string, mixed>> $steps
      * @param  array<string, mixed>       $fields
+     * @param  array<string, mixed>       $key    The sessions map's key: `from` a session field, or joined to the parent's.
      * @return list<string>
      */
-    private static function matching(array $steps, array $fields): array
+    private static function matching(array $steps, array $fields, array $key): array
     {
         $keys = [];
         foreach ($steps as $step) {
             foreach ((array) ($step['run'] ?? []) as $course) {
                 foreach ((array) ($course['sessions'] ?? []) as $session) {
                     if ([] === array_diff_assoc($fields, array_intersect_key($session, $fields))) {
-                        $keys[] = $course['id'] . '-' . $session['id'];
+                        $keys[] = isset($key['from'])
+                            ? (string) $session[$key['from']]
+                            : $course['id'] . '-' . $session['id'];
                     }
                 }
             }

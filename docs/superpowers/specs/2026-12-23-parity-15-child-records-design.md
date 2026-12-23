@@ -1,9 +1,9 @@
 # Parity slice 15 — child records: design
 
-Status: implemented
+Status: implemented; fix round 1 (review I1-I3, Minors) implemented
 Spec authority: WordPress track plan (`FluxImporter/emdash` `.superpowers/sdd/integrations/wave-4/wordpress-track-plan.md`),
 Task 34, its Global Constraints and "How a parity slice task runs"; `docs/shared/template-format.md` §13 and the shared
-fixture `children-cases.json` on emdash PR #181 (branch `child-records-engine`, fix round `a01881f`), with the binding fix-round
+fixture `children-cases.json` on emdash PR #181 (branch `child-records-engine`, `7306e2b`), with the binding fix-round
 readings C1, I1, I2 and I3 of the Task 41 review; EmDash `plugin/batch.ts`, `plugin/children.ts` and
 `plugin/missing.ts` at that commit (inputs); EmDash Task 42 for the screens.
 Predecessor: the add-on presets (WordPress `36bc857`), suggestion hints (`6406166`)
@@ -87,6 +87,29 @@ message. More than 1,000 children in one record fail it `too_many_children`
     happens to a child that leaves. Next waits until each map has a post type. A template that can't have children
     (CSV, XLSX, a user or term target) loses them. Preview indents child rows under their parent with "sessions of
     C-101".
+
+### Fix round 1
+
+13. **A rollback removes a parent whose children link through `post_parent`** (review I1). `Revert::builtOn()` no
+    longer counts the child posts the same rollback removed, or plans to remove, before reaching the parent
+    (`RecordRepository::removedBy()`), so §13.2's WooCommerce case rolls back whole, and the dry rollback plans it.
+14. **A kept child says its parent goes** (review I2, §13.5). A child the rollback leaves as it is, whose parent the
+    import created, gets the warning `rollback_parent_removed`: "Kept its link to its parent <key>, which this
+    rollback removes unless the parent changed since" (EmDash's wording: the parent's row comes after).
+15. **Links found through an index** (review I3). Each link also has a lookup meta key
+    `_flux_importer_parent:<map>:<parent ID>`, which `wp_postmeta`'s `meta_key` index finds, so a parent's children
+    are read without reading every link on the site; the link value confirms each. `Owner::metaChanged()`, hooked on
+    `added_post_meta`, `updated_post_meta` and `deleted_post_meta`, keeps it equal to `_flux_importer_parent` however
+    that changes (a write, a rollback's restore, a deletion). The child step's act stage checks the budget after each
+    parent, as the count stage does.
+16. **Crash repair.** EmDash #181's I4 (a dead step's cascade rows overwritten) can't happen here: every decide is saved
+    at once, and `repairCascade()` raises `next` past every row a lost save left. A test kills a step's saves in the
+    middle of a cascade and checks every seq is distinct and the rollback restores every child.
+17. **Minors.** The cascade passes over children the first pass read under another parent; the act stage removes no
+    more than the count found (`missing_over_count`); a dry run plans a refused map's rows ("…so a real run would leave
+    them alone"); `parentsReading()` matches the map as a key; rollback hooks of children carry `parent_id`; a
+    rollback's gone child counts `unchanged`; Preview and the rollback log number no missing-phase row; an empty
+    `WP_Error` message falls back to WordPress's sentence.
 
 ## 4. Interfaces
 

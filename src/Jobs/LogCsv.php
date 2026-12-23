@@ -95,9 +95,13 @@ final class LogCsv
         $missingFrom = ! $rollback && null !== $missingFrom ? (int) $missingFrom : null;
         // A job of a template with children keeps `childSlots` row seqs a record: a child's row is its parent's record.
         $slots = max(1, (int) ($stats['childSlots'] ?? 1));
+        $importMissingFrom = null;
         if ($rollback) {
             $import = $this->jobs->find((int) ($job['sourceRef'] ?? 0));
             $slots = max(1, (int) ($import['stats']['childSlots'] ?? 1));
+            // A rollback's row of a missing-phase or child-step removal read no record either (review Minor 8).
+            $from = $import['stats']['missing']['fromSeq'] ?? $import['stats']['childMissing']['readEnd'] ?? null;
+            $importMissingFrom = null === $from ? null : (int) $from;
         }
         fwrite($out, self::line(self::COLUMNS));
         $after = -1;
@@ -107,7 +111,9 @@ final class LogCsv
             $lines = '';
             foreach ($rows as $row) {
                 if ($rollback) {
-                    $record = isset($seqs[$row->seq]) ? intdiv($seqs[$row->seq], $slots) + 1 : null;
+                    $seq = $seqs[$row->seq] ?? null;
+                    $missing = null !== $seq && null !== $importMissingFrom && $seq >= $importMissingFrom;
+                    $record = null === $seq || $missing ? null : intdiv($seq, $slots) + 1;
                 } else {
                     $record = null !== $missingFrom && $row->seq >= $missingFrom ? null : intdiv($row->seq, $slots) + 1;
                 }

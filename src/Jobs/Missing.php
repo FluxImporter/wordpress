@@ -44,7 +44,7 @@ use wpdb;
  * }
  * @phpstan-type Candidate array{id: int, key: string, source: ?string, status: string}
  * @phpstan-type Page array{items: list<Candidate>, more: bool, last: int}
- * @phpstan-type Child array{map: string, parentKey: string, parentId: int, action: string}
+ * @phpstan-type Child array{map: string, parentKey: string, parentId: int, action: string, cap?: bool}
  */
 final class Missing
 {
@@ -605,9 +605,14 @@ final class Missing
             $after = 0;
             do {
                 $page = $this->linkedChildren($job, $child, $name, $c['id'], $after);
-                $decided = $this->records->childKeys($jobId, $name, $start, $end, array_column($page['items'], 'key'));
+                $keys = array_column($page['items'], 'key');
+                $decided = $this->records->childKeys($jobId, $name, $start, $end, $keys);
+                // A child the feed listed (under another parent, its write failed) stays (review Minor 2).
+                $imported = $this->records->childKeys($jobId, $name, 0, (int) $m['fromSeq'], $keys);
                 foreach ($page['items'] as $candidate) {
-                    if (in_array($candidate['key'], $decided, true) || $start + $c['next'] >= $end) {
+                    $key = $candidate['key'];
+                    $listed = in_array($key, $decided, true) || in_array($key, $imported, true);
+                    if ($listed || $start + $c['next'] >= $end) {
                         continue;
                     }
                     $row = $this->decide($job, $child, $m, $candidate, $start + $c['next'], [
@@ -688,20 +693,23 @@ final class Missing
         $sql = $w->prepare(
             // @phpstan-ignore argument.type
             'SELECT p.ID AS id, p.post_status AS status, MAX(k.meta_value) AS skey, MAX(j.meta_value) AS job'
-            . " FROM {$w->posts} p"
+            // The lookup key finds the parent's links through the meta_key index (review I3); the link confirms it.
+            . " FROM {$w->postmeta} f"
+            . " JOIN {$w->posts} p ON p.ID = f.post_id"
             . " JOIN {$w->postmeta} l ON l.post_id = p.ID AND l.meta_key = %s AND l.meta_value = %s"
             . " JOIN {$w->postmeta} k ON k.post_id = p.ID AND k.meta_key = %s"
             . " LEFT JOIN {$w->postmeta} j ON j.post_id = p.ID AND j.meta_key = %s"
             . " LEFT JOIN {$w->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s"
             . " WHERE p.post_type = %s AND p.post_status NOT IN ('auto-draft', 'inherit', 'trash')"
             . ' AND m.meta_id IS NULL'
-            . ' AND p.ID > %d GROUP BY p.ID ORDER BY p.ID LIMIT %d',
+            . ' AND f.meta_key = %s AND p.ID > %d GROUP BY p.ID ORDER BY p.ID LIMIT %d',
             Owner::META_PARENT,
             Owner::parentLink($map, $parentId),
             Migrator::META_KEY,
             Owner::META_JOB,
             Owner::META_MISSING,
             RecordWriter::hint($child),
+            Owner::linkKey(Owner::parentLink($map, $parentId)),
             $after,
             self::PAGE,
         );
@@ -839,7 +847,8 @@ final class Missing
         $key = $candidate['key'];
         $action = $child['action'] ?? self::action($t);
         $post = get_post($id);
-        $code = $this->verdict($t, $post, $action, $m, null !== $child);
+        // A cascaded child counts toward no tally; the child step's act stage is capped at what it counted (`cap`).
+        $code = $this->verdict($t, $post, $action, $m, null !== $child && true !== ($child['cap'] ?? false));
         if (null !== $code) {
             if (null !== $child && 'missing_gone' === $code && $post instanceof WP_Post && ! $job['dryRun']) {
                 delete_post_meta($id, Owner::META_PARENT);
@@ -926,7 +935,7 @@ final class Missing
             return 'missing_not_live';
         }
 
-        // A child counts toward no tally of this phase (template-format.md §13.4).
+        // A cascaded child counts toward no tally of this phase (template-format.md §13.4).
         return ! $child && $m['removed'] >= $m['found'] ? 'missing_over_count' : null;
     }
 
@@ -962,17 +971,25 @@ final class Missing
     /**
      * The call (spec M13): null once the post is in the Trash (or deleted) or a draft; the refusal otherwise.
      */
+    /**
+     * `wp_trash_post()`, whose result is whatever a `pre_trash_post` filter returns, a `WP_Error` included.
+     */
+    private static function trashPost(int $id): mixed
+    {
+        return wp_trash_post($id);
+    }
+
     private static function send(int $id, string $action): ?string
     {
         if ('trash' === $action) {
-            $trashed = wp_trash_post($id);
+            $trashed = self::trashPost($id);
             if ($trashed instanceof WP_Post || ! get_post($id) instanceof WP_Post) {
                 return null;
             }
             // A `pre_trash_post` filter may say why it refused with a WP_Error.
-            return $trashed instanceof WP_Error
-                ? $trashed->get_error_message()
-                : 'WordPress did not move the post to the Trash';
+            $why = $trashed instanceof WP_Error ? $trashed->get_error_message() : null;
+            // An empty message says nothing (review Minor 9).
+            return null === $why || '' === trim($why) ? 'WordPress did not move the post to the Trash' : $why;
         }
 
         return RecordWriter::setStatus($id, 'draft');

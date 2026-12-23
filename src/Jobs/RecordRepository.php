@@ -386,25 +386,6 @@ final class RecordRepository
     }
 
     /**
-     * Whether a child row of the map is in the seq range: a parent read in the job listed one of its children.
-     *
-     * @phpstan-impure
-     */
-    public function childListed(int $jobId, string $map, int $beforeSeq): bool
-    {
-        $t = $this->table();
-        $sql = $this->wpdb->prepare(
-            // @phpstan-ignore argument.type
-            "SELECT 1 FROM {$t} WHERE job_id = %d AND child_map = %s AND seq < %d LIMIT 1",
-            $jobId,
-            $map,
-            $beforeSeq,
-        );
-
-        return null !== $this->wpdb->get_var((string) $sql);
-    }
-
-    /**
      * The parent rows from `$fromSeq` up to `$beforeSeq` that read the map's children (template-format.md §13.4
      * "Which parents"), at most `$limit`, by seq.
      *
@@ -421,7 +402,8 @@ final class RecordRepository
             $jobId,
             $fromSeq,
             $beforeSeq,
-            '%' . $this->wpdb->esc_like('"' . $map . '"') . '%',
+            // The map as a key, never as a stored value (`"read"`, `"keyless"`; review Minor 5).
+            '%' . $this->wpdb->esc_like('"' . $map . '":') . '%',
             max(1, $limit),
         );
         $rows = $this->wpdb->get_results((string) $sql, ARRAY_A);
@@ -437,22 +419,31 @@ final class RecordRepository
     }
 
     /**
-     * How many child rows the seq range holds: a cascade's rows before its parent's (template-format.md §13.4).
+     * Of the entities, those a rollback job removed or plans to remove (`delete`, reverted or planned): what it has
+     * taken off a parent it created before reaching it (template-format.md §13.5, review I1).
      *
      * @phpstan-impure
+     * @param  list<int> $entityIds
+     * @return list<int>
      */
-    public function childRowsIn(int $jobId, int $fromSeq, int $beforeSeq): int
+    public function removedBy(int $jobId, array $entityIds): array
     {
+        if ([] === $entityIds) {
+            return [];
+        }
         $t = $this->table();
+        $in = implode(', ', array_fill(0, count($entityIds), '%d'));
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- one %d per id in $in
         $sql = $this->wpdb->prepare(
             // @phpstan-ignore argument.type
-            "SELECT COUNT(*) FROM {$t} WHERE job_id = %d AND seq >= %d AND seq < %d AND child_map IS NOT NULL",
+            "SELECT entity_id FROM {$t} WHERE job_id = %d AND action = 'delete'"
+            . " AND status IN ('reverted', 'planned') AND entity_id IN ({$in})",
             $jobId,
-            $fromSeq,
-            $beforeSeq,
+            ...$entityIds,
         );
+        $found = $this->wpdb->get_col((string) $sql);
 
-        return (int) $this->wpdb->get_var((string) $sql);
+        return array_values(array_map('intval', is_array($found) ? $found : []));
     }
 
     /**

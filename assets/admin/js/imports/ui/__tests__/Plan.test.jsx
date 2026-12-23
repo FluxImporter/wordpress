@@ -121,6 +121,46 @@ describe( 'Plan', () => {
 		expect( document.body ).toHaveTextContent( '2 children to create' );
 	} );
 
+	it( 'numbers no row past the records read', async () => {
+		apiFetch.mockResolvedValue( {
+			items: [
+				{
+					seq: 0,
+					sourceKey: 'C-101',
+					action: 'unchanged',
+					status: 'unchanged',
+					changes: [],
+				},
+				{
+					seq: 3145727,
+					sourceKey: 'C-102',
+					action: 'trash',
+					status: 'planned',
+					changes: [],
+				},
+			],
+			hasMore: false,
+			total: 2,
+		} );
+		render(
+			<Plan
+				job={ {
+					id: 4,
+					status: 'completed',
+					read: 1,
+					childSlots: 1024,
+					counters: { unchanged: 1, removed: 1 },
+				} }
+				name="Courses"
+			/>
+		);
+
+		expect( await screen.findByText( 'C-102' ) ).toBeInTheDocument();
+		const rows = screen.getAllByRole( 'row' ).slice( 1 );
+		expect( rows[ 0 ] ).toHaveTextContent( 'Record 1' );
+		expect( rows[ 1 ] ).not.toHaveTextContent( 'Record' );
+	} );
+
 	it( 'names the published date in words', async () => {
 		apiFetch.mockResolvedValue( {
 			items: [

@@ -2,7 +2,7 @@
 
 Status: implemented
 Spec authority: `docs/superpowers/specs/2026-12-23-parity-15-child-records-design.md`; WordPress track plan Task 34;
-`template-format.md` §13 and `children-cases.json` at emdash `a01881f` (PR #181 fix round), with the Task 41 review's C1, I1, I2
+`template-format.md` §13 and `children-cases.json` at emdash `7306e2b` (PR #181), with the Task 41 review's C1, I1, I2
 and I3.
 Predecessor: the add-on presets (WordPress `36bc857`)
 
@@ -22,7 +22,7 @@ children right after the parent, at seqs in the parent's slot; `Missing` cascade
 
 - `declare(strict_types=1)`, `final class`, Yoda conditions, 120 columns, PHPStan level 8, a PHPUnit test for every
   class named `test_snake_case`.
-- The shared fixtures pass unchanged, synced with `bin/sync-shared-fixtures.sh a01881f…`; re-pin to main when #181
+- The shared fixtures pass unchanged, synced with `bin/sync-shared-fixtures.sh 7306e2b…`; re-pin to main when #181
   merges.
 - Children are free core: no licence check.
 - No `__experimental` components; admin copy translatable with plural forms.
@@ -53,7 +53,7 @@ The spec's §3 decisions 1-12 are binding. In short:
 
 ### Task 1: Fixtures and failing tests
 
-- [x] Sync the shared fixtures from `a01881f`, which carries the presets too.
+- [x] Sync the shared fixtures from #181 (now `7306e2b`), which carries the presets too.
 - [x] `tests/Support/ChildCases.php`: translate the fixture's collections to post types and its fields to WordPress
   targets.
 - [x] `tests/Unit/Template/ChildCasesTest.php::test_children_case` (arrays, keys, template problems).
@@ -98,3 +98,14 @@ The spec's §3 decisions 1-12 are binding. In short:
 
 - [x] Run the Definition of done; `vendor/bin/phpunit --filter 'Child'` and `npm run test:wp -- --filter 'Child'`.
 - [x] Rebase on `origin/main`, open "Parity slice 15: child records" with the acceptance list as its checklist.
+
+### Task 8: Fix round 1
+
+- [x] I1: `Revert::builtOn()` leaves out child posts the rollback removed or plans to remove;
+  `test_rollback_removes_parent_linked_by_post_parent`.
+- [x] I2: `rollback_parent_removed` on a kept child's row; `test_kept_child_says_its_parent_is_removed`.
+- [x] I3: the link lookup meta key and its sync hooks; the act stage's budget check per parent;
+  `test_child_links_are_found_through_the_meta_key_index` (100,000 links, `EXPLAIN`),
+  `test_child_step_checks_the_budget_after_each_parent`.
+- [x] Crash repair: `test_cascade_resumes_after_a_step_that_died_without_saving`.
+- [x] Minors 2-10; re-pin to `7306e2b`.

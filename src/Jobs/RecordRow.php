@@ -100,7 +100,12 @@ final class RecordRow
     public function counter(): ?string
     {
         $counter = $this->ownCounter();
-        if (null === $this->childMap || null === $counter || ! array_key_exists($counter, self::CHILD_COUNTERS)) {
+        // A rollback's row of a child counts as a record's: one it found gone is `unchanged` (review Minor 7).
+        $rollback = in_array($this->action, ['delete', 'restore', 'recover'], true);
+        if (null === $this->childMap || $rollback || null === $counter) {
+            return $counter;
+        }
+        if (! array_key_exists($counter, self::CHILD_COUNTERS)) {
             return $counter;
         }
 

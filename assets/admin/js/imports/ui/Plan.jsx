@@ -394,6 +394,26 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 
 	// A job of a template with children numbers its rows in slots: a record's children follow it.
 	const slots = job.childSlots ?? 1;
+	// Rows past the first pass (the missing phase's, the child step's) read no record: they get no number.
+	const firstPass = ( job.read ?? Number.POSITIVE_INFINITY ) * slots;
+	const lineOf = ( row ) => {
+		if ( row.childMap ) {
+			return sprintf(
+				/* translators: 1: a child map's name, such as sessions, 2: the parent record's key. */
+				__( '%1$s of %2$s', 'flux-importer' ),
+				row.childMap,
+				row.parentKey ?? ''
+			);
+		}
+		if ( row.seq >= firstPass ) {
+			return null;
+		}
+		return sprintf(
+			/* translators: %s: the record's number in the source. */
+			__( 'Record %s', 'flux-importer' ),
+			formatNumber( Math.floor( row.seq / slots ) + 1 )
+		);
+	};
 	const counters = job.counters ?? {};
 	const tiles = TILES.filter( ( [ key ] ) => ( counters[ key ] ?? 0 ) > 0 );
 	// Unchanged and filtered-out records write nothing: a plan of only those changes nothing.
@@ -497,31 +517,14 @@ export function Plan( { job, name, id = 'flux-imports-plan' } ) {
 												) }
 											</span>
 										) }
-										<br />
-										<span className="description">
-											{ row.childMap
-												? sprintf(
-														/* translators: 1: a child map's name, such as sessions, 2: the parent record's key. */
-														__(
-															'%1$s of %2$s',
-															'flux-importer'
-														),
-														row.childMap,
-														row.parentKey ?? ''
-												  )
-												: sprintf(
-														/* translators: %s: the record's number in the source. */
-														__(
-															'Record %s',
-															'flux-importer'
-														),
-														formatNumber(
-															Math.floor(
-																row.seq / slots
-															) + 1
-														)
-												  ) }
-										</span>
+										{ lineOf( row ) ? (
+											<>
+												<br />
+												<span className="description">
+													{ lineOf( row ) }
+												</span>
+											</>
+										) : null }
 									</td>
 									<td
 										data-colname={ __(

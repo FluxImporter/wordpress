@@ -198,6 +198,58 @@ final class ChildRecordsTest extends TestCase
         );
     }
 
+    public function test_rollback_hooks_of_children_carry_parent_id(): void
+    {
+        $templateId = $this->saveTemplate('Courses', self::template());
+        $job = $this->runJob($templateId, [self::course('C1', [1 => 1, 2 => 2])]);
+        $course = self::post('courses', 'C1')->ID;
+        wp_delete_post(self::post('sessions', 'C1-2')->ID, true);
+
+        $this->fired = [];
+        $this->rollBack((int) $job['id']);
+        self::assertSame(
+            [['C1-1', $course], ['C1', null]],
+            array_map(static fn (array $f): array => [$f[2]['key'], $f[2]['parent_id'] ?? null], $this->fired),
+            'review Minor 6',
+        );
+        $rollback = self::runner()->get((int) self::runner()->get((int) $job['id'])['rolledBackBy']);
+        self::assertSame(1, $rollback['counters']['unchanged'] ?? 0, 'a child found gone counts as a record (Minor 7)');
+    }
+
+    public function test_link_lookup_key_follows_the_link(): void
+    {
+        $id = self::factoryPost('sessions');
+        update_post_meta($id, Owner::META_PARENT, 'sessions:12');
+        self::assertSame('1', get_post_meta($id, Owner::linkKey('sessions:12'), true));
+        update_post_meta($id, Owner::META_PARENT, 'sessions:13');
+        self::assertSame('', get_post_meta($id, Owner::linkKey('sessions:12'), true));
+        self::assertSame('1', get_post_meta($id, Owner::linkKey('sessions:13'), true));
+        delete_post_meta($id, Owner::META_PARENT);
+        self::assertSame([], array_values(array_filter(
+            array_keys((array) get_post_meta($id)),
+            static fn (string $k): bool => str_starts_with($k, Owner::LINK_PREFIX),
+        )));
+    }
+
+    public function test_dry_run_plans_a_refused_maps_rows(): void
+    {
+        $templateId = $this->saveTemplate('Courses', self::template(['missing' => 'trash']));
+        $this->runJob($templateId, [self::course('C1', [1 => 1, 2 => 2])]);
+
+        $job = $this->runJob($templateId, [self::course('C1', [1 => 1])], ['dryRun' => true]);
+        self::assertSame(
+            ['1 of the 2 sessions of the records read are not in the feed (50%), more than the limit of 25%, so a real run'
+                . ' would leave them alone'],
+            $job['warnings'],
+        );
+        self::assertContains(
+            ['C1-2', RecordRow::PLANNED, 'trash'],
+            array_map(static fn (RecordRow $r): array => [$r->sourceKey, $r->status, $r->action], self::rows((int) $job['id'])),
+            'review Minor 4',
+        );
+        self::assertSame('publish', self::post('sessions', 'C1-2')->post_status);
+    }
+
     public function test_parent_filter_never_applies_to_children(): void
     {
         $template = self::template(['missing' => 'trash', 'maxPercent' => 100]);
@@ -285,6 +337,205 @@ final class ChildRecordsTest extends TestCase
         self::assertSame('trash', self::post('sessions', 'C1-4')->post_status);
     }
 
+    public function test_rollback_removes_parent_linked_by_post_parent(): void
+    {
+        // §13.2's WooCommerce case: the children link through post_parent (review I1).
+        $templateId = $this->saveTemplate('Courses', self::template(['parent' => 'post_parent']));
+        $job = $this->runJob($templateId, [self::course('C1', [1 => 10, 2 => 20])]);
+        $course = self::post('courses', 'C1');
+        self::assertSame($course->ID, self::post('sessions', 'C1-1')->post_parent);
+
+        $dry = $this->call('POST', '/jobs/' . $job['id'] . '/rollback', ['dryRun' => true]);
+        self::assertSame(201, $dry->get_status(), (string) wp_json_encode($dry->get_data()));
+        $plan = $this->drive((int) $dry->get_data()['id']);
+        self::assertSame(
+            [[RecordRow::PLANNED, 'delete'], [RecordRow::PLANNED, 'delete'], [RecordRow::PLANNED, 'delete']],
+            array_map(static fn (RecordRow $r): array => [$r->status, $r->action], self::rows((int) $plan['id'])),
+            'the dry rollback plans the parent too',
+        );
+
+        $this->rollBack((int) $job['id']);
+        self::assertSame('trash', get_post_status($course->ID), 'the parent the import created goes');
+        self::assertSame('trash', self::post('sessions', 'C1-1')->post_status);
+        self::assertSame('trash', self::post('sessions', 'C1-2')->post_status);
+    }
+
+    public function test_kept_child_says_its_parent_is_removed(): void
+    {
+        $templateId = $this->saveTemplate('Courses', self::template());
+        $job = $this->runJob($templateId, [self::course('C1', [1 => 10, 2 => 20])]);
+        update_post_meta(self::post('sessions', 'C1-1')->ID, 'seats', '99');
+
+        $this->rollBack((int) $job['id']);
+
+        $rollback = (int) self::runner()->get((int) $job['id'])['rolledBackBy'];
+        $kept = array_values(array_filter(
+            self::rows($rollback),
+            static fn (RecordRow $r): bool => 'C1-1' === $r->sourceKey,
+        ));
+        self::assertSame(RecordRow::CONFLICT, $kept[0]->status);
+        self::assertSame([[
+            'code' => 'rollback_parent_removed',
+            'message' => 'Kept its link to its parent C1, which this rollback removes unless the parent changed since',
+        ]], $kept[0]->warnings);
+        self::assertSame('trash', self::post('courses', 'C1')->post_status, 'the parent goes all the same (§13.5)');
+        self::assertSame('publish', self::post('sessions', 'C1-1')->post_status);
+    }
+
+    public function test_child_links_are_found_through_the_meta_key_index(): void
+    {
+        global $wpdb;
+        // 100,000 links of other parents (review I3): the lookup key reads only this parent's.
+        for ($chunk = 0; $chunk < 50; ++$chunk) {
+            $values = [];
+            for ($i = 0; $i < 2000; ++$i) {
+                $n = $chunk * 2000 + $i;
+                $values[] = $wpdb->prepare('(%d, %s, %s)', 50000000 + $n, Owner::linkKey('sessions:' . (900000 + $n % 5000)), '1');
+                $values[] = $wpdb->prepare('(%d, %s, %s)', 50000000 + $n, Owner::META_PARENT, 'sessions:' . (900000 + $n % 5000));
+            }
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+            $wpdb->query("INSERT INTO {$wpdb->postmeta} (post_id, meta_key, meta_value) VALUES " . implode(',', $values));
+        }
+        $templateId = $this->saveTemplate('Courses', self::template(['missing' => 'trash']));
+        $this->runJob($templateId, [self::course('C1', [1 => 1, 2 => 2]), self::course('C2', [1 => 1, 2 => 2])]);
+
+        $queries = [];
+        $collect = static function (string $sql) use (&$queries): string {
+            if (str_contains($sql, Owner::LINK_PREFIX) && str_starts_with(ltrim($sql), 'SELECT')) {
+                $queries[] = $sql;
+            }
+            return $sql;
+        };
+        add_filter('query', $collect);
+        $started = microtime(true);
+        $job = $this->runJob($templateId, [self::course('C1', [1 => 1, 2 => 2]), self::course('C2', [1 => 1])]);
+        $seconds = microtime(true) - $started;
+        remove_filter('query', $collect);
+
+        self::assertSame(1, $job['counters']['childrenRemoved']);
+        self::assertNotSame([], $queries);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- a query WordPress ran
+        $plan = $wpdb->get_results('EXPLAIN ' . $queries[0], ARRAY_A);
+        $first = $plan[0];
+        self::assertSame('f', $first['table'], (string) wp_json_encode($plan));
+        self::assertSame('meta_key', $first['key'], (string) wp_json_encode($plan));
+        self::assertLessThan(100, (int) $first['rows'], 'only the parent\'s links are read');
+        self::assertLessThan(10.0, $seconds);
+    }
+
+    public function test_child_step_checks_the_budget_after_each_parent(): void
+    {
+        $templateId = $this->saveTemplate('Courses', self::template(['missing' => 'trash']));
+        $courses = [];
+        for ($n = 1; $n <= 30; ++$n) {
+            $courses[] = self::course('C' . $n, [1 => 1, 2 => 2, 3 => 3, 4 => 4]);
+        }
+        $this->runJob($templateId, $courses);
+        $courses[29] = self::course('C30', [1 => 1, 2 => 2, 3 => 3]);
+
+        $file = $this->tempFile(JsonValue::encode(['courses' => $courses]));
+        $id = self::runner()->create($templateId, new JobSource(JobSource::FILE, $file), ['origin' => 'cli']);
+        $acts = [];
+        for ($i = 0; $i < 1000 && self::runner()->step($id, 0.0)->more; ++$i) {
+            $step = self::jobRows()->find($id)['stats']['childMissing'] ?? null;
+            if ('act' === ($step['stage'] ?? null)) {
+                $acts[] = (int) $step['nextSeq'];
+            }
+        }
+        self::assertSame('completed', self::runner()->get($id)['status']);
+        self::assertGreaterThanOrEqual(29, count($acts), 'one parent a step when the budget is spent');
+        foreach (array_slice($acts, 1) as $i => $next) {
+            self::assertLessThanOrEqual(1024, $next - $acts[$i], 'never more than one parent past the last step');
+        }
+        self::assertSame('trash', self::post('sessions', 'C30-4')->post_status);
+    }
+
+    public function test_child_step_removes_no_more_than_it_counted(): void
+    {
+        global $wpdb;
+        $templateId = $this->saveTemplate('Courses', self::template(['missing' => 'trash', 'maxPercent' => 100]));
+        $this->runJob($templateId, [self::course('C1', [1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 6, 7 => 7, 8 => 8])]);
+        $eight = self::post('sessions', 'C1-8')->ID;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $wpdb->update($wpdb->posts, ['post_status' => 'trash'], ['ID' => $eight]);
+        clean_post_cache($eight);
+
+        $file = $this->tempFile(JsonValue::encode(['courses' => [self::course('C1', [1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 6])]]));
+        $id = self::runner()->create($templateId, new JobSource(JobSource::FILE, $file), ['origin' => 'cli']);
+        $restored = false;
+        for ($i = 0; $i < 500 && self::runner()->step($id, 0.0)->more; ++$i) {
+            $step = self::jobRows()->find($id)['stats']['childMissing'] ?? null;
+            if (! $restored && 'act' === ($step['stage'] ?? null)) {
+                // Between the count and the act stage, an editor brings a linked child back (review Minor 3).
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => $eight]);
+                clean_post_cache($eight);
+                $restored = true;
+            }
+        }
+        $job = self::runner()->get($id);
+        self::assertTrue($restored);
+        self::assertSame(1, $job['counters']['childrenRemoved'], 'the count found one');
+        $over = array_values(array_filter(
+            self::rows($id),
+            static fn (RecordRow $r): bool => 'C1-8' === $r->sourceKey,
+        ));
+        self::assertSame('missing_over_count', $over[0]->warnings[0]['code'] ?? $over[0]->errors[0]['code'] ?? null);
+        self::assertSame('publish', get_post_status($eight));
+    }
+
+    public function test_cascade_resumes_after_a_step_that_died_without_saving(): void
+    {
+        // EmDash #181's I4: batch A stops in a cascade, batch B dies without saving, batch C resumes.
+        $templateId = $this->saveTemplate('Courses', self::template(
+            ['missing' => 'trash'],
+            ['owner' => 'courses', 'missing' => ['action' => 'trash', 'maxPercent' => 100]],
+        ));
+        $this->runJob($templateId, [
+            self::course('C1', [1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5]),
+            self::course('C2', [1 => 1]),
+        ]);
+        $file = $this->tempFile(JsonValue::encode(['courses' => [self::course('C2', [1 => 1])]]));
+        $id = self::runner()->create($templateId, new JobSource(JobSource::FILE, $file), ['origin' => 'cli']);
+
+        // Batch A: the parent and two of its children.
+        $saved = null;
+        for ($i = 0; $i < 100 && self::runner()->step($id, 0.0)->more; ++$i) {
+            $job = self::jobRows()->find($id);
+            if (2 === ($job['stats']['missing']['cascade']['next'] ?? null)) {
+                $saved = $job;
+                break;
+            }
+        }
+        self::assertIsArray($saved, 'the cascade stopped after two children');
+        // Batch B: two more children decided, then the step dies: none of its saves landed.
+        self::runner()->step($id, 0.0);
+        self::runner()->step($id, 0.0);
+        self::assertTrue(self::jobRows()->update($id, ['stats' => $saved['stats'], 'counters' => $saved['counters']]));
+        // Batch C: on to the end.
+        for ($i = 0; $i < 100 && self::runner()->step($id, 0.0)->more; ++$i) {
+            // Stepped to its end.
+        }
+
+        $job = self::runner()->get($id);
+        self::assertSame('completed', $job['status']);
+        $rows = self::rows($id);
+        $seqs = array_map(static fn (RecordRow $r): int => $r->seq, $rows);
+        self::assertSame($seqs, array_values(array_unique($seqs)), 'no position reused');
+        $children = array_values(array_filter($rows, static fn (RecordRow $r): bool => 'C1' === $r->parentKey));
+        self::assertEqualsCanonicalizing(
+            ['C1-1', 'C1-2', 'C1-3', 'C1-4', 'C1-5'],
+            array_map(static fn (RecordRow $r): ?string => $r->sourceKey, $children),
+        );
+        self::assertSame([1, 5], [$job['counters']['removed'], $job['counters']['childrenRemoved']]);
+
+        $this->rollBack($id);
+        foreach (['C1-1', 'C1-2', 'C1-3', 'C1-4', 'C1-5'] as $key) {
+            self::assertSame('publish', self::post('sessions', $key)->post_status, $key . ' restored');
+        }
+        self::assertSame('publish', self::post('courses', 'C1')->post_status);
+    }
+
     /**
      * @param  array<string, mixed> $map  Keys of the sessions map to set.
      * @param  array<string, mixed> $rules
@@ -370,5 +621,10 @@ final class ChildRecordsTest extends TestCase
         }
 
         return $posts[0] ?? null;
+    }
+
+    private static function factoryPost(string $type): int
+    {
+        return (int) wp_insert_post(['post_type' => $type, 'post_title' => 'x', 'post_status' => 'publish']);
     }
 }
