@@ -26,9 +26,10 @@ use Throwable;
  * Each `step()` takes a lease on the source row (compare-and-set on its revision), runs one provider step within the
  * step budget, and records where the fetch stands on the row (`fetchState`: the step, the time used, the provider's
  * cursor and the part file). A step that is killed (PHP's time limit) leaves its lease to run out; the next call
- * counts that step's time and resumes from the part file. A complete fetch is checked (`checkResult`,
- * `plugin/sources.ts:596-626`), moved into the staged store and saved as `lastFetch`; a failure is saved as
- * `lastError`, deletes the part file and leaves `lastFetch` as it was.
+ * counts that step's time and resumes from the part file, or starts the download again when the part file a saved step
+ * left is gone (a step killed after it staged the file but before it saved the row). A complete fetch is checked
+ * (`checkResult`, `plugin/sources.ts:596-626`), moved into the staged store and saved as `lastFetch`; a failure is
+ * saved as `lastError`, deletes the part file and leaves `lastFetch` as it was.
  *
  * The whole fetch has 120 s, or the total a provider declares (`DeclaresLimits`, 120 to 270 s; connectors.md §6). A
  * provider's step can read the previous fetch's staged file (`FetchStepInput::previousFile()`, connectors.md §4.2).
@@ -163,6 +164,13 @@ final class FetchRunner
                 max(0.0, $now - (float) $state['stepStartedAt']),
                 (float) ($state['stepSeconds'] ?? $stepSeconds),
             );
+        }
+        if (isset($state['partBytes']) && ! $this->partExists((string) $state['part'])) {
+            // The part file a saved step left is gone: a step staged it and was killed before it saved the row. Its
+            // cursor counts bytes that are no longer there, so resuming would write only the rest and pass the
+            // result's check. The download starts again, saved with the lease before the provider writes anything.
+            $state['cursor'] = null;
+            unset($state['partBytes']);
         }
         $state['step'] = (int) $state['step'] + 1;
         $state['stepStartedAt'] = $now;
@@ -311,11 +319,16 @@ final class FetchRunner
         $pins = $this->pinPatch($row, $result->pin);
 
         if (FetchStepResult::MORE === $result->kind) {
-            unset($state['stepStartedAt'], $state['lockUntil']);
+            unset($state['stepStartedAt'], $state['lockUntil'], $state['partBytes']);
             $state['cursor'] = $result->cursor;
-            $this->save($row, ['fetchState' => $state] + $pins);
             clearstatcache(true, $partPath);
-            return new FetchOutcome(false, (int) $state['step'], is_file($partPath) ? (int) filesize($partPath) : 0);
+            $bytes = is_file($partPath) ? (int) filesize($partPath) : null;
+            if (null !== $bytes) {
+                // The next step checks that the part file is still there (see step()).
+                $state['partBytes'] = $bytes;
+            }
+            $this->save($row, ['fetchState' => $state] + $pins);
+            return new FetchOutcome(false, (int) $state['step'], $bytes ?? 0);
         }
 
         $fetch = $this->checked($result, $previous, $partPath);
@@ -564,6 +577,19 @@ final class FetchRunner
             && wp_json_encode($a['config']) === wp_json_encode($b['config'])
             && ($a['fetchState']['part'] ?? null) === ($b['fetchState']['part'] ?? null)
             && ($a['fetchState']['step'] ?? null) === ($b['fetchState']['step'] ?? null);
+    }
+
+    private function partExists(string $part): bool
+    {
+        try {
+            $path = $this->staged->partPath($part);
+        } catch (RuntimeException) {
+            // run1() fails the fetch on it.
+            return true;
+        }
+        clearstatcache(true, $path);
+
+        return is_file($path);
     }
 
     private static function busy(): ProviderError
