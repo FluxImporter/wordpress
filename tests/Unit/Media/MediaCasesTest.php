@@ -15,7 +15,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Every case of `tests/Fixtures/shared/media-cases.json` (template-format.md §12.2; EmDash's `mediaUrlConverter`)
  * gives the same media request (`url`, `key`), the same empty value, or the same error code here, for an `image` and
- * a `file` mapping alike: text, an attachment, or a list whose first item is an attachment.
+ * a `file` mapping alike: text, an attachment, or a list whose first item is an attachment. A case with `html` instead
+ * of `input` needs WordPress's HTML API, so the real-WordPress suite runs it (`Media\HtmlMediaCasesTest`).
  */
 final class MediaCasesTest extends TestCase
 {
@@ -35,6 +36,9 @@ final class MediaCasesTest extends TestCase
 
         $rows = [];
         foreach ($cases as $i => $case) {
+            if (array_key_exists('html', $case)) {
+                continue;
+            }
             $input = array_key_exists('input', $case) ? JsonValue::encode($case['input']) : '(missing)';
             $rows[sprintf('%02d %s', $i, substr($input, 0, 60))] = [$case];
         }
@@ -44,7 +48,12 @@ final class MediaCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(13, self::cases());
+        $all = JsonValue::decode((string) file_get_contents(self::FIXTURE));
+        self::assertIsArray($all);
+
+        self::assertCount(16, $all);
+        // The one HTML case is the real-WordPress suite's.
+        self::assertCount(15, self::cases());
     }
 
     /**
@@ -68,11 +77,15 @@ final class MediaCasesTest extends TestCase
                 self::assertNull($got, $type);
                 continue;
             }
-            self::assertSame(
-                ['url' => $expected['url'], 'key' => $expected['key']],
-                null === $got ? null : ['url' => $got['url'], 'key' => $got['key']],
-                $type,
+            self::assertIsArray($got, $type);
+            // `expiresAt` and `refresh` too: there when the case has them, and only then.
+            $request = array_filter(
+                array_intersect_key($got, array_flip(['url', 'key', 'expiresAt', 'refresh'])),
+                static fn (mixed $v): bool => null !== $v,
             );
+            ksort($request);
+            ksort($expected);
+            self::assertSame($expected, $request, $type);
         }
     }
 
@@ -86,48 +99,6 @@ final class MediaCasesTest extends TestCase
             $out->fields['f'],
         );
         self::assertSame('Chair.png', self::map('file', self::ATTACHMENT)->fields['f']['filename'] ?? null);
-    }
-
-    /**
-     * Wave 3's cases (template-format.md §12.2), which EmDash's Task 3 adds to `media-cases.json`; pinned here until
-     * the shared copy has them.
-     */
-    public function test_an_attachment_with_expires_at_and_refresh_gives_a_request_carrying_both(): void
-    {
-        $attachment = [
-            'id' => 'notion:b:7f1c',
-            'url' => 'https://prod-files-secure.s3.us-west-2.amazonaws.com/a/b/photo.png?X-Amz-Signature=1',
-            'expiresAt' => '2026-12-01T13:00:00.000Z',
-            'refresh' => 'block:7f1c',
-        ];
-        foreach (['image', 'file'] as $type) {
-            $out = self::map($type, $attachment);
-
-            self::assertSame([], $out->errors, $type);
-            self::assertSame(
-                [
-                    'url' => $attachment['url'],
-                    'key' => 'a' . hash('sha256', 'notion:b:7f1c'),
-                    'expiresAt' => '2026-12-01T13:00:00.000Z',
-                    'refresh' => 'block:7f1c',
-                ],
-                array_intersect_key($out->fields['f'], array_flip(['url', 'key', 'expiresAt', 'refresh'])),
-                $type,
-            );
-        }
-        self::assertSame(
-            [null, null],
-            [self::map('image', self::ATTACHMENT)->fields['f']['refresh'] ?? null, self::map('image', self::ATTACHMENT)->fields['f']['expiresAt'] ?? null],
-        );
-    }
-
-    public function test_a_refresh_of_501_characters_is_not_scalar(): void
-    {
-        foreach (['image', 'file'] as $type) {
-            $out = self::map($type, self::ATTACHMENT + ['refresh' => str_repeat('r', 501)]);
-
-            self::assertSame(['not_scalar'], array_column($out->errors, 'code'), $type);
-        }
     }
 
     public function test_a_value_that_is_not_an_attachment_says_what_it_found(): void
