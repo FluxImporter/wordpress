@@ -115,6 +115,40 @@ final class PresetsEndpointTest extends TestCase
         );
     }
 
+    public function test_lists_the_presets_offered_for_the_source_kind(): void
+    {
+        $require = static fn (): ?WP_Error => null;
+        $this->supply(array_map(
+            static fn (string $id): array => ['file' => self::preset($id), 'require' => $require],
+            ['rss', 'google-merchant', 'ghost'],
+        ));
+        $listed = function (array $query): array {
+            $request = new WP_REST_Request('GET', '/flux-importer/v1/presets');
+            $request->set_query_params($query);
+            $answer = rest_ensure_response(rest_do_request($request));
+            self::assertSame(200, $answer->get_status(), (string) wp_json_encode($answer->get_data()));
+
+            return array_column($answer->get_data()['items'], 'id');
+        };
+
+        self::assertSame(['rss', 'google-merchant'], $listed(['sourceKind' => 'sftp']));
+        self::assertSame(['rss', 'google-merchant', 'ghost'], $listed(['sourceKind' => 'ghost']));
+        self::assertSame(['rss', 'google-merchant', 'ghost'], $listed([]));
+    }
+
+    public function test_a_source_kind_no_preset_is_offered_for_lists_none(): void
+    {
+        $this->supply([['file' => self::preset('ghost'), 'require' => static fn (): ?WP_Error => null]]);
+        $request = new WP_REST_Request('GET', '/flux-importer/v1/presets');
+        $request->set_query_params(['sourceKind' => 'url']);
+
+        $answer = rest_ensure_response(rest_do_request($request));
+
+        // Not NO_PRESETS: the add-on offers presets, only none for this source.
+        self::assertSame(200, $answer->get_status());
+        self::assertSame([], $answer->get_data()['items']);
+    }
+
     public function test_presets_apply_calls_require_first_and_answers_its_wp_error(): void
     {
         $asked = 0;

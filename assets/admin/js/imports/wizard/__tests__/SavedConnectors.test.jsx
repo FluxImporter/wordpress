@@ -149,6 +149,31 @@ describe( 'Saved source of every kind', () => {
 		).toBeDisabled();
 	} );
 
+	it( 'lists the presets for a saved source’s own kind', async () => {
+		const preset = ( id ) => ( { id, label: id, description: id } );
+		const calls = answer( {
+			...ROUTES,
+			...sources( [ FILES ] ),
+			'GET presets': { items: [ preset( 'ghost' ) ] },
+			'GET presets?sourceKind=test-files': {
+				items: [ preset( 'rss' ) ],
+			},
+		} );
+		await openSaved();
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Use Nightly files' } )
+		);
+
+		expect(
+			await screen.findByRole( 'option', { name: 'rss' } )
+		).toBeInTheDocument();
+		expect( calls.map( ( c ) => c.key ) ).toContain(
+			'GET presets?sourceKind=test-files'
+		);
+		expect( screen.queryByRole( 'option', { name: 'ghost' } ) ).toBeNull();
+	} );
+
 	it( 'fetches a connector source, proposes the format from its extension and waits for a yes', async () => {
 		const calls = answer( { ...ROUTES, ...sources( [ FILES ] ) } );
 		await openSaved();

@@ -219,6 +219,11 @@ or Atom feed and Google Merchant feed. The free plugin offers none of its own; w
 | `file` | `array` | A preset file as `docs/shared/presets/README.md` in the emdash repo defines it (`"format": "fluximporter.preset"`), decoded from JSON |
 | `require` | `callable(): ?WP_Error` | The add-on's check, asked before a preset is applied: `null` lets it apply; a `WP_Error` is the answer, with its `status` (403 when it names none) and `refusedBy: "extension"` added to its data, so the wizard says the preset isn't available and then gives the error's message |
 
+A preset file's optional `sources` names the source kinds it is offered for: 1 to 16 of `url`, `upload` or a
+provider's kind. Without it the preset is offered for every source. `GET flux-importer/v1/presets?sourceKind=<kind>`
+lists only the presets offered for that kind, which the wizard asks once the data is chosen; `presets/apply` doesn't
+check it.
+
 Listing the presets asks no `require`, so the wizard can show what is offered. Applying one does: `presets/apply`
 asks `require` first, then finds the variant of the preset that the chosen data matches (`400 PRESET_NO_MATCH` when
 none does) and, for a post type, maps each role to its `wordpress` target where that post type has it

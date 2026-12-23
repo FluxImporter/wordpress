@@ -19,6 +19,7 @@ import { listKinds } from '../../home/sources/api.js';
 import {
 	isUnavailable,
 	isUrlKind,
+	URL_KIND,
 	unavailableText,
 	whereOf,
 } from '../../home/sources/display.js';
@@ -263,6 +264,8 @@ async function takeSaved( source, dispatch, live, onStep, kinds = null ) {
 		type: 'sourceReady',
 		source: {
 			kind: 'saved',
+			// The saved source's own kind, which decides the presets offered for it.
+			sourceKind: source.kind ?? URL_KIND,
 			id: source.id,
 			label: source.name,
 			bytes: last.bytes,

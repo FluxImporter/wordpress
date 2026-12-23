@@ -202,6 +202,18 @@ final class ProviderFormTest extends TestCase
         );
     }
 
+    public function test_a_form_with_suggest_translation_of_registers_and_wordpress_ignores_it(): void
+    {
+        $form = ProviderForm::of([
+            'label'   => 'Contentful',
+            'format'  => 'jsonl',
+            'suggest' => ['key' => '_id', 'translationOf' => '_id'],
+            'fields'  => [],
+        ]);
+
+        self::assertSame(['key' => '_id'], $form['suggest']);
+    }
+
     public function test_choice_is_a_field_type_an_add_on_can_check_for(): void
     {
         // WordPress Pro offers its API connectors only when the free plugin has choice fields.

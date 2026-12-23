@@ -11,8 +11,19 @@ import { useWizard } from '../context.js';
 import { failure, presetFailure, Problem } from './tabs.jsx';
 
 /**
+ * The kind the presets are listed for: a saved source's own, `upload` for an upload, and null
+ * until there is data.
+ *
+ * @param {?Object} source The wizard's source.
+ * @return {?string} The kind.
+ */
+const presetSourceKind = ( source ) =>
+	null === source ? null : source.sourceKind ?? source.kind;
+
+/**
  * Start from a preset · optional (design appendix §2.5): the presets an add-on offers, under the
- * saved templates, and only when it offers some. Using one, once the data is chosen, asks
+ * saved templates, and only when it offers some; once the data is chosen, only those offered for
+ * its source's kind. Using one, once the data is chosen, asks
  * `presets/apply` which of its variants the data matches; that variant's `source` block becomes how
  * the data is read, and Map loads the preset's mapping for the post type. The add-on's refusal
  * (its own check, a feed of another shape) is shown here and changes nothing.
@@ -27,15 +38,26 @@ function PresetPicker() {
 	const [ problem, setProblem ] = useState( null );
 	const live = useRef( true );
 
+	const sourceKind = presetSourceKind( state.source );
+
 	useEffect( () => {
 		live.current = true;
-		listPresets()
-			.then( ( l ) => live.current && setList( l ) )
-			.catch( ( e ) => live.current && setProblem( failure( e ) ) );
 		return () => {
 			live.current = false;
 		};
 	}, [] );
+
+	useEffect( () => {
+		// An answer for a kind the admin has since left is dropped.
+		let current = true;
+		setProblem( null );
+		listPresets( sourceKind )
+			.then( ( l ) => current && setList( l ) )
+			.catch( ( e ) => current && setProblem( failure( e ) ) );
+		return () => {
+			current = false;
+		};
+	}, [ sourceKind ] );
 
 	if ( ( null === list || 0 === list.length ) && null === problem ) {
 		return null;
@@ -67,6 +89,7 @@ function PresetPicker() {
 			}
 		}
 	};
+	// A choice the data's kind doesn't offer shows as none.
 	const selected = ( list ?? [] ).find( ( p ) => p.id === chosen );
 
 	return (
@@ -85,7 +108,7 @@ function PresetPicker() {
 						__nextHasNoMarginBottom
 						__next40pxDefaultSize
 						label={ __( 'Preset', 'flux-importer' ) }
-						value={ chosen }
+						value={ selected?.id ?? '' }
 						help={ selected?.description }
 						options={ [
 							{
@@ -102,7 +125,7 @@ function PresetPicker() {
 					<Button
 						variant="secondary"
 						isBusy={ busy }
-						disabled={ busy || '' === chosen || ! hasData }
+						disabled={ busy || ! selected || ! hasData }
 						aria-describedby={
 							hasData ? undefined : 'flux-wizard-preset-help'
 						}

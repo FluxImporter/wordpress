@@ -56,11 +56,17 @@ export const listTemplates = () => listOrNone( 'templates' );
 /**
  * The presets an add-on offers (`GET presets`); none when no add-on offers any (`NO_PRESETS`).
  *
+ * @param {?string} sourceKind The data's source kind (`url`, `upload` or a provider's), to list
+ *                             only the presets offered for it, or null for every preset.
  * @return {Promise<Object[]>} `{ id, label, description, variants }` each.
  */
-export async function listPresets() {
+export async function listPresets( sourceKind = null ) {
 	try {
-		const answer = await call( 'presets' );
+		const answer = await call(
+			null === sourceKind
+				? 'presets'
+				: `presets?sourceKind=${ encodeURIComponent( sourceKind ) }`
+		);
 		return Array.isArray( answer?.items ) ? answer.items : [];
 	} catch ( e ) {
 		if ( 'NO_PRESETS' === e?.code || 'rest_no_route' === e?.code ) {
