@@ -75,15 +75,14 @@ const APPLIED = {
 		publishedAt: { from: 'pubDate', format: 'rfc2822' },
 		rules: { mode: 'upsert' },
 	},
-	unmatched: [
-		{ role: 'author', label: 'Author', taxonomy: false, mapping: AUTHOR },
-		{
-			role: 'enclosure',
+	unmatched: [ 'author', 'enclosure' ],
+	roles: {
+		author: { label: 'Author', mapping: AUTHOR },
+		enclosure: {
 			label: 'Enclosure',
-			taxonomy: false,
 			mapping: { type: 'file', from: 'enclosure/@url' },
 		},
-	],
+	},
 };
 
 const FEED_SAMPLE = {

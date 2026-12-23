@@ -78,7 +78,8 @@ export async function listPresets() {
  * @param {string}  query.preset   The preset's id.
  * @param {Object}  query.source   The wizard's source (`kind`, `id`).
  * @param {string=} query.postType The post type to map onto.
- * @return {Promise<Object>} `{ preset, variant, source, template?, unmatched? }`.
+ * @return {Promise<Object>} `{ preset, variant, source, template?, unmatched?, roles? }`: `unmatched`
+ *                           names the roles left out, `roles` gives each one's label and mapping.
  */
 export const applyPreset = ( { preset, source, postType } ) =>
 	call( 'presets/apply', {

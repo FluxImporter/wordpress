@@ -127,12 +127,18 @@ final class Presets
         $taxonomies = [];
         if (array_key_exists('taxonomies', $preset)) {
             $taxonomies = self::object($preset['taxonomies']);
-            if (null === $taxonomies) {
-                $problems[] = 'taxonomies: Expected an object';
+            if (null === $taxonomies || [] === $taxonomies) {
+                $problems[] = 'taxonomies: Give at least one taxonomy role';
                 $taxonomies = [];
             }
             foreach ($taxonomies as $name => $role) {
                 $problems = [...$problems, ...self::roleProblems('taxonomies.' . $name, (string) $name, $role, true)];
+            }
+            // One name, one role: `unmatched` and the reply's `roles` are keyed by it.
+            foreach (array_keys($taxonomies) as $name) {
+                if (array_key_exists($name, $roles)) {
+                    $problems[] = sprintf('taxonomies.%s: "%s" is also a role in roles', $name, $name);
+                }
             }
         }
         $variants = $preset['variants'] ?? null;
@@ -360,6 +366,14 @@ final class Presets
                 $problems[] = sprintf('%s.%s: A preset template takes no %s', $at, $key, $key);
             }
         }
+        // A preset imports with upsert and never removes what leaves the feed.
+        $rules = self::object($template['rules'] ?? null) ?? [];
+        if (array_key_exists('mode', $rules) && 'upsert' !== $rules['mode']) {
+            $problems[] = $at . '.rules.mode: A preset imports with "upsert"';
+        }
+        if (array_key_exists('missing', $rules)) {
+            $problems[] = $at . '.rules.missing: A preset never sets it';
+        }
         foreach (array_keys(self::object($template['fields'] ?? null) ?? []) as $name) {
             if (! array_key_exists((string) $name, $roles ?? [])) {
                 $problems[] = sprintf('%s.fields.%s: "%s" is not a role in roles', $at, $name, $name);
@@ -402,7 +416,7 @@ final class Presets
             || count($match) > 12
             || [] !== array_filter($match, static fn (mixed $m): bool => ! self::isText($m, 100))
         ) {
-            $problems[] = $at . '.match: Give 1 to 12 names';
+            $problems[] = $at . '.match: Give 1 to 12 names of 1 to 100 characters';
         }
         if (! array_key_exists(self::TARGET, $role)) {
             return $problems;

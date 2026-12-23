@@ -326,7 +326,7 @@ describe( 'a preset', () => {
 				source: { format: 'xml', records: 'rss/channel/item' },
 				rules: { mode: 'upsert' },
 			},
-			unmatched: [ { role: 'author', label: 'Author', taxonomy: false } ],
+			unmatched: [ { role: 'author', label: 'Author', mapping: {} } ],
 		} );
 
 		expect( applied.template.source ).toEqual( {

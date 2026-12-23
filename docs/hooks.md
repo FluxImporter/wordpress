@@ -215,6 +215,7 @@ Listing the presets asks no `require`, so the wizard can show what is offered. A
 asks `require` first, then finds the variant of the preset that the chosen data matches (`400 PRESET_NO_MATCH` when
 none does) and, for a post type, maps each role to its `wordpress` target where that post type has it
 (`post_thumbnail` needs featured images; a taxonomy must be registered for the post type). The roles it can't place are
-listed under the mapping. What the wizard then holds is an ordinary, unsaved template: it never sets `rules.missing`,
+listed under the mapping: the answer names them in `unmatched` and gives each one's label and mapping in `roles`, as
+EmDash does. What the wizard then holds is an ordinary, unsaved template: it never sets `rules.missing`,
 and once saved it runs whether or not the add-on is still active. An entry with a problem, an id another entry already
 uses, or no callable `require` is left out with a `_doing_it_wrong` notice, and never stops the site.

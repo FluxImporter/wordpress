@@ -400,7 +400,11 @@ function usePresetMapping() {
 				dispatch( {
 					type: 'presetApplied',
 					template: found.template,
-					unmatched: found.unmatched,
+					unmatched: ( found.unmatched ?? [] ).map( ( role ) => ( {
+						role,
+						label: found.roles?.[ role ]?.label ?? role,
+						mapping: found.roles?.[ role ]?.mapping ?? {},
+					} ) ),
 				} ),
 			( e ) =>
 				live &&
@@ -419,7 +423,7 @@ function usePresetMapping() {
  * value it reads, so a custom field can be added for it and mapped by hand.
  *
  * @param {Object}   props
- * @param {Object[]} props.roles `{ role, label, taxonomy, mapping }` each.
+ * @param {Object[]} props.roles `{ role, label, mapping }` each.
  * @return {JSX.Element} The list.
  */
 function Unmatched( { roles } ) {
@@ -444,10 +448,7 @@ function Unmatched( { roles } ) {
 			<ul>
 				{ roles.map( ( r ) => (
 					<li key={ r.role }>
-						<strong>{ r.label }</strong>
-						{ r.taxonomy
-							? ` ${ __( '(taxonomy)', 'flux-importer' ) }`
-							: null }{ ' ' }
+						<strong>{ r.label }</strong>{ ' ' }
 						<code>
 							{ r.mapping?.from ?? r.mapping?.expr ?? '' }
 						</code>

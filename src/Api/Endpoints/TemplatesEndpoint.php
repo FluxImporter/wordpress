@@ -99,7 +99,7 @@ final class TemplatesEndpoint extends BaseEndpoint
      * `presets/apply` (appendix §2.5): `{preset, fileId | sourceId, postType?}`. The preset's `require` is asked
      * first, and its refusal answered with its status (403 when it names none). Then the variant the data matches
      * (`PRESET_NO_MATCH` when none does), answered with its `source` block; with `postType`, also the template the
-     * preset gives there and the roles it left unmatched, each with its mapping ready to use.
+     * preset gives there, the roles it left unmatched (`unmatched`) and each one's label and mapping (`roles`).
      *
      * @param WP_REST_Request<array<string, mixed>> $request
      */
@@ -154,20 +154,18 @@ final class TemplatesEndpoint extends BaseEndpoint
             ]);
         }
         $answer['template'] = $applied['template'];
-        $answer['unmatched'] = array_map(
-            static function (string $role) use ($preset, $variant): array {
-                $taxonomy = ! isset($preset['roles'][$role]);
-                $definition = $taxonomy ? $preset['taxonomies'][$role] : $preset['roles'][$role];
-
-                return [
-                    'role'     => $role,
-                    'label'    => $definition['label'],
-                    'taxonomy' => $taxonomy,
-                    'mapping'  => $variant['template'][$taxonomy ? 'taxonomies' : 'fields'][$role],
-                ];
-            },
-            $applied['unmatched'],
-        );
+        // As EmDash answers: the unmatched role names, roles then taxonomy roles, and each one's label and its
+        // variant mapping, ready to map by hand.
+        $roles = [];
+        foreach ($applied['unmatched'] as $role) {
+            $taxonomy = ! isset($preset['roles'][$role]);
+            $roles[$role] = [
+                'label'   => ($taxonomy ? $preset['taxonomies'][$role] : $preset['roles'][$role])['label'],
+                'mapping' => $variant['template'][$taxonomy ? 'taxonomies' : 'fields'][$role],
+            ];
+        }
+        $answer['unmatched'] = $applied['unmatched'];
+        $answer['roles'] = [] === $roles ? JsonValue::emptyObject() : $roles;
 
         return new WP_REST_Response($answer);
     }

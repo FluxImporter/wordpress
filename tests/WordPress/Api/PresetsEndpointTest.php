@@ -184,10 +184,11 @@ final class PresetsEndpointTest extends TestCase
         );
         self::assertSame(['category'], array_keys($template['taxonomies']));
         self::assertSame(['mode' => 'upsert'], $template['rules']);
+        self::assertSame(['author', 'enclosure'], $data['unmatched']);
         self::assertSame([
-            ['role' => 'author', 'label' => 'Author', 'taxonomy' => false, 'mapping' => $preset['variants'][0]['template']['fields']['author']],
-            ['role' => 'enclosure', 'label' => 'Enclosure', 'taxonomy' => false, 'mapping' => $preset['variants'][0]['template']['fields']['enclosure']],
-        ], $data['unmatched']);
+            'author' => ['label' => 'Author', 'mapping' => $preset['variants'][0]['template']['fields']['author']],
+            'enclosure' => ['label' => 'Enclosure', 'mapping' => $preset['variants'][0]['template']['fields']['enclosure']],
+        ], $data['roles']);
     }
 
     public function test_a_post_type_without_featured_images_leaves_the_image_unmatched(): void
@@ -207,10 +208,11 @@ final class PresetsEndpointTest extends TestCase
 
         self::assertSame(200, $answer->get_status(), (string) wp_json_encode($answer->get_data()));
         self::assertArrayNotHasKey('post_thumbnail', $answer->get_data()['template']['fields']);
-        self::assertSame(
-            ['author', 'image', 'enclosure', 'categories'],
-            array_column($answer->get_data()['unmatched'], 'role'),
-        );
+        $data = $answer->get_data();
+        self::assertSame(['author', 'image', 'enclosure', 'categories'], $data['unmatched']);
+        self::assertSame(['author', 'image', 'enclosure', 'categories'], array_keys($data['roles']));
+        self::assertSame('Categories', $data['roles']['categories']['label']);
+        self::assertSame(self::preset('rss')['variants'][0]['template']['taxonomies']['categories'], $data['roles']['categories']['mapping']);
     }
 
     public function test_a_feed_no_variant_reads_is_preset_no_match(): void
