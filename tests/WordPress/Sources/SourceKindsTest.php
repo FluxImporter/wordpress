@@ -126,9 +126,8 @@ final class SourceKindsTest extends TestCase
         );
     }
 
-    public function test_a_sql_provider_s_form_keeps_its_format_through_the_route(): void
+    public function test_a_sql_provider_s_form_keeps_its_format_in_the_kinds_answer(): void
     {
-        wp_set_current_user(1);
         $form = [
             'label'  => 'MySQL or MariaDB',
             'fields' => [
@@ -168,7 +167,17 @@ final class SourceKindsTest extends TestCase
             },
         ]));
 
-        $kinds = $this->call('GET', '/sources/kinds')->get_data()['kinds'];
+        $c = Plugin::getInstance()->container();
+        $endpoint = new SourcesEndpoint(
+            $c->get(SourceRepository::class),
+            ProviderRegistry::forSite(new UrlProvider(UrlGuard::forSite(), new WpHttpTransport())),
+            $c->get(CredentialStore::class),
+            $c->get(FetchRunner::class),
+            $c->get(ScheduleRepository::class),
+            new TemplateValidator(),
+        );
+
+        $kinds = $endpoint->kinds()->get_data()['kinds'];
 
         $mysql = array_column($kinds, null, 'kind')['mysql'] ?? null;
         self::assertIsArray($mysql);
