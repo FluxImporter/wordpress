@@ -397,14 +397,17 @@ final class FetchRunner
     {
         $used = max(0.0, $this->clock() - (float) $state['stepStartedAt']);
         $state['usedSeconds'] = (float) $state['usedSeconds'] + $used;
-        unset($state['stepStartedAt'], $state['lockUntil']);
-        $this->save($row, ['fetchState' => $state]);
+        unset($state['stepStartedAt'], $state['lockUntil'], $state['partBytes']);
         clearstatcache(true, $partPath);
-        $bytes = is_file($partPath) ? (int) filesize($partPath) : 0;
-
+        $bytes = is_file($partPath) ? (int) filesize($partPath) : null;
+        if (null !== $bytes) {
+            // As a step that ends with more to do: the next step checks the part file is still there (see step()).
+            $state['partBytes'] = $bytes;
+        }
+        $this->save($row, ['fetchState' => $state]);
         $after = round(max(0.0, $retryAt - $this->clock()), 3);
 
-        return new FetchOutcome(false, (int) $state['step'], $bytes, null, null, $retryAt, $after);
+        return new FetchOutcome(false, (int) $state['step'], $bytes ?? 0, null, null, $retryAt, $after);
     }
 
     /**

@@ -642,6 +642,48 @@ final class PagingTest extends TestCase
         }
     }
 
+    public function test_a_step_that_waits_on_a_refresh_keeps_the_part_file_check(): void
+    {
+        $h = $this->oauthHarness();
+        try {
+            // Fresh for step 1 (75 s from expiry), due a refresh by step 2 (55 s).
+            $h->oauth?->connect('api', ['accessToken' => 't1', 'refreshToken' => 'r1', 'expiresAt' => (int) $h->clock->now + 75]);
+            $clock = $h->clock;
+            foreach ([1 => [1], 2 => [2], 3 => [3], 4 => []] as $n => $items) {
+                $h->server->on(self::API . '?page=' . $n, static function () use ($clock, $items): FakeResponse {
+                    $clock->advance(10.0);
+                    return self::page(['items' => $items]);
+                });
+            }
+            $id = $h->source(self::API, 'api');
+            $paged = self::paged(['kind' => 'page', 'param' => 'page'], 'items');
+
+            $first = $h->runner->step($id, false, null, $paged);
+            self::assertFalse($first->done, 'two pages fill the 20 s step');
+            // Another request is refreshing the credential when step 2 needs it.
+            $held = $h->oauth?->tokens->tryLock('api');
+            self::assertNotNull($held);
+            $waited = $h->runner->step($id, false, null, $paged);
+
+            self::assertNotNull($waited->retryAt);
+            $state = $h->row($id)['fetchState'];
+            self::assertIsArray($state);
+            $part = $h->staged->partPath((string) $state['part']);
+            self::assertSame(filesize($part), $state['partBytes'] ?? null, 'the waiting step records the part file');
+
+            // The part file is lost before the next step: the download starts again rather than resuming short.
+            unlink($part);
+            $h->oauth?->tokens->release('api', $held['token']);
+            $h->server->requests = [];
+            $done = $h->runner->run($id, false, null, $paged);
+
+            self::assertSame('{"items":[1,2,3]}', $h->stagedContent((string) $done->fetch?->stagedId));
+            self::assertSame(self::API . '?page=1', $h->server->requests[0]['url'] ?? null);
+        } finally {
+            $h->cleanup();
+        }
+    }
+
     /**
      * A harness whose `api` credential is a connected OAuth sign-in holding `t1`, which a refresh replaces with `t2`.
      */
