@@ -209,13 +209,14 @@ or Atom feed and Google Merchant feed. The free plugin offers none of its own; w
 | Key | Type | Value |
 | --- | --- | --- |
 | `file` | `array` | A preset file as `docs/shared/presets/README.md` in the emdash repo defines it (`"format": "fluximporter.preset"`), decoded from JSON |
-| `require` | `callable(): ?WP_Error` | The add-on's check, asked before a preset is applied: `null` lets it apply; a `WP_Error` is the answer, with its `status` (403 when it names none) |
+| `require` | `callable(): ?WP_Error` | The add-on's check, asked before a preset is applied: `null` lets it apply; a `WP_Error` is the answer, with its `status` (403 when it names none) and `refusedBy: "extension"` added to its data, so the wizard says the preset isn't available and then gives the error's message |
 
 Listing the presets asks no `require`, so the wizard can show what is offered. Applying one does: `presets/apply`
 asks `require` first, then finds the variant of the preset that the chosen data matches (`400 PRESET_NO_MATCH` when
 none does) and, for a post type, maps each role to its `wordpress` target where that post type has it
 (`post_thumbnail` needs featured images; a taxonomy must be registered for the post type). The roles it can't place are
 listed under the mapping: the answer names them in `unmatched` and gives each one's label and mapping in `roles`, as
-EmDash does. What the wizard then holds is an ordinary, unsaved template: it never sets `rules.missing`,
+EmDash does. When the admin then picks another post type on Map, the preset's rows are cleared and it is applied
+again for that post type. What the wizard then holds is an ordinary, unsaved template: it never sets `rules.missing`,
 and once saved it runs whether or not the add-on is still active. An entry with a problem, an id another entry already
 uses, or no callable `require` is left out with a `_doing_it_wrong` notice, and never stops the site.

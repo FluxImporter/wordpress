@@ -70,6 +70,7 @@ const APPLIED = {
 		fields: {
 			post_title: { type: 'text', from: 'title' },
 			post_excerpt: { type: 'text', from: 'description' },
+			post_thumbnail: { type: 'image', from: 'image' },
 		},
 		taxonomies: { category: { from: 'category', create: true } },
 		publishedAt: { from: 'pubDate', format: 'rfc2822' },
@@ -84,6 +85,31 @@ const APPLIED = {
 		},
 	},
 };
+
+// The same preset on a post type with no featured images and no category (§2.4).
+const NOTE_APPLIED = {
+	...APPLIED,
+	template: {
+		...APPLIED.template,
+		target: { entity: 'post', postType: 'flux_note' },
+		fields: {
+			post_title: { type: 'text', from: 'title' },
+			post_excerpt: { type: 'text', from: 'description' },
+		},
+		taxonomies: undefined,
+	},
+	unmatched: [ 'author', 'image', 'enclosure', 'categories' ],
+	roles: {
+		...APPLIED.roles,
+		image: { label: 'Image', mapping: { type: 'image', from: 'image' } },
+		categories: {
+			label: 'Categories',
+			mapping: { from: 'category', create: true },
+		},
+	},
+};
+
+const NOTES = { slug: 'flux_note', label: 'Notes', hierarchical: false };
 
 const FEED_SAMPLE = {
 	columns: [
@@ -185,7 +211,7 @@ async function uploadFeed() {
 	} );
 }
 
-async function usePreset( label = 'RSS or Atom feed' ) {
+async function pickPreset( label = 'RSS or Atom feed' ) {
 	const group = await screen.findByRole( 'group', {
 		name: /Start from a preset/,
 	} );
@@ -201,6 +227,17 @@ async function usePreset( label = 'RSS or Atom feed' ) {
 		);
 	} );
 	return group;
+}
+
+async function openMapWithPreset() {
+	open();
+	await uploadFeed();
+	await pickPreset();
+	await screen.findByRole( 'cell', { name: 'guid' } );
+	await act( async () => {
+		fireEvent.click( screen.getByRole( 'button', { name: 'Next: Map' } ) );
+	} );
+	await screen.findByText( 'Mapping from the preset RSS or Atom feed.' );
 }
 
 beforeEach( () => {
@@ -253,7 +290,7 @@ describe( 'Start from a preset', () => {
 		).toBeInTheDocument();
 
 		await uploadFeed();
-		await usePreset();
+		await pickPreset();
 
 		await waitFor( () =>
 			expect(
@@ -286,7 +323,7 @@ describe( 'Start from a preset', () => {
 		} );
 		open();
 		await uploadFeed();
-		const group = await usePreset();
+		const group = await pickPreset();
 
 		expect(
 			await within( group ).findByText(
@@ -305,7 +342,7 @@ describe( 'Start from a preset', () => {
 		const calls = answer( ROUTES );
 		const { container } = open();
 		await uploadFeed();
-		await usePreset();
+		await pickPreset();
 		await screen.findByRole( 'cell', { name: 'guid' } );
 
 		await act( async () => {
@@ -364,7 +401,7 @@ describe( 'Start from a preset', () => {
 					? Promise.reject( {
 							code: 'LICENCE_REQUIRED',
 							message: 'The licence lapsed.',
-							data: { status: 403 },
+							data: { status: 403, refusedBy: 'extension' },
 					  } )
 					: Promise.resolve( {
 							preset: APPLIED.preset,
@@ -375,7 +412,7 @@ describe( 'Start from a preset', () => {
 		} );
 		open();
 		await uploadFeed();
-		await usePreset();
+		await pickPreset();
 		await screen.findByRole( 'cell', { name: 'guid' } );
 		await act( async () => {
 			fireEvent.click(
@@ -386,7 +423,134 @@ describe( 'Start from a preset', () => {
 		expect(
 			await screen.findByText( /Suggestions by name matching/ )
 		).toBeInTheDocument();
-		expect( screen.getByText( 'The licence lapsed.' ) ).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'This preset is not available on this site. The licence lapsed.'
+			)
+		).toBeInTheDocument();
 		expect( applies ).toBe( 2 );
+	} );
+
+	it( 'applies the preset again when the post type changes on Map', async () => {
+		const calls = answer( {
+			...ROUTES,
+			'GET destinations/post-types': {
+				success: true,
+				data: [
+					...ROUTES[ 'GET destinations/post-types' ].data,
+					NOTES,
+				],
+			},
+			'POST presets/apply': ( request ) =>
+				Promise.resolve(
+					'flux_note' === request.data.postType
+						? NOTE_APPLIED
+						: ROUTES[ 'POST presets/apply' ]( request )
+				),
+		} );
+		await openMapWithPreset();
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Featured image' } )
+		).toHaveValue( 'image' );
+
+		await act( async () => {
+			fireEvent.change(
+				screen.getByRole( 'combobox', { name: 'Import as' } ),
+				{ target: { value: 'post:flux_note' } }
+			);
+		} );
+
+		const unmatched = await screen.findByRole( 'group', {
+			name: 'Not mapped by the preset',
+		} );
+		expect(
+			await within( unmatched ).findByText( 'Categories' )
+		).toBeInTheDocument();
+		expect( within( unmatched ).getByText( 'Image' ) ).toBeInTheDocument();
+		const applies = calls.filter( ( c ) => 'POST presets/apply' === c.key );
+		expect( applies ).toHaveLength( 3 );
+		expect( applies[ 2 ].data ).toEqual( {
+			preset: 'rss',
+			fileId: 9,
+			postType: 'flux_note',
+		} );
+		expect(
+			screen.getByRole( 'combobox', { name: 'Import as' } )
+		).toHaveValue( 'post:flux_note' );
+		// No featured image is left mapped, so the draft can't fail thumbnail_not_supported.
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Featured image' } )
+		).toHaveValue( '' );
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Title' } )
+		).toHaveValue( 'title' );
+		expect(
+			screen.getByText( 'Mapping from the preset RSS or Atom feed.' )
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText( /Suggestions by name matching/ )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'drops an answer for the post type the admin has since left', async () => {
+		let late;
+		const calls = answer( {
+			...ROUTES,
+			'GET destinations/post-types': {
+				success: true,
+				data: [
+					...ROUTES[ 'GET destinations/post-types' ].data,
+					NOTES,
+				],
+			},
+			'POST presets/apply': ( request ) => {
+				if ( 'post' === request.data.postType ) {
+					return new Promise( ( resolve ) => {
+						late = () => resolve( APPLIED );
+					} );
+				}
+				return Promise.resolve(
+					'flux_note' === request.data.postType
+						? NOTE_APPLIED
+						: ROUTES[ 'POST presets/apply' ]( request )
+				);
+			},
+		} );
+		open();
+		await uploadFeed();
+		await pickPreset();
+		await screen.findByRole( 'cell', { name: 'guid' } );
+		await act( async () => {
+			fireEvent.click(
+				screen.getByRole( 'button', { name: 'Next: Map' } )
+			);
+		} );
+		await waitFor( () => expect( late ).toBeDefined() );
+
+		await act( async () => {
+			fireEvent.change(
+				await screen.findByRole( 'combobox', { name: 'Import as' } ),
+				{ target: { value: 'post:flux_note' } }
+			);
+		} );
+		await screen.findByText( 'Mapping from the preset RSS or Atom feed.' );
+		await act( async () => late() );
+
+		expect(
+			screen.getByRole( 'combobox', { name: 'Import as' } )
+		).toHaveValue( 'post:flux_note' );
+		expect(
+			screen.getByRole( 'combobox', { name: 'Value for Featured image' } )
+		).toHaveValue( '' );
+		expect(
+			within(
+				screen.getByRole( 'group', {
+					name: 'Not mapped by the preset',
+				} )
+			).getByText( 'Categories' )
+		).toBeInTheDocument();
+		expect(
+			calls.filter( ( c ) => 'POST presets/apply' === c.key )
+		).toHaveLength( 3 );
 	} );
 } );

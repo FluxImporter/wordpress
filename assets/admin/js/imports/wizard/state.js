@@ -50,8 +50,9 @@ export const initialState = {
 	base: null,
 	/**
 	 * The preset the draft starts from (design appendix §2.5): `{ id, label, variant, applied,
-	 * unmatched, problem }`, or null. Map applies it once (`applied`), when it opens with nothing
-	 * mapped; `unmatched` lists the roles it left without a field, `problem` why it couldn't apply.
+	 * unmatched, problem }`, or null. Map applies it (`applied`) when it opens with nothing mapped,
+	 * and again, in place of its rows, when the post type changes; `unmatched` lists the roles it
+	 * left without a field, `problem` why it couldn't apply.
 	 */
 	preset: null,
 	/** A needs-remap template's open questions: `{ fields: [{key, type, mapping}], answers }`. */
@@ -978,10 +979,20 @@ function apply( state, action ) {
 				sampleAsk: state.sampleAsk + 1,
 			};
 		case 'presetApplied': {
+			// An answer for a post type the admin has since left is stale: the new one is asked.
+			if (
+				action.template?.target?.postType !==
+					state.template.target?.postType ||
+				null === state.preset ||
+				state.preset.applied
+			) {
+				return state;
+			}
 			const template = {
 				...action.template,
-				// The data is read as Source reads it now.
+				// The data is read as Source reads it now, into the post type Map shows now.
 				source: state.template.source,
+				target: state.template.target,
 			};
 			return {
 				...state,
@@ -1011,6 +1022,32 @@ function apply( state, action ) {
 				},
 			};
 		case 'targetChanged': {
+			const before = state.template.target;
+			if (
+				state.preset?.applied &&
+				null === state.preset.problem &&
+				( before?.entity !== action.target.entity ||
+					before?.postType !== action.target.postType )
+			) {
+				// What a preset maps depends on the post type (design appendix §2.4): its rows go, as
+				// EmDash clears the fields on a collection change, and Map applies it again.
+				return {
+					...state,
+					template: {
+						version: 1,
+						source: state.template.source,
+						target: action.target,
+						fields: {},
+					},
+					meta: {},
+					preset: {
+						...state.preset,
+						applied: false,
+						unmatched: [],
+					},
+					suggestion: { status: 'idle', by: '' },
+				};
+			}
 			const template = withTarget(
 				state.template,
 				action.target,

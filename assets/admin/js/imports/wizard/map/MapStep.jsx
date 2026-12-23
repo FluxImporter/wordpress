@@ -8,7 +8,7 @@ import { useWizard } from '../context.js';
 import { CORE, coreLabel, lookupNote } from '../fields.js';
 import { mapBlocker, presetPending, rowOf } from '../state.js';
 import { xmlRecordsPath } from '../source/formats.js';
-import { failure, Problem } from '../source/tabs.jsx';
+import { failure, presetFailure, Problem } from '../source/tabs.jsx';
 import { Fields } from './Fields.jsx';
 import { Options } from './Options.jsx';
 import { saveChoice, saveRefusal } from './save.js';
@@ -385,15 +385,18 @@ function useSuggestions( extra ) {
 function usePresetMapping() {
 	const { state, dispatch } = useWizard();
 	const pending = presetPending( state );
+	const postType = state.template.target?.postType;
 	useEffect( () => {
 		if ( ! pending ) {
 			return undefined;
 		}
+		// A post type changed while this is asked drops the answer (`live`, and `presetApplied`
+		// refuses one for another post type) and asks again for the new one.
 		let live = true;
 		applyPreset( {
 			preset: state.preset.id,
 			source: state.source,
-			postType: state.template.target.postType,
+			postType,
 		} ).then(
 			( found ) =>
 				live &&
@@ -408,14 +411,17 @@ function usePresetMapping() {
 				} ),
 			( e ) =>
 				live &&
-				dispatch( { type: 'presetRefused', problem: failure( e ) } )
+				dispatch( {
+					type: 'presetRefused',
+					problem: presetFailure( e ),
+				} )
 		);
 		return () => {
 			live = false;
 		};
-		// Asked once while it is pending: the request reads the state it needs when it starts.
+		// Asked once per post type while it is pending: the request reads the rest when it starts.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [ pending ] );
+	}, [ pending, postType ] );
 }
 
 /**
@@ -441,19 +447,34 @@ function Unmatched( { roles } ) {
 			</h3>
 			<p className="description">
 				{ __(
-					'This post type has no field for these. To import one, add a custom field or a taxonomy above and give it the value shown.',
+					'This post type has no field for these. To import one, add a custom field, or map a taxonomy the post type has, and give it the value shown.',
 					'flux-importer'
 				) }
 			</p>
 			<ul>
-				{ roles.map( ( r ) => (
-					<li key={ r.role }>
-						<strong>{ r.label }</strong>{ ' ' }
-						<code>
-							{ r.mapping?.from ?? r.mapping?.expr ?? '' }
-						</code>
-					</li>
-				) ) }
+				{ roles.map( ( r ) => {
+					const path =
+						'string' === typeof r.mapping?.from
+							? r.mapping.from
+							: null;
+					const expr =
+						'string' === typeof r.mapping?.expr
+							? r.mapping.expr
+							: null;
+					let kind = null;
+					if ( null !== path ) {
+						kind = __( 'Path:', 'flux-importer' );
+					} else if ( null !== expr ) {
+						kind = __( 'Expression:', 'flux-importer' );
+					}
+					return (
+						<li key={ r.role }>
+							<strong>{ r.label }</strong>
+							{ kind ? ` ${ kind } ` : ' ' }
+							<code>{ path ?? expr ?? '' }</code>
+						</li>
+					);
+				} ) }
 			</ul>
 		</div>
 	);

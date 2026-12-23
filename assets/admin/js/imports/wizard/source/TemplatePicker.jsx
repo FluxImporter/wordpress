@@ -8,7 +8,7 @@ import {
 	listTemplates,
 } from '../api.js';
 import { useWizard } from '../context.js';
-import { failure, Problem } from './tabs.jsx';
+import { failure, presetFailure, Problem } from './tabs.jsx';
 
 /**
  * Start from a preset · optional (design appendix §2.5): the presets an add-on offers, under the
@@ -59,7 +59,7 @@ function PresetPicker() {
 			}
 		} catch ( e ) {
 			if ( live.current ) {
-				setProblem( failure( e ) );
+				setProblem( presetFailure( e ) );
 			}
 		} finally {
 			if ( live.current ) {

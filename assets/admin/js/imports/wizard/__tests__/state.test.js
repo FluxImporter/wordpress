@@ -352,6 +352,66 @@ describe( 'a preset', () => {
 		expect( refused.suggestion.status ).toBe( 'idle' );
 	} );
 
+	it( 'is applied again in place of its rows when the post type changes, and a stale answer is dropped', () => {
+		const state = chosen( {
+			...initialState,
+			source: { kind: 'upload', id: 9, label: 'feed.xml' },
+		} );
+		const applied = reducer( state, {
+			type: 'presetApplied',
+			template: TEMPLATE,
+			unmatched: [ { role: 'author', label: 'Author', mapping: {} } ],
+		} );
+		const page = { entity: 'post', postType: 'page' };
+
+		const moved = reducer( applied, {
+			type: 'targetChanged',
+			target: page,
+			postTypesOf: {},
+		} );
+
+		expect( moved.template ).toEqual( {
+			version: 1,
+			source: applied.template.source,
+			target: page,
+			fields: {},
+		} );
+		expect( moved.meta ).toEqual( {} );
+		expect( moved.preset.applied ).toBe( false );
+		expect( moved.preset.unmatched ).toEqual( [] );
+		expect( presetPending( moved ) ).toBe( true );
+		expect(
+			reducer( moved, { type: 'presetApplied', template: TEMPLATE } )
+		).toBe( moved );
+		const again = reducer( moved, {
+			type: 'presetApplied',
+			template: { ...TEMPLATE, target: page },
+			unmatched: [],
+		} );
+		expect( again.template.target ).toEqual( page );
+		expect( again.preset.applied ).toBe( true );
+
+		// After a refusal the rows are the admin's own: a new post type keeps them.
+		const refused = reducer(
+			reducer( state, { type: 'presetRefused', problem: 'No.' } ),
+			{
+				type: 'rowSet',
+				row: 'field:post_title',
+				mapping: { type: 'text', from: 'title' },
+			}
+		);
+		const kept = reducer( refused, {
+			type: 'targetChanged',
+			target: page,
+			postTypesOf: {},
+		} );
+		expect( kept.template.fields.post_title ).toEqual( {
+			type: 'text',
+			from: 'title',
+		} );
+		expect( presetPending( kept ) ).toBe( false );
+	} );
+
 	it( 'is dropped by other data or a saved template', () => {
 		const state = chosen( {
 			...initialState,
