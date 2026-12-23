@@ -88,6 +88,48 @@ final class MediaCasesTest extends TestCase
         self::assertSame('Chair.png', self::map('file', self::ATTACHMENT)->fields['f']['filename'] ?? null);
     }
 
+    /**
+     * Wave 3's cases (template-format.md §12.2), which EmDash's Task 3 adds to `media-cases.json`; pinned here until
+     * the shared copy has them.
+     */
+    public function test_an_attachment_with_expires_at_and_refresh_gives_a_request_carrying_both(): void
+    {
+        $attachment = [
+            'id' => 'notion:b:7f1c',
+            'url' => 'https://prod-files-secure.s3.us-west-2.amazonaws.com/a/b/photo.png?X-Amz-Signature=1',
+            'expiresAt' => '2026-12-01T13:00:00.000Z',
+            'refresh' => 'block:7f1c',
+        ];
+        foreach (['image', 'file'] as $type) {
+            $out = self::map($type, $attachment);
+
+            self::assertSame([], $out->errors, $type);
+            self::assertSame(
+                [
+                    'url' => $attachment['url'],
+                    'key' => 'a' . hash('sha256', 'notion:b:7f1c'),
+                    'expiresAt' => '2026-12-01T13:00:00.000Z',
+                    'refresh' => 'block:7f1c',
+                ],
+                array_intersect_key($out->fields['f'], array_flip(['url', 'key', 'expiresAt', 'refresh'])),
+                $type,
+            );
+        }
+        self::assertSame(
+            [null, null],
+            [self::map('image', self::ATTACHMENT)->fields['f']['refresh'] ?? null, self::map('image', self::ATTACHMENT)->fields['f']['expiresAt'] ?? null],
+        );
+    }
+
+    public function test_a_refresh_of_501_characters_is_not_scalar(): void
+    {
+        foreach (['image', 'file'] as $type) {
+            $out = self::map($type, self::ATTACHMENT + ['refresh' => str_repeat('r', 501)]);
+
+            self::assertSame(['not_scalar'], array_column($out->errors, 'code'), $type);
+        }
+    }
+
     public function test_a_value_that_is_not_an_attachment_says_what_it_found(): void
     {
         self::assertSame(

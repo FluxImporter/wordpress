@@ -6,36 +6,67 @@ namespace FluxImporter\Media;
 
 /**
  * The images of a `portableText` field's HTML (EmDash's `portable-text-images.ts`; parity slice 9, spec I14). The HTML
- * comes from `PortableTextHtml`, so each `<img>` has a `src` normalized for the URL map. `urls()` lists them, and
+ * comes from `PortableTextHtml`, so each `<img>` has a `src` normalized for the URL map. `images()` lists them, and
  * `rewrite()` points each stored one at its attachment, as the block editor's image markup does (`src` and the class
  * `wp-image-<id>`), and leaves the dropped ones out. Both read the HTML with WordPress's HTML API (`HtmlTags`).
+ *
+ * Wave 3 (template-format.md §12.2): an `<img>` may carry an attachment's identity and refresh data as
+ * `data-flux-attachment-id` (1 to 200 characters, required for the others to count), `data-flux-attachment-ref` and
+ * `data-flux-attachment-expires`. `images()` keys such an image by the attachment's media key (`Attachment::key()`),
+ * whatever its signed URL, and `rewrite()` matches it the same way and removes the three attributes from every image,
+ * so the stored post content keeps none.
  */
 final class HtmlImages
 {
+    public const ID_ATTRIBUTE = 'data-flux-attachment-id';
+
+    public const REF_ATTRIBUTE = 'data-flux-attachment-ref';
+
+    public const EXPIRES_ATTRIBUTE = 'data-flux-attachment-expires';
+
+    private const ATTRIBUTES = [self::ID_ATTRIBUTE, self::REF_ATTRIBUTE, self::EXPIRES_ATTRIBUTE];
+
     /**
-     * Each distinct image URL in document order, with the alt of its first image (null for none).
+     * Each distinct image in document order, by its identity: the attachment's media key for an image with a valid
+     * `data-flux-attachment-id`, else its URL. The first image of an identity gives its URL, alt and refresh data. A
+     * `refresh` outside 1 to 500 characters, or an `expiresAt` that isn't an ISO 8601 time with a zone, is ignored.
      *
-     * @return array<string, ?string>
+     * @return array<string, array{url: string, alt: ?string, key: ?string, refresh: ?string, expiresAt: ?string}>
      */
-    public static function urls(string $html): array
+    public static function images(string $html): array
     {
-        $urls = [];
+        $images = [];
         $tags = new HtmlTags($html);
         while ($tags->next_tag(['tag_name' => 'img'])) {
             $src = $tags->text('src');
-            if ('' !== $src && ! array_key_exists($src, $urls)) {
-                $alt = $tags->text('alt');
-                $urls[$src] = '' === $alt ? null : $alt;
+            if ('' === $src) {
+                continue;
             }
+            $key = self::key($tags);
+            $identity = $key ?? $src;
+            if (array_key_exists($identity, $images)) {
+                continue;
+            }
+            $alt = $tags->text('alt');
+            $refresh = null === $key ? null : $tags->get_attribute(self::REF_ATTRIBUTE);
+            $expires = null === $key ? null : $tags->get_attribute(self::EXPIRES_ATTRIBUTE);
+            $images[$identity] = [
+                'url' => $src,
+                'alt' => '' === $alt ? null : $alt,
+                'key' => $key,
+                'refresh' => Attachment::isRef($refresh) ? $refresh : null,
+                'expiresAt' => is_string($expires) && null !== Attachment::expiry($expires) ? $expires : null,
+            ];
         }
 
-        return $urls;
+        return $images;
     }
 
     /**
-     * The HTML with each image of `$stored` (URL => attachment id and URL) pointing at its attachment, and each image
-     * of `$dropped` (URL => true) left out; any other image stays as it is. `$unremoved` counts the dropped images
-     * whose tag the HTML API could not remove: only their sources went (fix round 2, N3).
+     * The HTML with each image of `$stored` (identity => attachment id and URL) pointing at its attachment, and each
+     * image of `$dropped` (identity => true) left out; any other image stays as it is. An image's identity is as
+     * `images()` gives it. Every image loses its `data-flux-attachment-*` attributes. `$unremoved` counts the dropped
+     * images whose tag the HTML API could not remove: only their sources went (fix round 2, N3).
      *
      * @param array<string, array{id: int, src: string}> $stored
      * @param array<string, true>                        $dropped
@@ -44,12 +75,18 @@ final class HtmlImages
     {
         $tags = new HtmlTags($html);
         while ($tags->next_tag(['tag_name' => 'img'])) {
-            $src = $tags->text('src');
-            if (isset($dropped[$src])) {
-                $unremoved += $tags->removeImage() ? 0 : 1;
+            $identity = self::key($tags) ?? $tags->text('src');
+            if (isset($dropped[$identity]) && $tags->removeImage()) {
                 continue;
             }
-            $item = $stored[$src] ?? null;
+            foreach (self::ATTRIBUTES as $name) {
+                $tags->remove_attribute($name);
+            }
+            if (isset($dropped[$identity])) {
+                ++$unremoved;
+                continue;
+            }
+            $item = $stored[$identity] ?? null;
             if (null === $item) {
                 continue;
             }
@@ -63,5 +100,19 @@ final class HtmlImages
         }
 
         return $tags->get_updated_html();
+    }
+
+    /**
+     * The media key of the current image's attachment id, or null when it has none of 1 to 200 characters.
+     */
+    private static function key(HtmlTags $tags): ?string
+    {
+        $id = $tags->get_attribute(self::ID_ATTRIBUTE);
+        if (! is_string($id)) {
+            return null;
+        }
+        $length = mb_strlen($id, 'UTF-8');
+
+        return $length < 1 || $length > Attachment::MAX_ID_LENGTH ? null : Attachment::keyOf($id);
     }
 }

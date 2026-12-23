@@ -13,6 +13,13 @@ use FluxImporter\Template\Template;
  * spec I12, I14): its `image` and `file` mappings and the images of its `portableText` HTML, looked up without the
  * network, then, in a real run whose plan writes, downloaded. The record is updated as it goes: `media` gets the
  * attachment ids, the HTML points at the stored images, and failures become its errors or warnings.
+ *
+ * An image in the HTML with an attachment id (`data-flux-attachment-id`, Wave 3) is known by the attachment's media
+ * key, as an attachment object is, and its refresh data goes with its download; the HTML is stored without those
+ * attributes, whether its images are imported or not (template-format.md §12.2).
+ *
+ * @phpstan-type Image array{url: string, alt: ?string, field: string, fail: ?string, key: ?string, ref: ?string,
+ *     expiresAt: ?string}
  */
 final class RecordMedia
 {
@@ -21,15 +28,16 @@ final class RecordMedia
 
     /**
      * @var array<string, array{kind: string, url: string, alt: ?string, refresh: bool, key: ?string,
-     *     filename: ?string}> By mapping name; `key` and `filename` are an attachment object's (template-format.md
-     *     §12.2), null for a URL given as text.
+     *     filename: ?string, ref: ?string, expiresAt: ?string}> By mapping name; `key`, `filename`, `ref` (its
+     *     `refresh` reference) and `expiresAt` are an attachment object's (template-format.md §12.2), null for a URL
+     *     given as text.
      */
     private array $fields = [];
 
     /** @var array<string, string> Each `portableText` field's HTML as converted, by mapping name. */
     private array $html = [];
 
-    /** @var array<string, array{alt: ?string, field: string, fail: ?string}> Each image URL, in document order. */
+    /** @var array<string, Image> Each image by its identity (its attachment's media key, else its URL), in order. */
     private array $images = [];
 
     /** @var array<string, array{id: int, src: string}> */
@@ -59,31 +67,45 @@ final class RecordMedia
             $type = (string) ($mapping['type'] ?? '');
             $value = $mapped->fields[$name] ?? null;
             if (('image' === $type || 'file' === $type) && is_array($value) && is_string($value['url'] ?? null)) {
+                $key = is_string($value['key'] ?? null) ? $value['key'] : '';
+                $attachment = str_starts_with($key, Attachment::KEY_PREFIX);
                 $media->fields[$name] = [
                     'kind' => $type,
                     'url' => $value['url'],
                     'alt' => is_string($value['alt'] ?? null) ? $value['alt'] : null,
                     'refresh' => true === ($mapping['refresh'] ?? false),
-                    'key' => is_string($value['key'] ?? null) && str_starts_with($value['key'], Attachment::KEY_PREFIX)
-                        ? $value['key']
-                        : null,
+                    'key' => $attachment ? $key : null,
                     'filename' => is_string($value['filename'] ?? null) ? $value['filename'] : null,
+                    'ref' => $attachment && is_string($value['refresh'] ?? null) ? $value['refresh'] : null,
+                    'expiresAt' => $attachment && is_string($value['expiresAt'] ?? null) ? $value['expiresAt'] : null,
                 ];
             }
             if ('portableText' !== $type || ! is_string($value) || 'skip' === ($mapping['images'] ?? 'import')) {
                 continue;
             }
-            $urls = HtmlImages::urls($value);
-            if ([] === $urls) {
+            $images = HtmlImages::images($value);
+            if ([] === $images) {
+                // No image to import, but maybe one without a source that still carries an attachment's attributes.
+                if (false !== stripos($value, 'data-flux-attachment-')) {
+                    $mapped->fields[$name] = HtmlImages::rewrite($value, [], []);
+                }
                 continue;
             }
             $media->html[$name] = $value;
             $fail = 'fail' === ($mapping['imageErrors'] ?? 'drop');
-            foreach ($urls as $url => $alt) {
-                if (! isset($media->images[$url])) {
-                    $media->images[$url] = ['alt' => $alt, 'field' => $name, 'fail' => $fail ? $name : null];
-                } elseif ($fail && null === $media->images[$url]['fail']) {
-                    $media->images[$url]['fail'] = $name;
+            foreach ($images as $identity => $image) {
+                if (! isset($media->images[$identity])) {
+                    $media->images[$identity] = [
+                        'url' => $image['url'],
+                        'alt' => $image['alt'],
+                        'field' => $name,
+                        'fail' => $fail ? $name : null,
+                        'key' => $image['key'],
+                        'ref' => $image['refresh'],
+                        'expiresAt' => $image['expiresAt'],
+                    ];
+                } elseif ($fail && null === $media->images[$identity]['fail']) {
+                    $media->images[$identity]['fail'] = $name;
                 }
             }
         }
@@ -111,8 +133,8 @@ final class RecordMedia
             $this->notice($name, $found);
         }
         $over = array_slice($this->images, self::MAX_IMAGES, null, true);
-        foreach (array_slice($this->images, 0, self::MAX_IMAGES, true) as $url => $image) {
-            $this->settle((string) $url, $image, $media->lookup((string) $url, 'image'));
+        foreach (array_slice($this->images, 0, self::MAX_IMAGES, true) as $identity => $image) {
+            $this->settle((string) $identity, $image, $media->lookup($image['url'], 'image', $image['key']));
         }
         if ([] !== $over) {
             $this->limit($over);
@@ -157,6 +179,8 @@ final class RecordMedia
                 $f['kind'],
                 $f['key'],
                 $f['filename'],
+                $f['ref'],
+                $f['expiresAt'],
             );
             if (null !== $got->warning || null === $got->attachmentId) {
                 $warning = $got->warning ?? ['code' => 'media_upload_failed', 'message' => 'No attachment was stored'];
@@ -166,10 +190,21 @@ final class RecordMedia
             $this->mapped->media[$name] = $got->attachmentId;
             $this->notice($name, $got);
         }
-        foreach (array_keys($this->waiting) as $url) {
-            $got = $media->fromUrl($url, $this->images[$url]['alt'], false, $parentPostId, 'image');
-            unset($this->waiting[$url]);
-            $this->settle($url, $this->images[$url], $got);
+        foreach (array_keys($this->waiting) as $identity) {
+            $image = $this->images[$identity];
+            $got = $media->fromUrl(
+                $image['url'],
+                $image['alt'],
+                false,
+                $parentPostId,
+                'image',
+                $image['key'],
+                null,
+                $image['ref'],
+                $image['expiresAt'],
+            );
+            unset($this->waiting[$identity]);
+            $this->settle($identity, $image, $got);
             if ($this->mapped->failed()) {
                 // An image of a field with `imageErrors: "fail"` failed: nothing more is downloaded (EmDash returns at
                 // the first such failure; fix round 1, M2).
@@ -230,10 +265,11 @@ final class RecordMedia
     }
 
     /**
-     * @param array{alt: ?string, field: string, fail: ?string} $image
+     * @param Image $image
      */
-    private function settle(string $url, array $image, MediaResult $found): void
+    private function settle(string $identity, array $image, MediaResult $found): void
     {
+        $url = $image['url'];
         if (null !== $found->warning) {
             $message = str_starts_with($found->warning['message'], $url)
                 ? $found->warning['message']
@@ -241,16 +277,16 @@ final class RecordMedia
             if (null !== $image['fail']) {
                 $this->mapped->addError($image['fail'], $found->warning['code'], $message);
             } else {
-                $this->dropped[$url] = true;
+                $this->dropped[$identity] = true;
                 $this->mapped->addWarning($image['field'], 'image_dropped', $found->warning['code'] . ': ' . $message);
             }
             return;
         }
         if (null === $found->attachmentId) {
-            $this->waiting[$url] = true;
+            $this->waiting[$identity] = true;
             return;
         }
-        $this->stored[$url] = ['id' => $found->attachmentId, 'src' => (string) $found->url];
+        $this->stored[$identity] = ['id' => $found->attachmentId, 'src' => (string) $found->url];
         $this->notice($image['field'], $found);
     }
 
@@ -258,7 +294,7 @@ final class RecordMedia
      * The images past the record's limit (EmDash's `limitPortableText`): the record fails `portable_text_limit` when a
      * field using one says `imageErrors: "fail"`; else they are left out.
      *
-     * @param array<string, array{alt: ?string, field: string, fail: ?string}> $over
+     * @param array<string, Image> $over
      */
     private function limit(array $over): void
     {
@@ -273,8 +309,8 @@ final class RecordMedia
                 return;
             }
         }
-        foreach (array_keys($over) as $url) {
-            $this->dropped[(string) $url] = true;
+        foreach (array_keys($over) as $identity) {
+            $this->dropped[(string) $identity] = true;
         }
         $first = $over[(string) array_key_first($over)];
         $this->mapped->addWarning($first['field'], 'image_dropped', $message . sprintf('; left out %d', count($over)));

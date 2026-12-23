@@ -403,10 +403,10 @@ final class TemplateEngine
 
     /**
      * An `image` or `file` mapping's value (EmDash's `mediaUrlConverter` and `altConverter`; parity slice 9, spec I4):
-     * `{url, alt, key, filename}`, the URL normalized for the URL map and the media map key (an attachment's by its id,
-     * template-format.md §12.2), or null for an empty value. A missing path, `null`, blank text or an empty list is
-     * empty; anything but text, an attachment or a list starting with one fails `not_scalar` (`MediaUrl::request`).
-     * Alt is a scalar as text, trimmed, at most 1,000 characters.
+     * `{url, alt, key, filename}` (and `expiresAt`, `refresh` when set), the URL normalized for the URL map and the
+     * media map key (an attachment's by its id, template-format.md §12.2), or null for an empty value. A missing
+     * path, `null`, blank text or an empty list is empty; anything but text, an attachment or a list starting with one
+     * fails `not_scalar` (`MediaUrl::request`). Alt is a scalar as text, trimmed, at most 1,000 characters.
      */
     private function media(MappedRecord $out, string $field, mixed $raw, mixed $alt): void
     {
@@ -430,12 +430,21 @@ final class TemplateEngine
             ));
             return;
         }
-        $out->fields[$field] = null === $request ? null : [
+        if (null === $request) {
+            $out->fields[$field] = null;
+            return;
+        }
+        // An expiring link's `expiresAt` and `refresh` (Wave 3) ride along only when set; the planner fingerprints an
+        // attachment by its key and alt, so a new signed URL or expiry changes nothing.
+        $out->fields[$field] = [
             'url' => $request['url'],
             'alt' => '' === $altText ? null : $altText,
             'key' => $request['key'],
             'filename' => $request['filename'],
-        ];
+        ] + array_filter(
+            ['expiresAt' => $request['expiresAt'], 'refresh' => $request['refresh']],
+            static fn (?string $v): bool => null !== $v,
+        );
     }
 
     /**

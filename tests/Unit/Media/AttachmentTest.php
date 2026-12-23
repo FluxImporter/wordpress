@@ -74,6 +74,48 @@ final class AttachmentTest extends TestCase
         self::assertNull(Attachment::of(self::json(['id' => str_repeat('x', 201), 'url' => 'u'])));
     }
 
+    public function test_reads_expires_at_and_refresh(): void
+    {
+        $a = Attachment::of(self::json([
+            'id' => 'notion:b:b1',
+            'url' => 'https://prod-files.test/a.png?sig=1',
+            'expiresAt' => '2026-12-01T13:00:00.000Z',
+            'refresh' => 'block:b1',
+        ]));
+
+        self::assertSame(['2026-12-01T13:00:00.000Z', 'block:b1'], [$a?->expiresAt, $a?->refresh]);
+        self::assertSame(
+            [null, null],
+            [Attachment::of(self::json(['id' => 'a', 'url' => 'u']))?->expiresAt, Attachment::of(self::json(['id' => 'a', 'url' => 'u']))?->refresh],
+            'both are optional',
+        );
+    }
+
+    public function test_refuses_a_refresh_that_is_not_1_to_500_characters(): void
+    {
+        self::assertNotNull(Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'refresh' => str_repeat('r', 500)])));
+        self::assertNotNull(Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'refresh' => str_repeat("\u{1F600}", 500)])), 'characters');
+        self::assertNull(Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'refresh' => str_repeat('r', 501)])));
+        self::assertNull(Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'refresh' => ''])));
+        self::assertNull(Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'refresh' => 7])));
+        self::assertNull(Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'refresh' => ['block:b1']])));
+    }
+
+    public function test_ignores_an_expires_at_that_is_not_an_iso_time_with_a_zone(): void
+    {
+        foreach (['2026-12-01T13:00:00Z', '2026-12-01T13:00:00.5+02:00', '2026-12-01T13:00+0000'] as $good) {
+            self::assertSame($good, Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'expiresAt' => $good]))?->expiresAt, $good);
+        }
+        foreach (['2026-12-01T13:00:00', '2026-12-01', '2026-02-30T13:00:00Z', 'soon', 1767272400, null] as $bad) {
+            $a = Attachment::of(self::json(['id' => 'a', 'url' => 'u', 'expiresAt' => $bad]));
+            self::assertNotNull($a, var_export($bad, true));
+            self::assertNull($a->expiresAt, var_export($bad, true));
+        }
+        self::assertSame(1796130000.0, Attachment::expiry('2026-12-01T13:00:00.000Z'));
+        self::assertSame(1796122800.5, Attachment::expiry('2026-12-01T13:00:00.5+02:00'));
+        self::assertNull(Attachment::expiry('2026-12-01T13:00:00'));
+    }
+
     public function test_keys_by_a_and_the_sha256_of_the_id_apart_from_url_keys(): void
     {
         $a = Attachment::of(self::json(['id' => 'att1', 'url' => 'https://dl.example/a.png']));
