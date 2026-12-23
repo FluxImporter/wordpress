@@ -368,6 +368,30 @@ final class AiEndpointTest extends TestCase
         );
     }
 
+    public function test_suggest_reads_the_reference_match_the_source_names(): void
+    {
+        // The source provider's `suggest.referenceMatch` (connectors.md §2.8): `id`, `slug` or `key`, else ignored.
+        $this->configure();
+        $warning = function (mixed $match): array {
+            $this->ai->results = [FakeAiResult::json(['key' => null, 'slug' => null, 'fields' => []])];
+            $extra = null === $match ? [] : ['reference_match' => $match];
+            $data = $this->endpoint()->suggestMappings($this->post($this->suggestBody($extra)))->get_data()['data'];
+            $found = array_values(array_filter(
+                $data['warnings'],
+                static fn (array $w): bool => 'reference_not_suggested' === $w['code'],
+            ));
+
+            return $found[0]['fields'] ?? [];
+        };
+
+        self::assertSame(['post_author'], $warning('key'));
+        self::assertSame(['post_author'], $warning('id'));
+        self::assertSame(['post_author'], $warning('slug'));
+        self::assertSame(['post_author', 'post_parent'], $warning('name'));
+        self::assertSame(['post_author', 'post_parent'], $warning(['key']));
+        self::assertSame(['post_author', 'post_parent'], $warning(null));
+    }
+
     public function test_suggest_never_sends_a_custom_target_an_import_may_not_write(): void
     {
         $this->configure();

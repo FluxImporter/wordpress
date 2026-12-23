@@ -141,8 +141,9 @@ final class SampleEndpoint extends BaseEndpoint
 
     /**
      * One column per key: CSV and XLSX the record's columns in order; JSON, JSON Lines and XML the distinct paths in
-     * first-seen order (EmDash's `collectPaths`). Each holds one value per record, null where it has none. A JSON key
-     * holding a dot is named in backticks (`SourceFieldPaths::pathOf()`), which a mapping reads as an expression.
+     * first-seen order (EmDash's `collectPaths`). Each holds one value per record, null where it has none. A JSON path
+     * with a key holding a dot quotes its keys in backticks (`SourceFieldPaths::pathOf()`), which a mapping reads as an
+     * expression.
      *
      * @param  list<mixed> $records
      * @return list<array{key: string, values: list<mixed>}>
@@ -157,7 +158,7 @@ final class SampleEndpoint extends BaseEndpoint
                 }
                 continue;
             }
-            self::walk(self::object($record) ?? [], '', 0, 'xml' === $format ? '/' : '.', $format, $keys);
+            self::walk(self::object($record) ?? [], [], $format, $keys);
             if (count($keys) >= self::PATHS_MAX) {
                 break;
             }
@@ -178,25 +179,18 @@ final class SampleEndpoint extends BaseEndpoint
     }
 
     /**
-     * Adds the paths of one record: nested objects are walked; arrays and scalars are leaves. A JSON key holding a
-     * dot is written in backticks, and one holding a backtick, which no path can name, is left out with what it holds;
-     * XML lists attributes and text elements, `#text` implied.
+     * Adds the paths of one record: nested objects are walked; arrays and scalars are leaves. A JSON path is
+     * `SourceFieldPaths::pathOf()`'s, quoted once a key holds a dot, and a key holding a backtick, which no path can
+     * name, is left out with what it holds; XML joins its names with `/` and lists attributes and text elements,
+     * `#text` implied.
      *
      * @param array<string, mixed> $object The record, or an object in it.
-     * @param string               $prefix The object's own path, '' for the record.
-     * @param int                  $depth  How deep the object is.
-     * @param string               $sep    The path separator: '.' or, for XML, '/'.
+     * @param list<string>         $above  The keys from the record down to the object, none for the record.
      * @param string               $format The source's format.
      * @param array<string, true>  $keys   The paths found so far.
      */
-    private static function walk(
-        array $object,
-        string $prefix,
-        int $depth,
-        string $sep,
-        string $format,
-        array &$keys
-    ): void {
+    private static function walk(array $object, array $above, string $format, array &$keys): void
+    {
         foreach ($object as $key => $value) {
             if (count($keys) >= self::PATHS_MAX) {
                 return;
@@ -205,20 +199,20 @@ final class SampleEndpoint extends BaseEndpoint
             if ('#text' === $key) {
                 continue;
             }
-            $name = 'xml' === $format ? $key : SourceFieldPaths::pathOf([$key]);
-            if (null === $name) {
+            $below = [...$above, $key];
+            $path = 'xml' === $format ? implode('/', $below) : SourceFieldPaths::pathOf($below);
+            if (null === $path) {
                 continue;
             }
-            $path = '' === $prefix ? $name : $prefix . $sep . $name;
             $child = self::object($value);
-            if (null === $child || $depth + 1 >= self::DEPTH_MAX) {
+            if (null === $child || count($below) >= self::DEPTH_MAX) {
                 $keys[$path] = true;
                 continue;
             }
             if ('xml' === $format && self::isTextElement($child)) {
                 $keys[$path] = true;
             }
-            self::walk($child, $path, $depth + 1, $sep, $format, $keys);
+            self::walk($child, $below, $format, $keys);
         }
     }
 

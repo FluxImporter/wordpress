@@ -217,7 +217,39 @@ export const LOOKUPS = {
 };
 
 /**
- * Whether name matching or the AI may fill a field.
+ * The lookups that link posts of the template's own post type with a `reference` mapping
+ * (template-format.md §3). Name matching suggests them, as EmDash suggests a reference field, when
+ * the source's provider says how its references match (`connectors.md` §2.8, `suggest.referenceMatch`).
+ */
+export const REFERENCES = { post: [ 'post_parent' ] };
+
+/**
+ * How the provider's references match: its `referenceMatch` when it is one, else null.
+ *
+ * @param {Object} [hints] The provider form's `suggest`.
+ * @return {?string} `id`, `slug` or `key`.
+ */
+export function referenceMatchOf( hints ) {
+	const match = hints?.referenceMatch;
+	return [ 'id', 'slug', 'key' ].includes( match ) ? match : null;
+}
+
+/**
+ * Whether name matching suggests a field as a reference with the provider's `referenceMatch`.
+ *
+ * @param {string} name    The field.
+ * @param {Object} [hints] The provider form's `suggest`.
+ * @return {boolean} Whether it does.
+ */
+export function isHintedReference( name, hints ) {
+	return (
+		null !== referenceMatchOf( hints ) &&
+		Object.values( REFERENCES ).flat().includes( name )
+	);
+}
+
+/**
+ * Whether name matching or the AI may fill a field. The AI is never asked about a reference.
  *
  * @param {string} entity The target's entity.
  * @param {string} name   The field.
@@ -230,10 +262,18 @@ export function suggestable( entity, name ) {
 /**
  * The Map step's note on the fields that aren't suggested, or null when the entity has none.
  *
- * @param {string} entity The target's entity.
+ * @param {string} entity  The target's entity.
+ * @param {Object} [hints] The provider form's `suggest`: with a `referenceMatch`, a post's Parent is
+ *                         suggested.
  * @return {?string} The note.
  */
-export function lookupNote( entity ) {
+export function lookupNote( entity, hints = {} ) {
+	if ( 'post' === entity && null !== referenceMatchOf( hints ) ) {
+		return __(
+			'Author looks up existing users, so it isn’t suggested.',
+			'flux-importer'
+		);
+	}
 	if ( 'post' === entity ) {
 		return __(
 			'Author and Parent look up existing users and posts, so they aren’t suggested.',
@@ -259,6 +299,8 @@ const NAMES = {
 	post_status: [ 'status', 'poststatus' ],
 	// A bare `date` or `post_date` is a local time (D17): only UTC names lead to the Published date.
 	post_date: [],
+	// Only with the provider's `referenceMatch` (`isHintedReference`).
+	post_parent: [ 'postparent', 'parent' ],
 	publishedAt: [ 'dategmt', 'postdategmt', 'pubdate', 'publishedat' ],
 	menu_order: [ 'order', 'menuorder', 'position' ],
 	post_thumbnail: [
@@ -292,13 +334,15 @@ export const normalise = ( name ) =>
 		.replace( /[^a-z0-9]/g, '' );
 
 /**
- * The names a row's source key may have.
+ * The names a row's source key may have: none for a lookup, unless the provider's hints make it a
+ * reference (`isHintedReference`).
  *
  * @param {string} row      The row id.
  * @param {Object} taxonomy The taxonomy's `{slug, label}` for a taxonomy row.
+ * @param {Object} [hints]  The provider form's `suggest`.
  * @return {string[]} Normalised names.
  */
-export function namesFor( row, taxonomy = null ) {
+export function namesFor( row, taxonomy = null, hints = {} ) {
 	if ( row.startsWith( 'taxonomy:' ) ) {
 		const slug = row.slice( 9 );
 		const names = [ normalise( slug ), normalise( taxonomy?.label ?? '' ) ];
@@ -311,7 +355,10 @@ export function namesFor( row, taxonomy = null ) {
 		return names.filter( Boolean );
 	}
 	const name = row.startsWith( 'field:' ) ? row.slice( 6 ) : row;
-	if ( Object.values( LOOKUPS ).flat().includes( name ) ) {
+	if (
+		Object.values( LOOKUPS ).flat().includes( name ) &&
+		! isHintedReference( name, hints )
+	) {
 		return [];
 	}
 	return NAMES[ name ] ?? [ normalise( name ) ];

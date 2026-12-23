@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress;
 
+use FluxImporter\Expressions\CompiledExpression;
+use FluxImporter\Expressions\ExpressionCompiler;
 use FluxImporter\Plugin;
 use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Tests\Support\XlsxBuilder;
@@ -101,6 +103,57 @@ final class WizardApiTest extends TestCase
         self::assertSame([3, 5], $columns[1]['values']);
         self::assertSame(['x', 'y'], $columns[2]['values']);
         self::assertSame([9.5, 7], $columns[4]['values']);
+    }
+
+    public function test_sample_quotes_every_key_of_a_dotted_path_that_is_not_a_plain_name(): void
+    {
+        // template-format.md §7.1 and design §4.3: once a key holds a dot, every key that isn't a plain JSONata name
+        // is in backticks; a path with no dot stays a `from` path.
+        $fileId = $this->upload('jsonl', implode("\n", [
+            '{"product-info":{"No. of units":3,"name":"Lamp"},"Sale price":{"a.b":8},"2024":{"a.b":5},'
+                . '"$meta":{"a.b":7},"a.b":{"my-key":1,"plain":2},"and":{"x.y":4},"true":{"x.y":6},'
+                . '"meta":{"a.b":9,"c`d":1,"deep":{"e.f":{"g":true}}},"v1.2`x":2}',
+            '{"product-info":{"No. of units":5,"name":"Clock"},"Sale price":{"a.b":3},"2024":{"a.b":1},'
+                . '"$meta":{"a.b":2},"a.b":{"my-key":0,"plain":4},"and":{"x.y":8},"true":{"x.y":7},'
+                . '"meta":{"a.b":6,"c`d":2,"deep":{"e.f":{"g":false}}},"v1.2`x":3}',
+        ]) . "\n");
+
+        $sample = $this->call('POST', '/sample', ['fileId' => $fileId, 'source' => ['format' => 'jsonl']]);
+
+        self::assertSame(200, $sample->get_status(), (string) wp_json_encode($sample->get_data()));
+        $data = $sample->get_data();
+        self::assertSame(
+            [
+                '`product-info`.`No. of units`',
+                'product-info.name',
+                '`Sale price`.`a.b`',
+                '`2024`.`a.b`',
+                '`$meta`.`a.b`',
+                '`a.b`.`my-key`',
+                '`a.b`.plain',
+                '`and`.`x.y`',
+                '`true`.`x.y`',
+                'meta.`a.b`',
+                'meta.deep.`e.f`.g',
+            ],
+            array_column($data['columns'], 'key'),
+        );
+        // Every offered quoted path reads, through the plugin's JSONata, the values the sample shows.
+        foreach ($data['columns'] as $column) {
+            if (! str_contains($column['key'], '`')) {
+                continue;
+            }
+            $compiled = (new ExpressionCompiler())->compile($column['key']);
+            self::assertInstanceOf(CompiledExpression::class, $compiled, $column['key']);
+            $read = array_map(
+                static fn (mixed $record): mixed => $compiled->evaluate(
+                    json_decode((string) wp_json_encode($record), true),
+                )->value,
+                $data['records'],
+            );
+            self::assertNotContains(null, $column['values'], $column['key']);
+            self::assertSame($column['values'], $read, $column['key']);
+        }
     }
 
     public function test_sample_keeps_a_csv_header_with_a_dot_as_its_column_name(): void

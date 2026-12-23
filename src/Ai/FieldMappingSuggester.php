@@ -16,7 +16,10 @@ use stdClass;
  *
  * The model can only answer for the targets it was sent: core fields of the entity (never the lookups `post_author`,
  * `post_parent` and `role`, which EmDash's `reference_not_suggested` leaves out too) and the custom fields the Map step
- * lists. An item for any other target, a taxonomy included, is dropped and counted (`ai_unknown_field`).
+ * lists. An item for any other target, a taxonomy included, is dropped and counted (`ai_unknown_field`). When the
+ * source's provider says how its references match (`referenceMatch`, connectors.md §2.8), name matching suggests a
+ * post's `post_parent` as a reference, as EmDash suggests a reference field, so the warning names only the other
+ * lookups; the AI is never asked about it, as EmDash never asks about a reference field.
  *
  * Every provider-side failure is a warning code on the answer, never an error (EmDash Ruling 35): the Map step keeps
  * the suggestions by name. Name matching itself runs in the browser, which merges this answer over it.
@@ -88,6 +91,15 @@ final class FieldMappingSuggester
     /** The lookups name matching and the AI leave to the user, by entity (Ruling 58). */
     public const LOOKUPS = ['post' => ['post_author', 'post_parent'], 'user' => ['role']];
 
+    /**
+     * The lookups that link posts of the template's own post type with a `reference` mapping (template-format.md §3),
+     * which name matching suggests when the provider names a `referenceMatch`.
+     */
+    public const REFERENCES = ['post' => ['post_parent']];
+
+    /** How a provider's references match (connectors.md §2.8, `suggest.referenceMatch`). */
+    public const REFERENCE_MATCHES = ['id', 'slug', 'key'];
+
     public function __construct(
         private readonly CoreAi $ai,
         private readonly MappingProviderInterface $provider,
@@ -109,6 +121,9 @@ final class FieldMappingSuggester
      * @param array{format: string, keys: list<string>, records: list<mixed>} $sample The records read.
      * @param list<string>                                                    $html   The keys whose values are HTML
      *                                                                                (the provider's `suggest.html`).
+     * @param string|null                                                     $referenceMatch How the provider's
+     *                                                                                        references match (its
+     *                                                                                        `suggest.referenceMatch`).
      * @return Answer
      */
     public function suggest(
@@ -117,13 +132,17 @@ final class FieldMappingSuggester
         array $custom,
         ?string $keyColumn,
         array $sample,
-        array $html = []
+        array $html = [],
+        ?string $referenceMatch = null
     ): array {
         $entity = $target['entity'];
         $unavailable = $this->ai->unavailable();
         $ai = null === $unavailable ? ['available' => true, 'provider' => self::PROVIDER] : ['available' => false];
         $warnings = [];
         $lookups = self::LOOKUPS[$entity] ?? [];
+        if (in_array($referenceMatch, self::REFERENCE_MATCHES, true)) {
+            $lookups = array_values(array_diff($lookups, self::REFERENCES[$entity] ?? []));
+        }
         if ([] !== $lookups) {
             $warnings[] = ['code' => 'reference_not_suggested', 'fields' => $lookups];
         }

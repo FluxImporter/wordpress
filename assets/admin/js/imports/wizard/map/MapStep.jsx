@@ -690,9 +690,12 @@ export function MapStep() {
 					{ aiNotes( state.suggestion.warnings ).join( ' ' ) }
 				</p>
 			) : null }
-			{ lookupNote( template.target?.entity ) ? (
+			{ lookupNote( template.target?.entity, state.source?.suggest ) ? (
 				<p className="description">
-					{ lookupNote( template.target?.entity ) }
+					{ lookupNote(
+						template.target?.entity,
+						state.source?.suggest
+					) }
 				</p>
 			) : null }
 			<Fields

@@ -37,6 +37,87 @@ final class SourceFieldPathsTest extends TestCase
         self::assertFalse(SourceFieldPaths::isExpression('meta.brand'));
     }
 
+    public function test_once_a_key_holds_a_dot_every_key_that_is_not_a_plain_name_is_quoted(): void
+    {
+        // template-format.md §7.1: a plain name matches ^[A-Za-z_][A-Za-z0-9_]*$ and isn't and, or, in, true, false
+        // or null; every other key of a path that quotes one is written in backticks too (design §4.3).
+        self::assertSame('`product-info`.`No. of units`', SourceFieldPaths::pathOf(['product-info', 'No. of units']));
+        self::assertSame('`Sale price`.`a.b`', SourceFieldPaths::pathOf(['Sale price', 'a.b']));
+        self::assertSame('`2024`.`a.b`', SourceFieldPaths::pathOf(['2024', 'a.b']));
+        self::assertSame('`$meta`.`a.b`', SourceFieldPaths::pathOf(['$meta', 'a.b']));
+        self::assertSame('`a.b`.`my-key`', SourceFieldPaths::pathOf(['a.b', 'my-key']));
+        self::assertSame('`a.b`.plain', SourceFieldPaths::pathOf(['a.b', 'plain']));
+        self::assertSame('meta.deep.`e.f`.g', SourceFieldPaths::pathOf(['meta', 'deep', 'e.f', 'g']));
+        self::assertSame('_x.A1.`a.b`', SourceFieldPaths::pathOf(['_x', 'A1', 'a.b']));
+        foreach (['and', 'or', 'in', 'true', 'false', 'null'] as $word) {
+            self::assertSame("`{$word}`.`x.y`", SourceFieldPaths::pathOf([$word, 'x.y']), $word);
+        }
+        // JSONata's words are lower case: another case is a plain name.
+        self::assertSame('And.`x.y`', SourceFieldPaths::pathOf(['And', 'x.y']));
+        // No dot in any key: a `from` path, as before, whatever its keys hold.
+        self::assertSame('product-info.name', SourceFieldPaths::pathOf(['product-info', 'name']));
+        self::assertSame('and.2024.Sale price', SourceFieldPaths::pathOf(['and', '2024', 'Sale price']));
+        self::assertFalse(SourceFieldPaths::isExpression('product-info.name'));
+        // A key holding a backtick has no path, quoted or not.
+        self::assertNull(SourceFieldPaths::pathOf(['v1.2`x']));
+        self::assertNull(SourceFieldPaths::pathOf(['meta', 'c`d']));
+        self::assertNull(SourceFieldPaths::pathOf(['it`s', 'inner']));
+    }
+
+    /**
+     * Every quoted path `pathOf()` writes reads, through the plugin's JSONata, the value its keys name, and
+     * `resolve()` reads the same value (EmDash review I1).
+     */
+    public function test_every_quoted_path_reads_the_same_value_through_jsonata(): void
+    {
+        $record = [
+            'product-info' => ['No. of units' => 3, 'name' => 'Lamp'],
+            'Sale price'   => ['a.b' => 8],
+            '2024'         => ['a.b' => 5],
+            '$meta'        => ['a.b' => 7],
+            'a.b'          => ['my-key' => 1, 'plain' => 2],
+            'true'         => ['x.y' => 6],
+            'and'          => ['x.y' => 4],
+            'null'         => ['x.y' => 'n'],
+            'meta'         => ['a.b' => 9, 'deep' => ['e.f' => ['g' => true]]],
+            'No. of units' => 2,
+        ];
+        $cases = [
+            [['product-info', 'No. of units'], 3],
+            [['Sale price', 'a.b'], 8],
+            [['2024', 'a.b'], 5],
+            [['$meta', 'a.b'], 7],
+            [['a.b', 'my-key'], 1],
+            [['a.b', 'plain'], 2],
+            [['true', 'x.y'], 6],
+            [['and', 'x.y'], 4],
+            [['null', 'x.y'], 'n'],
+            [['meta', 'a.b'], 9],
+            [['meta', 'deep', 'e.f', 'g'], true],
+            [['No. of units'], 2],
+        ];
+        $missing = new stdClass();
+        foreach ($cases as [$keys, $value]) {
+            $path = SourceFieldPaths::pathOf($keys);
+            self::assertIsString($path);
+            self::assertTrue(SourceFieldPaths::isExpression($path), $path);
+            self::assertSame($value, SourceFieldPaths::resolve($record, $path, 'jsonl', $missing), $path);
+            $compiled = (new ExpressionCompiler())->compile($path);
+            self::assertInstanceOf(CompiledExpression::class, $compiled, $path);
+            self::assertSame($value, $compiled->evaluate($record)->value, $path);
+        }
+    }
+
+    public function test_a_malformed_quoted_path_reads_nothing(): void
+    {
+        $record = ['a' => ['b' => 1], 'a.b' => 1, 'No. of units' => 1];
+        $missing = new stdClass();
+
+        foreach (['`No. of units', '``', 'a.`b`c', '`a.b`.', 'a`b', '.`a.b`', 'a..`b`'] as $path) {
+            self::assertSame($missing, SourceFieldPaths::resolve($record, $path, 'json', $missing), $path);
+        }
+    }
+
     public function test_a_quoted_path_reads_the_value_the_expression_engine_reads(): void
     {
         $record = ['No. of units' => 3, 'meta' => ['a.b' => 'x', 'tags' => ['t']], 'price.eur' => ['net' => 9.5]];

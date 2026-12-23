@@ -17,27 +17,44 @@ use FluxImporter\Sources\Readers\SourcePaths;
  */
 final class SourceFieldPaths
 {
-    /** A key path's keys: one in backticks (which can hold a dot), or one without a dot or backtick. */
-    private const KEY = '/\G(?:`([^`]+)`|([^.`]+))(?:\.|$)/';
+    /**
+     * A key path's keys: one in backticks (which can hold a dot), or one without a dot or backtick, each followed by
+     * a dot and another key, or by the end.
+     */
+    private const KEY = '/\G(?:`([^`]+)`|([^.`]+))(?:\.(?!$)|$)/D';
+
+    /** A key JSONata reads unquoted (template-format.md §7.1): a plain name that isn't an operator or a literal. */
+    private const PLAIN_NAME = '/^[A-Za-z_][A-Za-z0-9_]*$/D';
+
+    /** The plain names JSONata reads as operators or literals, so a path writes them in backticks. */
+    private const JSONATA_WORDS = ['and', 'or', 'in', 'true', 'false', 'null'];
 
     /**
      * The path the Map step and the suggester offer for a JSON or JSON Lines key path (the Source formats page): the
-     * keys joined with dots, a key holding a dot written in backticks, so a mapping reads it as an expression
-     * (``meta.`a.b` ``). Null when a key holds a backtick, which no path can name.
+     * keys joined with dots while none holds a dot, a `from` path. Once one does, a JSONata path, which a mapping reads
+     * as an expression, with every key that isn't a plain name in backticks (template-format.md §7.1: ``meta.`a.b` ``,
+     * `` `product-info`.`No. of units` ``). Null when a key holds a backtick, which no path can name.
      *
      * @param list<string> $keys The keys from the record down.
      */
     public static function pathOf(array $keys): ?string
     {
-        $parts = [];
+        $dotted = false;
         foreach ($keys as $key) {
             if (str_contains($key, '`')) {
                 return null;
             }
-            $parts[] = str_contains($key, '.') ? '`' . $key . '`' : $key;
+            $dotted = $dotted || str_contains($key, '.');
+        }
+        if (! $dotted) {
+            return implode('.', $keys);
         }
 
-        return implode('.', $parts);
+        return implode('.', array_map(
+            static fn (string $key): string => 1 === preg_match(self::PLAIN_NAME, $key)
+                && ! in_array($key, self::JSONATA_WORDS, true) ? $key : '`' . $key . '`',
+            $keys,
+        ));
     }
 
     /**
