@@ -3,7 +3,7 @@
 Status: implemented
 Spec authority: WordPress track plan (`FluxImporter/emdash` `.superpowers/sdd/integrations/wave-4/wordpress-track-plan.md`),
 Task 34, its Global Constraints and "How a parity slice task runs"; `docs/shared/template-format.md` §13 and the shared
-fixture `children-cases.json` on emdash PR #181 (branch `child-records-engine`, `b598a4d`), with the binding fix-round
+fixture `children-cases.json` on emdash PR #181 (branch `child-records-engine`, fix round `a01881f`), with the binding fix-round
 readings C1, I1, I2 and I3 of the Task 41 review; EmDash `plugin/batch.ts`, `plugin/children.ts` and
 `plugin/missing.ts` at that commit (inputs); EmDash Task 42 for the screens.
 Predecessor: the add-on presets (WordPress `36bc857`), suggestion hints (`6406166`)
@@ -105,7 +105,8 @@ message. More than 1,000 children in one record fail it `too_many_children`
 
 - `tests/Unit/Template/ChildCasesTest.php` and `tests/WordPress/Jobs/ChildCasesTest.php` run `children-cases.json`
   (arrays, keys, template problems; runs, refusals, locks and rollbacks against WordPress), translated to WordPress
-  targets by `tests/Support/ChildCases.php`. The `retry` case is skipped (WordPress has no injected write failure of
+  targets by `tests/Support/ChildCases.php`. The fixture's `block` step is a `pre_trash_post` filter returning a
+  `WP_Error`, whose message the row's `missing_blocked` error carries. The `retry` case is skipped (WordPress has no injected write failure of
   that kind), as are the `jobProblems` cases that need EmDash reference fields.
 - `tests/WordPress/Jobs/ChildRecordsTest.php`: the six named tests of the plan, plus C1 (the filter selects parents
   only), I1 (a blocked parent keeps its children; the cascade resumes), the rollback's order and I3.

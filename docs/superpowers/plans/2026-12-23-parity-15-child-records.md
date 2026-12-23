@@ -2,7 +2,7 @@
 
 Status: implemented
 Spec authority: `docs/superpowers/specs/2026-12-23-parity-15-child-records-design.md`; WordPress track plan Task 34;
-`template-format.md` §13 and `children-cases.json` at emdash `b598a4d` (PR #181), with the Task 41 review's C1, I1, I2
+`template-format.md` §13 and `children-cases.json` at emdash `a01881f` (PR #181 fix round), with the Task 41 review's C1, I1, I2
 and I3.
 Predecessor: the add-on presets (WordPress `36bc857`)
 
@@ -22,7 +22,7 @@ children right after the parent, at seqs in the parent's slot; `Missing` cascade
 
 - `declare(strict_types=1)`, `final class`, Yoda conditions, 120 columns, PHPStan level 8, a PHPUnit test for every
   class named `test_snake_case`.
-- The shared fixtures pass unchanged, synced with `bin/sync-shared-fixtures.sh b598a4d`; re-pin to main when #181
+- The shared fixtures pass unchanged, synced with `bin/sync-shared-fixtures.sh a01881f…`; re-pin to main when #181
   merges.
 - Children are free core: no licence check.
 - No `__experimental` components; admin copy translatable with plural forms.
@@ -53,7 +53,7 @@ The spec's §3 decisions 1-12 are binding. In short:
 
 ### Task 1: Fixtures and failing tests
 
-- [x] Sync `children-cases.json` and the shared README/SOURCE from `b598a4d`.
+- [x] Sync the shared fixtures from `a01881f`, which carries the presets too.
 - [x] `tests/Support/ChildCases.php`: translate the fixture's collections to post types and its fields to WordPress
   targets.
 - [x] `tests/Unit/Template/ChildCasesTest.php::test_children_case` (arrays, keys, template problems).
