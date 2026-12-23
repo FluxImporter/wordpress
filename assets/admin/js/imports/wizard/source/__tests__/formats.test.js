@@ -74,6 +74,37 @@ describe( 'formatOfSource', () => {
 		).toEqual( { format: 'jsonl', confirm: false } );
 	} );
 
+	it( 'proposes JSON Lines for every SQL kind, with or without a form format', () => {
+		const sql = [
+			{
+				kind: 'mysql',
+				label: 'MySQL or MariaDB',
+				form: {
+					label: 'MySQL or MariaDB',
+					format: 'jsonl',
+					fields: [],
+				},
+			},
+			{
+				kind: 'postgres',
+				label: 'PostgreSQL',
+				form: { label: 'PostgreSQL', fields: [] },
+			},
+		];
+		for ( const kind of [ 'mysql', 'postgres', 'sqlserver' ] ) {
+			expect(
+				formatOfSource(
+					{ kind, config: { query: 'SELECT 1' } },
+					undefined,
+					sql
+				)
+			).toEqual( { format: 'jsonl', confirm: false } );
+			expect(
+				formatOfSource( { kind, config: {} }, undefined, null )
+			).toEqual( { format: 'jsonl', confirm: false } );
+		}
+	} );
+
 	it( 'still proposes a file connector’s format from its path, and a URL source’s from its address or type', () => {
 		expect(
 			formatOfSource(
