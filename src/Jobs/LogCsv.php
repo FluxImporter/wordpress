@@ -23,7 +23,10 @@ final class LogCsv
 {
     /**
      * EmDash's `LOG_COLUMNS`. `record` is the source record's number (seq + 1), empty on a row of the missing phase,
-     * and on a rollback's row the number of the import record it reverts. `entry_id` is the post, user or term ID.
+     * and on a rollback's row the number of the import record it reverts; a child's row gives its parent record's.
+     * `entry_id` is the post, user or term ID. `map` and `parent_key` name a child's map and its parent's key
+     * (template-format.md §13.3), empty on a record's row; they come last, so a reader of the earlier columns by
+     * position reads them as before.
      */
     public const COLUMNS = [
         'record',
@@ -35,6 +38,8 @@ final class LogCsv
         'error_field',
         'message',
         'warnings',
+        'map',
+        'parent_key',
     ];
 
     /** The rows read at a time (EmDash's `PAGE`). */
@@ -160,6 +165,8 @@ final class LogCsv
                 $row->errors,
             )),
             [] === $warnings ? null : implode('; ', $warnings),
+            $row->childMap,
+            $row->parentKey,
         ];
     }
 

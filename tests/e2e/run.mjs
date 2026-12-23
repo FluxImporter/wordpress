@@ -3020,7 +3020,8 @@ try {
 			const csvLines = csvText.split( '\r\n' );
 			if (
 				`fluximporter-${ first.job.id }.csv` !== csv.suggestedFilename() ||
-				'record,status,source_key,entry_id,action,error_code,error_field,message,warnings' !== csvLines[ 0 ] ||
+				'record,status,source_key,entry_id,action,error_code,error_field,message,warnings,map,parent_key' !==
+					csvLines[ 0 ] ||
 				3 !== csvLines.length - 1 ||
 				! csvLines.slice( 1, 3 ).every( ( l, i ) => l.startsWith( `${ i + 1 },created,` ) ) ||
 				'' !== csvLines[ 3 ]

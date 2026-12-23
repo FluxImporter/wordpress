@@ -110,7 +110,7 @@ final class RecordRepository
      */
     public function logPage(int $jobId, int $afterSeq, int $limit, ?string $status = null): array
     {
-        $columns = 'seq, status, source_key, entity_id, action, errors, warnings';
+        $columns = 'seq, status, source_key, entity_id, action, errors, warnings, child_map, parent_key';
 
         return $this->select($columns, $jobId, $afterSeq, $limit, $status);
     }

@@ -23,7 +23,7 @@ final class LogCsvTest extends TestCase
 {
     use JobFixtures;
 
-    private const HEADER = "record,status,source_key,entry_id,action,error_code,error_field,message,warnings\r\n";
+    private const HEADER = "record,status,source_key,entry_id,action,error_code,error_field,message,warnings,map,parent_key\r\n";
 
     protected function setUp(): void
     {
@@ -83,10 +83,10 @@ final class LogCsvTest extends TestCase
         rewind($out);
         $lines = explode("\r\n", (string) stream_get_contents($out));
         self::assertSame(252, count($lines), '250 rows, the header and the empty piece after the last CRLF');
-        self::assertSame('1,created,K0,100,create,,,,', $lines[1]);
-        self::assertSame('249,created,K248,348,create,,,,', $lines[249]);
+        self::assertSame('1,created,K0,100,create,,,,,,', $lines[1]);
+        self::assertSame('249,created,K248,348,create,,,,,,', $lines[249]);
         // The missing phase's row reads no record: its record cell is empty.
-        self::assertSame(',created,K249,349,create,,,,', $lines[250]);
+        self::assertSame(',created,K249,349,create,,,,,,', $lines[250]);
     }
 
     public function test_route_answers_the_log_as_a_csv_file(): void
@@ -105,8 +105,8 @@ final class LogCsvTest extends TestCase
             sprintf('attachment; filename="fluximporter-%d.csv"', $id),
             $response->get_headers()['Content-Disposition'],
         );
-        $failed = '2,failed,L2,,,invalid_number,meta:price,"""abc"" is not a number",' . "\r\n";
-        self::assertSame(self::HEADER . "1,created,'=L1,{$lamp},create,,,,\r\n" . $failed, self::body($response));
+        $failed = '2,failed,L2,,,invalid_number,meta:price,"""abc"" is not a number",,,' . "\r\n";
+        self::assertSame(self::HEADER . "1,created,'=L1,{$lamp},create,,,,,,\r\n" . $failed, self::body($response));
 
         // One status only, as "Download failed records" asks.
         self::assertSame(
@@ -207,7 +207,7 @@ final class LogCsvTest extends TestCase
         }
         $sent = $server->sent;
 
-        self::assertSame(self::HEADER . "1,created,S1,{$lamp},create,,,,\r\n", $body);
+        self::assertSame(self::HEADER . "1,created,S1,{$lamp},create,,,,,,\r\n", $body);
         self::assertSame($level, $levelAfter, 'the empty buffer above was ended');
         self::assertSame('0', $limit, 'the time limit is lifted for the stream');
         self::assertSame('1', $sent['X-Flux-Log-Rows'] ?? null);
