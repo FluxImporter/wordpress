@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\Unit\Template;
 
 use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Media\MediaUrl;
 use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Template\MapContext;
 use FluxImporter\Template\MappedRecord;
@@ -29,6 +30,14 @@ final class PresetsTest extends TestCase
 
     /** The clock the feeds are read at: after every date in them, so none is in the future. */
     private const NOW = '2026-12-01T00:00:00Z';
+
+    /**
+     * Values the expression engine (fluximporter/jsonata-php 0.2.2) reads as nothing where jsonata-js reads a value,
+     * by feed: [record, role]. A list of indexes such as `[[0..9]]` selects nothing from a single value that isn't in
+     * a list, so a Merchant product with one additional image gets no gallery. Remove an entry once the engine is
+     * fixed; the test fails while an entry is stale.
+     */
+    private const ENGINE_GAPS = ['merchant-atom' => [[0, 'gallery']]];
 
     protected function setUp(): void
     {
@@ -152,6 +161,26 @@ final class PresetsTest extends TestCase
             'role mapped to an ACF field' => [
                 static fn (array $p): array => self::withRole($p, 'title', ['wordpress' => 'acf:title']),
                 'roles.title.wordpress: Map to post_title, post_content, post_excerpt, post_thumbnail or a meta:<key>',
+            ],
+            'match name over 100 characters' => [
+                static fn (array $p): array => self::withRole($p, 'title', ['match' => ['title', str_repeat('a', 101)]]),
+                'roles.title.match: Give 1 to 12 names of 1 to 100 characters',
+            ],
+            'empty taxonomies' => [
+                static fn (array $p): array => ['taxonomies' => []] + $p,
+                'taxonomies: Give at least one taxonomy role',
+            ],
+            'taxonomy role named like a role' => [
+                static fn (array $p): array => ['taxonomies' => ['title' => $p['taxonomies']['categories']] + $p['taxonomies']] + $p,
+                'taxonomies.title: "title" is also a role in roles',
+            ],
+            'template imports with another mode' => [
+                static fn (array $p): array => self::withTemplate($p, ['rules' => ['mode' => 'create']]),
+                'variants[0].template.rules.mode: A preset imports with "upsert"',
+            ],
+            'template sets rules.missing' => [
+                static fn (array $p): array => self::withTemplate($p, ['rules' => ['mode' => 'upsert', 'missing' => ['action' => 'trash']]]),
+                'variants[0].template.rules.missing: A preset never sets it',
             ],
             'taxonomy role mapped to a bad taxonomy name' => [
                 static fn (array $p): array => ['taxonomies' => ['categories' => ['wordpress' => 'Post Tags'] + $p['taxonomies']['categories']]] + $p,
@@ -327,29 +356,40 @@ final class PresetsTest extends TestCase
     }
 
     /**
-     * The generated `<feed>.expected.json` (EmDash's engine): the variant chosen, or PRESET_NO_MATCH, and each
-     * record's key, slug, publishedAt, role values and taxonomy terms, read through Template with no target.
+     * The generated `<feed>.expected.json` (EmDash's engine, `docs/shared/fixtures/README.md`): the variant chosen, or
+     * PRESET_NO_MATCH, and for each record its key, slug, publishedAt, each role's value with no target (Portable Text
+     * as its text before conversion, media as the request's URL and key) or error code, and each taxonomy role's term
+     * paths, split on `hierarchy` when the mapping sets one.
      */
     #[DataProvider('expectedFeeds')]
     public function test_a_feed_reads_as_its_expected_fixture(string $feed): void
     {
-        $file = self::FEEDS . $feed . '.expected.json';
-        if (! is_file($file)) {
-            self::markTestSkipped($feed . '.expected.json is not in the pinned fixtures yet');
-        }
-        $expected = JsonValue::decode((string) file_get_contents($file));
+        $expected = json_decode((string) file_get_contents(self::FEEDS . $feed . '.expected.json'), true);
         self::assertIsArray($expected);
-        $presetId = (string) ($expected['preset'] ?? (str_starts_with($feed, 'merchant-') ? 'google-merchant' : 'rss'));
-        $preset = self::preset($presetId);
+        self::assertSame(str_starts_with($feed, 'merchant-') ? 'google-merchant' : 'rss', $expected['preset']);
+        $preset = self::preset($expected['preset']);
         $variant = Presets::chooseVariant($preset, Presets::sample($preset, self::FEEDS . $feed . '.xml', new ReaderFactory()));
-        if (null === $variant) {
-            self::assertSame('PRESET_NO_MATCH', $expected['variant'] ?? $expected['error'] ?? null);
+        if (array_key_exists('error', $expected)) {
+            self::assertSame('PRESET_NO_MATCH', $expected['error']);
+            self::assertNull($variant);
             return;
         }
+        self::assertNotNull($variant);
         self::assertSame($expected['variant'], $variant['id']);
-        $records = self::read($feed, $presetId);
-        $actual = array_map(static fn (MappedRecord $r): array => self::expectedShape($r), $records);
-        self::assertSame(JsonValue::encode($expected['records']), JsonValue::encode($actual));
+        $template = json_decode(JsonValue::encode($variant['template']), true);
+        $hierarchical = array_map(
+            static fn (array $mapping): bool => array_key_exists('hierarchy', $mapping),
+            $template['taxonomies'] ?? [],
+        );
+        $actual = array_map(
+            static fn (MappedRecord $r): array => self::asExpected($r, $template),
+            self::read($feed, $expected['preset'], $hierarchical),
+        );
+        foreach (self::ENGINE_GAPS[$feed] ?? [] as [$record, $role]) {
+            self::assertSame(['output' => null], $actual[$record]['fields'][$role], 'stale ENGINE_GAPS entry');
+            $actual[$record]['fields'][$role] = $expected['records'][$record]['fields'][$role];
+        }
+        self::assertSame($expected['records'], $actual);
     }
 
     public function test_maps_rss_roles_to_post_title_post_content_post_excerpt_and_post_thumbnail_on_a_post_type_with_thumbnails(): void
@@ -509,28 +549,46 @@ final class PresetsTest extends TestCase
     }
 
     /**
+     * A mapped record in the shape of `<feed>.expected.json`: each value `{output}` or `{error: {code}}`.
+     *
+     * @param  array<string, mixed> $template The variant's template.
      * @return array<string, mixed>
      */
-    private static function expectedShape(MappedRecord $r): array
+    private static function asExpected(MappedRecord $r, array $template): array
     {
         $errors = array_column($r->errors, 'code', 'field');
-        $roles = [];
-        foreach ($r->fields as $role => $value) {
-            $roles[(string) $role] = is_array($value) && isset($value['url']) ? $value['url'] : $value;
+        $outcome = static fn (string $field, mixed $value): array => isset($errors[$field])
+            ? ['error' => ['code' => $errors[$field]]]
+            : ['output' => $value];
+        $out = ['key' => $r->key];
+        if (array_key_exists('slug', $template)) {
+            $out['slug'] = $outcome('slug', $r->slug);
         }
-        foreach ($errors as $field => $code) {
-            if (! in_array($field, ['key', 'slug', 'publishedAt'], true) && ! str_starts_with((string) $field, 'taxonomies.')) {
-                $roles[(string) $field] = ['error' => $code];
+        if (array_key_exists('publishedAt', $template)) {
+            $out['publishedAt'] = $outcome('publishedAt', $r->publishedAt)
+                + ($r->publishedAtNoTimezone ? ['noTimezone' => true] : []);
+        }
+        $out['fields'] = [];
+        foreach (array_keys($template['fields']) as $role) {
+            $value = $r->fields[$role] ?? null;
+            if (is_array($value) && is_string($value['url'] ?? null)) {
+                $url = MediaUrl::normalize($value['url']);
+                $value = ['url' => $url, 'key' => MediaUrl::key($url)];
+            }
+            $out['fields'][$role] = $outcome($role, $value);
+        }
+        if (array_key_exists('taxonomies', $template)) {
+            $out['taxonomies'] = [];
+            foreach (array_keys($template['taxonomies']) as $role) {
+                $terms = $r->taxonomies[$role] ?? null;
+                $out['taxonomies'][$role] = $outcome(
+                    'taxonomies.' . $role,
+                    null === $terms ? null : array_map(static fn (array $path): array => ['path' => $path], $terms),
+                );
             }
         }
 
-        return [
-            'key' => $r->key,
-            'slug' => $r->slug,
-            'publishedAt' => isset($errors['publishedAt']) ? ['error' => $errors['publishedAt']] : $r->publishedAt,
-            'roles' => $roles,
-            'taxonomies' => $r->taxonomies,
-        ];
+        return $out;
     }
 
     /**
