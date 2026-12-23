@@ -70,17 +70,24 @@ final class TemplatesEndpoint extends BaseEndpoint
 
     /**
      * `presets`: each preset's id, label, description and variants. Listing needs no add-on check, so the wizard can
-     * show what is offered; applying one asks it.
+     * show what is offered; applying one asks it. With `sourceKind`, only the presets offered for a source of that
+     * kind (`Presets::offeredFor`), which may be none.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
      */
-    public function presets(): WP_REST_Response|WP_Error
+    public function presets(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $presets = Presets::registered();
         if ([] === $presets) {
             return $this->noPresets();
         }
+        $sourceKind = $request->get_param('sourceKind');
         $items = [];
         foreach ($presets as $preset) {
             $file = $preset['file'];
+            if (is_string($sourceKind) && ! Presets::offeredFor($file, $sourceKind)) {
+                continue;
+            }
             $items[] = [
                 'id'          => $file['id'],
                 'label'       => $file['label'],

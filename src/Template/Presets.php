@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FluxImporter\Template;
 
 use FluxImporter\Expressions\JsonValue;
+use FluxImporter\Sources\Provider\ProviderRegistry;
 use FluxImporter\Sources\Readers\ReaderError;
 use FluxImporter\Sources\Readers\ReaderFactory;
 use FluxImporter\Sources\Readers\SourcePaths;
@@ -34,7 +35,12 @@ final class Presets
 
     private const ID_RE = '/^[a-z0-9-]{1,64}$/D';
 
-    private const KEYS = ['format', 'formatVersion', 'id', 'label', 'description', 'variants', 'roles', 'taxonomies'];
+    private const KEYS = [
+        'format', 'formatVersion', 'id', 'label', 'description', 'sources', 'variants', 'roles', 'taxonomies',
+    ];
+
+    /** The most source kinds a preset's `sources` lists (Wave 6 design appendix §3.1). */
+    private const SOURCES_MAX = 16;
 
     private const VARIANT_KEYS = ['id', 'label', 'requires', 'template'];
 
@@ -122,6 +128,9 @@ final class Presets
                 $problems[] = sprintf('%s: Use 1 to %d characters', $key, $max);
             }
         }
+        if (array_key_exists('sources', $preset)) {
+            $problems = [...$problems, ...self::sourcesProblems($preset['sources'])];
+        }
         $roles = self::object($preset['roles'] ?? null);
         if (null === $roles || [] === $roles) {
             $problems[] = 'roles: Give at least one role';
@@ -165,6 +174,17 @@ final class Presets
         }
 
         return $problems;
+    }
+
+    /**
+     * Whether the wizard offers a preset for a source of `$sourceKind` (`url`, `upload` or a provider's kind): always
+     * without `sources`, else when they list it. Only a filter on the list: `presets/apply` doesn't ask it.
+     *
+     * @param array<string, mixed> $preset A preset without problems.
+     */
+    public static function offeredFor(array $preset, string $sourceKind): bool
+    {
+        return ! isset($preset['sources']) || in_array($sourceKind, $preset['sources'], true);
     }
 
     /**
@@ -334,6 +354,33 @@ final class Presets
         $template['rules'] = ['mode' => 'upsert'];
 
         return ['template' => $template, 'unmatched' => $unmatched];
+    }
+
+    /**
+     * 1 to 16 source kinds; `url` and `upload` match the kind rule too.
+     *
+     * @return list<string>
+     */
+    private static function sourcesProblems(mixed $sources): array
+    {
+        if (
+            ! is_array($sources) || ! array_is_list($sources) || [] === $sources
+            || count($sources) > self::SOURCES_MAX
+        ) {
+            return [sprintf('sources: must list 1 to %d source kinds', self::SOURCES_MAX)];
+        }
+        $problems = [];
+        foreach ($sources as $i => $kind) {
+            if (! is_string($kind) || 1 !== preg_match(ProviderRegistry::KIND, $kind)) {
+                $problems[] = sprintf(
+                    'sources[%d]: %s is not url, upload or a source kind',
+                    $i,
+                    JsonValue::encode($kind),
+                );
+            }
+        }
+
+        return $problems;
     }
 
     /**

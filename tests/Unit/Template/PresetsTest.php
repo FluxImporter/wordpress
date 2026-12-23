@@ -19,8 +19,9 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The preset mechanism (Wave 1 design appendix §2, `docs/shared/presets/README.md`): a preset file's problems, the
- * variant a staged feed matches, and the template a preset gives on a post type. The shipped presets and the sample
- * feeds are the pinned shared copies (`tests/Fixtures/shared-presets/`, `tests/Fixtures/shared/presets/`).
+ * variant a staged sample matches, the source kinds it is offered for and the template it gives on a post type. The
+ * shipped presets and the samples (feeds, and connector records as JSON lines) are the pinned shared copies
+ * (`tests/Fixtures/shared-presets/`, `tests/Fixtures/shared/presets/`).
  */
 final class PresetsTest extends TestCase
 {
@@ -30,6 +31,9 @@ final class PresetsTest extends TestCase
 
     /** The clock the feeds are read at: after every date in them, so none is in the future. */
     private const NOW = '2026-12-01T00:00:00Z';
+
+    /** The presets over the CMS connectors, by the sample name prefix that picks each. */
+    private const CMS_PRESETS = ['contentful', 'sanity', 'strapi', 'ghost'];
 
     /**
      * Values the expression engine (fluximporter/jsonata-php 0.2.2) reads as nothing where jsonata-js reads a value,
@@ -63,9 +67,12 @@ final class PresetsTest extends TestCase
         return $rows;
     }
 
-    public function test_both_shipped_presets_are_pinned(): void
+    public function test_every_shipped_preset_is_pinned(): void
     {
-        self::assertSame(['google-merchant', 'rss'], array_keys(self::shippedPresets()));
+        self::assertSame(
+            ['contentful', 'ghost', 'google-merchant', 'rss', 'sanity', 'strapi'],
+            array_keys(self::shippedPresets()),
+        );
     }
 
     #[DataProvider('shippedPresets')]
@@ -107,6 +114,30 @@ final class PresetsTest extends TestCase
                 'description: Use 1 to 300 characters',
             ],
             'unknown key' => [static fn (array $p): array => $p + ['icon' => 'rss'], 'icon: Unknown key'],
+            'sources not a list' => [
+                static fn (array $p): array => ['sources' => 'url'] + $p,
+                'sources: must list 1 to 16 source kinds',
+            ],
+            'null sources' => [
+                static fn (array $p): array => ['sources' => null] + $p,
+                'sources: must list 1 to 16 source kinds',
+            ],
+            'empty sources' => [
+                static fn (array $p): array => ['sources' => []] + $p,
+                'sources: must list 1 to 16 source kinds',
+            ],
+            '17 sources' => [
+                static fn (array $p): array => ['sources' => array_fill(0, 17, 'url')] + $p,
+                'sources: must list 1 to 16 source kinds',
+            ],
+            'bad source kind' => [
+                static fn (array $p): array => ['sources' => ['url', 'SFTP']] + $p,
+                'sources[1]: "SFTP" is not url, upload or a source kind',
+            ],
+            'source kind not text' => [
+                static fn (array $p): array => ['sources' => [3]] + $p,
+                'sources[0]: 3 is not url, upload or a source kind',
+            ],
             'no variants' => [static fn (array $p): array => ['variants' => []] + $p, 'variants: Give 1 to 8 variants'],
             'nine variants' => [
                 static fn (array $p): array => ['variants' => array_map(
@@ -202,6 +233,27 @@ final class PresetsTest extends TestCase
         self::assertStringStartsWith($problem, $problems[0], implode("\n", $problems));
     }
 
+    public function test_accepts_one_to_16_source_kinds(): void
+    {
+        foreach ([['url', 'upload', 'contentful'], array_fill(0, 16, 's3')] as $sources) {
+            self::assertSame([], Presets::problems(['sources' => $sources] + self::preset('rss')));
+        }
+    }
+
+    public function test_a_preset_without_sources_is_offered_for_every_source_and_one_with_them_only_for_those(): void
+    {
+        $everywhere = self::preset('rss');
+        foreach (['url', 'upload', 'sftp', 's3', 'graphql', 'contentful'] as $kind) {
+            self::assertTrue(Presets::offeredFor($everywhere, $kind), $kind);
+        }
+        $ghost = ['sources' => ['ghost']] + $everywhere;
+        self::assertTrue(Presets::offeredFor($ghost, 'ghost'));
+        self::assertFalse(Presets::offeredFor($ghost, 'url'));
+        foreach (self::CMS_PRESETS as $id) {
+            self::assertSame([$id], self::preset($id)['sources']);
+        }
+    }
+
     /**
      * @return array<string, array{0: string, 1: string, 2: ?string}>
      */
@@ -264,7 +316,7 @@ final class PresetsTest extends TestCase
 
     public function test_merchant_prices_follow_the_contract(): void
     {
-        $records = self::read('merchant-prices', 'google-merchant');
+        $records = self::readFeed('merchant-prices', 'google-merchant');
 
         $prices = array_map(
             static fn (MappedRecord $r): array => [
@@ -288,8 +340,8 @@ final class PresetsTest extends TestCase
 
     public function test_merchant_rss_reads_categories_availability_currency_and_gallery(): void
     {
-        $flat = self::read('merchant-rss', 'google-merchant');
-        $nested = self::read('merchant-rss', 'google-merchant', ['product_categories' => true]);
+        $flat = self::readFeed('merchant-rss', 'google-merchant');
+        $nested = self::readFeed('merchant-rss', 'google-merchant', ['product_categories' => true]);
 
         self::assertSame([['Home > Lighting > Lamps']], $flat[0]->taxonomies['product_categories']);
         self::assertSame([['Home', 'Lighting', 'Lamps']], $nested[0]->taxonomies['product_categories']);
@@ -309,7 +361,7 @@ final class PresetsTest extends TestCase
 
     public function test_rss_dates_follow_the_contract(): void
     {
-        $records = self::read('rss2-dates', 'rss');
+        $records = self::readFeed('rss2-dates', 'rss');
 
         self::assertSame([
             'gmt' => '2026-11-20T09:30:00.000Z',
@@ -332,7 +384,7 @@ final class PresetsTest extends TestCase
 
     public function test_rss2_basic_reads_guids_categories_and_images(): void
     {
-        $records = self::read('rss2-basic', 'rss');
+        $records = self::readFeed('rss2-basic', 'rss');
 
         self::assertSame(
             ['https://blog.example.com/?p=101', 'https://blog.example.com/workshop-news/', 'https://blog.example.com/a-short-note/'],
@@ -348,60 +400,156 @@ final class PresetsTest extends TestCase
 
     public function test_atom_xhtml_content_is_left_empty(): void
     {
-        $records = self::read('atom-xhtml', 'rss');
+        $records = self::readFeed('atom-xhtml', 'rss');
 
         self::assertNull($records[0]->fields['content']);
         self::assertSame([], $records[0]->errors);
     }
 
     /**
-     * @return array<string, array{0: string}>
+     * @return array<string, array{0: string, 1: string}>
      */
-    public static function expectedFeeds(): array
+    public static function expectedSamples(): array
     {
         $rows = [];
-        foreach ((array) glob(self::FEEDS . '*.xml') as $file) {
-            $rows[basename((string) $file, '.xml')] = [basename((string) $file, '.xml')];
+        foreach ((array) glob(self::FEEDS . '*.{xml,jsonl}', GLOB_BRACE) as $file) {
+            $name = basename((string) $file);
+            $rows[$name] = [pathinfo($name, PATHINFO_FILENAME), pathinfo($name, PATHINFO_EXTENSION)];
         }
 
         return $rows;
     }
 
     /**
-     * The generated `<feed>.expected.json` (EmDash's engine, `docs/shared/fixtures/README.md`): the variant chosen, or
-     * PRESET_NO_MATCH, and for each record its key, slug, publishedAt, each role's value with no target (Portable Text
-     * as its text before conversion, media as the request's URL and key) or error code, and each taxonomy role's term
-     * paths, split on `hierarchy` when the mapping sets one.
+     * The presets a sample is read with, as `docs/shared/fixtures/README.md` picks them: one, or all four CMS presets
+     * for a `.jsonl` sample with none of their prefixes.
+     *
+     * @return list<string>
      */
-    #[DataProvider('expectedFeeds')]
-    public function test_a_feed_reads_as_its_expected_fixture(string $feed): void
+    private static function samplePresets(string $name, string $extension): array
     {
-        $expected = json_decode((string) file_get_contents(self::FEEDS . $feed . '.expected.json'), true);
+        if ('xml' === $extension) {
+            return [str_starts_with($name, 'merchant-') ? 'google-merchant' : 'rss'];
+        }
+        foreach (self::CMS_PRESETS as $id) {
+            if (str_starts_with($name, $id . '-')) {
+                return [$id];
+            }
+        }
+
+        return self::CMS_PRESETS;
+    }
+
+    /**
+     * The generated `<sample>.expected.json` (EmDash's engine, `docs/shared/fixtures/README.md`), one outcome or a list
+     * of them: the variant chosen, or PRESET_NO_MATCH, and for each record its key, slug, publishedAt, each role's
+     * value with no target (Portable Text as its text before conversion, media as the request's URL, key and, for an
+     * attachment, filename, and an image's alt text) or error code, and each taxonomy role's term paths, split on
+     * `hierarchy` when the mapping sets one.
+     */
+    #[DataProvider('expectedSamples')]
+    public function test_a_sample_reads_as_its_expected_fixture(string $name, string $extension): void
+    {
+        $file = self::FEEDS . $name . '.' . $extension;
+        $expected = json_decode((string) file_get_contents(self::FEEDS . $name . '.expected.json'), true);
         self::assertIsArray($expected);
-        self::assertSame(str_starts_with($feed, 'merchant-') ? 'google-merchant' : 'rss', $expected['preset']);
+        $presets = self::samplePresets($name, $extension);
+        $outcomes = 1 === count($presets) ? [$expected] : $expected;
+        self::assertSame($presets, array_column($outcomes, 'preset'));
+        foreach ($outcomes as $outcome) {
+            $this->assertOutcome($name, $file, $outcome);
+        }
+    }
+
+    public function test_every_sample_with_an_expected_fixture_is_replayed(): void
+    {
+        $expected = array_map(
+            static fn (string $f): string => basename($f, '.expected.json'),
+            (array) glob(self::FEEDS . '*.expected.json'),
+        );
+        $samples = array_column(self::expectedSamples(), 0);
+        sort($samples);
+        sort($expected);
+
+        self::assertSame($expected, $samples);
+        self::assertContains('not-a-cms', $samples);
+    }
+
+    /**
+     * WordPress reports a bad alt text on the image field, the expected files under `alt`.
+     */
+    public function test_an_alt_text_error_is_replayed_under_alt(): void
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'preset-');
+        file_put_contents($file, (string) json_encode([
+            '_id' => 'p1',
+            '_type' => 'post',
+            '_createdAt' => '2026-11-01T09:00:00.000Z',
+            'heroImage' => [
+                'id' => 'contentful:1',
+                'url' => 'https://images.example.com/a.jpg',
+                'filename' => 'a.jpg',
+                'description' => str_repeat('a', 1001),
+            ],
+        ]));
+        try {
+            $records = self::replay($file, 'contentful');
+        } finally {
+            unlink($file);
+        }
+
+        self::assertSame('a.jpg', $records[0]['fields']['image']['output']['filename']);
+        self::assertSame(['error' => ['code' => 'alt_too_long']], $records[0]['fields']['image']['alt']);
+    }
+
+    /**
+     * @param array<string, mixed> $expected One preset's outcome on a sample.
+     */
+    private function assertOutcome(string $name, string $file, array $expected): void
+    {
         $preset = self::preset($expected['preset']);
-        $variant = Presets::chooseVariant($preset, Presets::sample($preset, self::FEEDS . $feed . '.xml', new ReaderFactory()));
+        $variant = Presets::chooseVariant($preset, Presets::sample($preset, $file, new ReaderFactory()));
         if (array_key_exists('error', $expected)) {
             self::assertSame('PRESET_NO_MATCH', $expected['error']);
-            self::assertNull($variant);
+            self::assertNull($variant, $expected['preset']);
             return;
         }
         self::assertNotNull($variant);
         self::assertSame($expected['variant'], $variant['id']);
+        $actual = self::replay($file, $expected['preset']);
+        foreach (self::ENGINE_GAPS[$name] ?? [] as [$record, $role]) {
+            self::assertSame(['output' => null], $actual[$record]['fields'][$role], 'stale ENGINE_GAPS entry');
+            $actual[$record]['fields'][$role] = $expected['records'][$record]['fields'][$role];
+        }
+        self::assertSame($expected['records'], $actual);
+    }
+
+    /**
+     * The sample's records in the shape of `<sample>.expected.json`.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function replay(string $file, string $presetId): array
+    {
+        $preset = self::preset($presetId);
+        $variant = Presets::chooseVariant($preset, Presets::sample($preset, $file, new ReaderFactory()));
+        self::assertNotNull($variant, $file . ' matches no variant');
         $template = json_decode(JsonValue::encode($variant['template']), true);
         $hierarchical = array_map(
             static fn (array $mapping): bool => array_key_exists('hierarchy', $mapping),
             $template['taxonomies'] ?? [],
         );
-        $actual = array_map(
-            static fn (MappedRecord $r): array => self::asExpected($r, $template),
-            self::read($feed, $expected['preset'], $hierarchical),
+        // Without its alt mappings, to tell a bad alt text from a bad image.
+        $withoutAlt = array_map(
+            static fn (array $mapping): array => array_diff_key($mapping, ['alt' => 1]),
+            $template['fields'],
         );
-        foreach (self::ENGINE_GAPS[$feed] ?? [] as [$record, $role]) {
-            self::assertSame(['output' => null], $actual[$record]['fields'][$role], 'stale ENGINE_GAPS entry');
-            $actual[$record]['fields'][$role] = $expected['records'][$record]['fields'][$role];
-        }
-        self::assertSame($expected['records'], $actual);
+
+        return array_map(
+            static fn (MappedRecord $r, MappedRecord $bare): array => self::asExpected($r, $bare, $template),
+            self::read($file, $template, $hierarchical),
+            self::read($file, ['fields' => $withoutAlt] + $template, $hierarchical),
+        );
     }
 
     public function test_maps_rss_roles_to_post_title_post_content_post_excerpt_and_post_thumbnail_on_a_post_type_with_thumbnails(): void
@@ -469,6 +617,22 @@ final class PresetsTest extends TestCase
         self::assertSame([], array_map('strval', (new TemplateValidator(self::site(true, ['category'])))->validate($applied['template'])));
     }
 
+    public function test_a_cms_preset_applies_to_posts(): void
+    {
+        foreach (self::CMS_PRESETS as $id) {
+            $preset = self::preset($id);
+            $site = self::site(thumbnails: true, taxonomies: ['category', 'post_tag']);
+
+            $applied = Presets::apply($preset, $preset['variants'][0], 'post', $site);
+
+            self::assertSame(['author'], $applied['unmatched'], $id);
+            self::assertSame(['post_tag'], array_keys($applied['template']['taxonomies']), $id);
+            self::assertArrayHasKey('post_thumbnail', $applied['template']['fields'], $id);
+            $validator = new TemplateValidator(self::site(true, ['post_tag']));
+            self::assertSame([], array_map('strval', $validator->validate($applied['template'])), $id);
+        }
+    }
+
     public function test_never_sets_rules_missing(): void
     {
         $preset = self::withTemplate(self::preset('rss'), [
@@ -478,7 +642,7 @@ final class PresetsTest extends TestCase
         $applied = Presets::apply($preset, $preset['variants'][0], 'post', self::site(thumbnails: true, taxonomies: []));
 
         self::assertSame(['mode' => 'upsert'], $applied['template']['rules']);
-        foreach (['rss', 'google-merchant'] as $id) {
+        foreach (array_keys(self::shippedPresets()) as $id) {
             $shipped = self::preset($id);
             foreach ($shipped['variants'] as $variant) {
                 $rules = Presets::apply($shipped, $variant, 'post', self::site(true, ['category']))['template']['rules'];
@@ -545,19 +709,15 @@ final class PresetsTest extends TestCase
     }
 
     /**
-     * The feed's records mapped by the variant it matches, with no target, at NOW. Portable Text is read as text:
-     * its conversion needs WordPress's kses, and the shared fixtures compare the source as `value-cases.json` does.
+     * The sample's records mapped by a template with no target, at NOW. Portable Text is read as text: its conversion
+     * needs WordPress's kses, and the shared fixtures compare the source as `value-cases.json` does.
      *
-     * @param  array<string, bool> $hierarchical
+     * @param  array<string, mixed> $template
+     * @param  array<string, bool>  $hierarchical
      * @return list<MappedRecord>
      */
-    private static function read(string $feed, string $presetId, array $hierarchical = []): array
+    private static function read(string $file, array $template, array $hierarchical = []): array
     {
-        $preset = self::preset($presetId);
-        $sample = Presets::sample($preset, self::FEEDS . $feed . '.xml', new ReaderFactory());
-        $variant = Presets::chooseVariant($preset, $sample);
-        self::assertNotNull($variant, $feed . ' matches no variant');
-        $template = json_decode(JsonValue::encode($variant['template']), true);
         foreach ($template['fields'] as $role => $mapping) {
             if ('portableText' === $mapping['type']) {
                 $template['fields'][$role] = array_intersect_key($mapping, ['from' => 1, 'expr' => 1]) + ['type' => 'text'];
@@ -567,7 +727,8 @@ final class PresetsTest extends TestCase
         $engine = new TemplateEngine();
         $context = new MapContext('UTC', (int) strtotime(self::NOW) * 1000, true, $hierarchical);
         $records = [];
-        foreach ((new ReaderFactory())->for('xml')->records(self::FEEDS . $feed . '.xml', $template['source'], []) as $record) {
+        $reader = (new ReaderFactory())->for($template['source']['format']);
+        foreach ($reader->records($file, $template['source'], []) as $record) {
             if ($record instanceof \FluxImporter\Sources\Readers\ReaderError) {
                 continue;
             }
@@ -578,14 +739,32 @@ final class PresetsTest extends TestCase
     }
 
     /**
-     * A mapped record in the shape of `<feed>.expected.json`: each value `{output}` or `{error: {code}}`.
+     * A shipped XML feed's records under the variant of a preset it matches.
      *
+     * @param  array<string, bool> $hierarchical
+     * @return list<MappedRecord>
+     */
+    private static function readFeed(string $feed, string $presetId, array $hierarchical = []): array
+    {
+        $preset = self::preset($presetId);
+        $file = self::FEEDS . $feed . '.xml';
+        $variant = Presets::chooseVariant($preset, Presets::sample($preset, $file, new ReaderFactory()));
+        self::assertNotNull($variant, $feed . ' matches no variant');
+
+        return self::read($file, json_decode(JsonValue::encode($variant['template']), true), $hierarchical);
+    }
+
+    /**
+     * A mapped record in the shape of `<sample>.expected.json`: each value `{output}` or `{error: {code}}`, an image
+     * whose mapping has `alt` with `alt` after it.
+     *
+     * @param  MappedRecord         $bare     The same record mapped without its alt mappings.
      * @param  array<string, mixed> $template The variant's template.
      * @return array<string, mixed>
      */
-    private static function asExpected(MappedRecord $r, array $template): array
+    private static function asExpected(MappedRecord $r, MappedRecord $bare, array $template): array
     {
-        $errors = array_column($r->errors, 'code', 'field');
+        $errors = array_column($bare->errors, 'code', 'field');
         $outcome = static fn (string $field, mixed $value): array => isset($errors[$field])
             ? ['error' => ['code' => $errors[$field]]]
             : ['output' => $value];
@@ -597,14 +776,23 @@ final class PresetsTest extends TestCase
             $out['publishedAt'] = $outcome('publishedAt', $r->publishedAt)
                 + ($r->publishedAtNoTimezone ? ['noTimezone' => true] : []);
         }
+        $altErrors = array_diff_key(array_column($r->errors, 'code', 'field'), $errors);
         $out['fields'] = [];
-        foreach (array_keys($template['fields']) as $role) {
-            $value = $r->fields[$role] ?? null;
+        foreach ($template['fields'] as $role => $mapping) {
+            $value = $bare->fields[$role] ?? null;
             if (is_array($value) && is_string($value['url'] ?? null)) {
-                $url = MediaUrl::normalize($value['url']);
-                $value = ['url' => $url, 'key' => MediaUrl::key($url)];
+                // The URL and key, and an attachment's filename.
+                $value = array_filter(
+                    ['url' => $value['url'], 'key' => $value['key'], 'filename' => $value['filename']],
+                    static fn (mixed $v): bool => null !== $v,
+                );
             }
             $out['fields'][$role] = $outcome($role, $value);
+            if (array_key_exists('alt', $mapping)) {
+                $out['fields'][$role]['alt'] = isset($altErrors[$role])
+                    ? ['error' => ['code' => $altErrors[$role]]]
+                    : ['output' => $r->fields[$role]['alt'] ?? null];
+            }
         }
         if (array_key_exists('taxonomies', $template)) {
             $out['taxonomies'] = [];

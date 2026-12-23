@@ -156,6 +156,7 @@ const ROUTES = {
 	},
 	'POST sample': FEED_SAMPLE,
 	'GET presets': PRESETS,
+	'GET presets?sourceKind=upload': PRESETS,
 	'POST presets/apply': ( request ) =>
 		Promise.resolve(
 			request.data.postType
@@ -309,6 +310,43 @@ describe( 'Start from a preset', () => {
 		expect(
 			await screen.findByRole( 'cell', { name: 'guid' } )
 		).toBeInTheDocument();
+	} );
+
+	it( 'the picker sends the source’s kind', async () => {
+		const calls = answer( {
+			...ROUTES,
+			'GET presets?sourceKind=upload': {
+				items: [ PRESETS.items[ 0 ] ],
+			},
+		} );
+		open();
+		const group = await screen.findByRole( 'group', {
+			name: /Start from a preset/,
+		} );
+		// Before there is data, every preset is listed.
+		expect( calls.map( ( c ) => c.key ) ).toContain( 'GET presets' );
+		const picker = within( group ).getByRole( 'combobox', {
+			name: 'Preset',
+		} );
+		fireEvent.change( picker, { target: { value: 'google-merchant' } } );
+
+		await uploadFeed();
+
+		await waitFor( () =>
+			expect(
+				within( group ).queryByRole( 'option', {
+					name: 'Google Merchant feed',
+				} )
+			).not.toBeInTheDocument()
+		);
+		expect( calls.map( ( c ) => c.key ) ).toContain(
+			'GET presets?sourceKind=upload'
+		);
+		// A choice the data's kind doesn't offer is no longer chosen.
+		expect( picker ).toHaveValue( '' );
+		expect(
+			within( group ).getByRole( 'button', { name: 'Use preset' } )
+		).toBeDisabled();
 	} );
 
 	it( 'says why a preset can’t be used, and changes nothing', async () => {

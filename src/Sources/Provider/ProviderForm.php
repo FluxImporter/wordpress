@@ -152,6 +152,9 @@ final class ProviderForm
     }
 
     /**
+     * The hints WordPress uses. Any other is left out, `translationOf` included: WordPress has no translations to link
+     * (`template-format.md` §5).
+     *
      * @return array{key?: string, referenceMatch?: string, html?: list<string>}
      * @throws InvalidArgumentException Saying what is wrong with the hints.
      */
