@@ -69,7 +69,7 @@ final class LogCsvTest extends TestCase
     public function test_a_row_is_written_in_log_columns_order(): void
     {
         self::assertSame(
-            "record,status,source_key,entry_id,action,error_code,error_field,message,warnings\r\n",
+            "record,status,source_key,entry_id,action,error_code,error_field,message,warnings,map,parent_key\r\n",
             LogCsv::line(LogCsv::COLUMNS),
         );
         $row = new RecordRow(
@@ -87,13 +87,19 @@ final class LogCsvTest extends TestCase
         );
         self::assertSame(
             "5,failed,'=A1,12,update,invalid_number,meta:price,\"\"\"x\"\" is not a number; Second\","
-            . "post_content: removed_markup: Removed 1; w: M\r\n",
+            . "post_content: removed_markup: Removed 1; w: M,,\r\n",
             LogCsv::line(LogCsv::cells($row, 5)),
         );
         // A row with nothing to say leaves those cells empty; a missing-phase row has no record number.
         self::assertSame(
-            ",removed,,,trash,,,,\r\n",
+            ",removed,,,trash,,,,,,\r\n",
             LogCsv::line(LogCsv::cells(new RecordRow(RecordRow::REMOVED, null, null, 'trash'), null)),
         );
+    }
+
+    public function test_a_childs_row_ends_with_its_map_and_its_parents_key(): void
+    {
+        $row = new RecordRow(RecordRow::CREATED, 'C1-1', 13, 'create', childMap: 'sessions', parentKey: '=C1');
+        self::assertSame("2,created,C1-1,13,create,,,,,sessions,'=C1\r\n", LogCsv::line(LogCsv::cells($row, 2)));
     }
 }

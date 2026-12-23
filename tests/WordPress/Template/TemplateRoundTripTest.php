@@ -195,6 +195,63 @@ final class TemplateRoundTripTest extends TestCase
         $repository = Plugin::getInstance()->container()->get(TemplateRepository::class);
         $row = $repository->create($emdash['name'], $emdash['description'], self::roundTripTemplate($emdash['template']));
         self::assertIsArray($row);
+        $this->assertExportMatchesFixture((string) $row['id'], 'wordpress-posts-csv', 'Posts from WordPress, again');
+    }
+
+    /**
+     * The child-records template (template-format.md §13), saved as the wizard saves it: the file it exports is the one
+     * EmDash's re-map test imports.
+     */
+    public function test_wordpress_child_records_export_fixture_written(): void
+    {
+        register_post_type('course', ['public' => true, 'supports' => ['title', 'custom-fields']]);
+        register_post_type('session', ['public' => true, 'supports' => ['title', 'custom-fields']]);
+        try {
+            $saved = $this->call('POST', '/templates', [
+                'name'        => 'Courses from WordPress',
+                'description' => 'Course posts with their sessions as posts of their own.',
+                'template'    => [
+                    'version'  => 1,
+                    'source'   => ['format' => 'json', 'records' => 'courses'],
+                    'target'   => ['entity' => 'post', 'postType' => 'course'],
+                    'key'      => ['from' => 'id'],
+                    'fields'   => ['post_title' => ['type' => 'text', 'from' => 'title']],
+                    'children' => [
+                        'sessions' => [
+                            'from'    => 'sessions',
+                            'target'  => ['entity' => 'post', 'postType' => 'session'],
+                            'key'     => ['expr' => "\$parent.id & '-' & id"],
+                            'fields'  => [
+                                'post_title'     => ['type' => 'text', 'expr' => "\$parent.title & ', ' & starts"],
+                                'meta:starts_at' => ['type' => 'date', 'from' => 'starts'],
+                                'meta:seats'     => ['type' => 'number', 'from' => 'seats'],
+                            ],
+                            'parent'  => 'meta:_course_id',
+                            'missing' => 'trash',
+                        ],
+                    ],
+                ],
+            ]);
+            self::assertSame(201, $saved->get_status(), (string) wp_json_encode($saved->get_data()));
+
+            $this->assertExportMatchesFixture(
+                (string) $saved->get_data()['template']['id'],
+                'wordpress-courses-json',
+                'Courses from WordPress, again',
+            );
+        } finally {
+            unregister_post_type('course');
+            unregister_post_type('session');
+        }
+    }
+
+    /**
+     * Exports the template with a fixed clock and version, and checks the file is one this plugin reads back and is
+     * the shared fixture `templates/<name>.json`, key order included.
+     */
+    private function assertExportMatchesFixture(string $id, string $name, string $reimportAs): void
+    {
+        $repository = Plugin::getInstance()->container()->get(TemplateRepository::class);
         $files = new TemplateFiles(
             $repository,
             Plugin::getInstance()->container()->get(ScheduleRepository::class),
@@ -203,8 +260,8 @@ final class TemplateRoundTripTest extends TestCase
             '0.0.0-fixture',
         );
 
-        $file = $files->export((string) $row['id'])['file'];
-        $out = self::fixtures() . 'out/wordpress-posts-csv.json';
+        $file = $files->export($id)['file'];
+        $out = self::fixtures() . 'out/' . $name . '.json';
         wp_mkdir_p(dirname($out));
         $pretty = (string) json_encode(
             json_decode(JsonValue::encode($file)),
@@ -216,13 +273,13 @@ final class TemplateRoundTripTest extends TestCase
         $read = JsonValue::decodeTemplate((string) file_get_contents($out));
         self::assertIsArray($read);
         self::assertSame([], Plugin::getInstance()->container()->get(TemplateValidator::class)->validate($read['template']));
-        $again = $files->import($read, 'Posts from WordPress, again');
+        $again = $files->import($read, $reimportAs);
         self::assertFalse($again->needsRemap);
         self::assertSame(['flux-importer', '0.0.0-fixture'], [$read['generator']['plugin'], $read['generator']['version']]);
         self::assertSame('2026-11-30T12:00:00.000Z', $read['exportedAt']);
 
         // And it is the file the emdash repo pins for EmDash's re-map test.
-        $shared = self::fixtures() . 'shared/templates/wordpress-posts-csv.json';
+        $shared = self::fixtures() . 'shared/templates/' . $name . '.json';
         self::assertFileExists($shared, 'sync the emdash fixture that holds this export');
         self::assertSame(
             JsonValue::encode(JsonValue::decodeTemplate((string) file_get_contents($shared))),

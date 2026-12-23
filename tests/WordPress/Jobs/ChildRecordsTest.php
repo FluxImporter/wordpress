@@ -8,8 +8,12 @@ use FluxImporter\Expressions\JsonValue;
 use FluxImporter\Jobs\Fingerprints;
 use FluxImporter\Jobs\Hooks;
 use FluxImporter\Jobs\JobSource;
+use FluxImporter\Jobs\Journal;
+use FluxImporter\Jobs\LogCsv;
 use FluxImporter\Jobs\Owner;
+use FluxImporter\Jobs\RecordRepository;
 use FluxImporter\Jobs\RecordRow;
+use FluxImporter\Plugin;
 use FluxImporter\Storage\Database\Migrator;
 use FluxImporter\Tests\WordPress\TestCase;
 use WP_Post;
@@ -154,6 +158,66 @@ final class ChildRecordsTest extends TestCase
         remove_action('trashed_post', $track);
         self::assertSame(['sessions', 'sessions', 'sessions', 'courses'], $removed, 'children go before their parent');
         self::assertSame([], get_posts(['post_type' => ['courses', 'sessions'], 'post_status' => 'any']));
+    }
+
+    public function test_log_names_each_childs_map_and_parent(): void
+    {
+        $templateId = $this->saveTemplate('Courses', self::template(['missing' => 'trash', 'maxPercent' => 100]));
+        $first = $this->runJob($templateId, [self::course('C1', [1 => 10, 2 => 20]), self::course('C2', [1 => 30])]);
+        $second = $this->runJob($templateId, [self::course('C1', [1 => 10]), self::course('C2', [1 => 30])]);
+
+        // A child's record cell is its parent's record number; the child step's row reads no record.
+        self::assertSame(
+            [
+                ['1', 'C1', '', ''],
+                ['1', 'C1-1', 'sessions', 'C1'],
+                ['2', 'C2', '', ''],
+                ['2', 'C2-1', 'sessions', 'C2'],
+                ['', 'C1-2', 'sessions', 'C1'],
+            ],
+            self::logCells((int) $second['id']),
+        );
+
+        // A rollback's rows of children name their map and parent too.
+        $this->rollBack((int) $second['id']);
+        $rolled = (int) self::runner()->get((int) $second['id'])['rolledBackBy'];
+        self::assertContains(['', 'C1-2', 'sessions', 'C1'], self::logCells($rolled));
+        $this->rollBack((int) $first['id']);
+        $cells = self::logCells((int) self::runner()->get((int) $first['id'])['rolledBackBy']);
+        sort($cells);
+        self::assertSame(
+            [
+                ['1', 'C1', '', ''],
+                ['1', 'C1-1', 'sessions', 'C1'],
+                ['1', 'C1-2', 'sessions', 'C1'],
+                ['2', 'C2', '', ''],
+                ['2', 'C2-1', 'sessions', 'C2'],
+            ],
+            $cells,
+        );
+    }
+
+    /**
+     * The job's log CSV, each row's `record`, `source_key`, `map` and `parent_key` cells.
+     *
+     * @return list<list<string>>
+     */
+    private static function logCells(int $jobId): array
+    {
+        $container = Plugin::getInstance()->container();
+        $log = new LogCsv(self::jobRows(), $container->get(RecordRepository::class), $container->get(Journal::class));
+        $out = fopen('php://temp', 'w+b');
+        self::assertIsResource($out);
+        $log->write((array) $log->job($jobId), null, $out);
+        rewind($out);
+        $lines = explode("\r\n", rtrim((string) stream_get_contents($out)));
+        $header = str_getcsv(array_shift($lines), ',', '"', '');
+
+        return array_map(static function (string $line) use ($header): array {
+            $row = array_combine($header, str_getcsv($line, ',', '"', ''));
+
+            return [$row['record'], $row['source_key'], $row['map'], $row['parent_key']];
+        }, $lines);
     }
 
     public function test_more_than_1000_children_fails_record(): void
