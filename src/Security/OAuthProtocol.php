@@ -103,10 +103,13 @@ interface OAuthProtocol
     public function clientCredentials(array $credential, string $clientSecret): array;
 
     /**
-     * Revokes a token on disconnect (Google, RFC 7009), whatever the answer; does nothing for a profile without
-     * revocation.
+     * Revokes a token (Google, RFC 7009) on Disconnect, and before a connected sign-in is deleted or re-identified;
+     * does nothing for a profile without revocation. It returns when Google answers `200`, or `400` with
+     * `error=invalid_token` (the grant is already gone), and throws a masked error on no answer, a timeout or any
+     * other status. The core reports that as `failed` and deletes the tokens either way (connectors.md §10.5).
      *
      * @param array<string, mixed> $credential
+     * @throws \FluxImporter\Sources\Provider\ProviderError When the grant wasn't revoked.
      */
     public function revoke(array $credential, ?string $clientSecret, string $token): void;
 

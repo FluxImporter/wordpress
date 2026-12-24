@@ -854,14 +854,94 @@ describe( 'OAuth credentials', () => {
 		};
 
 		await edit( 'another-client-not-real' );
-		await within( region ).findByText(
+		const notice = await within( region ).findByText(
 			"Saved the credential api. Flux Importer couldn't revoke the sign-in. Remove its access in your auth.example.com account."
 		);
+		// Shown on the page, not only announced to screen readers.
+		expect( notice ).toBeVisible();
+		expect( notice.closest( '.screen-reader-text' ) ).toBeNull();
 		expect( writes[ 0 ].key ).toBe( 'PUT credentials/api' );
 
 		revoke = null;
 		await edit( 'test-client-not-real' );
 		await within( region ).findByText( 'Saved the credential api.' );
+	} );
+
+	it( 'Disconnect shows the remove-access notice whenever the grant is not revoked', async () => {
+		let revoke = 'revoked';
+		const writes = withOAuth( [ SHEETS ], {
+			'POST oauth/disconnect': () =>
+				Promise.resolve( { disconnected: true, revoke } ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		await within( region ).findByText( 'sheets' );
+		const disconnect = async () => {
+			await act( async () => {
+				fireEvent.click(
+					within( region ).getByRole( 'button', {
+						name: 'Disconnect sheets',
+					} )
+				);
+			} );
+		};
+
+		await disconnect();
+		const said = await within( region ).findByText(
+			'Disconnected sheets.'
+		);
+		expect( said ).toBeVisible();
+		expect( writes ).toEqual( [
+			{ key: 'POST oauth/disconnect', data: { credential: 'sheets' } },
+		] );
+
+		revoke = 'failed';
+		await disconnect();
+		const notice = await within( region ).findByText(
+			"Disconnected sheets. Google didn't confirm it revoked the sign-in. Remove its access in your Google account."
+		);
+		// Shown on the page, not only announced to screen readers.
+		expect( notice ).toBeVisible();
+		expect( notice.closest( '.screen-reader-text' ) ).toBeNull();
+
+		revoke = 'unavailable';
+		await disconnect();
+		expect(
+			await within( region ).findByText(
+				"Disconnected sheets. Flux Importer couldn't revoke the sign-in. Remove its access in your Google account."
+			)
+		).toBeVisible();
+	} );
+
+	it( 'Disconnect of a sign-in with no revoke endpoint says to remove its access', async () => {
+		withOAuth( [ { ...SIGN_IN, connected: true } ], {
+			'POST oauth/disconnect': () =>
+				Promise.resolve( {
+					disconnected: true,
+					revoke: 'unsupported',
+				} ),
+		} );
+		render( <SourcesTab list={ ready( [] ) } /> );
+		const region = await screen.findByRole( 'region', {
+			name: 'Credentials',
+		} );
+		await within( region ).findByText( 'api' );
+
+		await act( async () => {
+			fireEvent.click(
+				within( region ).getByRole( 'button', {
+					name: 'Disconnect api',
+				} )
+			);
+		} );
+
+		expect(
+			await within( region ).findByText(
+				"Disconnected api. Flux Importer couldn't revoke the sign-in. Remove its access in your auth.example.com account."
+			)
+		).toBeVisible();
 	} );
 
 	it( 'a sign-in that was never connected has nothing to remove', async () => {
