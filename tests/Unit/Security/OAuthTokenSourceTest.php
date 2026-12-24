@@ -196,6 +196,24 @@ final class OAuthTokenSourceTest extends TestCase
         }
     }
 
+    public function test_a_shopify_token_source_carries_its_shop_and_others_none(): void
+    {
+        // connectors.md §2.8, D51: the Shopify connector refuses a credential made for another store, before any request.
+        $this->h->credentials->setOAuth('shop', 'oauth2-client', ['profile' => 'shopify', 'shop' => 'Flux-Fixture.myshopify.com', 'clientId' => 'test-shopify-client-not-real'], 'test-shopify-secret-not-real');
+        $this->h->credentials->setOAuth('sheets', 'oauth2-code', ['profile' => 'google', 'clientId' => 'test-google-client-not-real'], 'test-google-secret-not-real');
+
+        self::assertSame('flux-fixture.myshopify.com', $this->h->source('shop')->shop());
+        self::assertNull($this->h->source('sheets')->shop());
+        self::assertNull($this->h->source('api')->shop());
+        self::assertSame(0, $this->h->protocol->calls['refresh'] + $this->h->protocol->calls['requireLicence'], 'no token was asked for');
+        try {
+            $this->h->source('gone')->shop();
+            self::fail('A missing credential has a shop');
+        } catch (ProviderError $e) {
+            self::assertSame('CREDENTIAL_MISSING', $e->errorCode);
+        }
+    }
+
     public function test_fresh_token_is_used_and_invalidate_refreshes_once(): void
     {
         $this->h->connect('api', ['accessToken' => 't1', 'refreshToken' => 'r1', 'expiresAt' => (int) $this->h->clock->now + 61]);

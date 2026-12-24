@@ -51,6 +51,10 @@ use Throwable;
  * another request refreshing the credential yields instead of sleeping: the step ends with `retryAt` 2 s later, its
  * cursor and part file kept, and `run()` waits until then.
  *
+ * **Warnings** (connectors.md D49). A step's `FetchStepResult::$warnings` are gathered across the fetch's steps (on
+ * `fetchState` until it ends) and kept on its `LastFetch::$warnings`, at most 20, each cut to 500 characters; a
+ * provider never sees them in `previous`.
+ *
  * **File fields** (connectors.md §2.8, §4.2, Wave 5 train 5B). A provider reads the upload a `file` field names with
  * `FetchStepInput::file()`, which `files()` resolves; the runner never refuses a fetch for a field with no upload.
  */
@@ -324,7 +328,10 @@ final class FetchRunner
         }
         $force = true === $state['force'];
         $last = $row['lastFetch'];
-        $previous = $last instanceof LastFetch && ! $force && $this->staged->exists($last->stagedId) ? $last : null;
+        // The core's record of the previous fetch's warnings (connectors.md D49) isn't the provider's to read.
+        $previous = $last instanceof LastFetch && ! $force && $this->staged->exists($last->stagedId)
+            ? $last->with(['warnings' => null])
+            : null;
         if ($limits->remainingSeconds() <= 0.0) {
             throw ProviderError::fetchFailed(sprintf('The download did not finish within %d s', $limits->totalSeconds));
         }
@@ -362,9 +369,17 @@ final class FetchRunner
         $elapsed = max(0.0, $this->clock() - (float) $state['stepStartedAt']);
         $state['usedSeconds'] = (float) $state['usedSeconds'] + $elapsed;
         $pins = $this->pinPatch($row, $result->pin);
+        // connectors.md D49: every step's warnings, kept on the fetch state until the fetch ends.
+        $warnings = LastFetch::warningsOf(array_merge(
+            is_array($state['warnings'] ?? null) ? $state['warnings'] : [],
+            $result->warnings,
+        ));
 
         if (FetchStepResult::MORE === $result->kind) {
-            unset($state['stepStartedAt'], $state['lockUntil'], $state['partBytes']);
+            unset($state['stepStartedAt'], $state['lockUntil'], $state['partBytes'], $state['warnings']);
+            if (null !== $warnings) {
+                $state['warnings'] = $warnings;
+            }
             $state['cursor'] = $result->cursor;
             clearstatcache(true, $partPath);
             $bytes = is_file($partPath) ? (int) filesize($partPath) : null;
@@ -376,7 +391,7 @@ final class FetchRunner
             return new FetchOutcome(false, (int) $state['step'], $bytes ?? 0);
         }
 
-        $fetch = $this->checked($result, $previous, $partPath);
+        $fetch = $this->checked($result, $previous, $partPath)->with(['warnings' => $warnings]);
         if (FetchStepResult::UNCHANGED === $result->kind) {
             $this->staged->deletePart((string) $state['part']);
             $this->save($row, ['lastFetch' => $fetch, 'lastError' => null, 'fetchState' => null] + $pins);

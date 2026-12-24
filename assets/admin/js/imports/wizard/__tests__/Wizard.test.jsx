@@ -282,6 +282,38 @@ describe( 'New import wizard', () => {
 		).not.toBeInTheDocument();
 	} );
 
+	it( 'shows the warnings the import was created with (connectors.md D49)', async () => {
+		answer(
+			runRoutes( {
+				'POST jobs/12/run': {
+					...dryRun( {
+						id: 12,
+						dryRun: false,
+						status: 'completed',
+						read: 2,
+						recordTotal: 2,
+						counters: { created: 2 },
+						warnings: [
+							'Collection prints has more than 250 products',
+						],
+					} ),
+					more: false,
+				},
+			} )
+		);
+		open();
+		await toMap();
+		next( 'Next: Preview' );
+		await screen.findByText(
+			'Dry run of 2 records. Nothing is written yet.'
+		);
+		next( 'Run import' );
+		await screen.findByText( 'Import complete.' );
+		expect(
+			screen.getByText( 'Collection prints has more than 250 products' )
+		).toBeInTheDocument();
+	} );
+
 	it( 'downloads the log of the import it ran', async () => {
 		const calls = answer(
 			runRoutes( {

@@ -963,6 +963,62 @@ describe( 'JobsTab after review', () => {
 		await act( async () => {} );
 	} );
 
+	it( 'shows the warnings an import carries, such as its fetch’s (connectors.md D49)', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( {
+						id: 6,
+						warnings: [
+							'Shopify answered with API version 2027-01, not 2026-10: update Flux Importer Pro',
+							'Collection prints has more than 250 products; only the first 250 are listed',
+						],
+					} ),
+				] ) }
+			/>
+		);
+
+		expect(
+			screen.getByText(
+				'Shopify answered with API version 2027-01, not 2026-10: update Flux Importer Pro'
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'Collection prints has more than 250 products; only the first 250 are listed'
+			)
+		).toBeInTheDocument();
+		await act( async () => {} );
+	} );
+
+	it( 'shows a job’s first two warnings, and the rest behind their count', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( {
+						id: 7,
+						warnings: [ 'First', 'Second', 'Third', 'Fourth' ],
+					} ),
+				] ) }
+			/>
+		);
+
+		expect( screen.getByText( 'First' ) ).toBeVisible();
+		expect( screen.getByText( 'Second' ) ).toBeVisible();
+		// The rest, the runtime warnings added last among them, open from the count.
+		expect( screen.getByText( 'Fourth' ) ).not.toBeVisible();
+		fireEvent.click( screen.getByText( 'And 2 more warnings' ) );
+		expect( screen.getByText( 'Third' ) ).toBeVisible();
+		expect( screen.getByText( 'Fourth' ) ).toBeVisible();
+		await act( async () => {} );
+	} );
+
 	it( 'reads the list again for a running import only, and not for one waiting to start', async () => {
 		jest.useFakeTimers();
 		answer( {

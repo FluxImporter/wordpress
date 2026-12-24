@@ -551,6 +551,15 @@
 	margin-top: 4px;
 }
 
+/* A job's warnings under its status (connectors.md D49, §2.18.5). */
+.flux-imports-jobs .flux-imports-note.is-warning {
+	color: var(--fx-warning);
+}
+
+.flux-imports-more-warnings summary {
+	cursor: pointer;
+}
+
 .flux-imports-note.is-error {
 	color: var(--fx-danger);
 }

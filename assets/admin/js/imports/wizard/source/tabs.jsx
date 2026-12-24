@@ -266,6 +266,10 @@ async function takeSaved( source, dispatch, live, onStep, kinds = null ) {
 			kind: 'saved',
 			// The saved source's own kind, which decides the presets offered for it.
 			sourceKind: source.kind ?? URL_KIND,
+			// Which publish guard applies (`connectors.md` §2.18.5, D50).
+			...( 'string' === typeof source.config?.resource
+				? { sourceResource: source.config.resource }
+				: {} ),
 			id: source.id,
 			label: source.name,
 			bytes: last.bytes,

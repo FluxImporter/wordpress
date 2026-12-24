@@ -490,6 +490,7 @@ describe( 'ScheduleDialog: the WordPress publish warning', () => {
 		publishAt: false,
 		missing: { action: 'unpublish', maxPercent: 25 },
 		publishWarning: { filterInserted: true, dismissed: false },
+		filter: "status = 'publish' and protected = false",
 	};
 	const BLOG = { id: 's1', name: 'Blog', kind: 'wordpress' };
 
@@ -551,6 +552,47 @@ describe( 'ScheduleDialog: the WordPress publish warning', () => {
 	it( 'says nothing for a source of another kind', () => {
 		show( { ...POSTS, missing: null }, { id: 's1', name: 'Feed' } );
 		expect( screen.queryByText( WARNING ) ).toBeNull();
+	} );
+
+	it( 'warns in a store resource’s words, guarded only by its own filter (D50)', () => {
+		const ARTICLES =
+			"This job publishes Shopify articles. Articles that are hidden at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).";
+		const journal = {
+			id: 's1',
+			name: 'Journal',
+			kind: 'shopify',
+			config: { resource: 'articles' },
+		};
+		// The template's inserted filter is the WordPress one, not the articles' guard.
+		show( POSTS, journal );
+		expect( screen.getByText( ARTICLES ) ).toBeInTheDocument();
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+	} );
+
+	it( 'is quiet for a store resource guarded by its own filter, and for collections', () => {
+		show(
+			{ ...POSTS, filter: '(blog = 1) and isPublished = true' },
+			{
+				id: 's1',
+				name: 'Journal',
+				kind: 'shopify',
+				config: { resource: 'articles' },
+			}
+		);
+		expect( screen.queryByText( /This job publishes/ ) ).toBeNull();
+	} );
+
+	it( 'says nothing for Shopify collections', () => {
+		show(
+			{ ...POSTS, missing: null },
+			{
+				id: 's1',
+				name: 'Lists',
+				kind: 'shopify',
+				config: { resource: 'collections' },
+			}
+		);
+		expect( screen.queryByText( /This job publishes/ ) ).toBeNull();
 	} );
 
 	it( 'follows the job option when the template maps no status', () => {

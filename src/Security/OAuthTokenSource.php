@@ -79,6 +79,11 @@ final class OAuthTokenSource implements TokenSource
         return $this->described()['profile'];
     }
 
+    public function shop(): ?string
+    {
+        return $this->described()['shop'];
+    }
+
     public function get(): string
     {
         return $this->token(false);
@@ -306,9 +311,9 @@ final class OAuthTokenSource implements TokenSource
     }
 
     /**
-     * The credential's kind and profile, from its fields: nothing secret is opened.
+     * The credential's kind, profile and (a `shopify` one's) shop, from its fields: nothing secret is opened.
      *
-     * @return array{kind: string, profile: string}
+     * @return array{kind: string, profile: string, shop: ?string}
      * @throws ProviderError CREDENTIAL_MISSING.
      */
     private function described(): array
@@ -318,8 +323,13 @@ final class OAuthTokenSource implements TokenSource
             throw new ProviderError('CREDENTIAL_MISSING', sprintf('Credential "%s" does not exist', $this->name), 409);
         }
         $fields = is_array($info['fields'] ?? null) ? $info['fields'] : [];
+        $profile = (string) ($fields['profile'] ?? 'generic');
+        // Stored lower-cased (connectors.md §10.2); lower-cased again for a record written before that rule.
+        $shop = 'shopify' === $profile && is_string($fields['shop'] ?? null) && '' !== $fields['shop']
+            ? strtolower($fields['shop'])
+            : null;
 
-        return ['kind' => $info['kind'], 'profile' => (string) ($fields['profile'] ?? 'generic')];
+        return ['kind' => $info['kind'], 'profile' => $profile, 'shop' => $shop];
     }
 
     /**

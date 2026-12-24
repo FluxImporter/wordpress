@@ -6,8 +6,9 @@ namespace FluxImporter\Sources\Provider;
 
 /**
  * An OAuth credential's access token, for a provider or the URL source (connectors.md §2.8, §10.5). The core owns
- * storage, refresh and the lock; whoever holds a token source only sends what it answers. `kind()` and `profile()`
- * say which credential it is, so a connector can refuse one made for another provider before asking for a token.
+ * storage, refresh and the lock; whoever holds a token source only sends what it answers. `kind()`, `profile()` and,
+ * for the `shopify` profile, `shop()` say which credential it is, so a connector can refuse one made for another
+ * provider or store before asking for a token.
  */
 interface TokenSource
 {
@@ -24,6 +25,15 @@ interface TokenSource
      * @throws ProviderError CREDENTIAL_MISSING when the credential is gone.
      */
     public function profile(): string;
+
+    /**
+     * A `shopify` credential's shop (`<name>.myshopify.com`, lower-cased as stored), so the Shopify connector can
+     * refuse a credential made for another store before any request (connectors.md §2.8, §2.19.8, D51); null for the
+     * other profiles. EmDash `TokenSource.shop`.
+     *
+     * @throws ProviderError CREDENTIAL_MISSING when the credential is gone.
+     */
+    public function shop(): ?string;
 
     /**
      * The access token to send: the stored one while it is more than 60 s from expiry, else a refreshed one.

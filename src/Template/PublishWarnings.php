@@ -7,8 +7,9 @@ namespace FluxImporter\Template;
 use FluxImporter\Expressions\JsonValue;
 
 /**
- * The WordPress publish warning (connectors.md §2.18.5, D43): what the wizard keeps beside a saved template, and the
- * warning every job for a saved `wordpress` source carries when it publishes unguarded.
+ * The publish warning (connectors.md §2.18.5, D43, D50): what the wizard keeps beside a saved template, and the
+ * warning every job for a saved `wordpress`, `shopify` or `woocommerce` source carries when it publishes unguarded,
+ * worded for the source's resource (`GUARDS`).
  *
  * Kept beside the template, never in the template format, so a template file and an export never carry it:
  *
@@ -23,11 +24,12 @@ use FluxImporter\Expressions\JsonValue;
  * Each template's record is its own option (`OPTION_PREFIX` and the template id), so two templates saved at once never
  * drop each other's.
  *
- * **The job warning.** `forJob()` gives `TEXT` for a job that publishes posts (a mapped `post_status` that can give
- * `publish`, which overrides the job option; else the job option `publish` or `publishAt`) unless the template carries
- * the inserted filter and `rules.missing: {action: "unpublish"}` and the job runs that rule (a schedule's or an agent's
- * `missing: false` doesn't), or the warning was dismissed for the template. `JobRunner::create()` adds it to the
- * warnings of every job and dry run of a saved `wordpress` source: the wizard's, a schedule's, an agent's and a re-run.
+ * **The job warning.** `forJob()` gives the guard's text for a job that publishes posts (a mapped `post_status` that
+ * can give `publish`, which overrides the job option; else the job option `publish` or `publishAt`) unless the
+ * template carries the inserted filter and `rules.missing: {action: "unpublish"}` and the job runs that rule (a
+ * schedule's or an agent's `missing: false` doesn't), or the warning was dismissed for the template.
+ * `JobRunner::create()` adds it to the warnings of every job and dry run of a saved source of `KINDS`: the wizard's,
+ * a schedule's, an agent's and a re-run.
  * The wizard (`wizard/state.js`) and the schedule dialog read the same rule from `imports/publishWarning.js`.
  */
 final class PublishWarnings
@@ -35,21 +37,94 @@ final class PublishWarnings
     public const OPTION_PREFIX = 'flux_importer_publish_warning_';
 
     /**
-     * The source kinds whose jobs carry the warning (ruling 12-24: `shopify` and `woocommerce` join in Wave 5C).
-     * Mirrors `PUBLISH_WARNING_KINDS` in `imports/publishWarning.js`.
+     * The source kinds whose jobs carry the warning (D43; D50 adds `shopify` and `woocommerce`). Mirrors
+     * `PUBLISH_WARNING_KINDS` in `imports/publishWarning.js`.
      */
-    public const KINDS = ['wordpress'];
+    public const KINDS = ['wordpress', 'shopify', 'woocommerce'];
+
+    /** The key of a kind's guard that holds for every resource (a `wordpress` source has no `resource`). */
+    public const ANY_RESOURCE = '*';
+
+    /** The resource a source reads when its config names none (Shopify and WooCommerce both). */
+    public const DEFAULT_RESOURCE = 'products';
+
+    /** What every warning ends with, verbatim from connectors.md §2.18.5 (D50). */
+    public const ADVICE = 'Use the wizard\'s filter and unpublish rule, or keep publish off (on WordPress, map the '
+        . 'status to draft).';
+
+    /** The `wordpress` warning, verbatim from connectors.md §2.18.5. */
+    public const TEXT = 'This job publishes WordPress posts. Posts that are private, protected or drafts at the '
+        . 'source, now or later, can be published here. ' . self::ADVICE;
 
     /**
-     * The filter the wizard offers and inserts, by source kind (connectors.md §2.18.5); a kind of `KINDS` without one
-     * has no guard to offer. Mirrors `GUARD_FILTERS` in `imports/publishWarning.js`.
+     * Each guard by source kind and then by the source's `config.resource` (`resourceOf()`; `ANY_RESOURCE` for every
+     * one): the filter the wizard offers and inserts, and the warning a job carries without it (connectors.md
+     * §2.18.5, D43, D50). A kind's resource without one (Shopify collections, WooCommerce categories: no status at the
+     * source) has no filter and no warning. Mirrors `PUBLISH_GUARDS` in `imports/publishWarning.js`.
      */
-    public const FILTERS = ['wordpress' => "status = 'publish' and protected = false"];
+    public const GUARDS = [
+        'wordpress'   => [
+            self::ANY_RESOURCE => ['filter' => "status = 'publish' and protected = false", 'text' => self::TEXT],
+        ],
+        'shopify'     => [
+            'products' => [
+                'filter' => "status = 'ACTIVE'",
+                'text'   => 'This job publishes Shopify products. Products that aren\'t active at the source, now or '
+                    . 'later, can be published here. ' . self::ADVICE,
+            ],
+            'articles' => [
+                'filter' => 'isPublished = true',
+                'text'   => 'This job publishes Shopify articles. Articles that are hidden at the source, now or '
+                    . 'later, can be published here. ' . self::ADVICE,
+            ],
+            'pages'    => [
+                'filter' => 'isPublished = true',
+                'text'   => 'This job publishes Shopify pages. Pages that are hidden at the source, now or later, can '
+                    . 'be published here. ' . self::ADVICE,
+            ],
+        ],
+        'woocommerce' => [
+            'products' => [
+                'filter' => "status = 'publish'",
+                'text'   => 'This job publishes WooCommerce products. Products that are private, drafts or pending at '
+                    . 'the source, now or later, can be published here. ' . self::ADVICE,
+            ],
+        ],
+    ];
 
-    /** The warning, verbatim from connectors.md §2.18.5. */
-    public const TEXT = 'This job publishes WordPress posts. Posts that are private, protected or drafts at the '
-        . 'source, now or later, can be published here. Use the wizard\'s filter and unpublish rule, or keep '
-        . 'publish off (on WordPress, map the status to draft).';
+    /**
+     * The resource a source's config reads: its `resource` when it is text, else `products`.
+     */
+    public static function resourceOf(mixed $config): string
+    {
+        $resource = is_array($config) ? ($config['resource'] ?? null) : null;
+
+        return is_string($resource) ? $resource : self::DEFAULT_RESOURCE;
+    }
+
+    /**
+     * The guard of a source of `$kind` reading `$resource`, or null when it has none.
+     *
+     * @return array{filter: string, text: string}|null
+     */
+    public static function guardOf(string $kind, string $resource): ?array
+    {
+        $byResource = self::GUARDS[$kind] ?? null;
+        if (null === $byResource) {
+            return null;
+        }
+
+        return $byResource[$resource] ?? $byResource[self::ANY_RESOURCE] ?? null;
+    }
+
+    /**
+     * Whether `$filter` is `$guard`, alone or after a filter the wizard kept (`(<kept>) and <guard>`, as
+     * `guardedFilter()` in `imports/publishWarning.js` writes it).
+     */
+    public static function carries(?string $filter, string $guard): bool
+    {
+        return null !== $filter && ($filter === $guard || str_ends_with($filter, ') and ' . $guard));
+    }
 
     /**
      * What the routes show: whether the template still carries the filter the wizard inserted, and whether the
@@ -69,22 +144,31 @@ final class PublishWarnings
     }
 
     /**
-     * The warning a job of the template carries, or null (see the class docblock). `$templateId` `''` is a one-off
-     * run, which has no record and runs no missing phase.
+     * The warning a job of the template carries, or null (see the class docblock): the guard's text for a source of
+     * `$kind` reading `$resource`, none when that resource has no guard. The inserted filter guards only when it
+     * carries that resource's own filter. `$templateId` `''` is a one-off run, which has no record and runs no missing
+     * phase.
      */
-    public static function forJob(string $templateId, mixed $template, bool $publish, bool $runsMissing): ?string
-    {
+    public static function forJob(
+        string $templateId,
+        mixed $template,
+        bool $publish,
+        bool $runsMissing,
+        string $kind = 'wordpress', // phpcs:ignore WordPress.WP.CapitalPDangit.Misspelled -- the source kind.
+        string $resource = self::DEFAULT_RESOURCE
+    ): ?string {
+        $guard = self::guardOf($kind, $resource);
         $plain = self::plain($template);
-        if (! self::publishes($plain, $publish)) {
+        if (null === $guard || ! self::publishes($plain, $publish)) {
             return null;
         }
         $record = '' === $templateId
             ? ['filterInserted' => false, 'dismissed' => false]
             : self::of($templateId, $template);
-        $guarded = $record['filterInserted'] && $runsMissing
-            && 'unpublish' === ($plain['rules']['missing']['action'] ?? null);
+        $guarded = $record['filterInserted'] && self::carries($plain['source']['filter'], $guard['filter'])
+            && $runsMissing && 'unpublish' === ($plain['rules']['missing']['action'] ?? null);
 
-        return $guarded || $record['dismissed'] ? null : self::TEXT;
+        return $guarded || $record['dismissed'] ? null : $guard['text'];
     }
 
     /**

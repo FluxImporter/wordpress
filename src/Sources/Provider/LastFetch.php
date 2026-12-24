@@ -14,11 +14,22 @@ namespace FluxImporter\Sources\Provider;
  * Task 28), so a job can tell a whole feed from page 1. `contentType` is the media type the server named
  * (`application/jsonl`, lower-case, without parameters), so the wizard can propose a format for an address without a
  * file extension, such as Flux Relay's (`connectors.md` §8.4); the template's `source.format` still decides.
+ *
+ * `warnings` are a source provider's fetch warnings (`connectors.md` D49; EmDash `LastFetch.warnings`): at most
+ * `MAX_WARNINGS`, each at most `MAX_WARNING_CHARS` characters, in the provider's order, which every job that reads this
+ * fetch's file carries. Null when the fetch gave none; a provider never sees them in its previous fetch.
  */
 final class LastFetch
 {
+    /** The most warnings a fetch keeps (connectors.md D49). */
+    public const MAX_WARNINGS = 20;
+
+    /** The longest warning a fetch keeps, in characters (connectors.md D49). */
+    public const MAX_WARNING_CHARS = 500;
+
     /**
      * @param array<string, string|int|float>|null $state
+     * @param list<string>|null                    $warnings
      */
     public function __construct(
         public readonly string $at,
@@ -32,8 +43,33 @@ final class LastFetch
         public readonly ?array $state = null,
         public readonly ?int $pages = null,
         public readonly ?string $paged = null,
-        public readonly ?string $contentType = null
+        public readonly ?string $contentType = null,
+        public readonly ?array $warnings = null
     ) {
+    }
+
+    /**
+     * A provider's warnings as a fetch keeps them (connectors.md D49): the non-blank text entries, the first
+     * `MAX_WARNINGS`, each cut to `MAX_WARNING_CHARS` characters; null when none is left.
+     *
+     * @return list<string>|null
+     */
+    public static function warningsOf(mixed $warnings): ?array
+    {
+        if (! is_array($warnings)) {
+            return null;
+        }
+        $kept = [];
+        foreach ($warnings as $warning) {
+            if (count($kept) >= self::MAX_WARNINGS) {
+                break;
+            }
+            if (is_string($warning) && '' !== trim($warning)) {
+                $kept[] = mb_substr($warning, 0, self::MAX_WARNING_CHARS, 'UTF-8');
+            }
+        }
+
+        return [] === $kept ? null : $kept;
     }
 
     /**
@@ -68,6 +104,7 @@ final class LastFetch
             null === $values['pages'] ? null : (int) $values['pages'],
             null === $values['paged'] ? null : (string) $values['paged'],
             null === $values['contentType'] ? null : (string) $values['contentType'],
+            self::warningsOf($values['warnings']),
         );
     }
 
@@ -114,6 +151,7 @@ final class LastFetch
             is_int($data['pages'] ?? null) ? $data['pages'] : null,
             $optional('paged'),
             $optional('contentType'),
+            self::warningsOf($data['warnings'] ?? null),
         );
     }
 
@@ -156,6 +194,7 @@ final class LastFetch
             'pages'        => $this->pages,
             'paged'        => $this->paged,
             'contentType'  => $this->contentType,
+            'warnings'     => $this->warnings,
         ];
     }
 }
