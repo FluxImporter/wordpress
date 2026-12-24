@@ -1389,14 +1389,51 @@ describe( 'saved lists in text fields (connectors.md §2.8)', () => {
 		} );
 	} );
 
-	it( 'saves a list blanked from a shown one as an empty list, which clears meta', () => {
+	it( 'removes a list blanked from a shown one, so the provider’s default applies', () => {
 		render( <ListHarness /> );
 
 		fireEvent.change( screen.getByLabelText( 'Meta keys' ), {
 			target: { value: '' },
 		} );
+		const { meta, ...withoutMeta } = SAVED; // eslint-disable-line no-unused-vars
+		expect( save( shown ) ).toEqual( withoutMeta );
 
-		expect( save( shown ) ).toEqual( { ...SAVED, meta: [] } );
+		fireEvent.change( screen.getByLabelText( 'Statuses' ), {
+			target: { value: ' ' },
+		} );
+		const { statuses, ...withoutLists } = withoutMeta; // eslint-disable-line no-unused-vars
+		expect( save( shown ) ).toEqual( withoutLists );
+	} );
+
+	it( 'removes a blank list field even when it showed blank: an empty or comma-only list', () => {
+		const empty = { ...SAVED, meta: [] };
+		const values = initialValues( WORDPRESS, empty );
+		expect( values.fields.meta ).toBe( '' );
+		const config = ( v ) =>
+			providerSave( WORDPRESS, v, {
+				sourceName: 'Blog',
+				source: { id: 's1', config: empty },
+				credentials: [],
+				sources: [],
+			} ).config;
+		const { meta, ...withoutMeta } = SAVED; // eslint-disable-line no-unused-vars
+		expect( config( values ) ).toEqual( withoutMeta );
+		values.fields.meta = ' , ';
+		expect( config( values ) ).toEqual( withoutMeta );
+	} );
+
+	it( 'keeps an unchanged item that holds a comma exactly', () => {
+		const commas = { ...SAVED, meta: [ 'a,b', 'c' ] };
+		const values = initialValues( WORDPRESS, commas );
+		expect( values.fields.meta ).toBe( 'a,b, c' );
+		expect(
+			providerSave( WORDPRESS, values, {
+				sourceName: 'Blog',
+				source: { id: 's1', config: commas },
+				credentials: [],
+				sources: [],
+			} ).config
+		).toEqual( commas );
 	} );
 
 	it( 'drops empty pieces, and leaves new sources and other values to the text rules', () => {

@@ -225,8 +225,8 @@ export function numberOf( text ) {
  * The config the form describes, without `credentials`. An edit starts from the saved config and
  * writes only the fields changed since it opened, so keys the form doesn't show stay as they are.
  * A blank text or number field is left out. A text field that shows a saved list of strings saves
- * a list when it changes: the pieces between commas, and `[]` when it is blanked, so the provider's
- * own check decides (connectors.md §2.8). A forgotten read-only value is dropped, and so is every
+ * a list when it changes, the pieces between commas, and removes the key when it is blank, so the
+ * provider's default applies (connectors.md §2.8). A forgotten read-only value is dropped, and so is every
  * read-only value when `host` or `port` changes: what a fetch stored belongs to the server it came
  * from.
  *
@@ -266,6 +266,18 @@ function configOf( form, values, stored ) {
 			continue;
 		}
 		const value = values.fields[ f.name ] ?? '';
+		const storedList =
+			'text' === f.type && isTextList( stored?.[ f.name ] );
+		// A blank field that showed a saved list removes it, even when it showed blank (ruling 12-24),
+		// so the provider's default applies.
+		if (
+			storedList &&
+			'string' === typeof value &&
+			0 === listOf( value ).length
+		) {
+			delete config[ f.name ];
+			continue;
+		}
 		if ( undefined !== initial && value === initial.fields[ f.name ] ) {
 			continue;
 		}
@@ -273,7 +285,7 @@ function configOf( form, values, stored ) {
 			config[ f.name ] = value;
 			continue;
 		}
-		if ( 'text' === f.type && isTextList( stored?.[ f.name ] ) ) {
+		if ( storedList ) {
 			config[ f.name ] = listOf( value );
 			continue;
 		}
