@@ -49,7 +49,7 @@ final class PublishWarnings
     /** The warning, verbatim from connectors.md §2.18.5. */
     public const TEXT = 'This job publishes WordPress posts. Posts that are private, protected or drafts at the '
         . 'source, now or later, can be published here. Use the wizard\'s filter and unpublish rule, or keep '
-        . 'publish off.';
+        . 'publish off (on WordPress, map the status to draft).';
 
     /**
      * What the routes show: whether the template still carries the filter the wizard inserted, and whether the

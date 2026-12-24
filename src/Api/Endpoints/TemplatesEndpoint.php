@@ -259,9 +259,9 @@ final class TemplatesEndpoint extends BaseEndpoint
         if (! array_key_exists('template', $body)) {
             return $this->error('invalid_template', 'The template is missing', 400, ['problems' => []]);
         }
-        $warning = $this->warningProblem($body);
-        if (null !== $warning) {
-            return $warning;
+        $refusal = $this->warningProblem($body);
+        if (null !== $refusal) {
+            return $refusal;
         }
         try {
             $this->files->forSave($body['template']);
@@ -281,8 +281,9 @@ final class TemplatesEndpoint extends BaseEndpoint
         if (null === $row) {
             return $this->error('name_taken', 'A template with this name exists', 409);
         }
-        if (is_array($body['publishWarning'] ?? null)) {
-            PublishWarnings::save((string) $row['id'], $row['template'], $body['publishWarning']);
+        $warning = self::warningOf($body);
+        if (null !== $warning) {
+            PublishWarnings::save((string) $row['id'], $row['template'], $warning);
         }
 
         return new WP_REST_Response(['template' => $this->full($row), 'check' => $check], 201);
@@ -329,12 +330,13 @@ final class TemplatesEndpoint extends BaseEndpoint
         if ($body instanceof WP_Error) {
             return $body;
         }
-        $warning = $this->warningProblem($body);
-        if (null !== $warning) {
-            return $warning;
+        $refusal = $this->warningProblem($body);
+        if (null !== $refusal) {
+            return $refusal;
         }
         $changes = array_intersect_key($body, array_flip(['name', 'description', 'template', 'remap']));
-        if ([] === $changes && is_array($body['publishWarning'] ?? null)) {
+        $warning = self::warningOf($body);
+        if ([] === $changes && null !== $warning) {
             // Only the publish warning, which lives beside the template: the revision is checked, not moved, so the
             // template's schedules and dry runs still run it.
             try {
@@ -342,7 +344,7 @@ final class TemplatesEndpoint extends BaseEndpoint
             } catch (TemplateError $e) {
                 return $this->refused($e);
             }
-            PublishWarnings::save((string) $row['id'], $row['template'], $body['publishWarning']);
+            PublishWarnings::save((string) $row['id'], $row['template'], $warning);
 
             return new WP_REST_Response([
                 'template' => $this->full($row),
@@ -355,8 +357,9 @@ final class TemplatesEndpoint extends BaseEndpoint
             return $this->refused($e);
         }
         $row = $saved['template'];
-        if (is_array($body['publishWarning'] ?? null)) {
-            PublishWarnings::save((string) $row['id'], $row['template'], $body['publishWarning']);
+        $warning = self::warningOf($body);
+        if (null !== $warning) {
+            PublishWarnings::save((string) $row['id'], $row['template'], $warning);
         } else {
             PublishWarnings::lapse((string) $row['id'], $row['template']);
         }
@@ -416,6 +419,23 @@ final class TemplatesEndpoint extends BaseEndpoint
     private function refused(TemplateError $e): WP_Error
     {
         return $this->error($e->errorCode(), $e->getMessage(), $e->status(), $e->data());
+    }
+
+    /**
+     * The request's `publishWarning` as an array (an empty JSON object may arrive as `stdClass`), or null without one.
+     * `warningProblem()` has checked it.
+     *
+     * @param  array<string, mixed> $body
+     * @return array<string, mixed>|null
+     */
+    private static function warningOf(array $body): ?array
+    {
+        $given = $body['publishWarning'] ?? null;
+        if ($given instanceof \stdClass) {
+            $given = get_object_vars($given);
+        }
+
+        return is_array($given) ? $given : null;
     }
 
     /**

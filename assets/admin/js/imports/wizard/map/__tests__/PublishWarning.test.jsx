@@ -31,7 +31,7 @@ const WORDPRESS_FILTER = GUARD_FILTERS.wordpress;
  */
 
 const WARNING =
-	"This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off.";
+	"This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).";
 
 /** The `wordpress` preset's template as `presets/apply` gives it on WordPress. */
 const PRESET_TEMPLATE = {
