@@ -291,17 +291,21 @@ final class TemplatesApiTest extends TestCase
         // Dismissed, then the filter edited: the record lapses, the dismissal stays, and editing it back doesn't revive it.
         $dismissed = $this->call('PATCH', '/templates/' . $id, ['revision' => 1, 'publishWarning' => ['dismissed' => true]]);
         self::assertSame(['filterInserted' => true, 'dismissed' => true], $dismissed->get_data()['template']['publishWarning']);
+        // Saved beside the template: its revision stays, and a stale one is still refused.
+        self::assertSame(1, $dismissed->get_data()['template']['revision']);
+        $stale = $this->call('PATCH', '/templates/' . $id, ['revision' => 9, 'publishWarning' => ['dismissed' => true]]);
+        self::assertSame([409, 'template_changed'], [$stale->get_status(), $stale->get_data()['code']]);
         $edited = $template;
         $edited['source']['filter'] = "status = 'publish'";
-        $this->call('PATCH', '/templates/' . $id, ['revision' => 2, 'template' => $edited]);
-        $back = $this->call('PATCH', '/templates/' . $id, ['revision' => 3, 'template' => $template]);
+        $this->call('PATCH', '/templates/' . $id, ['revision' => 1, 'template' => $edited]);
+        $back = $this->call('PATCH', '/templates/' . $id, ['revision' => 2, 'template' => $template]);
         self::assertSame(['filterInserted' => false, 'dismissed' => true], $back->get_data()['template']['publishWarning']);
         self::assertSame(['filterInserted' => false, 'dismissed' => true], $this->call('GET', '/templates/' . $id)->get_data()['publishWarning']);
 
-        $bad = $this->call('PATCH', '/templates/' . $id, ['revision' => 4, 'publishWarning' => ['dismissed' => 'yes']]);
+        $bad = $this->call('PATCH', '/templates/' . $id, ['revision' => 3, 'publishWarning' => ['dismissed' => 'yes']]);
         self::assertSame([400, 'invalid_publish_warning'], [$bad->get_status(), $bad->get_data()['code']]);
 
-        self::assertSame(200, $this->call('DELETE', '/templates/' . $id . '?revision=4')->get_status());
+        self::assertSame(200, $this->call('DELETE', '/templates/' . $id . '?revision=3')->get_status());
         self::assertFalse(get_option(PublishWarnings::OPTION_PREFIX . $id));
     }
 

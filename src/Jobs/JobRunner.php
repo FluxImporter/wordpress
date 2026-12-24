@@ -245,6 +245,9 @@ final class JobRunner
             throw new JobException('invalid_options', MinRecords::RULE, 400);
         }
         $onlyKey = self::onlyKey($options['onlyKey'] ?? null);
+        // A one-key job runs no missing phase, but it re-imports under the template's own rule: for the publish
+        // warning it runs what the template runs.
+        $guardLimit = $missingLimit;
         if (null !== $onlyKey) {
             // One key is never the whole feed, so its job runs no missing phase, and a count of the feed doesn't apply.
             $missingLimit = null === $missingLimit ? null : false;
@@ -288,7 +291,7 @@ final class JobRunner
                 $templateId,
                 $row['template'],
                 (bool) $publish,
-                is_array($missingLimit) && ! $skipsMissing,
+                is_array($guardLimit) && ! $skipsMissing,
             );
             if (null !== $publishWarning) {
                 $warnings[] = $publishWarning;

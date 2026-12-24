@@ -74,23 +74,31 @@ export function PublishWarning() {
 	// A template keeps the dismissal: the loaded one, or the one this run saves.
 	const dismissable = null !== state.base || 'new' === state.save.kind;
 	const dismiss = async () => {
-		dispatch( { type: 'publishWarningDismissed' } );
 		const { base } = state;
-		// A loaded template the run won't update keeps the dismissal now; one it updates gets it
-		// with the update (`saveChoice`), and a new one with its creation.
-		if ( null === base || 'update' === state.save.kind ) {
+		// A loaded template the run won't update keeps the dismissal now, saved beside it (its
+		// revision stays); one it updates (or re-maps) gets it with the update (`saveChoice`), and
+		// a new one with its creation.
+		if (
+			null === base ||
+			'update' === state.save.kind ||
+			null !== state.remap
+		) {
+			dispatch( { type: 'publishWarningDismissed' } );
 			return;
 		}
+		setProblem( null );
 		try {
 			const answer = await dismissPublishWarning(
 				base.id,
 				base.revision
 			);
+			dispatch( { type: 'publishWarningDismissed' } );
 			dispatch( {
 				type: 'templateRevised',
 				base: baseOf( answer.template ),
 			} );
 		} catch ( error ) {
+			// The warning stays, with why the dismissal wasn't kept.
 			setProblem(
 				error?.message ||
 					__( 'The dismissal could not be saved.', 'flux-importer' )

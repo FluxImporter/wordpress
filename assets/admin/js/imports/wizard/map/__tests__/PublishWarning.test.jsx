@@ -252,11 +252,10 @@ describe( 'The WordPress publish warning, kept with its template', () => {
 
 	beforeEach( () => apiFetch.mockReset() );
 
-	it( 'saves a dismissal of a loaded template the run doesn’t save at once, and reads its next revision', async () => {
+	it( 'saves a dismissal of a loaded template the run doesn’t save at once, beside it, at the same revision', async () => {
 		apiFetch.mockResolvedValueOnce( {
 			template: {
 				...SAVED,
-				revision: 3,
 				publishWarning: { filterInserted: false, dismissed: true },
 			},
 			check: { problems: [], warnings: [] },
@@ -269,16 +268,40 @@ describe( 'The WordPress publish warning, kept with its template', () => {
 			screen.getByRole( 'button', { name: 'Dismiss for this template' } )
 		);
 
-		await waitFor( () => expect( out.state.base.revision ).toBe( 3 ) );
+		await waitFor( () =>
+			expect( out.state.base.publishWarning.dismissed ).toBe( true )
+		);
 		expect( apiFetch ).toHaveBeenCalledWith( {
 			path: '/flux-importer/v1/templates/t1',
 			method: 'PATCH',
 			data: { revision: 2, publishWarning: { dismissed: true } },
 		} );
-		expect( out.state.base.publishWarning.dismissed ).toBe( true );
+		expect( out.state.base.revision ).toBe( 2 );
+		expect( out.state.publishGuard.dismissed ).toBe( true );
 		expect( screen.queryByText( WARNING ) ).toBeNull();
 		// The draft is as loaded: nothing to save.
 		expect( out.state.template ).toEqual( SAVED.template );
+	} );
+
+	it( 'keeps the warning, and says why, when the dismissal can’t be saved', async () => {
+		apiFetch.mockRejectedValueOnce( {
+			code: 'template_changed',
+			message: 'Template t1 is at revision 5, not 2; read it again',
+		} );
+		const out = show();
+		out.dispatch( { type: 'templateLoaded', base: SAVED } );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Dismiss for this template' } )
+		);
+
+		expect(
+			await screen.findByText(
+				'Template t1 is at revision 5, not 2; read it again'
+			)
+		).toBeInTheDocument();
+		expect( screen.getByText( WARNING ) ).toBeInTheDocument();
+		expect( out.state.publishGuard.dismissed ).toBe( false );
 	} );
 
 	it( 'offers no dismissal on a one-off run, which has no template to keep it', () => {

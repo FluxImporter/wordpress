@@ -36,7 +36,8 @@ use WP_REST_Response;
  *
  * Saving and updating take `publishWarning: {insertedFilter?, dismissed?}`, what the wizard's WordPress publish
  * warning keeps beside the template (connectors.md §2.18.5, `PublishWarnings`); a body with only `revision` and
- * `publishWarning` saves a dismissal alone (it still takes a revision). A row, and a list item, shows it as
+ * `publishWarning` saves it alone: the revision is checked and stays as it is, so schedules and dry runs pinned to it
+ * still run. A row, and a list item, shows it as
  * `publishWarning: {filterInserted, dismissed}`; a list item also has `postStatus` (the `post_status` mapping or null)
  * and `publishAt`, for the schedule dialog.
  */
@@ -333,6 +334,21 @@ final class TemplatesEndpoint extends BaseEndpoint
             return $warning;
         }
         $changes = array_intersect_key($body, array_flip(['name', 'description', 'template', 'remap']));
+        if ([] === $changes && is_array($body['publishWarning'] ?? null)) {
+            // Only the publish warning, which lives beside the template: the revision is checked, not moved, so the
+            // template's schedules and dry runs still run it.
+            try {
+                $row = $this->files->current($this->routeParam($request, 'id'), $body['revision'] ?? null);
+            } catch (TemplateError $e) {
+                return $this->refused($e);
+            }
+            PublishWarnings::save((string) $row['id'], $row['template'], $body['publishWarning']);
+
+            return new WP_REST_Response([
+                'template' => $this->full($row),
+                'check'    => ['problems' => [], 'warnings' => []],
+            ]);
+        }
         try {
             $saved = $this->files->save($this->routeParam($request, 'id'), $body['revision'] ?? null, $changes);
         } catch (TemplateError $e) {

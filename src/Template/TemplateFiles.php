@@ -390,6 +390,24 @@ final class TemplateFiles
     }
 
     /**
+     * The saved row when `$revision` is its revision, without writing it (a dismissal of the WordPress publish
+     * warning, saved beside the template, connectors.md §2.18.5).
+     *
+     * @return array<string, mixed>
+     * @throws TemplateError When the template is gone, or at another revision.
+     */
+    public function current(string $id, mixed $revision): array
+    {
+        $revision = self::revision($revision);
+        $row = $this->row($id);
+        if ($row['revision'] !== $revision) {
+            throw self::stale($id, (int) $row['revision'], $revision);
+        }
+
+        return $row;
+    }
+
+    /**
      * @return array<string, mixed>
      * @throws TemplateError `template_not_found` (404).
      */

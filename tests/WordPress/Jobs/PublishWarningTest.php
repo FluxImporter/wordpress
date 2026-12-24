@@ -134,6 +134,11 @@ final class PublishWarningTest extends TestCase
         self::assertSame(201, $off->get_status(), (string) wp_json_encode($off->get_data()));
         self::assertContains(PublishWarnings::TEXT, $off->get_data()['warnings']);
 
+        // Re-importing one post runs no missing phase, but under the template's own rule: still guarded.
+        $one = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $templateId, 'sourceId' => $source, 'onlyKey' => '1']);
+        self::assertSame(201, $one->get_status(), (string) wp_json_encode($one->get_data()));
+        self::assertNotContains(PublishWarnings::TEXT, $one->get_data()['warnings']);
+
         // A dismissal silences it, and a job that writes drafts never had it.
         $row = (new TemplateRepository($GLOBALS['wpdb']))->find($templateId);
         PublishWarnings::save($templateId, $row['template'] ?? null, ['dismissed' => true]);
@@ -163,6 +168,31 @@ final class PublishWarningTest extends TestCase
         self::assertContains(PublishWarnings::TEXT, $off['warnings']);
     }
 
+    public function test_a_dismissal_keeps_the_template_s_revision_so_its_schedule_still_runs(): void
+    {
+        wp_set_current_user(1);
+        $owner = (int) wp_insert_user([
+            'user_login' => $this->run,
+            'user_pass'  => wp_generate_password(),
+            'role'       => 'administrator',
+        ]);
+        $source = $this->source('wordpress');
+        $templateId = $this->template(false);
+        $before = (new TemplateRepository($GLOBALS['wpdb']))->find($templateId);
+
+        // The wizard dismisses it for a loaded template it doesn't save (connectors.md §2.18.5).
+        $dismissed = $this->call('PATCH', '/templates/' . $templateId, [
+            'revision'       => (int) ($before['revision'] ?? 0),
+            'publishWarning' => ['dismissed' => true],
+        ]);
+        self::assertSame(200, $dismissed->get_status(), (string) wp_json_encode($dismissed->get_data()));
+        self::assertSame($before['revision'], $dismissed->get_data()['template']['revision']);
+
+        // A schedule pinned to the revision it had runs, and the run carries no warning.
+        $job = $this->scheduledJob($owner, $templateId, $source, null, (int) $before['revision']);
+        self::assertNotContains(PublishWarnings::TEXT, $job['warnings']);
+    }
+
     public function test_an_agent_s_dry_run_never_unpublishes_so_it_carries_the_warning(): void
     {
         wp_set_current_user(1);
@@ -183,7 +213,7 @@ final class PublishWarningTest extends TestCase
      *
      * @return array<string, mixed>
      */
-    private function scheduledJob(int $owner, string $templateId, string $source, ?bool $missing): array
+    private function scheduledJob(int $owner, string $templateId, string $source, ?bool $missing, ?int $revision = null): array
     {
         $container = Plugin::getInstance()->container();
         $schedules = $container->get(ScheduleRepository::class);
@@ -191,7 +221,7 @@ final class PublishWarningTest extends TestCase
         $schedule = $schedules->create([
             'name'             => $this->run . '-' . wp_rand(),
             'templateId'       => $templateId,
-            'templateRevision' => (int) ($template['revision'] ?? 1),
+            'templateRevision' => $revision ?? (int) ($template['revision'] ?? 1),
             'sourceId'         => $source,
             'sourcePin'        => Scheduler::sourcePin((array) $container->get(SourceRepository::class)->find($source)),
             'cron'             => '0 6 * * *',
