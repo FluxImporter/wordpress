@@ -208,6 +208,17 @@ final class OAuthTokenSourceTest extends TestCase
         self::assertSame('r1', $this->h->tokens->read('api')['refreshToken'] ?? null, 'no refresh token in the answer: kept');
     }
 
+    public function test_invalidate_on_a_source_that_never_gave_a_token_refreshes(): void
+    {
+        // The stored token looks fresh, but the caller was refused with it: the stored token is the stale one.
+        $this->h->connect('api', ['accessToken' => 't1', 'refreshToken' => 'r1', 'expiresAt' => (int) $this->h->clock->now + 3600]);
+        $this->h->protocol->onRefresh = static fn (): array => ['accessToken' => 't2', 'expiresAt' => 1_900_000_000];
+
+        self::assertSame('t2', $this->h->source('api')->invalidate());
+        self::assertSame(1, $this->h->protocol->calls['refresh']);
+        self::assertSame('t2', $this->h->tokens->read('api')['accessToken'] ?? null);
+    }
+
     public function test_no_refresh_starts_near_the_deadline(): void
     {
         // 39 s left: less than a token request (30 s) and the write margin (10 s).

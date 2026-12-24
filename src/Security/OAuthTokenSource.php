@@ -43,7 +43,10 @@ final class OAuthTokenSource implements TokenSource
     /** The longest a token request takes (connectors.md §10.5: capped at 30 s). */
     public const TOKEN_REQUEST_SECONDS = 30;
 
-    /** The token this source last answered, which `invalidate()` replaces. */
+    /**
+     * The token this source last answered, which `invalidate()` replaces. Before it has answered one, `invalidate()`
+     * replaces the stored token.
+     */
     private ?string $last = null;
 
     /** @var Closure(): float */
@@ -186,6 +189,8 @@ final class OAuthTokenSource implements TokenSource
             return $unexpired;
         }
 
+        // The token the caller was refused with: the one this source last answered, or else the stored one.
+        $stale = $this->last ?? ($state['accessToken'] ?? null);
         $held = $this->store->tryLock($this->name);
         if (null === $held) {
             throw ProviderError::waiting($this->clock() + self::RETRY_SECONDS);
@@ -194,7 +199,7 @@ final class OAuthTokenSource implements TokenSource
             $state = $this->read();
             $this->checkReconnect($state);
             $fresh = $this->fresh($state);
-            $replaced = null !== $state && $state['accessToken'] !== $this->last;
+            $replaced = null !== $state && $state['accessToken'] !== $stale;
             // Another holder refreshed while this one waited: its token is used.
             $token = null !== $fresh && (! $force || $replaced)
                 ? $fresh
