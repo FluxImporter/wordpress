@@ -1312,3 +1312,123 @@ describe( 'the file field', () => {
 		expect( screen.queryByText( /A WordPress export/ ) ).toBeNull();
 	} );
 } );
+
+describe( 'saved lists in text fields (connectors.md §2.8)', () => {
+	const WORDPRESS = {
+		label: 'WordPress',
+		fields: [
+			{ name: 'site', label: 'Site', type: 'text' },
+			{
+				name: 'statuses',
+				label: 'Statuses',
+				type: 'text',
+				default: 'publish',
+			},
+			{ name: 'meta', label: 'Meta keys', type: 'text' },
+		],
+	};
+	const SAVED = {
+		mode: 'rest',
+		site: 'https://blog.example',
+		statuses: [ 'publish', 'private' ],
+		meta: [ 'price', 'sku' ],
+	};
+	let shown;
+
+	/**
+	 * The WordPress fields of a saved source, with their values kept in state.
+	 *
+	 * @return {JSX.Element} The fields.
+	 */
+	function ListHarness() {
+		const [ values, setValues ] = useState( () =>
+			initialValues( WORDPRESS, SAVED )
+		);
+		shown = values;
+		return (
+			<ProviderFields
+				form={ WORDPRESS }
+				values={ values }
+				stored={ SAVED }
+				onChange={ setValues }
+			/>
+		);
+	}
+
+	const save = ( values ) =>
+		providerSave( WORDPRESS, values, {
+			sourceName: 'Blog',
+			source: { id: 's1', config: SAVED },
+			credentials: [],
+			sources: [],
+		} ).config;
+
+	it( 'shows a saved list of strings as text separated by commas, and keeps it unchanged', () => {
+		render( <ListHarness /> );
+
+		expect( screen.getByLabelText( 'Statuses' ) ).toHaveValue(
+			'publish, private'
+		);
+		expect( screen.getByLabelText( 'Meta keys' ) ).toHaveValue(
+			'price, sku'
+		);
+		expect( save( shown ) ).toEqual( SAVED );
+	} );
+
+	it( 'saves an edited list as a list: typing , draft keeps all three', () => {
+		render( <ListHarness /> );
+
+		fireEvent.change( screen.getByLabelText( 'Statuses' ), {
+			target: { value: 'publish, private, draft' },
+		} );
+
+		expect( shown.fields.statuses ).toBe( 'publish, private, draft' );
+		expect( save( shown ) ).toEqual( {
+			...SAVED,
+			statuses: [ 'publish', 'private', 'draft' ],
+		} );
+	} );
+
+	it( 'saves a list blanked from a shown one as an empty list, which clears meta', () => {
+		render( <ListHarness /> );
+
+		fireEvent.change( screen.getByLabelText( 'Meta keys' ), {
+			target: { value: '' },
+		} );
+
+		expect( save( shown ) ).toEqual( { ...SAVED, meta: [] } );
+	} );
+
+	it( 'drops empty pieces, and leaves new sources and other values to the text rules', () => {
+		const edited = initialValues( WORDPRESS, SAVED );
+		edited.fields.statuses = ' publish ,, draft , ';
+		edited.fields.site = ' https://other.example ';
+		expect( save( edited ) ).toEqual( {
+			...SAVED,
+			site: 'https://other.example',
+			statuses: [ 'publish', 'draft' ],
+		} );
+
+		const fresh = initialValues( WORDPRESS );
+		expect( fresh.fields.statuses ).toBe( 'publish' );
+		fresh.fields.meta = 'price, sku';
+		expect(
+			providerSave( WORDPRESS, fresh, {
+				sourceName: 'Blog',
+				credentials: [],
+				sources: [],
+			} ).config
+		).toEqual( { statuses: 'publish', meta: 'price, sku' } );
+
+		const odd = { statuses: [ 'publish', 2 ] };
+		expect( initialValues( WORDPRESS, odd ).fields.statuses ).toBe( '' );
+		expect(
+			providerSave( WORDPRESS, initialValues( WORDPRESS, odd ), {
+				sourceName: 'Blog',
+				source: { id: 's1', config: odd },
+				credentials: [],
+				sources: [],
+			} ).config
+		).toEqual( odd );
+	} );
+} );
