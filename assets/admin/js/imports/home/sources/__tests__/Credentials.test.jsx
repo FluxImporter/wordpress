@@ -781,9 +781,9 @@ describe( 'OAuth credentials', () => {
 		};
 		withOAuth( [ generic, shop ], {
 			'DELETE credentials/api': () =>
-				Promise.resolve( { deleted: true, revoke: 'unsupported' } ),
+				Promise.resolve( { deleted: true, revoke: 'unavailable' } ),
 			'DELETE credentials/shop': () =>
-				Promise.resolve( { deleted: true, revoke: 'unsupported' } ),
+				Promise.resolve( { deleted: true, revoke: 'unavailable' } ),
 		} );
 		render( <SourcesTab list={ ready( [] ) } /> );
 
@@ -815,7 +815,7 @@ describe( 'OAuth credentials', () => {
 	} );
 
 	it( 'an identity edit that drops a generic grant says to remove its access, and a same-identity edit says nothing', async () => {
-		let revoke = 'unsupported';
+		let revoke = 'unavailable';
 		const writes = withOAuth( [ { ...SIGN_IN, connected: true } ], {
 			'PUT credentials/api': () =>
 				Promise.resolve( {
@@ -920,7 +920,7 @@ describe( 'OAuth credentials', () => {
 			'POST oauth/disconnect': () =>
 				Promise.resolve( {
 					disconnected: true,
-					revoke: 'unsupported',
+					revoke: 'unavailable',
 				} ),
 		} );
 		render( <SourcesTab list={ ready( [] ) } /> );

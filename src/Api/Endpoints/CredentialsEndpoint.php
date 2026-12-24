@@ -133,9 +133,9 @@ final class CredentialsEndpoint extends BaseEndpoint
     }
 
     /**
-     * `revoke` in an answer, when a connected sign-in's grant was dropped: `revoked`, `failed`, `unavailable` (no Pro,
-     * no licence, or no usable key) or `unsupported` (a profile with no revoke endpoint). The admin's notice names a
-     * grant that may still be valid.
+     * `revoke` in an answer, when a connected sign-in's grant was dropped: `revoked`, `failed` or `unavailable` (a
+     * profile with no revoke endpoint, no Pro, no licence, or no usable key; connectors.md §10.5). The admin's notice
+     * names a grant that may still be valid.
      *
      * @return array{revoke?: string}
      */

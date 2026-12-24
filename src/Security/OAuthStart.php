@@ -142,7 +142,7 @@ final class OAuthStart extends BaseEndpoint
      * Deletes the credential's sign-in, revoking it first for `google`.
      *
      * @return string|null How a connected sign-in's grant was revoked, as a delete reports it (an `OAuthRevoke`
-     *                     result: UNSUPPORTED for a profile with no revoke endpoint), or null when it had none.
+     *                     result: UNAVAILABLE for a profile with no revoke endpoint), or null when it had none.
      * @throws ProviderError   PRO_REQUIRED, the gate's `LICENCE_*`, NOT_FOUND, CREDENTIAL_MISSING.
      * @throws CredentialError OAUTH_BUSY, CREDENTIALS_UNAVAILABLE.
      */
@@ -160,7 +160,7 @@ final class OAuthStart extends BaseEndpoint
                 $kind = $credential['kind'];
                 $revoke = OAuthRevoke::revocable($kind, $fields)
                     ? OAuthRevoke::attempt($protocol, $kind, $fields, $credential['clientSecret'], $stored)
-                    : OAuthRevoke::UNSUPPORTED;
+                    : OAuthRevoke::UNAVAILABLE;
             }
             $this->tokens->delete($name);
 

@@ -360,7 +360,7 @@ final class CredentialStore
     }
 
     /**
-     * Revokes a connected sign-in's grant, when its profile can be revoked: an `OAuthRevoke` result, UNSUPPORTED for a
+     * Revokes a connected sign-in's grant, when its profile can be revoked: an `OAuthRevoke` result, UNAVAILABLE for a
      * connected sign-in whose profile can't be, or null when there is no grant. Never throws, so it never blocks the
      * write (connectors.md §10.4).
      *
@@ -374,7 +374,7 @@ final class CredentialStore
             return null;
         }
         if (! OAuthRevoke::revocable($kind, $fields)) {
-            return OAuthRevoke::UNSUPPORTED;
+            return OAuthRevoke::UNAVAILABLE;
         }
         try {
             $stored = $this->tokens->read($name);

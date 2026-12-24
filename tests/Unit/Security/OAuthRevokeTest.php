@@ -130,7 +130,7 @@ final class OAuthRevokeTest extends TestCase
         self::assertNull($this->h->tokens->read('sheets'));
     }
 
-    public function test_a_sign_in_with_no_revoke_endpoint_is_unsupported_on_delete_and_identity_change(): void
+    public function test_a_sign_in_with_no_revoke_endpoint_is_unavailable_on_delete_and_identity_change(): void
     {
         $this->h->signIn('api');
         $this->h->connect('api', ['accessToken' => 'test-access-not-real', 'refreshToken' => 'test-refresh-not-real']);
@@ -141,7 +141,7 @@ final class OAuthRevokeTest extends TestCase
             'tokenUrl'     => 'https://auth.example.com/oauth/token',
             'clientId'     => 'another-client-not-real',
         ], null);
-        self::assertSame(OAuthRevoke::UNSUPPORTED, $edited);
+        self::assertSame(OAuthRevoke::UNAVAILABLE, $edited);
         self::assertNull($this->h->tokens->read('api'));
 
         // A same-identity edit (a new client secret) keeps the grant and says nothing.
@@ -154,7 +154,7 @@ final class OAuthRevokeTest extends TestCase
 
         $revoked = 'unset';
         self::assertTrue($this->h->credentials->delete('api', $revoked));
-        self::assertSame(OAuthRevoke::UNSUPPORTED, $revoked);
+        self::assertSame(OAuthRevoke::UNAVAILABLE, $revoked);
         self::assertSame(0, $this->h->protocol->calls['revoke']);
     }
 
@@ -200,12 +200,12 @@ final class OAuthRevokeTest extends TestCase
         self::assertNull($this->h->tokens->read('sheets'));
     }
 
-    public function test_disconnecting_a_sign_in_with_no_revoke_endpoint_is_unsupported(): void
+    public function test_disconnecting_a_sign_in_with_no_revoke_endpoint_is_unavailable(): void
     {
         $this->h->signIn('api');
         $this->h->connect('api', ['accessToken' => 'test-access-not-real', 'refreshToken' => 'test-refresh-not-real']);
 
-        self::assertSame(OAuthRevoke::UNSUPPORTED, $this->start()->disconnect('api'));
+        self::assertSame(OAuthRevoke::UNAVAILABLE, $this->start()->disconnect('api'));
         self::assertSame(0, $this->h->protocol->calls['revoke']);
         self::assertNull($this->h->tokens->read('api'));
     }
