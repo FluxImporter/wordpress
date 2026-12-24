@@ -461,6 +461,20 @@ final class FetchRunnerTest extends TestCase
         self::assertSame([null, null], $seen[3], 'not when the file is gone');
     }
 
+    public function test_every_step_is_told_which_source_it_reads(): void
+    {
+        $seen = [];
+        $provider = self::provider('fake', static function (FetchStepInput $in) use (&$seen): FetchStepResult {
+            $seen[] = $in->sourceId;
+            return null === $in->cursor ? FetchStepResult::more(['page' => 2]) : self::staging($in, "{}\n");
+        });
+        $id = $this->connectorSource('fake');
+
+        $this->runnerWith([$provider])->run($id);
+
+        self::assertSame([$id, $id], $seen);
+    }
+
     public function test_a_provider_s_total_seconds_sets_the_limit_and_271_is_refused(): void
     {
         // Each step takes 20 s and asks for more until its eighth: 160 s in all, past the default 120 s.

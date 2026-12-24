@@ -9,6 +9,7 @@ use Closure;
 /**
  * What a provider's `fetchStep()` gets (EmDash `ProviderFetchInput`, `sources/provider.ts:121-141`, in steps).
  *
+ * - `sourceId`: the source's UUID, so a provider knows which source it reads; null on an input built without one.
  * - `config`: the source's config as `parseConfig` returned it. The URL source's is `{url, credentialHeader?}`.
  * - `secrets`: each credential `config.credentials` names, by its secret's name (the URL source: `credential`).
  * - `previous`: the last successful fetch while its staged file exists; never with `force`.
@@ -35,6 +36,7 @@ final class FetchStepInput
      * @param string|null                $previousPath `previous`'s staged file, when it has one.
      * @param array<string, TokenSource> $tokens       The OAuth credentials' token sources.
      * @param FileFields|null            $files        The file fields' uploads; the site's by default.
+     * @param string|null                $sourceId     The source's UUID.
      */
     public function __construct(
         public readonly array $config,
@@ -47,7 +49,8 @@ final class FetchStepInput
         public readonly Closure $now,
         private readonly ?string $previousPath = null,
         private readonly array $tokens = [],
-        private readonly ?FileFields $files = null
+        private readonly ?FileFields $files = null,
+        public readonly ?string $sourceId = null
     ) {
     }
 
