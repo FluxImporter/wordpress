@@ -40,6 +40,7 @@ use FluxImporter\Template\MapContext;
 use FluxImporter\Template\MappedRecord;
 use FluxImporter\Template\Problem;
 use FluxImporter\Template\PublishedAt;
+use FluxImporter\Template\PublishWarnings;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateEngine;
 use FluxImporter\Template\TemplateValidator;
@@ -277,6 +278,22 @@ final class JobRunner
         }
 
         $warnings = $this->validator->jobWarnings($template);
+        // connectors.md §2.18.5 (D43): a saved `wordpress` source's job that publishes without the guard it runs (a
+        // provider's source only: an upload or a file never loads the class).
+        if (
+            null !== $sourceRow && UrlProvider::KIND !== $sourceRow['kind']
+            && in_array($sourceRow['kind'], PublishWarnings::KINDS, true)
+        ) {
+            $publishWarning = PublishWarnings::forJob(
+                $templateId,
+                $row['template'],
+                (bool) $publish,
+                is_array($missingLimit) && ! $skipsMissing,
+            );
+            if (null !== $publishWarning) {
+                $warnings[] = $publishWarning;
+            }
+        }
         $layout = self::layoutOf($template);
         $converted = false;
         $recordTotal = null;

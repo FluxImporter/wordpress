@@ -35,8 +35,10 @@ use WP_REST_Response;
  * `flux_importer/presets` and apply one to the data the wizard chose. Without one they answer `404 NO_PRESETS`.
  *
  * Saving and updating take `publishWarning: {insertedFilter?, dismissed?}`, what the wizard's WordPress publish
- * warning keeps beside the template (connectors.md §2.18.5, `PublishWarnings`); a row shows it as
- * `publishWarning: {filterInserted, dismissed}`.
+ * warning keeps beside the template (connectors.md §2.18.5, `PublishWarnings`); a body with only `revision` and
+ * `publishWarning` saves a dismissal alone (it still takes a revision). A row, and a list item, shows it as
+ * `publishWarning: {filterInserted, dismissed}`; a list item also has `postStatus` (the `post_status` mapping or null)
+ * and `publishAt`, for the schedule dialog.
  */
 final class TemplatesEndpoint extends BaseEndpoint
 {
@@ -446,6 +448,10 @@ final class TemplatesEndpoint extends BaseEndpoint
             'owner'       => $template->owner(),
             // Parity slice 8 (Ruling 37): what the schedule dialog asks of a template that removes missing entries.
             'missing'     => self::missingRule($template),
+            // connectors.md §2.18.5: what the schedule dialog's WordPress publish warning reads of the template.
+            'postStatus'  => self::plain($row['template'])['fields']['post_status'] ?? null,
+            'publishAt'   => null !== $template->publishAt(),
+            'publishWarning' => PublishWarnings::of((string) $row['id'], $row['template']),
             'needsRewrite' => is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false),
             'needsRemap'  => true === $row['needs_remap'],
             'notes'       => is_array($notes) ? count((array) ($notes['notes'] ?? [])) : 0,

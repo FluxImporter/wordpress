@@ -155,7 +155,8 @@ final class ProviderFileTest extends TestCase
         $this->cleanup[] = wp_upload_dir()['basedir'] . '/flux-importer/fields/' . $upper->get_data()['uploadId'];
         $before[] = $upper->get_data()['uploadId'];
 
-        foreach (['export.csv', 'export.xml.php', 'export'] as $name) {
+        // A control or bidi character could make the dialog show another extension ("export\u{202E}lmx.php").
+        foreach (['export.csv', 'export.xml.php', 'export', "report\u{202E}php.xml", "tab\t.xml"] as $name) {
             $answer = $this->upload($name, '<rss/>');
             self::assertSame(400, $answer->get_status(), $name);
             self::assertSame('BAD_CONFIG', $answer->get_data()['code'] ?? null, $name);
@@ -180,6 +181,13 @@ final class ProviderFileTest extends TestCase
         $fits = $this->upload('export.xml', str_repeat('x', 10));
         self::assertSame(201, $fits->get_status());
         $this->cleanup[] = wp_upload_dir()['basedir'] . '/flux-importer/fields/' . $fits->get_data()['uploadId'];
+
+        // A body past post_max_size reaches PHP with no fields and no files: still TOO_LARGE, not "no such kind".
+        $request = new WP_REST_Request('POST', '/flux-importer/v1/sources/files');
+        $request->set_header('Content-Length', (string) (wp_convert_hr_to_bytes((string) ini_get('post_max_size')) + 1));
+        $empty = $this->endpoint()->upload($request);
+        self::assertInstanceOf(\WP_Error::class, $empty);
+        self::assertSame(['TOO_LARGE', 413], [$empty->get_error_code(), $empty->get_error_data()['status'] ?? null]);
 
         // The kinds answer gives the dialog the limit.
         $kinds = $this->endpoint()->kinds()->get_data()['kinds'];

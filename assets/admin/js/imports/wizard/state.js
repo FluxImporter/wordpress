@@ -1,6 +1,13 @@
 import { __, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../ui/format.js';
 import {
+	GUARD_FILTERS,
+	guarded,
+	guardedFilter,
+	PUBLISH_WARNING_KINDS,
+	publishes,
+} from '../publishWarning.js';
+import {
 	CORE,
 	PUBLISHED_AT,
 	REQUIRED,
@@ -642,6 +649,7 @@ export function pagedFetchFor( state ) {
 const KEEPS_DRAFT = new Set( [
 	'presetRefused',
 	'publishWarningDismissed',
+	'templateRevised',
 	'sourceFetched',
 	'formatConfirmed',
 	'pagingRefused',
@@ -828,9 +836,6 @@ function remapForTarget( remap, template ) {
 	return { ...remap, targetAnswered: true, answers, taxonomyAnswers };
 }
 
-/** The filter the wizard offers for a `wordpress` source (`connectors.md` §2.18.5). */
-export const WORDPRESS_FILTER = "status = 'publish' and protected = false";
-
 /** A fresh publish warning: no filter inserted, not dismissed. */
 const NO_GUARD = { inserted: null, dismissed: false };
 
@@ -855,49 +860,65 @@ export function runsSaved( state ) {
 }
 
 /**
- * Whether the data comes from a saved source of the `wordpress` kind (Flux Importer Pro's
- * WordPress source, REST or WXR) and goes into posts.
+ * Whether the data comes from a saved source of a kind whose jobs carry the publish warning (Flux
+ * Importer Pro's WordPress source, REST or WXR) and goes into posts.
  *
  * @param {Object} state The wizard's state.
  * @return {boolean} Whether it does.
  */
 export const fromWordPress = ( state ) =>
 	'saved' === state.source?.kind &&
-	'wordpress' === state.source?.sourceKind &&
+	PUBLISH_WARNING_KINDS.includes( state.source?.sourceKind ) &&
 	'post' === state.template.target?.entity;
 
 /**
- * Whether the job publishes posts (`connectors.md` §2.18.5, on WordPress): a mapped `post_status`
- * that can give `publish` (any but a text constant that isn't `publish`), which overrides the job
- * option, or else the job option `publish`.
+ * The filter the wizard offers for the source's kind, or null.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {?string} The filter.
+ */
+export const guardFilterOf = ( state ) =>
+	GUARD_FILTERS[ state.source?.sourceKind ] ?? null;
+
+/**
+ * Whether the job publishes posts (`connectors.md` §2.18.5, on WordPress): `publishes()` over the
+ * draft and the job option.
  *
  * @param {Object} state The wizard's state.
  * @return {boolean} Whether it does.
  */
-export function publishesPosts( state ) {
-	const status = state.template.fields?.post_status;
-	if ( status ) {
-		const constant = /^\s*(['"])([^'"]*)\1\s*$/.exec(
-			undefined === status.from ? String( status.expr ?? '' ) : ''
-		);
-		return null === constant || 'publish' === constant[ 2 ];
-	}
-	return true === state.publish || Boolean( state.template.publishAt );
-}
+export const publishesPosts = ( state ) =>
+	publishes( {
+		entity: state.template.target?.entity,
+		status: state.template.fields?.post_status,
+		publish: state.publish,
+		publishAt: Boolean( state.template.publishAt ),
+	} );
 
 /**
- * Whether the draft carries the guard the wizard offers: the filter it inserted, unedited, and
- * `rules.missing: { action: "unpublish" }`, in a template the run saves (a one-off run finds
- * nothing missing).
+ * Whether the draft carries the filter the wizard inserted, unedited.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it does.
+ */
+const filterInserted = ( state ) =>
+	null !== state.publishGuard.inserted &&
+	state.template.source?.filter === state.publishGuard.inserted;
+
+/**
+ * Whether the draft carries the guard the wizard offers (`guarded()`): the filter it inserted,
+ * unedited, and `rules.missing: { action: "unpublish" }`, in a template the run saves (a one-off
+ * run finds nothing missing).
  *
  * @param {Object} state The wizard's state.
  * @return {boolean} Whether it does.
  */
 export const publishGuarded = ( state ) =>
-	null !== state.publishGuard.inserted &&
-	state.template.source?.filter === state.publishGuard.inserted &&
-	'unpublish' === state.template.rules?.missing?.action &&
-	runsSaved( state );
+	guarded( {
+		filterInserted: filterInserted( state ),
+		missingAction: state.template.rules?.missing?.action ?? null,
+		runsMissing: runsSaved( state ),
+	} );
 
 /**
  * Whether the WordPress publish warning shows (`connectors.md` §2.18.5): a `wordpress` source's
@@ -923,13 +944,11 @@ export function publishWarningOf( state ) {
 	if ( ! fromWordPress( state ) ) {
 		return undefined;
 	}
-	const { inserted, dismissed } = state.publishGuard;
 	return {
-		insertedFilter:
-			null !== inserted && state.template.source?.filter === inserted
-				? inserted
-				: null,
-		dismissed,
+		insertedFilter: filterInserted( state )
+			? state.publishGuard.inserted
+			: null,
+		dismissed: state.publishGuard.dismissed,
 	};
 }
 
@@ -1321,7 +1340,16 @@ function apply( state, action ) {
 			return { ...state, template };
 		}
 		case 'publishGuardInserted': {
-			// The filter and the unpublish rule (`connectors.md` §2.18.5), recorded as inserted.
+			// The filter and the unpublish rule (`connectors.md` §2.18.5), recorded as inserted. A
+			// filter already there is kept, combined with the guard.
+			const guard = guardFilterOf( state );
+			if ( null === guard ) {
+				return state;
+			}
+			const filter = guardedFilter(
+				state.template.source?.filter,
+				guard
+			);
 			const rules = state.template.rules ?? {};
 			return {
 				...state,
@@ -1329,7 +1357,7 @@ function apply( state, action ) {
 					...state.template,
 					source: {
 						...state.template.source,
-						filter: WORDPRESS_FILTER,
+						filter,
 					},
 					rules: {
 						...rules,
@@ -1341,7 +1369,7 @@ function apply( state, action ) {
 				},
 				publishGuard: {
 					...state.publishGuard,
-					inserted: WORDPRESS_FILTER,
+					inserted: filter,
 				},
 			};
 		}
@@ -1350,6 +1378,11 @@ function apply( state, action ) {
 				...state,
 				publishGuard: { ...state.publishGuard, dismissed: true },
 			};
+		case 'templateRevised':
+			// The saved template's new revision (a dismissal saved alone); the draft stays as it is.
+			return null !== state.base && state.base.id === action.base.id
+				? { ...state, base: action.base }
+				: state;
 		case 'publishChanged':
 			return state.publish === action.publish
 				? state

@@ -397,7 +397,7 @@ final class SiteLifecycle
         Migrator::dropTables();
 
         $options = [CredentialStore::OPTION, CronToken::OPTION, Migrator::LOCK, AiRateLimit::OPTION];
-        foreach ([...$options, AgentAccess::OPTION, PublishWarnings::OPTION] as $name) {
+        foreach ([...$options, AgentAccess::OPTION] as $name) {
             delete_option($name);
         }
         // Its own transients only, by name (through the API too, for a site whose transients live in an object cache)
@@ -409,6 +409,7 @@ final class SiteLifecycle
             Scheduler::lockName(''),
             JobRunner::LOCK_PREFIX,
             OAuthTokenStore::OPTION_PREFIX,
+            PublishWarnings::OPTION_PREFIX,
             '_transient_' . $failures,
         ];
         $prefixes[] = '_transient_timeout_' . $failures;

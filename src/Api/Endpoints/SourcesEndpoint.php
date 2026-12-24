@@ -50,6 +50,10 @@ final class SourcesEndpoint extends BaseEndpoint
     /** The longest name an upload keeps, in bytes (a file name's limit on most file systems). */
     public const UPLOAD_NAME_MAX = 255;
 
+    /** C0 and C1 controls, and the bidi marks, embeddings, overrides and isolates. */
+    private const UPLOAD_NAME_CONTROLS = '/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{200E}\x{200F}'
+        . '\x{202A}-\x{202E}\x{2066}-\x{2069}]/u';
+
     /** @var Closure(string, string): bool */
     private readonly Closure $moveUpload;
 
@@ -154,6 +158,15 @@ final class SourcesEndpoint extends BaseEndpoint
      */
     public function upload(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
+        $limit = (int) wp_max_upload_size();
+        $tooLarge = $this->error('TOO_LARGE', sprintf(
+            'The file is larger than this site\'s upload limit of %s',
+            size_format($limit),
+        ), 413);
+        // A body past post_max_size reaches PHP with no fields and no files: say so rather than that nothing came.
+        if ([] === $request->get_file_params() && self::bodyTooLarge($request)) {
+            return $tooLarge;
+        }
         $kind = $request->get_param('kind');
         $name = $request->get_param('field');
         $form = null;
@@ -178,12 +191,7 @@ final class SourcesEndpoint extends BaseEndpoint
         if (! is_array($file) || ! is_string($file['tmp_name'] ?? null) || ! is_string($file['name'] ?? null)) {
             return $this->error('BAD_CONFIG', 'No file was uploaded', 400);
         }
-        $limit = (int) wp_max_upload_size();
         $error = (int) ($file['error'] ?? UPLOAD_ERR_OK);
-        $tooLarge = $this->error('TOO_LARGE', sprintf(
-            'The file is larger than this site\'s upload limit of %s',
-            size_format($limit),
-        ), 413);
         if (UPLOAD_ERR_INI_SIZE === $error || UPLOAD_ERR_FORM_SIZE === $error) {
             return $tooLarge;
         }
@@ -194,6 +202,8 @@ final class SourcesEndpoint extends BaseEndpoint
         $ext = strtolower((string) strrchr($original, '.'));
         if (
             '' === $original || strlen($original) > self::UPLOAD_NAME_MAX || ! mb_check_encoding($original, 'UTF-8')
+            // Control characters and bidi controls, which could make a name show another extension than its own.
+            || 1 === preg_match(self::UPLOAD_NAME_CONTROLS, $original)
             || ! in_array($ext, $field['accept'], true)
         ) {
             return $this->error('BAD_CONFIG', sprintf(
@@ -213,6 +223,19 @@ final class SourcesEndpoint extends BaseEndpoint
         }
 
         return new WP_REST_Response($value, 201);
+    }
+
+    /**
+     * Whether the request's declared body is larger than PHP's `post_max_size`, which then drops every field and file.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    private static function bodyTooLarge(WP_REST_Request $request): bool
+    {
+        $length = (int) $request->get_header('content_length');
+        $max = wp_convert_hr_to_bytes((string) ini_get('post_max_size'));
+
+        return $max > 0 && $length > $max;
     }
 
     public function get(WP_REST_Request $request): WP_REST_Response|WP_Error

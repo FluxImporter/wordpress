@@ -873,6 +873,26 @@ final class FetchRunnerTest extends TestCase
         }
     }
 
+    public function test_another_site_s_upload_is_refused(): void
+    {
+        // connectors.md §2.8: each site of a network has its own uploads folder, so an upload staged on one is gone on
+        // another, even with its exact value.
+        $runner = $this->runnerWith([]);
+        $value = $this->upload($runner, '<rss/>');
+        $otherSite = $this->h->dir . '/sites/2';
+        mkdir($otherSite, 0777, true);
+        $other = new FileFields($otherSite, $this->h->sources);
+
+        self::assertNotNull($runner->files()->path($value));
+        self::assertNull($other->path($value));
+        try {
+            $other->resolve($value);
+            self::fail('another site\'s upload should be refused');
+        } catch (ProviderError $e) {
+            self::assertSame(['BAD_CONFIG', 'Upload the file again'], [$e->errorCode, $e->getMessage()]);
+        }
+    }
+
     public function test_an_upload_is_kept_while_a_source_names_it_and_deleted_when_replaced_or_unsaved_for_a_day(): void
     {
         // connectors.md §2.8 "Retention".

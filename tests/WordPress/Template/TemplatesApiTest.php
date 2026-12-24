@@ -12,6 +12,7 @@ use FluxImporter\Plugin;
 use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\PublishWarnings;
 use FluxImporter\Tests\WordPress\TestCase;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -301,7 +302,7 @@ final class TemplatesApiTest extends TestCase
         self::assertSame([400, 'invalid_publish_warning'], [$bad->get_status(), $bad->get_data()['code']]);
 
         self::assertSame(200, $this->call('DELETE', '/templates/' . $id . '?revision=4')->get_status());
-        self::assertArrayNotHasKey($id, (array) get_option('flux_importer_publish_warnings', []));
+        self::assertFalse(get_option(PublishWarnings::OPTION_PREFIX . $id));
     }
 
     private function create(string $name): string

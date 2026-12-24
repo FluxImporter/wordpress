@@ -1,4 +1,16 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+jest.mock( '@wordpress/api-fetch', () => ( {
+	__esModule: true,
+	default: jest.fn(),
+} ) );
+
+import apiFetch from '@wordpress/api-fetch';
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from '@testing-library/react';
 import { useReducer } from '@wordpress/element';
 import { WizardContext } from '../../context.js';
 import { PublishWarning } from '../PublishWarning.jsx';
@@ -7,8 +19,10 @@ import {
 	publishWarningOf,
 	publishWarningShown,
 	reducer,
-	WORDPRESS_FILTER,
 } from '../../state.js';
+import { GUARD_FILTERS } from '../../../publishWarning.js';
+
+const WORDPRESS_FILTER = GUARD_FILTERS.wordpress;
 
 /**
  * The WordPress publish warning (`connectors.md` §2.18.5, D43): for a `wordpress` source the wizard
@@ -17,7 +31,7 @@ import {
  */
 
 const WARNING =
-	'This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard’s filter and unpublish rule, or keep publish off.';
+	"This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off.";
 
 /** The `wordpress` preset's template as `presets/apply` gives it on WordPress. */
 const PRESET_TEMPLATE = {
@@ -222,5 +236,84 @@ describe( 'The WordPress publish warning', () => {
 				source: { kind: 'upload', id: 3 },
 			} )
 		).toBeUndefined();
+	} );
+} );
+
+describe( 'The WordPress publish warning, kept with its template', () => {
+	const SAVED = {
+		id: 't1',
+		name: 'Blog posts',
+		revision: 2,
+		template: PRESET_TEMPLATE,
+		needsRemap: false,
+		remap: null,
+		publishWarning: { filterInserted: false, dismissed: false },
+	};
+
+	beforeEach( () => apiFetch.mockReset() );
+
+	it( 'saves a dismissal of a loaded template the run doesn’t save at once, and reads its next revision', async () => {
+		apiFetch.mockResolvedValueOnce( {
+			template: {
+				...SAVED,
+				revision: 3,
+				publishWarning: { filterInserted: false, dismissed: true },
+			},
+			check: { problems: [], warnings: [] },
+		} );
+		const out = show();
+		out.dispatch( { type: 'templateLoaded', base: SAVED } );
+		expect( out.state.save.kind ).toBe( 'none' );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Dismiss for this template' } )
+		);
+
+		await waitFor( () => expect( out.state.base.revision ).toBe( 3 ) );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/flux-importer/v1/templates/t1',
+			method: 'PATCH',
+			data: { revision: 2, publishWarning: { dismissed: true } },
+		} );
+		expect( out.state.base.publishWarning.dismissed ).toBe( true );
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+		// The draft is as loaded: nothing to save.
+		expect( out.state.template ).toEqual( SAVED.template );
+	} );
+
+	it( 'offers no dismissal on a one-off run, which has no template to keep it', () => {
+		show();
+		expect( screen.getByText( WARNING ) ).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', {
+				name: 'Dismiss for this template',
+			} )
+		).toBeNull();
+	} );
+
+	it( 'keeps a filter already there, combined with the guard, and says so', () => {
+		const out = show( {
+			save: { kind: 'new', name: 'Blog posts' },
+			template: {
+				...PRESET_TEMPLATE,
+				source: { format: 'jsonl', filter: "category = 'news'" },
+			},
+		} );
+
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		);
+
+		const combined = `(category = 'news') and ${ WORDPRESS_FILTER }`;
+		expect( out.state.template.source.filter ).toBe( combined );
+		expect( publishWarningOf( out.state ).insertedFilter ).toBe( combined );
+		expect( publishWarningShown( out.state ) ).toBe( false );
+		expect(
+			screen.getByText(
+				`Your filter was kept and combined with the guard: ${ combined }`
+			)
+		).toBeInTheDocument();
 	} );
 } );

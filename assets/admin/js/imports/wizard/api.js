@@ -164,6 +164,21 @@ export const updateTemplate = (
 	} );
 
 /**
+ * Saves the WordPress publish warning's dismissal alone for a saved template (`PATCH
+ * templates/{id}` with `revision` and `publishWarning` only), for a template the run doesn't
+ * save.
+ *
+ * @param {string} id       The template.
+ * @param {number} revision The revision read.
+ * @return {Promise<Object>} `{ template, check }`; the template at its next revision.
+ */
+export const dismissPublishWarning = ( id, revision ) =>
+	call( `templates/${ encodeURIComponent( id ) }`, {
+		method: 'PATCH',
+		data: { revision, publishWarning: { dismissed: true } },
+	} );
+
+/**
  * A dry run: `POST jobs`.
  *
  * @param {Object} body The job's body.
