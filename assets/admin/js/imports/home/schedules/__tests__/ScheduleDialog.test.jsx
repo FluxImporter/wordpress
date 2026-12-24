@@ -477,7 +477,7 @@ describe( 'ScheduleDialog', () => {
 describe( 'ScheduleDialog: the WordPress publish warning', () => {
 	// connectors.md §2.18.5 (D43): the same warning the server adds to each run of the schedule.
 	const WARNING =
-		"This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off.";
+		"This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).";
 	const POSTS = {
 		id: 't1',
 		name: 'Blog posts',

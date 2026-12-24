@@ -293,6 +293,10 @@ final class TemplatesApiTest extends TestCase
         self::assertSame(['filterInserted' => true, 'dismissed' => true], $dismissed->get_data()['template']['publishWarning']);
         // Saved beside the template: its revision stays, and a stale one is still refused.
         self::assertSame(1, $dismissed->get_data()['template']['revision']);
+        // An empty publishWarning, an empty JSON object, changes nothing and keeps the revision too.
+        $empty = $this->call('PATCH', '/templates/' . $id, ['revision' => 1, 'publishWarning' => new \stdClass()]);
+        self::assertSame([200, 1], [$empty->get_status(), $empty->get_data()['template']['revision']]);
+        self::assertSame(['filterInserted' => true, 'dismissed' => true], $empty->get_data()['template']['publishWarning']);
         $stale = $this->call('PATCH', '/templates/' . $id, ['revision' => 9, 'publishWarning' => ['dismissed' => true]]);
         self::assertSame([409, 'template_changed'], [$stale->get_status(), $stale->get_data()['code']]);
         $edited = $template;
