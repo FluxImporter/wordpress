@@ -14,6 +14,7 @@ use FluxImporter\Storage\Repositories\FileRepository;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Template\Presets;
+use FluxImporter\Template\PublishWarnings;
 use FluxImporter\Template\Template;
 use FluxImporter\Template\TemplateError;
 use FluxImporter\Template\TemplateFiles;
@@ -32,6 +33,13 @@ use WP_REST_Response;
  *
  * `presets` and `presets/apply` (Wave 1 design appendix §2.5, §2.6) list the presets an add-on supplies through
  * `flux_importer/presets` and apply one to the data the wizard chose. Without one they answer `404 NO_PRESETS`.
+ *
+ * Saving and updating take `publishWarning: {insertedFilter?, dismissed?}`, what the wizard's WordPress publish
+ * warning keeps beside the template (connectors.md §2.18.5, `PublishWarnings`); a body with only `revision` and
+ * `publishWarning` saves it alone: the revision is checked and stays as it is, so schedules and dry runs pinned to it
+ * still run. A row, and a list item, shows it as
+ * `publishWarning: {filterInserted, dismissed}`; a list item also has `postStatus` (the `post_status` mapping or null)
+ * and `publishAt`, for the schedule dialog.
  */
 final class TemplatesEndpoint extends BaseEndpoint
 {
@@ -251,6 +259,10 @@ final class TemplatesEndpoint extends BaseEndpoint
         if (! array_key_exists('template', $body)) {
             return $this->error('invalid_template', 'The template is missing', 400, ['problems' => []]);
         }
+        $warning = $this->warningProblem($body);
+        if (null !== $warning) {
+            return $warning;
+        }
         try {
             $this->files->forSave($body['template']);
         } catch (TemplateError $e) {
@@ -268,6 +280,9 @@ final class TemplatesEndpoint extends BaseEndpoint
         $row = $this->templates->create($name, $description, $body['template']);
         if (null === $row) {
             return $this->error('name_taken', 'A template with this name exists', 409);
+        }
+        if (is_array($body['publishWarning'] ?? null)) {
+            PublishWarnings::save((string) $row['id'], $row['template'], $body['publishWarning']);
         }
 
         return new WP_REST_Response(['template' => $this->full($row), 'check' => $check], 201);
@@ -314,11 +329,36 @@ final class TemplatesEndpoint extends BaseEndpoint
         if ($body instanceof WP_Error) {
             return $body;
         }
+        $warning = $this->warningProblem($body);
+        if (null !== $warning) {
+            return $warning;
+        }
         $changes = array_intersect_key($body, array_flip(['name', 'description', 'template', 'remap']));
+        if ([] === $changes && is_array($body['publishWarning'] ?? null)) {
+            // Only the publish warning, which lives beside the template: the revision is checked, not moved, so the
+            // template's schedules and dry runs still run it.
+            try {
+                $row = $this->files->current($this->routeParam($request, 'id'), $body['revision'] ?? null);
+            } catch (TemplateError $e) {
+                return $this->refused($e);
+            }
+            PublishWarnings::save((string) $row['id'], $row['template'], $body['publishWarning']);
+
+            return new WP_REST_Response([
+                'template' => $this->full($row),
+                'check'    => ['problems' => [], 'warnings' => []],
+            ]);
+        }
         try {
             $saved = $this->files->save($this->routeParam($request, 'id'), $body['revision'] ?? null, $changes);
         } catch (TemplateError $e) {
             return $this->refused($e);
+        }
+        $row = $saved['template'];
+        if (is_array($body['publishWarning'] ?? null)) {
+            PublishWarnings::save((string) $row['id'], $row['template'], $body['publishWarning']);
+        } else {
+            PublishWarnings::lapse((string) $row['id'], $row['template']);
         }
 
         return new WP_REST_Response(['template' => $this->full($saved['template']), 'check' => $saved['check']]);
@@ -338,6 +378,7 @@ final class TemplatesEndpoint extends BaseEndpoint
         } catch (TemplateError $e) {
             return $this->refused($e);
         }
+        PublishWarnings::forget($this->routeParam($request, 'id'));
 
         return new WP_REST_Response(['deleted' => true]);
     }
@@ -354,6 +395,22 @@ final class TemplatesEndpoint extends BaseEndpoint
         } catch (TemplateError $e) {
             return $this->refused($e);
         }
+    }
+
+    /**
+     * A request's `publishWarning` that `PublishWarnings::problem()` refuses, as the answer; null when it is absent or
+     * fine.
+     *
+     * @param array<string, mixed> $body
+     */
+    private function warningProblem(array $body): ?WP_Error
+    {
+        if (! array_key_exists('publishWarning', $body)) {
+            return null;
+        }
+        $problem = PublishWarnings::problem($body['publishWarning']);
+
+        return null === $problem ? null : $this->error('invalid_publish_warning', $problem, 400);
     }
 
     private function refused(TemplateError $e): WP_Error
@@ -407,6 +464,10 @@ final class TemplatesEndpoint extends BaseEndpoint
             'owner'       => $template->owner(),
             // Parity slice 8 (Ruling 37): what the schedule dialog asks of a template that removes missing entries.
             'missing'     => self::missingRule($template),
+            // connectors.md §2.18.5: what the schedule dialog's WordPress publish warning reads of the template.
+            'postStatus'  => self::plain($row['template'])['fields']['post_status'] ?? null,
+            'publishAt'   => null !== $template->publishAt(),
+            'publishWarning' => PublishWarnings::of((string) $row['id'], $row['template']),
             'needsRewrite' => is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false),
             'needsRemap'  => true === $row['needs_remap'],
             'notes'       => is_array($notes) ? count((array) ($notes['notes'] ?? [])) : 0,
@@ -450,6 +511,7 @@ final class TemplatesEndpoint extends BaseEndpoint
             'migrationNotes' => $row['migration_notes'],
             'needsRemap'     => true === $row['needs_remap'],
             'remap'          => $this->files->needsOf($row),
+            'publishWarning' => PublishWarnings::of((string) $row['id'], $row['template']),
             'createdAt'      => $row['created_at'],
             'updatedAt'      => $row['updated_at'],
         ];

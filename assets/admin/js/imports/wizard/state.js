@@ -1,6 +1,13 @@
 import { __, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../ui/format.js';
 import {
+	GUARD_FILTERS,
+	guarded,
+	guardedFilter,
+	PUBLISH_WARNING_KINDS,
+	publishes,
+} from '../publishWarning.js';
+import {
 	CORE,
 	PUBLISHED_AT,
 	REQUIRED,
@@ -59,6 +66,13 @@ export const initialState = {
 	remap: null,
 	/** The job option `publish` (posts): false writes drafts. */
 	publish: true,
+	/**
+	 * The WordPress publish warning (`connectors.md` §2.18.5, D43) for a `wordpress` source:
+	 * `inserted` is the filter the wizard inserted, while `source.filter` hasn't been edited since,
+	 * else null; `dismissed`, whether the admin dismissed the warning for this template. Both are
+	 * saved beside the template, never in it (`publishWarningOf`).
+	 */
+	publishGuard: { inserted: null, dismissed: false },
 	/** The job option `minRecords` as typed (EmDash Task 30): empty for none. */
 	minRecords: '',
 	/** Save as template: `none`, `new` (with `name`), or `update` (the base). */
@@ -634,6 +648,8 @@ export function pagedFetchFor( state ) {
 /** Actions that leave the draft as it is; every other one discards the dry run. */
 const KEEPS_DRAFT = new Set( [
 	'presetRefused',
+	'publishWarningDismissed',
+	'templateRevised',
 	'sourceFetched',
 	'formatConfirmed',
 	'pagingRefused',
@@ -820,6 +836,122 @@ function remapForTarget( remap, template ) {
 	return { ...remap, targetAnswered: true, answers, taxonomyAnswers };
 }
 
+/** A fresh publish warning: no filter inserted, not dismissed. */
+const NO_GUARD = { inserted: null, dismissed: false };
+
+/**
+ * Whether the run will be of a saved template: one being saved now, or the base unchanged.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it will.
+ */
+export function runsSaved( state ) {
+	if ( 'new' === state.save.kind ) {
+		return true;
+	}
+	if ( null === state.base ) {
+		return false;
+	}
+	return (
+		null !== state.remap ||
+		'update' === state.save.kind ||
+		! isEdited( state )
+	);
+}
+
+/**
+ * Whether the data comes from a saved source of a kind whose jobs carry the publish warning (Flux
+ * Importer Pro's WordPress source, REST or WXR) and goes into posts.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it does.
+ */
+export const fromWordPress = ( state ) =>
+	'saved' === state.source?.kind &&
+	PUBLISH_WARNING_KINDS.includes( state.source?.sourceKind ) &&
+	'post' === state.template.target?.entity;
+
+/**
+ * The filter the wizard offers for the source's kind, or null.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {?string} The filter.
+ */
+export const guardFilterOf = ( state ) =>
+	GUARD_FILTERS[ state.source?.sourceKind ] ?? null;
+
+/**
+ * Whether the job publishes posts (`connectors.md` §2.18.5, on WordPress): `publishes()` over the
+ * draft and the job option.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it does.
+ */
+export const publishesPosts = ( state ) =>
+	publishes( {
+		entity: state.template.target?.entity,
+		status: state.template.fields?.post_status,
+		publish: state.publish,
+		publishAt: Boolean( state.template.publishAt ),
+	} );
+
+/**
+ * Whether the draft carries the filter the wizard inserted, unedited.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it does.
+ */
+const filterInserted = ( state ) =>
+	null !== state.publishGuard.inserted &&
+	state.template.source?.filter === state.publishGuard.inserted;
+
+/**
+ * Whether the draft carries the guard the wizard offers (`guarded()`): the filter it inserted,
+ * unedited, and `rules.missing: { action: "unpublish" }`, in a template the run saves (a one-off
+ * run finds nothing missing).
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it does.
+ */
+export const publishGuarded = ( state ) =>
+	guarded( {
+		filterInserted: filterInserted( state ),
+		missingAction: state.template.rules?.missing?.action ?? null,
+		runsMissing: runsSaved( state ),
+	} );
+
+/**
+ * Whether the WordPress publish warning shows (`connectors.md` §2.18.5): a `wordpress` source's
+ * job publishes, without the guard, and the admin hasn't dismissed it for this template.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {boolean} Whether it does.
+ */
+export const publishWarningShown = ( state ) =>
+	fromWordPress( state ) &&
+	publishesPosts( state ) &&
+	! publishGuarded( state ) &&
+	! state.publishGuard.dismissed;
+
+/**
+ * What a template save sends beside the template (`TemplatesEndpoint`, `publishWarning`), for a
+ * `wordpress` source; undefined for any other.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {Object|undefined} `{ insertedFilter, dismissed }`.
+ */
+export function publishWarningOf( state ) {
+	if ( ! fromWordPress( state ) ) {
+		return undefined;
+	}
+	return {
+		insertedFilter: filterInserted( state )
+			? state.publishGuard.inserted
+			: null,
+		dismissed: state.publishGuard.dismissed,
+	};
+}
+
 /**
  * The wizard's reducer.
  *
@@ -851,6 +983,7 @@ function apply( state, action ) {
 				source: action.source,
 				// Other data: a preset chosen for the last data is chosen again for this one.
 				preset: null,
+				publishGuard: NO_GUARD,
 				delimiter: action.delimiter ?? '',
 				template: { ...state.template, source: action.sourceBlock },
 				sample: null,
@@ -860,6 +993,11 @@ function apply( state, action ) {
 		case 'sourceBlockChanged':
 			return {
 				...state,
+				// The inserted filter lapses once the filter is edited (`connectors.md` §2.18.5).
+				publishGuard:
+					action.sourceBlock.filter === state.template.source?.filter
+						? state.publishGuard
+						: { ...state.publishGuard, inserted: null },
 				// Choosing another format confirms it as much as Confirm does.
 				source:
 					state.source?.formatToConfirm &&
@@ -931,6 +1069,13 @@ function apply( state, action ) {
 					: state.source,
 				base: action.base,
 				preset: null,
+				publishGuard: {
+					inserted:
+						true === action.base.publishWarning?.filterInserted
+							? action.base.template.source?.filter ?? null
+							: null,
+					dismissed: true === action.base.publishWarning?.dismissed,
+				},
 				template: {
 					...template,
 					// The data chosen on Source is read with the template's own settings.
@@ -964,6 +1109,7 @@ function apply( state, action ) {
 				},
 				base: null,
 				remap: null,
+				publishGuard: NO_GUARD,
 				template: {
 					version: 1,
 					source: action.sourceBlock,
@@ -1193,6 +1339,50 @@ function apply( state, action ) {
 			}
 			return { ...state, template };
 		}
+		case 'publishGuardInserted': {
+			// The filter and the unpublish rule (`connectors.md` §2.18.5), recorded as inserted. A
+			// filter already there is kept, combined with the guard.
+			const guard = guardFilterOf( state );
+			if ( null === guard ) {
+				return state;
+			}
+			const filter = guardedFilter(
+				state.template.source?.filter,
+				guard
+			);
+			const rules = state.template.rules ?? {};
+			return {
+				...state,
+				template: {
+					...state.template,
+					source: {
+						...state.template.source,
+						filter,
+					},
+					rules: {
+						...rules,
+						missing: {
+							action: 'unpublish',
+							maxPercent: rules.missing?.maxPercent ?? 25,
+						},
+					},
+				},
+				publishGuard: {
+					...state.publishGuard,
+					inserted: filter,
+				},
+			};
+		}
+		case 'publishWarningDismissed':
+			return {
+				...state,
+				publishGuard: { ...state.publishGuard, dismissed: true },
+			};
+		case 'templateRevised':
+			// The saved template's new revision (a dismissal saved alone); the draft stays as it is.
+			return null !== state.base && state.base.id === action.base.id
+				? { ...state, base: action.base }
+				: state;
 		case 'publishChanged':
 			return state.publish === action.publish
 				? state

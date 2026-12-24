@@ -473,3 +473,94 @@ describe( 'ScheduleDialog', () => {
 		} );
 	} );
 } );
+
+describe( 'ScheduleDialog: the WordPress publish warning', () => {
+	// connectors.md §2.18.5 (D43): the same warning the server adds to each run of the schedule.
+	const WARNING =
+		"This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off.";
+	const POSTS = {
+		id: 't1',
+		name: 'Blog posts',
+		revision: 3,
+		target: { entity: 'post', postType: 'post' },
+		postStatus: {
+			type: 'text',
+			expr: "protected = true or status = 'future' ? 'draft' : status",
+		},
+		publishAt: false,
+		missing: { action: 'unpublish', maxPercent: 25 },
+		publishWarning: { filterInserted: true, dismissed: false },
+	};
+	const BLOG = { id: 's1', name: 'Blog', kind: 'wordpress' };
+
+	function show( template, source = BLOG ) {
+		render(
+			<ScheduleDialog
+				schedule={ null }
+				templates={ ready( [ template ] ) }
+				sources={ ready( [ source ] ) }
+				goTo={ jest.fn() }
+				onClose={ jest.fn() }
+				onSaved={ jest.fn() }
+				onTriggerChange={ jest.fn() }
+			/>
+		);
+		fillNew();
+	}
+
+	it( 'is quiet while the template carries the guard, and warns once missing is off', () => {
+		show( POSTS );
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+
+		fireEvent.change(
+			screen.getByLabelText( 'Entries missing from the feed' ),
+			{ target: { value: 'off' } }
+		);
+
+		expect( screen.getByText( WARNING ) ).toBeInTheDocument();
+	} );
+
+	it( 'warns for an unguarded template that publishes, unless it was dismissed', () => {
+		const unguarded = {
+			...POSTS,
+			missing: null,
+			publishWarning: { filterInserted: false, dismissed: false },
+		};
+		show( unguarded );
+		expect( screen.getByText( WARNING ) ).toBeInTheDocument();
+	} );
+
+	it( 'says nothing for a dismissed template', () => {
+		show( {
+			...POSTS,
+			missing: null,
+			publishWarning: { filterInserted: false, dismissed: true },
+		} );
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+	} );
+
+	it( 'says nothing when the status mapping writes drafts', () => {
+		show( {
+			...POSTS,
+			missing: null,
+			postStatus: { type: 'text', expr: "'draft'" },
+		} );
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+	} );
+
+	it( 'says nothing for a source of another kind', () => {
+		show( { ...POSTS, missing: null }, { id: 's1', name: 'Feed' } );
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+	} );
+
+	it( 'follows the job option when the template maps no status', () => {
+		show( { ...POSTS, missing: null, postStatus: null } );
+		expect( screen.getByText( WARNING ) ).toBeInTheDocument();
+
+		fireEvent.click(
+			screen.getByRole( 'radio', { name: 'Save them as drafts' } )
+		);
+
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+	} );
+} );

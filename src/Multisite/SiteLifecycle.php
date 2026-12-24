@@ -18,6 +18,7 @@ use FluxImporter\Security\OAuthTokenStore;
 use FluxImporter\Settings\SettingsSchema;
 use FluxImporter\Settings\SettingsStore;
 use FluxImporter\Storage\Database\Migrator;
+use FluxImporter\Template\PublishWarnings;
 use WP_Site;
 use wpdb;
 
@@ -379,9 +380,9 @@ final class SiteLifecycle
 
     /**
      * Removes everything the plugin keeps for the current site: the source files uploaded to it, its tables, its
-     * options (credentials, the cron token, the database version), its locks and transients, its WP-Cron events, its
-     * `uploads/…/flux-importer/` directory, and the keys it declares in the settings option it shares with its
-     * predecessor. Imported content and its meta stay.
+     * options (credentials, the cron token, the publish warnings, the database version), its locks and transients,
+     * its WP-Cron events, its `uploads/…/flux-importer/` directory, and the keys it declares in the settings option it
+     * shares with its predecessor. Imported content and its meta stay.
      *
      * The database version goes last: a cleanup that dies part way leaves the site showing as one with data
      * (`hasData()`), so the next uninstall pass cleans it again.
@@ -408,6 +409,7 @@ final class SiteLifecycle
             Scheduler::lockName(''),
             JobRunner::LOCK_PREFIX,
             OAuthTokenStore::OPTION_PREFIX,
+            PublishWarnings::OPTION_PREFIX,
             '_transient_' . $failures,
         ];
         $prefixes[] = '_transient_timeout_' . $failures;

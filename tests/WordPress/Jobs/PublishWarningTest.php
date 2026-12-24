@@ -1,0 +1,334 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FluxImporter\Tests\WordPress\Jobs;
+
+use FluxImporter\Agent\AgentAccess;
+use FluxImporter\Agent\AgentTools;
+use FluxImporter\Core\Container;
+use FluxImporter\Jobs\JobRunner;
+use FluxImporter\Plugin;
+use FluxImporter\Schedules\Scheduler;
+use FluxImporter\Schedules\ScheduleRepository;
+use FluxImporter\Sources\Provider\DescribesForm;
+use FluxImporter\Sources\Provider\FetchRunner;
+use FluxImporter\Sources\Provider\FetchStepInput;
+use FluxImporter\Sources\Provider\FetchStepResult;
+use FluxImporter\Sources\Provider\LastFetch;
+use FluxImporter\Sources\Provider\ProviderRegistry;
+use FluxImporter\Sources\Provider\SourceProviderInterface;
+use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Storage\Repositories\TemplateRepository;
+use FluxImporter\Template\PublishWarnings;
+use FluxImporter\Tests\WordPress\TestCase;
+use ReflectionProperty;
+use WP_REST_Request;
+use WP_REST_Response;
+
+/**
+ * The WordPress publish warning on every job (connectors.md §2.18.5, D43): a job or dry run of a saved `wordpress`
+ * source that publishes carries the warning, whether the wizard, a re-run, a schedule or an agent makes it, unless
+ * the template carries the wizard's filter and `rules.missing: unpublish` and the job runs that rule, or the warning
+ * was dismissed for the template.
+ */
+final class PublishWarningTest extends TestCase
+{
+    private const FEED = '{"id":1,"title":"Public","status":"publish","protected":false}' . "\n";
+
+    private string $run = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->run = 'pw-' . bin2hex(random_bytes(4));
+        add_filter(ProviderRegistry::FILTER, static fn (array $providers): array => array_merge($providers, [
+            new class implements SourceProviderInterface, DescribesForm {
+                public function kind(): string
+                {
+                    return 'wordpress';
+                }
+
+                public function parseConfig(array $config): array
+                {
+                    return $config;
+                }
+
+                public function form(): array
+                {
+                    return ['label' => 'WordPress', 'fields' => [['name' => 'site', 'label' => 'Site', 'type' => 'text']]];
+                }
+
+                public function fetchStep(FetchStepInput $in): FetchStepResult
+                {
+                    file_put_contents($in->partPath, PublishWarningTest::feed());
+
+                    return FetchStepResult::changed(new LastFetch(
+                        LastFetch::iso($in->now()),
+                        200,
+                        null,
+                        null,
+                        hash('sha256', PublishWarningTest::feed()),
+                        strlen(PublishWarningTest::feed()),
+                        '',
+                    ));
+                }
+            },
+        ]));
+        // The site's services were built before this test's provider was added: build them again with it.
+        self::rebuild();
+    }
+
+    protected function tearDown(): void
+    {
+        remove_all_filters(ProviderRegistry::FILTER);
+        self::rebuild();
+        parent::tearDown();
+    }
+
+    public static function feed(): string
+    {
+        return self::FEED;
+    }
+
+    public function test_a_dry_run_or_re_run_of_a_wordpress_source_that_publishes_carries_the_warning(): void
+    {
+        wp_set_current_user(1);
+        $source = $this->source('wordpress');
+        $templateId = $this->template(false);
+
+        // The wizard's dry run, and a re-run (the Jobs tab sends the earlier job's publish), go through jobs/create.
+        $wizard = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $templateId, 'sourceId' => $source, 'origin' => 'wizard']);
+        self::assertSame(201, $wizard->get_status(), (string) wp_json_encode($wizard->get_data()));
+        self::assertContains(PublishWarnings::TEXT, $wizard->get_data()['warnings']);
+        $rerun = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $templateId, 'sourceId' => $source, 'publish' => true]);
+        self::assertContains(PublishWarnings::TEXT, $rerun->get_data()['warnings']);
+
+        // Started from the dry run, the job keeps it.
+        $dry = $this->call('POST', '/jobs/' . $wizard->get_data()['id'] . '/run')->get_data();
+        self::assertSame('completed', $dry['status'], (string) wp_json_encode($dry));
+        $started = $this->call('POST', '/jobs/' . $wizard->get_data()['id'] . '/start');
+        self::assertSame(201, $started->get_status(), (string) wp_json_encode($started->get_data()));
+        self::assertContains(PublishWarnings::TEXT, $started->get_data()['warnings']);
+
+        // The same template over a URL source has none.
+        $url = $this->source('url');
+        $plain = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $templateId, 'sourceId' => $url]);
+        self::assertSame(201, $plain->get_status(), (string) wp_json_encode($plain->get_data()));
+        self::assertNotContains(PublishWarnings::TEXT, $plain->get_data()['warnings']);
+    }
+
+    public function test_the_guard_counts_only_when_the_job_runs_the_unpublish_rule(): void
+    {
+        wp_set_current_user(1);
+        $source = $this->source('wordpress');
+        $templateId = $this->template(true);
+        self::assertSame(['filterInserted' => true, 'dismissed' => false], $this->record($templateId));
+
+        $guarded = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $templateId, 'sourceId' => $source]);
+        self::assertSame(201, $guarded->get_status(), (string) wp_json_encode($guarded->get_data()));
+        self::assertNotContains(PublishWarnings::TEXT, $guarded->get_data()['warnings']);
+
+        // missing: false runs no unpublish rule, so the template isn't guarded for this job.
+        $off = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $templateId, 'sourceId' => $source, 'missing' => false]);
+        self::assertSame(201, $off->get_status(), (string) wp_json_encode($off->get_data()));
+        self::assertContains(PublishWarnings::TEXT, $off->get_data()['warnings']);
+
+        // Re-importing one post runs no missing phase, but under the template's own rule: still guarded.
+        $one = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $templateId, 'sourceId' => $source, 'onlyKey' => '1']);
+        self::assertSame(201, $one->get_status(), (string) wp_json_encode($one->get_data()));
+        self::assertNotContains(PublishWarnings::TEXT, $one->get_data()['warnings']);
+
+        // A dismissal silences it, and a job that writes drafts never had it.
+        $row = (new TemplateRepository($GLOBALS['wpdb']))->find($templateId);
+        PublishWarnings::save($templateId, $row['template'] ?? null, ['dismissed' => true]);
+        $dismissed = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $templateId, 'sourceId' => $source, 'missing' => false]);
+        self::assertNotContains(PublishWarnings::TEXT, $dismissed->get_data()['warnings']);
+
+        $drafts = $this->template(false, ['type' => 'text', 'expr' => "'draft'"]);
+        $none = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $drafts, 'sourceId' => $source]);
+        self::assertNotContains(PublishWarnings::TEXT, $none->get_data()['warnings']);
+    }
+
+    public function test_a_schedule_s_run_carries_the_warning_and_its_missing_off_unguards_the_template(): void
+    {
+        wp_set_current_user(1);
+        $owner = (int) wp_insert_user([
+            'user_login' => $this->run,
+            'user_pass'  => wp_generate_password(),
+            'role'       => 'administrator',
+        ]);
+        $source = $this->source('wordpress');
+        $templateId = $this->template(true);
+
+        $guarded = $this->scheduledJob($owner, $templateId, $source, null);
+        self::assertNotContains(PublishWarnings::TEXT, $guarded['warnings']);
+
+        $off = $this->scheduledJob($owner, $templateId, $source, false);
+        self::assertContains(PublishWarnings::TEXT, $off['warnings']);
+    }
+
+    public function test_a_dismissal_keeps_the_template_s_revision_so_its_schedule_still_runs(): void
+    {
+        wp_set_current_user(1);
+        $owner = (int) wp_insert_user([
+            'user_login' => $this->run,
+            'user_pass'  => wp_generate_password(),
+            'role'       => 'administrator',
+        ]);
+        $source = $this->source('wordpress');
+        $templateId = $this->template(false);
+        $before = (new TemplateRepository($GLOBALS['wpdb']))->find($templateId);
+
+        // The wizard dismisses it for a loaded template it doesn't save (connectors.md §2.18.5).
+        $dismissed = $this->call('PATCH', '/templates/' . $templateId, [
+            'revision'       => (int) ($before['revision'] ?? 0),
+            'publishWarning' => ['dismissed' => true],
+        ]);
+        self::assertSame(200, $dismissed->get_status(), (string) wp_json_encode($dismissed->get_data()));
+        self::assertSame($before['revision'], $dismissed->get_data()['template']['revision']);
+
+        // A schedule pinned to the revision it had runs, and the run carries no warning.
+        $job = $this->scheduledJob($owner, $templateId, $source, null, (int) $before['revision']);
+        self::assertNotContains(PublishWarnings::TEXT, $job['warnings']);
+    }
+
+    public function test_an_agent_s_dry_run_never_unpublishes_so_it_carries_the_warning(): void
+    {
+        wp_set_current_user(1);
+        $on = $this->call('PATCH', '/settings', ['agent' => ['enabled' => true]]);
+        self::assertSame(AgentAccess::ON, $on->get_data()['data']['agent']['state'] ?? null);
+        $source = $this->source('wordpress');
+        $templateId = $this->template(true);
+
+        $job = Plugin::getInstance()->container()->get(AgentTools::class)
+            ->call('dry_run', ['templateId' => $templateId, 'sourceId' => $source])['job'];
+
+        $warnings = Plugin::getInstance()->container()->get(JobRunner::class)->get((int) $job['id'])['warnings'];
+        self::assertContains(PublishWarnings::TEXT, $warnings);
+    }
+
+    /**
+     * Runs the schedule's launch and gives its job.
+     *
+     * @return array<string, mixed>
+     */
+    private function scheduledJob(int $owner, string $templateId, string $source, ?bool $missing, ?int $revision = null): array
+    {
+        $container = Plugin::getInstance()->container();
+        $schedules = $container->get(ScheduleRepository::class);
+        $template = (new TemplateRepository($GLOBALS['wpdb']))->find($templateId);
+        $schedule = $schedules->create([
+            'name'             => $this->run . '-' . wp_rand(),
+            'templateId'       => $templateId,
+            'templateRevision' => $revision ?? (int) ($template['revision'] ?? 1),
+            'sourceId'         => $source,
+            'sourcePin'        => Scheduler::sourcePin((array) $container->get(SourceRepository::class)->find($source)),
+            'cron'             => '0 6 * * *',
+            'createdBy'        => $owner,
+            'armedBy'          => $owner,
+            'enabled'          => true,
+            'publish'          => true,
+            'missing'          => null === $missing ? 'template' : $missing,
+            'nextRunAt'        => gmdate('Y-m-d\TH:i:s.000\Z', time() - 60),
+        ]);
+        self::assertIsArray($schedule);
+        $container->get(Scheduler::class)->tick();
+        $row = $schedules->find((string) $schedule['id']);
+        self::assertSame('started', $row['lastLaunch']['outcome'] ?? null, (string) wp_json_encode($row['lastLaunch']));
+        $schedules->delete((string) $schedule['id'], (int) $row['version']);
+
+        return $container->get(JobRunner::class)->get((int) $row['lastLaunch']['jobId']);
+    }
+
+    /**
+     * A saved source of the kind, fetched once.
+     */
+    private function source(string $kind): string
+    {
+        $container = Plugin::getInstance()->container();
+        $fields = 'url' === $kind
+            ? ['name' => $this->run . '-url', 'url' => 'https://feeds.example.com/posts.jsonl']
+            : ['name' => $this->run . '-wp', 'kind' => $kind, 'config' => ['site' => 'https://blog.example.com']];
+        $row = $container->get(SourceRepository::class)->create($fields);
+        self::assertIsArray($row);
+        if ('url' === $kind) {
+            // No fetch: stage the feed as a fetch would have.
+            $staged = $container->get(\FluxImporter\Sources\StagedFiles::class);
+            $part = $staged->newPartName();
+            file_put_contents($staged->partPath($part), self::FEED);
+            $id = $staged->stage($staged->partPath($part));
+            $container->get(SourceRepository::class)->update((string) $row['id'], (int) $row['revision'], [
+                'lastFetch' => new LastFetch(gmdate('Y-m-d\TH:i:s.000\Z'), 200, null, null, hash('sha256', self::FEED), strlen(self::FEED), $id),
+            ]);
+        } else {
+            self::assertTrue($container->get(FetchRunner::class)->run((string) $row['id'])->changed);
+        }
+
+        return (string) $row['id'];
+    }
+
+    /**
+     * The preset's kind of template (connectors.md §2.18.5): `post_status` from the source's status; guarded, it has
+     * the wizard's filter, recorded as inserted, and `rules.missing: unpublish`.
+     *
+     * @param array<string, mixed>|null $status
+     */
+    private function template(bool $guarded, ?array $status = null): string
+    {
+        $filter = PublishWarnings::FILTERS['wordpress'];
+        $template = [
+            'version' => 1,
+            'source'  => ['format' => 'jsonl'] + ($guarded ? ['filter' => $filter] : []),
+            'target'  => ['entity' => 'post', 'postType' => 'post'],
+            'key'     => ['from' => 'id'],
+            'fields'  => [
+                'post_title'  => ['type' => 'text', 'from' => 'title'],
+                'post_status' => $status ?? [
+                    'type' => 'text',
+                    'expr' => "protected = true or status = 'future' ? 'draft' : status",
+                ],
+            ],
+        ] + ($guarded ? ['rules' => ['owner' => $this->run, 'missing' => ['action' => 'unpublish']]] : []);
+        $created = $this->call('POST', '/templates', [
+            'name'     => $this->run . '-' . wp_rand(),
+            'template' => $template,
+        ] + ($guarded ? ['publishWarning' => ['insertedFilter' => $filter]] : []));
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+
+        return (string) $created->get_data()['template']['id'];
+    }
+
+    /**
+     * @return array{filterInserted: bool, dismissed: bool}
+     */
+    private function record(string $templateId): array
+    {
+        $row = (new TemplateRepository($GLOBALS['wpdb']))->find($templateId);
+
+        return PublishWarnings::of($templateId, $row['template'] ?? null);
+    }
+
+    /**
+     * Forgets the services the container built, so the next read builds them over the providers registered now.
+     */
+    private static function rebuild(): void
+    {
+        $container = Plugin::getInstance()->container();
+        (new ReflectionProperty(Container::class, 'resolved'))->setValue($container, []);
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function call(string $method, string $route, array $body = []): WP_REST_Response
+    {
+        $request = new WP_REST_Request($method, '/flux-importer/v1' . $route);
+        if ([] !== $body) {
+            $request->set_header('Content-Type', 'application/json');
+            $request->set_body((string) wp_json_encode($body));
+        }
+
+        return rest_ensure_response(rest_do_request($request));
+    }
+}

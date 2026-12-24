@@ -6,8 +6,9 @@ import {
 	TextControl,
 } from '@wordpress/components';
 import { useEffect, useState } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
-import { pick } from './api.js';
+import { __, _n, sprintf } from '@wordpress/i18n';
+import { formatNumber } from '../../ui/format.js';
+import { pick, uploadProviderFile } from './api.js';
 import { credentialsOf } from './display.js';
 import { isOAuth, profileOf } from './oauth.js';
 
@@ -27,8 +28,14 @@ import { isOAuth, profileOf } from './oauth.js';
  * takes (`kinds`) and, for an OAuth credential, its `profile`. The config names the chosen one in
  * `credentials`, as a saved secret's.
  *
+ * A file field (`connectors.md` §2.8, Wave 5 train 5B) uploads the file chosen at once
+ * (`sources/files`), checking its extension against `accept` and its size against the site's
+ * limit (`maxBytes`) first; its value is the upload the server staged,
+ * `{ uploadId, name, bytes, sha256 }`, which the config holds under the field's name.
+ *
  * Values while the form is edited: `{ fields, secrets, cleared }`. `fields` holds each non-secret
- * field as text (text, textarea, number and choice fields) or true and false (a boolean);
+ * field as text (text, textarea, number and choice fields), true and false (a boolean), or an
+ * upload or null (a file field);
  * `secrets` each newly typed secret; `cleared` the saved secrets removed and the read-only values
  * forgotten.
  */
@@ -46,6 +53,56 @@ export const isSecret = ( f ) => SECRET_TYPES.includes( f.type );
  * @return {boolean} Whether it names a saved credential.
  */
 const isCredential = ( f ) => 'credential' === f.type;
+
+/**
+ * @param {Object} f A form field.
+ * @return {boolean} Whether it takes an uploaded file.
+ */
+const isFile = ( f ) => 'file' === f.type;
+
+/**
+ * An upload as a file field's value, or null for anything else.
+ *
+ * @param {*} value A value.
+ * @return {?Object} `{ uploadId, name, bytes, sha256 }`.
+ */
+const uploadOf = ( value ) =>
+	null !== value &&
+	'object' === typeof value &&
+	'string' === typeof value.uploadId &&
+	'string' === typeof value.name &&
+	Number.isInteger( value.bytes ) &&
+	'string' === typeof value.sha256
+		? value
+		: null;
+
+/**
+ * A size in words: bytes, KB or MB.
+ *
+ * @param {number} bytes The size.
+ * @return {string} The words.
+ */
+function sizeOf( bytes ) {
+	if ( bytes >= 1048576 ) {
+		return sprintf(
+			/* translators: %s: a number of megabytes. */
+			__( '%s MB', 'flux-importer' ),
+			formatNumber( Math.round( ( bytes / 1048576 ) * 10 ) / 10 )
+		);
+	}
+	if ( bytes >= 1024 ) {
+		return sprintf(
+			/* translators: %s: a number of kilobytes. */
+			__( '%s KB', 'flux-importer' ),
+			formatNumber( Math.round( ( bytes / 1024 ) * 10 ) / 10 )
+		);
+	}
+	return sprintf(
+		/* translators: %s: a number of bytes. */
+		_n( '%s byte', '%s bytes', bytes, 'flux-importer' ),
+		formatNumber( bytes )
+	);
+}
 
 /**
  * The saved credentials a credential field can name: of a kind it takes and, when it asks for a
@@ -106,6 +163,10 @@ export function initialValues( form, stored ) {
 			fields[ f.name ] = credentialMap( stored )[ f.name ] ?? '';
 			continue;
 		}
+		if ( isFile( f ) ) {
+			fields[ f.name ] = uploadOf( stored?.[ f.name ] );
+			continue;
+		}
 		const value =
 			undefined === stored?.[ f.name ] ? f.default : stored[ f.name ];
 		if ( 'boolean' === f.type ) {
@@ -158,6 +219,22 @@ function configOf( form, values, stored ) {
 		if ( f.readOnly ) {
 			if ( values.cleared.includes( f.name ) ) {
 				delete config[ f.name ];
+			}
+			continue;
+		}
+		if ( isFile( f ) ) {
+			const upload = uploadOf( values.fields[ f.name ] );
+			if (
+				undefined !== initial &&
+				JSON.stringify( upload ) ===
+					JSON.stringify( initial.fields[ f.name ] )
+			) {
+				continue;
+			}
+			if ( null === upload ) {
+				delete config[ f.name ];
+			} else {
+				config[ f.name ] = upload;
 			}
 			continue;
 		}
@@ -327,6 +404,9 @@ export function providerReady( form, values, stored ) {
 				'' !== ( values.secrets[ f.name ] ?? '' )
 			);
 		}
+		if ( isFile( f ) ) {
+			return ! f.required || null !== uploadOf( values.fields[ f.name ] );
+		}
 		const value = values.fields[ f.name ] ?? '';
 		if ( 'boolean' === typeof value ) {
 			return true;
@@ -365,12 +445,15 @@ function hasValue( form, name, values, stored ) {
 		);
 	}
 	const value = values.fields[ name ];
+	if ( isFile( f ) ) {
+		return null !== uploadOf( value );
+	}
 	return 'boolean' === typeof value || '' !== String( value ?? '' ).trim();
 }
 
 /**
  * A field's value as its config holds it: a whole number for a number field or a `number` choice,
- * true or false for a boolean, trimmed text otherwise.
+ * true or false for a boolean, the upload for a file field, trimmed text otherwise.
  *
  * @param {Object}         f     The field.
  * @param {string|boolean} value Its value in the form.
@@ -379,6 +462,9 @@ function hasValue( form, name, values, stored ) {
 function typedValue( f, value ) {
 	if ( 'boolean' === typeof value ) {
 		return value;
+	}
+	if ( isFile( f ) ) {
+		return uploadOf( value );
 	}
 	if ( isNumber( f ) ) {
 		return numberOf( value );
@@ -738,6 +824,148 @@ function ChoiceField( {
 }
 
 /**
+ * What a WordPress export's file field says (`connectors.md` §2.18.4, D42): WXR holds the stored
+ * form of each post, and `rest` mode gives the rendered one.
+ */
+const WXR_NOTE = __(
+	'A WordPress export holds each post as it is stored: block markup, unexpanded shortcodes, and line breaks instead of paragraphs in classic posts. For the content as visitors see it, use REST mode.',
+	'flux-importer'
+);
+
+/**
+ * A file field: the upload it holds, if any, and a file input that uploads the file chosen at
+ * once. A name that ends in none of `accept` (whatever its case) or a file past `maxBytes` is
+ * refused before it is sent; the server's refusal shows under the input, and the value stays as
+ * it was until an upload succeeds.
+ *
+ * @param {Object}   props
+ * @param {Object}   props.field    The file field.
+ * @param {string}   props.kind     The provider's kind.
+ * @param {*}        props.value    Its value.
+ * @param {string}   [props.error]  A server message about the field.
+ * @param {string}   props.label    The field's label.
+ * @param {Function} props.onUpload Called with the new upload.
+ * @return {JSX.Element} The field.
+ */
+function FileField( { field: f, kind, value, error, label, onUpload } ) {
+	const [ status, setStatus ] = useState( { busy: false, problem: null } );
+	const upload = uploadOf( value );
+	const accept = f.accept ?? [];
+	const id = `flux-file-${ kind }-${ f.name }`;
+	const choose = ( file ) => {
+		if ( ! file ) {
+			return;
+		}
+		const lower = file.name.toLowerCase();
+		if ( ! accept.some( ( ext ) => lower.endsWith( ext ) ) ) {
+			setStatus( {
+				busy: false,
+				problem: sprintf(
+					/* translators: %s: the extensions a file field takes, such as .xml. */
+					__(
+						'Choose a file whose name ends in %s.',
+						'flux-importer'
+					),
+					accept.join( __( ' or ', 'flux-importer' ) )
+				),
+			} );
+			return;
+		}
+		if ( Number.isInteger( f.maxBytes ) && file.size > f.maxBytes ) {
+			setStatus( {
+				busy: false,
+				problem: sprintf(
+					/* translators: %s: the site's upload limit, such as 64 MB. */
+					__(
+						'The file is larger than this site’s upload limit of %s.',
+						'flux-importer'
+					),
+					sizeOf( f.maxBytes )
+				),
+			} );
+			return;
+		}
+		setStatus( { busy: true, problem: null } );
+		uploadProviderFile( kind, f.name, file )
+			.then( ( got ) => {
+				setStatus( { busy: false, problem: null } );
+				onUpload( got );
+			} )
+			.catch( ( e ) =>
+				setStatus( {
+					busy: false,
+					problem:
+						e?.message ||
+						__(
+							'The file could not be uploaded.',
+							'flux-importer'
+						),
+				} )
+			);
+	};
+	const problem = status.problem ?? error;
+	const lines = [
+		status.busy ? __( 'Uploading…', 'flux-importer' ) : null,
+		'wordpress' === kind ? WXR_NOTE : null,
+		f.help,
+		Number.isInteger( f.maxBytes )
+			? sprintf(
+					/* translators: %s: the site's upload limit, such as 64 MB. */
+					__( 'Up to %s.', 'flux-importer' ),
+					sizeOf( f.maxBytes )
+			  )
+			: null,
+	].filter( ( line ) => line );
+	return (
+		<div
+			className={
+				problem ? 'flux-imports-field has-error' : 'flux-imports-field'
+			}
+		>
+			<label className="flux-imports-field__label" htmlFor={ id }>
+				{ label }
+			</label>
+			{ upload ? (
+				<p className="flux-imports-field__row">
+					<span>
+						{ sprintf(
+							/* translators: 1: a file's name, 2: its size. */
+							__( '%1$s (%2$s)', 'flux-importer' ),
+							upload.name,
+							sizeOf( upload.bytes )
+						) }
+					</span>
+				</p>
+			) : null }
+			<input
+				id={ id }
+				type="file"
+				accept={ accept.join( ',' ) }
+				disabled={ status.busy }
+				aria-invalid={ problem ? true : undefined }
+				onChange={ ( e ) => {
+					choose( e.target.files?.[ 0 ] );
+					e.target.value = '';
+				} }
+			/>
+			{ problem ? (
+				<p className="description flux-imports-field__help">
+					{ problem }
+				</p>
+			) : null }
+			{ lines.map( ( line ) => (
+				<p
+					key={ line }
+					className="description flux-imports-field__help"
+				>
+					{ line }
+				</p>
+			) ) }
+		</div>
+	);
+}
+
+/**
  * The field a server message is about: the first whose name it quotes (`The FTP "port" must be
  * from 1 to 65535`), so the message shows next to it. Null when it names none.
  *
@@ -777,11 +1005,13 @@ const labelOf = ( f ) =>
  * @param {Object}   [props.stored]      The saved config, for an edit.
  * @param {Object}   [props.errors]      A server message by field name.
  * @param {Object[]} [props.credentials] The saved credentials, for a credential field.
+ * @param {string}   [props.kind]        The provider's kind, which a file field uploads for.
  * @param {Function} props.onChange      Called with the new values.
  * @return {JSX.Element} The fields.
  */
 export function ProviderFields( {
 	form,
+	kind = '',
 	values,
 	stored,
 	errors = {},
@@ -1047,6 +1277,19 @@ export function ProviderFields( {
 		}
 		if ( isSecret( f ) ) {
 			return secretField( f );
+		}
+		if ( isFile( f ) ) {
+			return (
+				<FileField
+					key={ f.name }
+					field={ f }
+					kind={ kind }
+					value={ values.fields[ f.name ] }
+					error={ errors[ f.name ] }
+					label={ labelOf( f ) }
+					onUpload={ ( upload ) => setField( f.name, upload ) }
+				/>
+			);
 		}
 		if ( 'choice' === f.type ) {
 			return (

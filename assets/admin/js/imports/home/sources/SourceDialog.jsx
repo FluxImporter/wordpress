@@ -530,6 +530,7 @@ export function SourceDialog( {
 				{ null !== form && null !== values ? (
 					<ProviderFields
 						form={ form }
+						kind={ kind }
 						values={ values }
 						stored={ stored }
 						errors={ fieldErrors }

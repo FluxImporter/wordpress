@@ -9,6 +9,12 @@ import {
 } from '@wordpress/components';
 import { useEffect, useId, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
+import {
+	guarded,
+	PUBLISH_WARNING,
+	PUBLISH_WARNING_KINDS,
+	publishes,
+} from '../../publishWarning.js';
 import { formatNumber } from '../../ui/format.js';
 import {
 	createSchedule,
@@ -392,6 +398,23 @@ function ScheduleForm( {
 	// What the chosen template asks of `missing` (its `rules.missing`, from the list).
 	const listed = templates.find( ( t ) => t.id === form.templateId );
 	const rule = listed?.missing ?? null;
+	// connectors.md §2.18.5 (D43): the WordPress publish warning, as the server adds it to each run.
+	const chosenSource = sources.find( ( s ) => s.id === form.sourceId );
+	const publishWarned =
+		undefined !== listed &&
+		PUBLISH_WARNING_KINDS.includes( chosenSource?.kind ) &&
+		publishes( {
+			entity: listed.target?.entity,
+			status: listed.postStatus ?? null,
+			publish: form.publish,
+			publishAt: true === listed.publishAt,
+		} ) &&
+		! guarded( {
+			filterInserted: true === listed.publishWarning?.filterInserted,
+			missingAction: rule?.action ?? null,
+			runsMissing: null !== rule && 'off' !== form.missing,
+		} ) &&
+		true !== listed.publishWarning?.dismissed;
 	const templateMax = rule?.maxPercent ?? MISSING_MAX_PERCENT_DEFAULT;
 
 	const reload = async () => {
@@ -779,6 +802,11 @@ function ScheduleForm( {
 					},
 				] }
 			/>
+			{ publishWarned ? (
+				<div className="notice notice-warning inline flux-imports-notice">
+					<p>{ PUBLISH_WARNING }</p>
+				</div>
+			) : null }
 			<TextControl
 				__nextHasNoMarginBottom
 				type="number"

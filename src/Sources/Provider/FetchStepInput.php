@@ -22,6 +22,8 @@ use Closure;
  *   it: Notion reuses the content of unchanged pages from it.
  * - `tokens()`: a token source for each credential that is an OAuth credential (connectors.md §10.5), by the same
  *   secret name `secrets` would use (the URL source: `credential`). Such a credential has no entry in `secrets`.
+ * - `file($field)`: the absolute path of the upload a `file` field names (connectors.md §2.8, §4.2), which can be
+ *   asked for more than once. Providers only read it.
  */
 final class FetchStepInput
 {
@@ -32,6 +34,7 @@ final class FetchStepInput
      * @param Closure(): float           $now
      * @param string|null                $previousPath `previous`'s staged file, when it has one.
      * @param array<string, TokenSource> $tokens       The OAuth credentials' token sources.
+     * @param FileFields|null            $files        The file fields' uploads; the site's by default.
      */
     public function __construct(
         public readonly array $config,
@@ -43,7 +46,8 @@ final class FetchStepInput
         public readonly FetchLimits $limits,
         public readonly Closure $now,
         private readonly ?string $previousPath = null,
-        private readonly array $tokens = []
+        private readonly array $tokens = [],
+        private readonly ?FileFields $files = null
     ) {
     }
 
@@ -67,6 +71,19 @@ final class FetchStepInput
         clearstatcache(true, $this->previousPath);
 
         return is_file($this->previousPath) ? $this->previousPath : null;
+    }
+
+    /**
+     * The absolute path of the upload the `file` field `$field` names in the config, in the plugin's protected uploads
+     * folder, read-only. It is checked each time it is asked for, never before: a provider that doesn't need the field
+     * (the `wordpress` source in `rest` mode) never asks.
+     *
+     * @throws ProviderError BAD_CONFIG ("Upload the file again") for a field with no upload, or an upload that is gone
+     *                       or doesn't match its record.
+     */
+    public function file(string $field): string
+    {
+        return ($this->files ?? FileFields::forSite())->resolve($this->config[$field] ?? null);
     }
 
     public function now(): float

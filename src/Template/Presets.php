@@ -52,10 +52,14 @@ final class Presets
     /** What a preset's template leaves to the site and the wizard. */
     private const NOT_IN_TEMPLATE = ['collection', 'locale', 'target', 'bylines', 'translationOf', 'publishAt'];
 
-    /** The WordPress core fields a role may name; anything else is a `meta:<key>`. */
-    private const WORDPRESS_FIELDS = ['post_title', 'post_content', 'post_excerpt', 'post_thumbnail'];
+    /**
+     * The WordPress core fields a role may name; anything else is a `meta:<key>`. `post_status` is the `wordpress`
+     * preset's status role (connectors.md §2.18.5, D43), which overrides the job option `publish` for each record.
+     */
+    private const WORDPRESS_FIELDS = ['post_title', 'post_content', 'post_excerpt', 'post_thumbnail', 'post_status'];
 
-    private const TARGET_RULE = 'Map to post_title, post_content, post_excerpt, post_thumbnail or a meta:<key>';
+    private const TARGET_RULE = 'Map to post_title, post_content, post_excerpt, post_thumbnail, post_status or a '
+        . 'meta:<key>';
 
     /**
      * The valid presets the filter adds, by id, in the order added.
