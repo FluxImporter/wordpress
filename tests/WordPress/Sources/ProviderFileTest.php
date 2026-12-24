@@ -46,6 +46,9 @@ final class ProviderFileTest extends TestCase
     {
         parent::setUp();
         require_once ABSPATH . 'wp-admin/includes/file.php';
+        // The site's REST routes, and the provider registry behind them, are built once per process, on first use.
+        // Build them before this class's kind is registered, so they never have it, whichever test runs first.
+        rest_get_server();
         add_filter(ProviderRegistry::FILTER, static fn (array $providers): array => array_merge($providers, [
             new class implements SourceProviderInterface, DescribesForm {
                 public function kind(): string
@@ -227,8 +230,8 @@ final class ProviderFileTest extends TestCase
         $without = rest_do_request($request(false));
         self::assertSame([403, 'rest_cookie_invalid_nonce'], [$without->get_status(), $without->get_data()['code'] ?? null]);
 
-        // With the nonce the handler runs (the site's own endpoint, built before this test's kind was added, answers
-        // that it has no such kind) ...
+        // With the nonce the handler runs (the site's own endpoint, built in setUp() before this test's kind was added,
+        // answers that it has no such kind) ...
         $with = rest_do_request($request(true));
         self::assertSame([400, 'BAD_CONFIG'], [$with->get_status(), $with->get_data()['code'] ?? null]);
         self::assertStringContainsString('No source provider', $with->get_data()['message'] ?? '');
