@@ -994,6 +994,28 @@ describe( 'JobsTab after review', () => {
 		await act( async () => {} );
 	} );
 
+	it( 'shows a job’s first two warnings and counts the rest', async () => {
+		answer( {
+			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
+		} );
+		render(
+			<JobsTab
+				list={ ready( [
+					job( {
+						id: 7,
+						warnings: [ 'First', 'Second', 'Third', 'Fourth' ],
+					} ),
+				] ) }
+			/>
+		);
+
+		expect( screen.getByText( 'First' ) ).toBeInTheDocument();
+		expect( screen.getByText( 'Second' ) ).toBeInTheDocument();
+		expect( screen.queryByText( 'Third' ) ).toBeNull();
+		expect( screen.getByText( 'And 2 more warnings' ) ).toBeInTheDocument();
+		await act( async () => {} );
+	} );
+
 	it( 'reads the list again for a running import only, and not for one waiting to start', async () => {
 		jest.useFakeTimers();
 		answer( {

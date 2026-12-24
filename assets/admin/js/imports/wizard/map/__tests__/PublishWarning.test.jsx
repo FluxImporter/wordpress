@@ -407,5 +407,12 @@ describe( 'The publish warning for a store source (connectors.md D50)', () => {
 			publishGuard: { inserted: "status = 'ACTIVE'", dismissed: false },
 		} );
 		expect( publishWarningShown( out.state ) ).toBe( true );
+		// No note about the other resource's guard, and the offer stays.
+		expect( screen.queryByText( /Your filter was kept/ ) ).toBeNull();
+		expect(
+			screen.getByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		).toBeInTheDocument();
 	} );
 } );

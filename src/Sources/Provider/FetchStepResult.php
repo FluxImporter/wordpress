@@ -16,7 +16,9 @@ namespace FluxImporter\Sources\Provider;
  * admin, such as an answered API version that differs or a list cut short, each a plain sentence with quoted text
  * through `quoteSafely`. A step of any kind may give them, `more` included: `FetchRunner` gathers every step's, keeps
  * at most 20 of them, each cut to 500 characters, on the fetch's `LastFetch::$warnings` (never in its `state`), and
- * every job that reads that fetch's file carries them. They never change whether the fetch is unchanged.
+ * every job that reads that fetch's file carries them. They never change whether the fetch is unchanged. Give each
+ * warning once, in the step it arises (or all on the final step): the steps' lists are joined, not merged, so a step
+ * that repeats the warnings so far doubles them.
  */
 final class FetchStepResult
 {

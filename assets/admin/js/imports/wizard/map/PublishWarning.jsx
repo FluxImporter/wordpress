@@ -4,6 +4,7 @@ import { __, sprintf } from '@wordpress/i18n';
 import { dismissPublishWarning } from '../api.js';
 import { useWizard } from '../context.js';
 import {
+	filterInserted,
 	fromWordPress,
 	publishGuarded,
 	publishWarningShown,
@@ -36,9 +37,9 @@ export function PublishWarning() {
 	}
 	const { filter: guard, warning, note } = sourceGuardOf( state );
 	const guarded = publishGuarded( state );
+	// Only this source's own guard counts: one inserted for another resource is no guard.
 	const inserted =
-		null !== state.publishGuard.inserted &&
-		state.template.source?.filter === state.publishGuard.inserted &&
+		filterInserted( state ) &&
 		'unpublish' === state.template.rules?.missing?.action;
 	const shown = publishWarningShown( state );
 	// A filter that was already there, kept and combined with the guard.

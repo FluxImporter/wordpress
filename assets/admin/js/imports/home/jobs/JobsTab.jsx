@@ -32,6 +32,9 @@ import {
 /** How often the list is read again while an import someone else runs is running. */
 const POLL_MS = 5000;
 
+/** The most warnings a row lists; a line counts the rest (a fetch can give 20). */
+const ROW_WARNINGS = 2;
+
 /**
  * Moves focus to the import's row (its name), or to the table when the row is gone.
  *
@@ -394,16 +397,32 @@ function JobsTable( {
 									</span>
 								) : null }
 								{ /* What the job was created with: a fetch's warnings (connectors.md D49), the publish warning (§2.18.5). */ }
-								{ ( job.warnings ?? [] ).map(
-									( warning, i ) => (
+								{ ( job.warnings ?? [] )
+									.slice( 0, ROW_WARNINGS )
+									.map( ( warning, i ) => (
 										<span
 											key={ i }
 											className="description flux-imports-note is-warning"
 										>
 											{ warning }
 										</span>
-									)
-								) }
+									) ) }
+								{ ( job.warnings ?? [] ).length >
+								ROW_WARNINGS ? (
+									<span className="description flux-imports-note">
+										{ sprintf(
+											/* translators: %d: how many more warnings the import has. */
+											_n(
+												'And %d more warning',
+												'And %d more warnings',
+												job.warnings.length -
+													ROW_WARNINGS,
+												'flux-importer'
+											),
+											job.warnings.length - ROW_WARNINGS
+										) }
+									</span>
+								) : null }
 								{ ! stored &&
 								! rollback &&
 								! job.error?.message ? (

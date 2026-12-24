@@ -906,12 +906,13 @@ export const publishesPosts = ( state ) =>
 	} );
 
 /**
- * Whether the draft carries the filter the wizard inserted, unedited.
+ * Whether the filter the wizard inserted is still the template's, unedited, and carries this
+ * source's guard (`carries()`): a filter inserted for another resource doesn't count.
  *
  * @param {Object} state The wizard's state.
- * @return {boolean} Whether it does.
+ * @return {boolean} Whether it is.
  */
-const filterInserted = ( state ) =>
+export const filterInserted = ( state ) =>
 	null !== state.publishGuard.inserted &&
 	state.template.source?.filter === state.publishGuard.inserted &&
 	carries( state.publishGuard.inserted, guardFilterOf( state ) ?? '' );
