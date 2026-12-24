@@ -101,6 +101,52 @@ final class TriggerTest extends TestCase
     }
 
     /**
+     * Wave 5 Task 24: an add-on marks a source's schedules due (`connectors.md` §11.3 step 9), on the trigger's due
+     * path, and the tick runs it once. A second mark within 60 s is deferred to a tick at that moment, not refused.
+     */
+    public function test_mark_due_soon_then_tick_starts_one_job(): void
+    {
+        $this->feed = LocalHttpServer::start(
+            "sku,name\n{$this->run}-1,Lamp\n",
+            ['Content-Type' => 'text/csv'],
+        );
+        $id = $this->schedule();
+        $source = (string) self::schedules()->find($id)['sourceId'];
+        wp_clear_scheduled_hook(Scheduler::HOOK, ['now']);
+
+        self::assertSame(1, self::scheduler()->markDueSoon($source));
+
+        $row = self::schedules()->find($id);
+        self::assertSame(TriggerEndpoint::BY, $row['due']['by'] ?? null, (string) wp_json_encode($row));
+        self::assertNotFalse(wp_next_scheduled(Scheduler::HOOK, ['now']), 'a tick at once');
+
+        self::scheduler()->tick();
+
+        $row = self::schedules()->find($id);
+        self::assertSame('started', $row['lastLaunch']['outcome'] ?? null, (string) wp_json_encode($row));
+        self::assertNull($row['due']);
+        self::assertSame(1, $this->postCount());
+        self::assertCount(1, $this->jobsOf((string) $row['templateId']), 'exactly one job');
+
+        self::assertSame(1, self::scheduler()->markDueSoon($source), 'deferred, not refused');
+        $due = self::schedules()->find($id)['due'] ?? null;
+        self::assertIsString($due['notBefore'] ?? null);
+        $at = (int) strtotime((string) $due['notBefore']);
+        self::assertSame($at, wp_next_scheduled(Scheduler::HOOK, ['soon', $at]), 'a tick at that moment');
+        wp_clear_scheduled_hook(Scheduler::HOOK, ['soon', $at]);
+
+        // Run now doesn't wait for a pending deferral: its mark has no notBefore, so the next tick runs it.
+        wp_set_current_user($this->owner());
+        $run = $this->call('POST', '/schedules/' . $id . '/run');
+        wp_set_current_user(0);
+        self::assertSame(200, $run->get_status(), (string) wp_json_encode($run->get_data()));
+        self::assertArrayNotHasKey('notBefore', (array) (self::schedules()->find($id)['due'] ?? null));
+        self::scheduler()->tick();
+        self::assertNull(self::schedules()->find($id)['due'], 'the tick ran it at once');
+        self::assertSame('unchanged', self::schedules()->find($id)['lastLaunch']['outcome'] ?? null);
+    }
+
+    /**
      * WordPress.org review, round 2: a webhook never starts a user import, through WordPress's own routing either.
      */
     public function test_a_user_schedule_is_never_triggered(): void

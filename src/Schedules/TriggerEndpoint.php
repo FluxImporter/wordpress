@@ -161,18 +161,11 @@ final class TriggerEndpoint extends BaseEndpoint
                 );
             }
             $at = Scheduler::iso($now);
-            $due = is_array($row['due']) ? $row['due'] : [];
-            $mark = ['at' => is_string($due['at'] ?? null) ? $due['at'] : $at];
-            if (true === ($due['force'] ?? null)) {
-                $mark['force'] = true;
-            }
-            // Only a mark this webhook made says so: one Run now or the clock set first stays theirs.
-            if ([] === $due || self::BY === ($due['by'] ?? null)) {
-                $mark['by'] = self::BY;
-            }
+            // The due path `Scheduler::markDueSoon()` shares (Wave 5 Task 24).
+            $mark = Scheduler::webhookMark(is_array($row['due']) ? $row['due'] : null, $at);
             $written = $this->schedules->write($id, (int) $row['version'], ['due' => $mark, 'lastTriggerAt' => $at]);
             if (null !== $written) {
-                self::tickNow();
+                Scheduler::tickNow();
                 return new WP_REST_Response(['due' => $mark['at']], 202);
             }
             $row = $this->schedules->find($id);
@@ -190,18 +183,6 @@ final class TriggerEndpoint extends BaseEndpoint
         $plain = null === $template ? null : json_decode(JsonValue::encode($template), true);
 
         return 'user' === ($plain['target']['entity'] ?? null);
-    }
-
-    /**
-     * As Run now: a tick at once. WP-Cron is woken too, so a site without visitors runs it; a site on real cron
-     * (`DISABLE_WP_CRON`) runs it at its next cron call.
-     */
-    private static function tickNow(): void
-    {
-        wp_schedule_single_event(time(), Scheduler::HOOK, ['now']);
-        if (! defined('DISABLE_WP_CRON') || ! DISABLE_WP_CRON) {
-            spawn_cron();
-        }
     }
 
     /**
