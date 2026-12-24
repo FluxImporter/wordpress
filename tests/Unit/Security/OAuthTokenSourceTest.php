@@ -134,6 +134,36 @@ final class OAuthTokenSourceTest extends TestCase
         self::assertSame(1, $this->h->protocol->calls['refresh']);
     }
 
+    public function test_a_sign_in_marked_for_reconnect_under_the_lock_gives_no_token_even_a_fresh_looking_one(): void
+    {
+        // Between the first read and the lock, another request marks the sign-in for reconnect, with a token that
+        // looks fresh (step 2: Reconnect comes before another holder's token).
+        $identity = (string) $this->h->tokens->identity('api');
+        $this->h->db->before = function (string $sql) use ($identity): void {
+            if (! str_contains($sql, 'flux_importer_oauth_lock_')) {
+                return;
+            }
+            $this->h->db->before = null;
+            $this->h->tokens->write('api', [
+                'accessToken'    => 'other-access',
+                'refreshToken'   => 'old-refresh',
+                'expiresAt'      => (int) $this->h->clock->now + 3600,
+                'needsReconnect' => true,
+            ], $identity, $this->h->clock->now + 80);
+        };
+
+        try {
+            $this->h->source('api')->get();
+            self::fail('A sign-in marked for reconnect gave a token');
+        } catch (ProviderError $e) {
+            self::assertSame('AUTH_FAILED', $e->errorCode);
+            self::assertStringContainsString('Reconnect api', $e->getMessage());
+        }
+        self::assertNull($this->h->db->before, 'the mark landed between the reads');
+        self::assertSame(0, $this->h->protocol->calls['refresh']);
+        self::assertNotNull($this->h->tokens->tryLock('api'), 'the lock was released');
+    }
+
     public function test_get_asks_the_gate_first(): void
     {
         $this->h->protocol->gate = static function (): void {
@@ -199,6 +229,36 @@ final class OAuthTokenSourceTest extends TestCase
         // With 40 s left it starts.
         $this->h->protocol->onRefresh = static fn (): array => ['accessToken' => 'new-access', 'refreshToken' => 'new-refresh'];
         self::assertSame('new-access', $this->h->source('api', $this->h->clock->now + 40.0)->get());
+    }
+
+    public function test_near_the_deadline_get_answers_a_stored_token_that_has_not_expired_yet(): void
+    {
+        // 30 s left on the token: inside the 60 s skew, so it would be refreshed, but not expired.
+        $this->h->connect('api', ['accessToken' => 'old-access', 'refreshToken' => 'old-refresh', 'expiresAt' => (int) $this->h->clock->now + 30]);
+        $source = $this->h->source('api', $this->h->clock->now + 39.0);
+
+        self::assertSame('old-access', $source->get(), 'it may outlast the fetch');
+        self::assertSame(0, $this->h->protocol->calls['refresh']);
+
+        // invalidate() never takes it: the provider refused that token.
+        try {
+            $source->invalidate();
+            self::fail('invalidate() answered the refused token');
+        } catch (ProviderError $e) {
+            self::assertSame('CONNECT_FAILED', $e->errorCode);
+        }
+        self::assertSame(0, $this->h->protocol->calls['refresh']);
+
+        // Once it has expired, get() fails as before.
+        $this->h->clock->advance(31.0);
+        try {
+            $this->h->source('api', $this->h->clock->now + 39.0)->get();
+            self::fail('An expired token was answered');
+        } catch (ProviderError $e) {
+            self::assertSame('CONNECT_FAILED', $e->errorCode);
+        }
+        self::assertSame(0, $this->h->protocol->calls['refresh']);
+        self::assertSame('old-refresh', $this->h->tokens->read('api')['refreshToken'] ?? null);
     }
 
     public function test_a_refresh_answered_after_the_fetchs_deadline_still_writes_the_rotated_token(): void
@@ -272,7 +332,7 @@ final class OAuthTokenSourceTest extends TestCase
         };
         $start = new OAuthStart($this->h->credentials, $this->h->tokens, new OAuthStates($this->h->db, $this->h->clock->reader()), $this->h->clock->reader());
 
-        $start->disconnect('sheets');
+        self::assertSame('failed', $start->disconnect('sheets'));
 
         self::assertSame('test-google-refresh-not-real', $this->h->protocol->revoked[0]['token'] ?? null);
         self::assertNull($this->h->tokens->read('sheets'));
@@ -346,6 +406,12 @@ final class OAuthTokenSourceTest extends TestCase
             $h->protocol->onRefresh = $respond;
             $h->protocol->onClientCredentials = $respond;
             $h->protocol->onExchange = $respond;
+            $h->protocol->onRevoke = static function () use ($answer): void {
+                if (true === ($answer['revokeFailed'] ?? false)) {
+                    // The protocol's masked error for no answer, a timeout or any other status.
+                    throw new ProviderError('CONNECT_FAILED', 'oauth2.googleapis.com didn\'t revoke the sign-in');
+                }
+            };
             if (isset($expected['tokens']['scope']) && ! isset($answer['scope']) && ! isset($credential['scope'])) {
                 // The answer names no scope: the profile's fixed one was requested and is stored.
                 $h->protocol->fixedScopes[(string) $credential['profile']] = $expected['tokens']['scope'];
@@ -369,6 +435,11 @@ final class OAuthTokenSourceTest extends TestCase
                 return;
             }
             self::assertNull($error, null === $error ? '' : $error->getMessage());
+            if ('revoke' === $exchange['grant']) {
+                // Disconnect reports the revoke as delete does (connectors.md §10.5).
+                self::assertArrayHasKey('revoke', $expected, 'a revoke case says what the core reports');
+                self::assertSame($expected['revoke'], $result['revoke'] ?? null);
+            }
             $tokens = $h->tokens->read($name);
             if (null === $expected['tokens']) {
                 self::assertNull($tokens);
@@ -406,14 +477,14 @@ final class OAuthTokenSourceTest extends TestCase
             }
             if ('revoke' === $grant) {
                 $start = new \FluxImporter\Security\OAuthStart($h->credentials, $h->tokens, new \FluxImporter\Security\OAuthStates($h->db, $h->clock->reader()), $h->clock->reader());
-                $start->disconnect($name);
+                $revoke = $start->disconnect($name);
                 $stored = $exchange['stored'];
                 self::assertSame(
                     $stored['refreshToken'] ?? $stored['accessToken'],
                     $h->protocol->revoked[0]['token'] ?? null,
                     'the refresh token, or else the access token, is revoked',
                 );
-                return [null, null];
+                return [['revoke' => $revoke], null];
             }
             $h->source($name)->get();
             return [null, null];

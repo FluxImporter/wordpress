@@ -20,13 +20,17 @@ use FluxImporter\Sources\Provider\TokenSource;
  *
  * 1. it takes the credential's lock without waiting: a request that finds it held yields (`ProviderError::waiting`,
  *    2 s later), so a fetch step isn't spent sleeping, and a picker route answers 503;
- * 2. it reads the token state again, and uses a token another holder wrote meanwhile;
+ * 2. it reads the token state again: a sign-in marked `needsReconnect` stops with Reconnect, even with a token that
+ *    looks fresh; otherwise it uses a token another holder wrote meanwhile;
  * 3. it calls the protocol's `refresh` (a sign-in) or `clientCredentials`, never retried once sent;
  * 4. it writes the new state, built from the answer by the carry-over rules (`fromAnswer()`), retrying until it lands
  *    or the deadline 10 s before the lock expires;
  * 5. it releases the lock.
  *
- * `invalid_grant` sets `needsReconnect`, and every source using the credential then fails with `AUTH_FAILED`.
+ * `invalid_grant` sets `needsReconnect`, and every source using the credential then fails with `AUTH_FAILED`. So does
+ * a sign-in with no refresh token that expires or gets a `401`, which keeps its tokens so a later delete or Disconnect
+ * can still revoke them. With too little of the fetch left to refresh, `get()` answers the stored token if it hasn't
+ * expired yet; `invalidate()` never does.
  */
 final class OAuthTokenSource implements TokenSource
 {
@@ -174,6 +178,13 @@ final class OAuthTokenSource implements TokenSource
             $this->last = $fresh;
             return $fresh;
         }
+        // Too late in the fetch to refresh, but not yet expired (the 60 s skew aside): it may still outlast the fetch
+        // (connectors.md §10.4). `invalidate()` never takes this path: the provider refused that token.
+        $unexpired = $force ? null : $this->unexpired($state);
+        if (null !== $unexpired && $this->tooLate()) {
+            $this->last = $unexpired;
+            return $unexpired;
+        }
 
         $held = $this->store->tryLock($this->name);
         if (null === $held) {
@@ -255,13 +266,22 @@ final class OAuthTokenSource implements TokenSource
      */
     private function checkTimeLeft(): void
     {
-        $needed = self::TOKEN_REQUEST_SECONDS + OAuthTokenStore::WRITE_MARGIN_SECONDS;
-        if (null !== $this->deadline && $this->clock() + $needed > $this->deadline) {
+        if ($this->tooLate()) {
             throw new ProviderError('CONNECT_FAILED', sprintf(
                 'Too little of the fetch\'s time was left to refresh the sign-in for %s; fetch again',
                 $this->name,
             ));
         }
+    }
+
+    /**
+     * Whether the fetch's deadline leaves less than a token request and the write margin.
+     */
+    private function tooLate(): bool
+    {
+        $needed = self::TOKEN_REQUEST_SECONDS + OAuthTokenStore::WRITE_MARGIN_SECONDS;
+
+        return null !== $this->deadline && $this->clock() + $needed > $this->deadline;
     }
 
     /**
@@ -352,6 +372,18 @@ final class OAuthTokenSource implements TokenSource
         }
 
         return (string) $state['accessToken'];
+    }
+
+    /**
+     * The stored access token while it has an expiry that hasn't passed yet; null otherwise.
+     *
+     * @param array<string, mixed>|null $state
+     */
+    private function unexpired(?array $state): ?string
+    {
+        $expires = $state['expiresAt'] ?? null;
+
+        return null !== $state && is_int($expires) && $expires > $this->clock() ? (string) $state['accessToken'] : null;
     }
 
     /**
