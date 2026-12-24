@@ -164,13 +164,26 @@ final class AgentToolsTest extends TestCase
         $template = self::postsTemplate();
         $template['fields']['post_title'] = ['type' => 'text', 'from' => 'name', 'expr' => '$nope('];
         $templateId = $this->saveTemplate('Agent invalid ' . wp_rand(), $template);
-        $staged = trailingslashit((string) wp_upload_dir()['basedir']) . 'flux-importer/staged';
-        $before = is_dir($staged) ? count((array) scandir($staged)) : 0;
+        // Unique to this request: other work may stage files while it runs.
+        $marker = 'refused-' . bin2hex(random_bytes(8));
+        $before = self::storedFiles();
 
-        $refused = $this->refused(null, null, 'dry_run', ['templateId' => $templateId, 'text' => "sku,name\nA,B\n"]);
+        $refused = $this->refused(null, null, 'dry_run', ['templateId' => $templateId, 'text' => "sku,name\nA,{$marker}\n"]);
 
         self::assertContains($refused->errorCode, ['invalid_template', 'template_not_runnable']);
-        self::assertSame($before, is_dir($staged) ? count((array) scandir($staged)) : 0, 'the text was deleted');
+        $kept = array_filter(
+            array_diff(self::storedFiles(), $before),
+            static fn (string $path): bool => is_file($path) && str_contains((string) file_get_contents($path), $marker),
+        );
+        self::assertSame([], array_values($kept), 'the text was deleted');
+    }
+
+    /** @return list<string> The staged and part files there are now. */
+    private static function storedFiles(): array
+    {
+        $base = trailingslashit((string) wp_upload_dir()['basedir']) . 'flux-importer/';
+
+        return array_merge((array) glob($base . 'staged/*'), (array) glob($base . 'parts/*'));
     }
 
     public function test_the_admins_rules_apply_to_an_agents_dry_run(): void

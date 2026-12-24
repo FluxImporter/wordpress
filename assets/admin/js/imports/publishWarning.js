@@ -173,14 +173,6 @@ export const guarded = ( { filterInserted, missingAction, runsMissing } ) =>
 	true === filterInserted && 'unpublish' === missingAction && runsMissing;
 
 /**
- * The filter the wizard inserts: the guard, combined with a filter already there so that one
- * isn't lost.
- *
- * @param {?string} old   The template's filter.
- * @param {string}  guard The kind's guard filter.
- * @return {string} The filter.
- */
-/**
  * The filter the admin kept before a guard the wizard inserted for another kind or resource:
  * `x` of `(x) and <guard>`, `''` of the guard alone; the filter itself when it carries no known
  * guard. So a new insertion replaces that guard instead of combining with it.
@@ -206,6 +198,14 @@ export function withoutGuard( filter ) {
 	return filter;
 }
 
+/**
+ * The filter the wizard inserts: the guard, combined with a filter already there so that one
+ * isn't lost.
+ *
+ * @param {?string} old   The template's filter.
+ * @param {string}  guard The kind's guard filter.
+ * @return {string} The filter.
+ */
 export function guardedFilter( old, guard ) {
 	const kept = 'string' === typeof old ? old.trim() : '';
 	if ( '' === kept || kept === guard ) {

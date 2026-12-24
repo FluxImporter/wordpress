@@ -93,31 +93,43 @@ final class JobRunnerMemoryTest extends TestCase
         $entries = XlsxBuilder::entries($rows);
         $entries[3]['method'] = 0;
         $path = $this->tempFile(XlsxBuilder::zip($entries), 'flux-mem-');
+        // A one-record workbook of the same shape, converted first in the measured process (`measureCreate()`).
+        $small = XlsxBuilder::entries('<row r="1">' . XlsxBuilder::text('A1', 'sku') . '</row>'
+            . '<row r="2">' . XlsxBuilder::text('A2', $prefix . '-warm') . '</row>');
+        $small[3]['method'] = 0;
+        $warmUp = $this->tempFile(XlsxBuilder::zip($small), 'flux-mem-');
 
-        $created = self::measureCreate($templateId, $path);
+        $created = self::measureCreate($templateId, $path, $warmUp);
         $measured = self::measure($templateId, $path, $created['id']);
         self::assertSame(['completed', $i], [$measured['status'], $measured['read']], (string) wp_json_encode($measured));
         self::assertGreaterThan(0.85 * $limit, filesize($path));
         self::assertLessThanOrEqual($limit, filesize($path));
+        self::assertGreaterThan(filesize($path), $created['peak'], 'the peak is the conversion\'s, not the warm-up\'s');
         self::assertLessThan($limit + self::CONVERSION_OVERHEAD, $created['peak'], 'the conversion holds the archive once');
         self::assertLessThan(self::BOUND, $measured['peak'], sprintf('peak %d bytes over %d', $measured['peak'], filesize($path)));
     }
 
     /**
      * A dry run of the template over the file, created in a fresh process: its id, and how far its creation raised
-     * the peak above the loaded WordPress's.
+     * the peak above what was in use before it.
+     *
+     * The process converts `$warmUp` first, so the baseline holds what any conversion loads once: the compiled classes
+     * and the engine's tables for them. Without opcache, one of those tables doubles (about 2.5 MiB) at a point that
+     * a few more strings anywhere in the plugin move from after the archive is freed to while it is held.
      *
      * @return array{id: int, peak: int}
      */
-    private static function measureCreate(string $templateId, string $path): array
+    private static function measureCreate(string $templateId, string $path, string $warmUp): array
     {
         $out = self::child(sprintf(
-            '$before = memory_get_peak_usage();'
-            . ' $runner = \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class);'
-            . ' $id = $runner->create(%s, new \FluxImporter\Jobs\JobSource("file", %s), ["dryRun" => true]);'
+            '$runner = \FluxImporter\Plugin::getInstance()->container()->get(\FluxImporter\Jobs\JobRunner::class);'
+            . ' $runner->create(%1$s, new \FluxImporter\Jobs\JobSource("file", %3$s), ["dryRun" => true]);'
+            . ' $before = memory_get_usage();'
+            . ' $id = $runner->create(%1$s, new \FluxImporter\Jobs\JobSource("file", %2$s), ["dryRun" => true]);'
             . ' echo json_encode(["id" => $id, "peak" => memory_get_peak_usage() - $before]);',
             var_export($templateId, true),
             var_export($path, true),
+            var_export($warmUp, true),
         ));
         $measured = json_decode($out, true);
         self::assertIsArray($measured, $out);
