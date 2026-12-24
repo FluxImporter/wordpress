@@ -35,15 +35,6 @@ final class PresetsTest extends TestCase
     /** The presets over the CMS connectors, by the sample name prefix that picks each. */
     private const CMS_PRESETS = ['contentful', 'sanity', 'strapi', 'ghost'];
 
-    /**
-     * Values the expression engine (fluximporter/jsonata-php 0.2.2) reads as nothing where jsonata-js reads a value,
-     * by feed: [record, role]. A list of indexes such as `[[0..9]]` selects nothing from a single value that isn't in
-     * a list. The Merchant `gallery` role has no `wordpress` target, so this shows only when an admin maps it by
-     * hand: then a product with one additional image gets no gallery. Remove an entry once the engine is fixed; the
-     * test fails while an entry is stale.
-     */
-    private const ENGINE_GAPS = ['merchant-atom' => [[0, 'gallery']]];
-
     protected function setUp(): void
     {
         $GLOBALS['wp_test_calls'] = [];
@@ -517,10 +508,6 @@ final class PresetsTest extends TestCase
         self::assertNotNull($variant);
         self::assertSame($expected['variant'], $variant['id']);
         $actual = self::replay($file, $expected['preset']);
-        foreach (self::ENGINE_GAPS[$name] ?? [] as [$record, $role]) {
-            self::assertSame(['output' => null], $actual[$record]['fields'][$role], 'stale ENGINE_GAPS entry');
-            $actual[$record]['fields'][$role] = $expected['records'][$record]['fields'][$role];
-        }
         self::assertSame($expected['records'], $actual);
     }
 
