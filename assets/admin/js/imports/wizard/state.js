@@ -6,6 +6,7 @@ import {
 	guardedFilter,
 	guardOf,
 	publishes,
+	withoutGuard,
 } from '../publishWarning.js';
 import {
 	CORE,
@@ -1353,13 +1354,19 @@ function apply( state, action ) {
 		}
 		case 'publishGuardInserted': {
 			// The filter and the unpublish rule (`connectors.md` §2.18.5), recorded as inserted. A
-			// filter already there is kept, combined with the guard.
+			// filter already there is kept, combined with the guard; a guard inserted for another
+			// resource, still unedited, is replaced (combined, it could match nothing).
 			const guard = guardFilterOf( state );
 			if ( null === guard ) {
 				return state;
 			}
+			const current = state.template.source?.filter;
+			const stale =
+				null !== state.publishGuard.inserted &&
+				current === state.publishGuard.inserted &&
+				! carries( current, guard );
 			const filter = guardedFilter(
-				state.template.source?.filter,
+				stale ? withoutGuard( current ) : current,
 				guard
 			);
 			const rules = state.template.rules ?? {};

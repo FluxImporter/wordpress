@@ -556,6 +556,10 @@
 	color: var(--fx-warning);
 }
 
+.flux-imports-more-warnings summary {
+	cursor: pointer;
+}
+
 .flux-imports-note.is-error {
 	color: var(--fx-danger);
 }

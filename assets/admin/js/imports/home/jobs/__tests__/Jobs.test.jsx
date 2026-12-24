@@ -994,7 +994,7 @@ describe( 'JobsTab after review', () => {
 		await act( async () => {} );
 	} );
 
-	it( 'shows a job’s first two warnings and counts the rest', async () => {
+	it( 'shows a job’s first two warnings, and the rest behind their count', async () => {
 		answer( {
 			'GET jobs?dryRun=1': { items: [], hasMore: false, total: 0 },
 		} );
@@ -1009,10 +1009,13 @@ describe( 'JobsTab after review', () => {
 			/>
 		);
 
-		expect( screen.getByText( 'First' ) ).toBeInTheDocument();
-		expect( screen.getByText( 'Second' ) ).toBeInTheDocument();
-		expect( screen.queryByText( 'Third' ) ).toBeNull();
-		expect( screen.getByText( 'And 2 more warnings' ) ).toBeInTheDocument();
+		expect( screen.getByText( 'First' ) ).toBeVisible();
+		expect( screen.getByText( 'Second' ) ).toBeVisible();
+		// The rest, the runtime warnings added last among them, open from the count.
+		expect( screen.getByText( 'Fourth' ) ).not.toBeVisible();
+		fireEvent.click( screen.getByText( 'And 2 more warnings' ) );
+		expect( screen.getByText( 'Third' ) ).toBeVisible();
+		expect( screen.getByText( 'Fourth' ) ).toBeVisible();
 		await act( async () => {} );
 	} );
 

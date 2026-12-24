@@ -180,6 +180,32 @@ export const guarded = ( { filterInserted, missingAction, runsMissing } ) =>
  * @param {string}  guard The kind's guard filter.
  * @return {string} The filter.
  */
+/**
+ * The filter the admin kept before a guard the wizard inserted for another kind or resource:
+ * `x` of `(x) and <guard>`, `''` of the guard alone; the filter itself when it carries no known
+ * guard. So a new insertion replaces that guard instead of combining with it.
+ *
+ * @param {?string} filter The recorded insertion, still the template's filter.
+ * @return {?string} The filter without its guard.
+ */
+export function withoutGuard( filter ) {
+	if ( 'string' !== typeof filter ) {
+		return filter;
+	}
+	for ( const byResource of Object.values( PUBLISH_GUARDS ) ) {
+		for ( const { filter: guard } of Object.values( byResource ) ) {
+			if ( filter === guard ) {
+				return '';
+			}
+			const suffix = `) and ${ guard }`;
+			if ( filter.startsWith( '(' ) && filter.endsWith( suffix ) ) {
+				return filter.slice( 1, -suffix.length );
+			}
+		}
+	}
+	return filter;
+}
+
 export function guardedFilter( old, guard ) {
 	const kept = 'string' === typeof old ? old.trim() : '';
 	if ( '' === kept || kept === guard ) {

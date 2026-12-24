@@ -415,4 +415,43 @@ describe( 'The publish warning for a store source (connectors.md D50)', () => {
 			} )
 		).toBeInTheDocument();
 	} );
+
+	it( 'replaces another resource’s inserted guard rather than combining with it', () => {
+		const inserted = "(vendor = 'Acme') and status = 'ACTIVE'";
+		const out = show( {
+			...store( 'shopify', 'articles' ),
+			template: {
+				...PRESET_TEMPLATE,
+				source: { format: 'jsonl', filter: "status = 'ACTIVE'" },
+			},
+			publishGuard: { inserted: "status = 'ACTIVE'", dismissed: false },
+		} );
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		);
+		// Articles have no status: combining would import nothing.
+		expect( out.state.template.source.filter ).toBe( 'isPublished = true' );
+		expect( publishWarningShown( out.state ) ).toBe( false );
+		expect( screen.queryByText( /Your filter was kept/ ) ).toBeNull();
+
+		// A filter the admin kept before that guard stays, combined with this one.
+		const kept = show( {
+			...store( 'shopify', 'articles' ),
+			template: {
+				...PRESET_TEMPLATE,
+				source: { format: 'jsonl', filter: inserted },
+			},
+			publishGuard: { inserted, dismissed: false },
+		} );
+		fireEvent.click(
+			screen.getAllByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )[ 0 ]
+		);
+		expect( kept.state.template.source.filter ).toBe(
+			"(vendor = 'Acme') and isPublished = true"
+		);
+	} );
 } );

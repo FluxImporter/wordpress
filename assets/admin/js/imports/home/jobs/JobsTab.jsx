@@ -32,7 +32,7 @@ import {
 /** How often the list is read again while an import someone else runs is running. */
 const POLL_MS = 5000;
 
-/** The most warnings a row lists; a line counts the rest (a fetch can give 20). */
+/** The warnings a row lists open; the rest open from their count (a fetch can give 20). */
 const ROW_WARNINGS = 2;
 
 /**
@@ -409,19 +409,32 @@ function JobsTable( {
 									) ) }
 								{ ( job.warnings ?? [] ).length >
 								ROW_WARNINGS ? (
-									<span className="description flux-imports-note">
-										{ sprintf(
-											/* translators: %d: how many more warnings the import has. */
-											_n(
-												'And %d more warning',
-												'And %d more warnings',
+									<details className="description flux-imports-note flux-imports-more-warnings">
+										<summary>
+											{ sprintf(
+												/* translators: %d: how many more warnings the import has. */
+												_n(
+													'And %d more warning',
+													'And %d more warnings',
+													job.warnings.length -
+														ROW_WARNINGS,
+													'flux-importer'
+												),
 												job.warnings.length -
-													ROW_WARNINGS,
-												'flux-importer'
-											),
-											job.warnings.length - ROW_WARNINGS
-										) }
-									</span>
+													ROW_WARNINGS
+											) }
+										</summary>
+										{ job.warnings
+											.slice( ROW_WARNINGS )
+											.map( ( warning, i ) => (
+												<span
+													key={ i }
+													className="flux-imports-note is-warning"
+												>
+													{ warning }
+												</span>
+											) ) }
+									</details>
 								) : null }
 								{ ! stored &&
 								! rollback &&
