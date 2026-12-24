@@ -146,8 +146,31 @@ function credentialMap( config ) {
 }
 
 /**
+ * Whether a saved value is a list of strings, which a text field shows as its items joined with
+ * ", " (WordPress Pro's `statuses` and `meta`; connectors.md §2.8).
+ *
+ * @param {*} value The saved value.
+ * @return {boolean} Whether it is one.
+ */
+const isTextList = ( value ) =>
+	Array.isArray( value ) &&
+	value.every( ( item ) => 'string' === typeof item );
+
+/**
+ * A shown list's text as a list: the pieces between commas, trimmed, without empty ones.
+ *
+ * @param {string} text The text.
+ * @return {string[]} The list.
+ */
+const listOf = ( text ) =>
+	String( text )
+		.split( ',' )
+		.map( ( piece ) => piece.trim() )
+		.filter( ( piece ) => '' !== piece );
+
+/**
  * The form's first values: each field's default, or for an edit the saved config's value where
- * it has one.
+ * it has one. A text field's saved list of strings shows as its items joined with ", ".
  *
  * @param {Object}           form   The provider's form.
  * @param {Object|undefined} stored The saved config, for an edit.
@@ -171,6 +194,8 @@ export function initialValues( form, stored ) {
 			undefined === stored?.[ f.name ] ? f.default : stored[ f.name ];
 		if ( 'boolean' === f.type ) {
 			fields[ f.name ] = true === value;
+		} else if ( 'text' === f.type && isTextList( value ) ) {
+			fields[ f.name ] = value.join( ', ' );
 		} else {
 			fields[ f.name ] =
 				'string' === typeof value || 'number' === typeof value
@@ -199,9 +224,11 @@ export function numberOf( text ) {
 /**
  * The config the form describes, without `credentials`. An edit starts from the saved config and
  * writes only the fields changed since it opened, so keys the form doesn't show stay as they are.
- * A blank text or number field is left out. A forgotten read-only value is dropped, and so is
- * every read-only value when `host` or `port` changes: what a fetch stored belongs to the server
- * it came from.
+ * A blank text or number field is left out. A text field that shows a saved list of strings saves
+ * a list when it changes, the pieces between commas, and removes the key when it is blank, so the
+ * provider's default applies; an untouched empty list stays as saved (connectors.md §2.8). A
+ * forgotten read-only value is dropped, and so is every read-only value when `host` or `port`
+ * changes: what a fetch stored belongs to the server it came from.
  *
  * @param {Object}           form   The form.
  * @param {Object}           values The values.
@@ -239,11 +266,32 @@ function configOf( form, values, stored ) {
 			continue;
 		}
 		const value = values.fields[ f.name ] ?? '';
-		if ( undefined !== initial && value === initial.fields[ f.name ] ) {
+		const unchanged =
+			undefined !== initial && value === initial.fields[ f.name ];
+		const storedValue = stored?.[ f.name ];
+		const storedList = 'text' === f.type && isTextList( storedValue );
+		// A blank field that showed a saved list removes it, so the provider's default applies
+		// (ruling 12-24). An untouched empty list stays as saved: Pro's parsers always save
+		// `meta: []`, which must not look edited (dialog-lists review I1).
+		if (
+			storedList &&
+			'string' === typeof value &&
+			0 === listOf( value ).length
+		) {
+			if ( ! unchanged || 0 !== storedValue.length ) {
+				delete config[ f.name ];
+			}
+			continue;
+		}
+		if ( unchanged ) {
 			continue;
 		}
 		if ( 'boolean' === typeof value ) {
 			config[ f.name ] = value;
+			continue;
+		}
+		if ( storedList ) {
+			config[ f.name ] = listOf( value );
 			continue;
 		}
 		const text =
@@ -417,6 +465,10 @@ export function providerReady( form, values, stored ) {
 		if ( isNumber( f ) ) {
 			const n = numberOf( value );
 			return undefined === n ? ! f.required : Number.isFinite( n );
+		}
+		// A field that shows a saved list is blank when nothing is left once split (" , ").
+		if ( 'text' === f.type && isTextList( stored?.[ f.name ] ) ) {
+			return ! f.required || 0 < listOf( value ).length;
 		}
 		return ! f.required || '' !== value.trim();
 	} );

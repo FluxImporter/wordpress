@@ -359,6 +359,83 @@ describe( 'Sources tab', () => {
 		).toBeInTheDocument();
 	} );
 
+	it( 'sees no change in a source whose saved list is empty, so a rename pauses nothing (dialog-lists review I1)', async () => {
+		const blogForm = {
+			label: 'WordPress',
+			fields: [
+				{ name: 'site', label: 'Site', type: 'text' },
+				{ name: 'statuses', label: 'Statuses', type: 'text' },
+				{ name: 'meta', label: 'Meta keys', type: 'text' },
+			],
+		};
+		const blog = {
+			id: 's4',
+			name: 'Blog',
+			kind: 'wordpress',
+			config: {
+				mode: 'rest',
+				site: 'https://blog.example',
+				statuses: [ 'publish' ],
+				meta: [],
+			},
+		};
+		const writes = answer( {
+			'GET sources/kinds': () =>
+				Promise.resolve( {
+					kinds: [
+						{
+							kind: 'wordpress',
+							label: 'WordPress',
+							form: blogForm,
+						},
+					],
+				} ),
+			'GET sources': () =>
+				Promise.resolve( { items: [ blog ], total: 1 } ),
+			'PATCH sources/s4': ( data ) =>
+				Promise.resolve( { ...blog, ...data } ),
+		} );
+		const list = ready( [ blog ] );
+		render(
+			<SourcesTab
+				list={ list }
+				schedules={ ready( [
+					{
+						id: 'h1',
+						name: 'Nightly',
+						sourceId: 's4',
+						enabled: true,
+					},
+				] ) }
+			/>
+		);
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Edit Blog' } )
+		);
+		const dialog = await screen.findByRole( 'dialog', {
+			name: 'Edit Blog',
+		} );
+		await waitFor( () =>
+			expect(
+				within( dialog ).getByLabelText( 'Meta keys' )
+			).toHaveValue( '' )
+		);
+		const save = within( dialog ).getByRole( 'button', { name: 'Save' } );
+		// Opened and untouched: nothing to save.
+		expect( save ).toBeDisabled();
+		fireEvent.change( within( dialog ).getByLabelText( 'Name' ), {
+			target: { value: 'Blog renamed' },
+		} );
+		expect( within( dialog ).queryByText( /pauses/ ) ).toBeNull();
+		fireEvent.click( save );
+
+		await waitFor( () => expect( list.retry ).toHaveBeenCalledTimes( 1 ) );
+		expect( writes ).toEqual( [
+			{ key: 'PATCH sources/s4', data: { name: 'Blog renamed' } },
+		] );
+	} );
+
 	it( 'pauses no schedule when a pinned key is forgotten', async () => {
 		const pinnedForm = {
 			...FORM,
