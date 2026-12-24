@@ -1,30 +1,137 @@
 import { __ } from '@wordpress/i18n';
 
 /**
- * The WordPress publish warning (`connectors.md` §2.18.5, D43), as the wizard and the schedule
- * dialog read it. The server adds the same warning to every job of such a source
+ * The publish warning (`connectors.md` §2.18.5, D43, D50), as the wizard and the schedule dialog
+ * read it. The server adds the same warning to every job of such a source
  * (`PublishWarnings::forJob()`, which these functions mirror).
  */
 
-/** The warning, verbatim from `connectors.md` §2.18.5. */
+/** The `wordpress` warning, verbatim from `connectors.md` §2.18.5. */
 export const PUBLISH_WARNING = __(
 	"This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).",
 	'flux-importer'
 );
 
 /**
- * The source kinds whose jobs carry the warning (ruling 12-24: `shopify` and `woocommerce` join
- * in Wave 5C). Mirrors `PublishWarnings::KINDS`.
+ * The source kinds whose jobs carry the warning (D43; D50 adds `shopify` and `woocommerce`).
+ * Mirrors `PublishWarnings::KINDS`.
  */
-export const PUBLISH_WARNING_KINDS = [ 'wordpress' ];
+export const PUBLISH_WARNING_KINDS = [ 'wordpress', 'shopify', 'woocommerce' ];
+
+/** The key of a kind's guard that holds for every resource. */
+const ANY_RESOURCE = '*';
 
 /**
- * The filter the wizard offers and inserts, by source kind; a kind without one has no guard to
- * offer. Mirrors `PublishWarnings::FILTERS`.
+ * Each guard by source kind and then by the source's `config.resource` (`resourceOf()`): the
+ * filter the wizard offers and inserts, the warning a job carries without it (verbatim from D50),
+ * and what the guard does once it is in place. A kind's resource without one (Shopify
+ * collections, WooCommerce categories) has no filter and no warning. Mirrors
+ * `PublishWarnings::GUARDS`.
  */
-export const GUARD_FILTERS = {
-	wordpress: "status = 'publish' and protected = false",
+export const PUBLISH_GUARDS = {
+	wordpress: {
+		[ ANY_RESOURCE ]: {
+			filter: "status = 'publish' and protected = false",
+			warning: PUBLISH_WARNING,
+			note: __(
+				'Only posts that are public at the source are imported, and a post that later turns private, protected or a draft is unpublished.',
+				'flux-importer'
+			),
+		},
+	},
+	shopify: {
+		products: {
+			filter: "status = 'ACTIVE'",
+			warning: __(
+				"This job publishes Shopify products. Products that aren't active at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).",
+				'flux-importer'
+			),
+			note: __(
+				'Only products that are active at the source are imported, and a product that later stops being active is unpublished.',
+				'flux-importer'
+			),
+		},
+		articles: {
+			filter: 'isPublished = true',
+			warning: __(
+				"This job publishes Shopify articles. Articles that are hidden at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).",
+				'flux-importer'
+			),
+			note: __(
+				'Only articles that are visible at the source are imported, and an article that is later hidden is unpublished.',
+				'flux-importer'
+			),
+		},
+		pages: {
+			filter: 'isPublished = true',
+			warning: __(
+				"This job publishes Shopify pages. Pages that are hidden at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).",
+				'flux-importer'
+			),
+			note: __(
+				'Only pages that are visible at the source are imported, and a page that is later hidden is unpublished.',
+				'flux-importer'
+			),
+		},
+	},
+	woocommerce: {
+		products: {
+			filter: "status = 'publish'",
+			warning: __(
+				"This job publishes WooCommerce products. Products that are private, drafts or pending at the source, now or later, can be published here. Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).",
+				'flux-importer'
+			),
+			note: __(
+				'Only products that are published at the source are imported, and a product that later turns private, a draft or pending is unpublished.',
+				'flux-importer'
+			),
+		},
+	},
 };
+
+/**
+ * The resource a source's config reads: its `resource` when it is text, else `products`. Mirrors
+ * `PublishWarnings::resourceOf()`.
+ *
+ * @param {?Object} config The source's config.
+ * @return {string} The resource.
+ */
+export function resourceOf( config ) {
+	const resource =
+		config && 'object' === typeof config ? config.resource : undefined;
+	return 'string' === typeof resource ? resource : 'products';
+}
+
+/**
+ * The guard of a source of `kind` reading `resource`, or null. Mirrors `PublishWarnings::guardOf()`.
+ *
+ * @param {?string} kind     The source's kind.
+ * @param {?string} resource The source's resource (`resourceOf()`).
+ * @return {?{filter: string, warning: string, note: string}} The guard.
+ */
+export function guardOf( kind, resource ) {
+	const byResource = PUBLISH_GUARDS[ kind ];
+	if ( ! byResource ) {
+		return null;
+	}
+	return (
+		byResource[ resource ?? 'products' ] ??
+		byResource[ ANY_RESOURCE ] ??
+		null
+	);
+}
+
+/**
+ * Whether `filter` carries `guard`: the guard alone, or after a filter the wizard kept
+ * (`guardedFilter()`). Mirrors `PublishWarnings::carries()`.
+ *
+ * @param {?string} filter The template's filter.
+ * @param {string}  guard  The guard filter.
+ * @return {boolean} Whether it does.
+ */
+export const carries = ( filter, guard ) =>
+	'string' === typeof filter &&
+	( filter === guard || filter.endsWith( `) and ${ guard }` ) );
 
 /**
  * Whether a job publishes posts: a mapped `post_status` that can give `publish` (any mapping but

@@ -20,9 +20,9 @@ import {
 	publishWarningShown,
 	reducer,
 } from '../../state.js';
-import { GUARD_FILTERS } from '../../../publishWarning.js';
+import { PUBLISH_GUARDS } from '../../../publishWarning.js';
 
-const WORDPRESS_FILTER = GUARD_FILTERS.wordpress;
+const WORDPRESS_FILTER = PUBLISH_GUARDS.wordpress[ '*' ].filter;
 
 /**
  * The WordPress publish warning (`connectors.md` §2.18.5, D43): for a `wordpress` source the wizard
@@ -338,5 +338,74 @@ describe( 'The WordPress publish warning, kept with its template', () => {
 				`Your filter was kept and combined with the guard: ${ combined }`
 			)
 		).toBeInTheDocument();
+	} );
+} );
+
+describe( 'The publish warning for a store source (connectors.md D50)', () => {
+	const ADVICE =
+		"Use the wizard's filter and unpublish rule, or keep publish off (on WordPress, map the status to draft).";
+	const ARTICLES = `This job publishes Shopify articles. Articles that are hidden at the source, now or later, can be published here. ${ ADVICE }`;
+	const PRODUCTS = `This job publishes WooCommerce products. Products that are private, drafts or pending at the source, now or later, can be published here. ${ ADVICE }`;
+	const store = ( sourceKind, sourceResource ) => ( {
+		source: {
+			kind: 'saved',
+			id: 's2',
+			label: 'Store',
+			sourceKind,
+			...( sourceResource ? { sourceResource } : {} ),
+		},
+		save: { kind: 'new', name: 'Store' },
+	} );
+
+	it( 'warns in the articles’ words, and inserts the articles’ filter', () => {
+		const out = show( store( 'shopify', 'articles' ) );
+		expect( screen.getByText( ARTICLES ) ).toBeInTheDocument();
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		);
+
+		expect( out.state.template.source.filter ).toBe( 'isPublished = true' );
+		expect( screen.queryByText( ARTICLES ) ).toBeNull();
+		expect(
+			screen.getByText( /Only articles that are visible at the source/ )
+		).toBeInTheDocument();
+	} );
+
+	it( 'reads a WooCommerce source without a resource as products', () => {
+		const out = show( store( 'woocommerce' ) );
+		expect( screen.getByText( PRODUCTS ) ).toBeInTheDocument();
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		);
+		expect( out.state.template.source.filter ).toBe( "status = 'publish'" );
+	} );
+
+	it( 'says nothing for Shopify collections, which have no status at the source', () => {
+		show( store( 'shopify', 'collections' ) );
+		expect( screen.queryByText( /This job publishes/ ) ).toBeNull();
+		expect(
+			screen.queryByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		).toBeNull();
+	} );
+
+	it( 'counts a filter inserted for another resource as no guard', () => {
+		const out = show( {
+			...store( 'shopify', 'articles' ),
+			template: {
+				...PRESET_TEMPLATE,
+				source: { format: 'jsonl', filter: "status = 'ACTIVE'" },
+				rules: { mode: 'upsert', missing: { action: 'unpublish' } },
+			},
+			publishGuard: { inserted: "status = 'ACTIVE'", dismissed: false },
+		} );
+		expect( publishWarningShown( out.state ) ).toBe( true );
 	} );
 } );

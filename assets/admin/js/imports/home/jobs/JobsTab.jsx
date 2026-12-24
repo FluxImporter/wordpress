@@ -393,6 +393,17 @@ function JobsTable( {
 										{ job.error.message }
 									</span>
 								) : null }
+								{ /* What the job was created with: a fetch's warnings (connectors.md D49), the publish warning (§2.18.5). */ }
+								{ ( job.warnings ?? [] ).map(
+									( warning, i ) => (
+										<span
+											key={ i }
+											className="description flux-imports-note is-warning"
+										>
+											{ warning }
+										</span>
+									)
+								) }
 								{ ! stored &&
 								! rollback &&
 								! job.error?.message ? (

@@ -296,6 +296,15 @@ export function RunStep() {
 						) }
 					</p>
 				) : null }
+				{ ( job.warnings ?? [] ).length > 0 ? (
+					// What the import was created with: a fetch's warnings (connectors.md D49), the
+					// publish warning (§2.18.5).
+					<div className="notice notice-warning inline flux-imports-notice">
+						{ job.warnings.map( ( warning, i ) => (
+							<p key={ i }>{ warning }</p>
+						) ) }
+					</div>
+				) : null }
 				{ job.error ? <Problem text={ job.error.message } /> : null }
 				{ problem ? <Problem text={ problem } /> : null }
 				<div className="flux-wizard-run__actions">

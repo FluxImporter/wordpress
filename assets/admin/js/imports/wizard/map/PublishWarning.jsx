@@ -1,24 +1,24 @@
 import { Button } from '@wordpress/components';
 import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { PUBLISH_WARNING } from '../../publishWarning.js';
 import { dismissPublishWarning } from '../api.js';
 import { useWizard } from '../context.js';
 import {
 	fromWordPress,
-	guardFilterOf,
 	publishGuarded,
 	publishWarningShown,
 	runsSaved,
+	sourceGuardOf,
 } from '../state.js';
 import { baseOf } from './save.js';
 
 /**
- * The WordPress publish warning (`connectors.md` §2.18.5, D43), in Options, for the data of a
- * `wordpress` source going into posts. The job publishes (the preset's status role maps each
+ * The publish warning (`connectors.md` §2.18.5, D43, D50), in Options, for the data of a
+ * `wordpress`, `shopify` or `woocommerce` source going into posts, in the words of the source's
+ * resource (`PUBLISH_GUARDS`). The job publishes (the preset's status role maps each
  * post's status), so private, protected and draft posts at the source could be published here.
- * The wizard offers the guard: the filter `status = 'publish' and protected = false` (combined
- * with a filter already there) and `rules.missing: { action: "unpublish" }` (a draft on
+ * The wizard offers the guard: the resource's filter, such as `status = 'publish' and protected =
+ * false` for WordPress posts (combined with a filter already there) and `rules.missing: { action: "unpublish" }` (a draft on
  * WordPress), recorded as inserted by the wizard until the filter is edited. The warning shows
  * while the job publishes without the guard, unless the admin dismisses it for this template.
  *
@@ -34,7 +34,7 @@ export function PublishWarning() {
 	if ( ! fromWordPress( state ) ) {
 		return null;
 	}
-	const guard = guardFilterOf( state );
+	const { filter: guard, warning, note } = sourceGuardOf( state );
 	const guarded = publishGuarded( state );
 	const inserted =
 		null !== state.publishGuard.inserted &&
@@ -58,12 +58,7 @@ export function PublishWarning() {
 	if ( guarded ) {
 		return (
 			<div className="flux-wizard-options__wide">
-				<p className="description">
-					{ __(
-						'Only posts that are public at the source are imported, and a post that later turns private, protected or a draft is unpublished.',
-						'flux-importer'
-					) }
-				</p>
+				<p className="description">{ note }</p>
 				{ combined }
 			</div>
 		);
@@ -107,7 +102,7 @@ export function PublishWarning() {
 	};
 	return (
 		<div className="notice notice-warning inline flux-imports-notice flux-wizard-options__wide">
-			{ shown ? <p>{ PUBLISH_WARNING }</p> : null }
+			{ shown ? <p>{ warning }</p> : null }
 			{ inserted && ! runsSaved( state ) ? (
 				<p>
 					{ __(

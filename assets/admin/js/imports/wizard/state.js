@@ -1,10 +1,10 @@
 import { __, sprintf } from '@wordpress/i18n';
 import { formatNumber } from '../ui/format.js';
 import {
-	GUARD_FILTERS,
+	carries,
 	guarded,
 	guardedFilter,
-	PUBLISH_WARNING_KINDS,
+	guardOf,
 	publishes,
 } from '../publishWarning.js';
 import {
@@ -860,25 +860,35 @@ export function runsSaved( state ) {
 }
 
 /**
- * Whether the data comes from a saved source of a kind whose jobs carry the publish warning (Flux
- * Importer Pro's WordPress source, REST or WXR) and goes into posts.
+ * The guard of the saved source the data comes from (`connectors.md` §2.18.5, D43, D50): by its
+ * kind and resource (Flux Importer Pro's WordPress, Shopify or WooCommerce source), or null.
+ *
+ * @param {Object} state The wizard's state.
+ * @return {?{filter: string, warning: string, note: string}} The guard.
+ */
+export const sourceGuardOf = ( state ) =>
+	'saved' === state.source?.kind
+		? guardOf( state.source?.sourceKind, state.source?.sourceResource )
+		: null;
+
+/**
+ * Whether the data comes from a saved source whose resource has a guard, so its jobs carry the
+ * publish warning, and goes into posts.
  *
  * @param {Object} state The wizard's state.
  * @return {boolean} Whether it does.
  */
 export const fromWordPress = ( state ) =>
-	'saved' === state.source?.kind &&
-	PUBLISH_WARNING_KINDS.includes( state.source?.sourceKind ) &&
-	'post' === state.template.target?.entity;
+	null !== sourceGuardOf( state ) && 'post' === state.template.target?.entity;
 
 /**
- * The filter the wizard offers for the source's kind, or null.
+ * The filter the wizard offers for the source's kind and resource, or null.
  *
  * @param {Object} state The wizard's state.
  * @return {?string} The filter.
  */
 export const guardFilterOf = ( state ) =>
-	GUARD_FILTERS[ state.source?.sourceKind ] ?? null;
+	sourceGuardOf( state )?.filter ?? null;
 
 /**
  * Whether the job publishes posts (`connectors.md` §2.18.5, on WordPress): `publishes()` over the
@@ -903,7 +913,8 @@ export const publishesPosts = ( state ) =>
  */
 const filterInserted = ( state ) =>
 	null !== state.publishGuard.inserted &&
-	state.template.source?.filter === state.publishGuard.inserted;
+	state.template.source?.filter === state.publishGuard.inserted &&
+	carries( state.publishGuard.inserted, guardFilterOf( state ) ?? '' );
 
 /**
  * Whether the draft carries the guard the wizard offers (`guarded()`): the filter it inserted,
@@ -921,8 +932,8 @@ export const publishGuarded = ( state ) =>
 	} );
 
 /**
- * Whether the WordPress publish warning shows (`connectors.md` §2.18.5): a `wordpress` source's
- * job publishes, without the guard, and the admin hasn't dismissed it for this template.
+ * Whether the publish warning shows (`connectors.md` §2.18.5, D50): a guarded source's job
+ * publishes, without its guard, and the admin hasn't dismissed it for this template.
  *
  * @param {Object} state The wizard's state.
  * @return {boolean} Whether it does.
