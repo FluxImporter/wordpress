@@ -9,6 +9,8 @@ use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
 use FluxImporter\Security\OAuthProtocols;
 use FluxImporter\Security\OAuthRevoke;
+use FluxImporter\Security\OAuthStart;
+use FluxImporter\Security\OAuthStates;
 use FluxImporter\Security\OAuthTokenStore;
 use FluxImporter\Security\SecretBox;
 use FluxImporter\Security\UrlGuard;
@@ -128,7 +130,7 @@ final class OAuthRevokeTest extends TestCase
         self::assertNull($this->h->tokens->read('sheets'));
     }
 
-    public function test_a_sign_in_with_no_revoke_endpoint_is_unsupported_on_delete_and_identity_change(): void
+    public function test_a_sign_in_with_no_revoke_endpoint_is_unavailable_on_delete_and_identity_change(): void
     {
         $this->h->signIn('api');
         $this->h->connect('api', ['accessToken' => 'test-access-not-real', 'refreshToken' => 'test-refresh-not-real']);
@@ -139,7 +141,7 @@ final class OAuthRevokeTest extends TestCase
             'tokenUrl'     => 'https://auth.example.com/oauth/token',
             'clientId'     => 'another-client-not-real',
         ], null);
-        self::assertSame(OAuthRevoke::UNSUPPORTED, $edited);
+        self::assertSame(OAuthRevoke::UNAVAILABLE, $edited);
         self::assertNull($this->h->tokens->read('api'));
 
         // A same-identity edit (a new client secret) keeps the grant and says nothing.
@@ -152,7 +154,7 @@ final class OAuthRevokeTest extends TestCase
 
         $revoked = 'unset';
         self::assertTrue($this->h->credentials->delete('api', $revoked));
-        self::assertSame(OAuthRevoke::UNSUPPORTED, $revoked);
+        self::assertSame(OAuthRevoke::UNAVAILABLE, $revoked);
         self::assertSame(0, $this->h->protocol->calls['revoke']);
     }
 
@@ -173,6 +175,114 @@ final class OAuthRevokeTest extends TestCase
         self::assertSame(0, $this->h->protocol->calls['revoke']);
         self::assertFalse($credentials->has('sheets'));
         self::assertFalse($tokens->has('sheets'), 'the sealed tokens are deleted too');
+    }
+
+    public function test_disconnect_answers_how_the_grant_was_revoked(): void
+    {
+        $answer = $this->start()->disconnectRoute($this->disconnectRequest('sheets'));
+
+        self::assertInstanceOf(WP_REST_Response::class, $answer);
+        self::assertSame(['disconnected' => true, 'revoke' => OAuthRevoke::REVOKED], $answer->get_data());
+        self::assertSame('test-google-refresh-not-real', $this->h->protocol->revoked[0]['token'] ?? null);
+        self::assertNull($this->h->tokens->read('sheets'));
+    }
+
+    public function test_disconnect_reports_a_failed_revoke_and_still_deletes_the_tokens(): void
+    {
+        $this->h->protocol->onRevoke = static function (): void {
+            throw new ProviderError('CONNECT_FAILED', 'oauth2.googleapis.com answered HTTP 500');
+        };
+
+        $answer = $this->start()->disconnectRoute($this->disconnectRequest('sheets'));
+
+        self::assertInstanceOf(WP_REST_Response::class, $answer);
+        self::assertSame(['disconnected' => true, 'revoke' => OAuthRevoke::FAILED], $answer->get_data());
+        self::assertNull($this->h->tokens->read('sheets'));
+    }
+
+    public function test_disconnecting_a_sign_in_with_no_revoke_endpoint_is_unavailable(): void
+    {
+        $this->h->signIn('api');
+        $this->h->connect('api', ['accessToken' => 'test-access-not-real', 'refreshToken' => 'test-refresh-not-real']);
+
+        self::assertSame(OAuthRevoke::UNAVAILABLE, $this->start()->disconnect('api'));
+        self::assertSame(0, $this->h->protocol->calls['revoke']);
+        self::assertNull($this->h->tokens->read('api'));
+    }
+
+    public function test_disconnecting_a_sign_in_that_is_not_connected_reports_no_revoke(): void
+    {
+        $this->h->tokens->delete('sheets');
+
+        $answer = $this->start()->disconnectRoute($this->disconnectRequest('sheets'));
+
+        self::assertInstanceOf(WP_REST_Response::class, $answer);
+        self::assertSame(['disconnected' => true], $answer->get_data());
+        self::assertSame(0, $this->h->protocol->calls['revoke']);
+    }
+
+    public function test_a_sign_in_marked_for_reconnect_keeps_its_tokens_so_delete_still_revokes_them(): void
+    {
+        // A sign-in with no refresh token: once it expires it can't be renewed, so it needs a new sign-in.
+        $this->h->connect('sheets', ['accessToken' => 'test-google-access-not-real', 'expiresAt' => (int) $this->h->clock->now - 5]);
+        try {
+            $this->h->source('sheets')->get();
+            self::fail('An expired sign-in with no refresh token was used');
+        } catch (ProviderError $e) {
+            self::assertSame('AUTH_FAILED', $e->errorCode);
+            self::assertStringContainsString('Reconnect sheets', $e->getMessage());
+        }
+        $kept = $this->h->tokens->read('sheets');
+        self::assertSame('test-google-access-not-real', $kept['accessToken'] ?? null, 'the tokens are kept');
+        self::assertTrue($kept['needsReconnect'] ?? false);
+        self::assertTrue($this->h->credentials->list()[0]['needsReconnect'] ?? false, 'the list shows Reconnect');
+        $revoked = null;
+
+        self::assertTrue($this->h->credentials->delete('sheets', $revoked));
+
+        self::assertSame(OAuthRevoke::REVOKED, $revoked);
+        self::assertSame('test-google-access-not-real', $this->h->protocol->revoked[0]['token'] ?? null);
+        self::assertNull($this->h->tokens->read('sheets'));
+    }
+
+    public function test_a_401_on_a_sign_in_with_no_refresh_token_keeps_its_tokens_so_disconnect_still_revokes_them(): void
+    {
+        // Not expired yet, but the provider refused it: the source calls invalidate().
+        $this->h->connect('sheets', ['accessToken' => 'test-google-access-not-real', 'expiresAt' => (int) $this->h->clock->now + 3600]);
+        $source = $this->h->source('sheets');
+        self::assertSame('test-google-access-not-real', $source->get());
+        try {
+            $source->invalidate();
+            self::fail('A refused sign-in with no refresh token was renewed');
+        } catch (ProviderError $e) {
+            self::assertSame('AUTH_FAILED', $e->errorCode);
+        }
+        self::assertSame(0, $this->h->protocol->calls['refresh']);
+        $kept = $this->h->tokens->read('sheets');
+        self::assertSame('test-google-access-not-real', $kept['accessToken'] ?? null, 'the tokens are kept');
+        self::assertTrue($kept['needsReconnect'] ?? false);
+
+        self::assertSame(OAuthRevoke::REVOKED, $this->start()->disconnect('sheets'));
+        self::assertSame('test-google-access-not-real', $this->h->protocol->revoked[0]['token'] ?? null);
+        self::assertNull($this->h->tokens->read('sheets'));
+    }
+
+    private function start(): OAuthStart
+    {
+        return new OAuthStart(
+            $this->h->credentials,
+            $this->h->tokens,
+            new OAuthStates($this->h->db, $this->h->clock->reader()),
+            $this->h->clock->reader(),
+        );
+    }
+
+    private function disconnectRequest(string $name): WP_REST_Request
+    {
+        $request = new WP_REST_Request('POST', '/flux-importer/v1/oauth/disconnect');
+        $request->set_param('credential', $name);
+
+        return $request;
     }
 
     private function endpoint(): CredentialsEndpoint

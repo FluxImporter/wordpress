@@ -285,7 +285,7 @@ export function unrevokedWarning( c, pro ) {
  * An empty string when it was revoked or there was no grant. A same-identity edit drops nothing,
  * so only the server can tell.
  *
- * @param {?string} revoke `revoked`, `failed`, `unavailable`, `unsupported`, or none.
+ * @param {?string} revoke `revoked`, `failed`, `unavailable`, or none.
  * @param {Object}  c      The credential as it was.
  * @return {string} The words.
  */
@@ -303,7 +303,7 @@ export function revokeWords( revoke, c ) {
 			removeAccess( c )
 		);
 	}
-	if ( 'unavailable' === revoke || 'unsupported' === revoke ) {
+	if ( 'unavailable' === revoke ) {
 		return sentences(
 			__( "Flux Importer couldn't revoke the sign-in.", 'flux-importer' ),
 			removeAccess( c )

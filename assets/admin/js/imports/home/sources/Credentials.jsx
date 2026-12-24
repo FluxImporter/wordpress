@@ -727,13 +727,20 @@ export function Credentials( { credentials, sources, onChanged, onStale } ) {
 		setSaid( null );
 		setSigning( name );
 		try {
-			await disconnectOAuth( name );
+			const answer = await disconnectOAuth( name );
+			// A grant that wasn't revoked gets the same remove-access notice as a delete.
 			setSaid( {
 				error: false,
-				text: sprintf(
-					/* translators: %s: a credential's name. */
-					__( 'Disconnected %s.', 'flux-importer' ),
-					name
+				text: sentences(
+					sprintf(
+						/* translators: %s: a credential's name. */
+						__( 'Disconnected %s.', 'flux-importer' ),
+						name
+					),
+					revokeWords(
+						answer?.revoke,
+						items.find( ( c ) => c.name === name )
+					)
 				),
 			} );
 			onChanged();

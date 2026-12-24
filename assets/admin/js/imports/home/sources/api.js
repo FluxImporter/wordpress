@@ -90,7 +90,8 @@ export const completeOAuth = ( state, tabSecret ) =>
  * revoked.
  *
  * @param {string} name The credential.
- * @return {Promise<Object>} The answer.
+ * @return {Promise<Object>} `{disconnected, revoke?}`: `revoke` as a delete answers it, for a
+ *                           connected sign-in.
  */
 export const disconnectOAuth = ( name ) =>
 	apiFetch( {

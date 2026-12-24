@@ -25,7 +25,9 @@ use WP_REST_Response;
  * tab's `sessionStorage` and sends the whole window to `authorizeUrl`; the provider comes back to `OAuthCallback`.
  *
  * Disconnect deletes the tokens under the credential's lock; for `google` it first revokes the refresh token, or else
- * the access token, whatever Google answers.
+ * the access token. The tokens go whatever Google answers, and for a connected sign-in the answer reports the revoke
+ * as a delete does (`revoke`: an `OAuthRevoke` result), so the admin can say how to remove an access that wasn't
+ * revoked.
  */
 final class OAuthStart extends BaseEndpoint
 {
@@ -81,14 +83,14 @@ final class OAuthStart extends BaseEndpoint
     public function disconnectRoute(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         try {
-            $this->disconnect(self::nameOf($request));
+            $revoke = $this->disconnect(self::nameOf($request));
         } catch (ProviderError $e) {
             return $this->error($e->errorCode, $e->getMessage(), $e->httpStatus);
         } catch (CredentialError $e) {
             return $this->error($e->errorCode, $e->getMessage(), $e->status);
         }
 
-        return new WP_REST_Response(['disconnected' => true]);
+        return new WP_REST_Response(['disconnected' => true] + (null === $revoke ? [] : ['revoke' => $revoke]));
     }
 
     /**
@@ -139,21 +141,30 @@ final class OAuthStart extends BaseEndpoint
     /**
      * Deletes the credential's sign-in, revoking it first for `google`.
      *
+     * @return string|null How a connected sign-in's grant was revoked, as a delete reports it (an `OAuthRevoke`
+     *                     result: UNAVAILABLE for a profile with no revoke endpoint), or null when it had none.
      * @throws ProviderError   PRO_REQUIRED, the gate's `LICENCE_*`, NOT_FOUND, CREDENTIAL_MISSING.
      * @throws CredentialError OAUTH_BUSY, CREDENTIALS_UNAVAILABLE.
      */
-    public function disconnect(string $name): void
+    public function disconnect(string $name): ?string
     {
         $protocol = self::protocol();
         $credential = $this->signIn($name);
-        $this->tokens->withLock($name, function () use ($protocol, $credential, $name): void {
+
+        return $this->tokens->withLock($name, function () use ($protocol, $credential, $name): ?string {
             $stored = $this->tokens->read($name);
             $fields = $credential['fields'];
-            if (null !== $stored && OAuthRevoke::revocable($credential['kind'], $fields)) {
+            $revoke = null;
+            if (null !== $stored) {
                 // Whatever Google answers, the tokens go (connectors.md §10.5).
-                OAuthRevoke::attempt($protocol, $credential['kind'], $fields, $credential['clientSecret'], $stored);
+                $kind = $credential['kind'];
+                $revoke = OAuthRevoke::revocable($kind, $fields)
+                    ? OAuthRevoke::attempt($protocol, $kind, $fields, $credential['clientSecret'], $stored)
+                    : OAuthRevoke::UNAVAILABLE;
             }
             $this->tokens->delete($name);
+
+            return $revoke;
         });
     }
 

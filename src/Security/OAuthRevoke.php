@@ -19,11 +19,11 @@ final class OAuthRevoke
     /** The provider was asked, and the request failed. */
     public const FAILED = 'failed';
 
-    /** Nothing could ask: no protocol (no Pro), its licence gate refused, or the site's key can't open the tokens. */
+    /**
+     * Nothing could revoke it: the profile has no revoke endpoint (generic, Shopify), no protocol (no Pro), its
+     * licence gate refused, or the site's key can't open the tokens. The grant may still be valid at the provider.
+     */
     public const UNAVAILABLE = 'unavailable';
-
-    /** The sign-in's profile has no revoke endpoint (generic, Shopify): its grant stays valid at the provider. */
-    public const UNSUPPORTED = 'unsupported';
 
     /**
      * Whether a credential's grant can be revoked: a sign-in (`oauth2-code`) whose profile has revocation.
