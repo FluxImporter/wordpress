@@ -226,9 +226,9 @@ export function numberOf( text ) {
  * writes only the fields changed since it opened, so keys the form doesn't show stay as they are.
  * A blank text or number field is left out. A text field that shows a saved list of strings saves
  * a list when it changes, the pieces between commas, and removes the key when it is blank, so the
- * provider's default applies (connectors.md §2.8). A forgotten read-only value is dropped, and so is every
- * read-only value when `host` or `port` changes: what a fetch stored belongs to the server it came
- * from.
+ * provider's default applies; an untouched empty list stays as saved (connectors.md §2.8). A
+ * forgotten read-only value is dropped, and so is every read-only value when `host` or `port`
+ * changes: what a fetch stored belongs to the server it came from.
  *
  * @param {Object}           form   The form.
  * @param {Object}           values The values.
@@ -266,19 +266,24 @@ function configOf( form, values, stored ) {
 			continue;
 		}
 		const value = values.fields[ f.name ] ?? '';
-		const storedList =
-			'text' === f.type && isTextList( stored?.[ f.name ] );
-		// A blank field that showed a saved list removes it, even when it showed blank (ruling 12-24),
-		// so the provider's default applies.
+		const unchanged =
+			undefined !== initial && value === initial.fields[ f.name ];
+		const storedValue = stored?.[ f.name ];
+		const storedList = 'text' === f.type && isTextList( storedValue );
+		// A blank field that showed a saved list removes it, so the provider's default applies
+		// (ruling 12-24). An untouched empty list stays as saved: Pro's parsers always save
+		// `meta: []`, which must not look edited (dialog-lists review I1).
 		if (
 			storedList &&
 			'string' === typeof value &&
 			0 === listOf( value ).length
 		) {
-			delete config[ f.name ];
+			if ( ! unchanged || 0 !== storedValue.length ) {
+				delete config[ f.name ];
+			}
 			continue;
 		}
-		if ( undefined !== initial && value === initial.fields[ f.name ] ) {
+		if ( unchanged ) {
 			continue;
 		}
 		if ( 'boolean' === typeof value ) {
@@ -460,6 +465,10 @@ export function providerReady( form, values, stored ) {
 		if ( isNumber( f ) ) {
 			const n = numberOf( value );
 			return undefined === n ? ! f.required : Number.isFinite( n );
+		}
+		// A field that shows a saved list is blank when nothing is left once split (" , ").
+		if ( 'text' === f.type && isTextList( stored?.[ f.name ] ) ) {
+			return ! f.required || 0 < listOf( value ).length;
 		}
 		return ! f.required || '' !== value.trim();
 	} );
