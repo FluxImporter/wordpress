@@ -13,6 +13,7 @@ final class MappedRecord
 {
     public ?string $key = null;
 
+    /** Null when the template maps no slug or the value is missing, null or blank: no slug is written. */
     public ?string $slug = null;
 
     /**

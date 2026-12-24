@@ -70,7 +70,7 @@ final class PresetsTest extends TestCase
     public function test_every_shipped_preset_is_pinned(): void
     {
         self::assertSame(
-            ['contentful', 'ghost', 'google-merchant', 'rss', 'sanity', 'strapi', 'wordpress'],
+            ['contentful', 'ghost', 'google-merchant', 'rss', 'sanity', 'shopify', 'strapi', 'woocommerce', 'wordpress'],
             array_keys(self::shippedPresets()),
         );
     }

@@ -447,8 +447,8 @@ final class RecordPlanner
     }
 
     /**
-     * Each mapping name and the value the template mapped for it: the fields by target, `slug`, `publishAt`,
-     * `publishedAt` when it has a date, and `taxonomies.<name>`.
+     * Each mapping name and the value the template mapped for it: the fields by target, `slug` when it writes one,
+     * `publishAt`, `publishedAt` when it has a date, and `taxonomies.<name>`.
      *
      * @return array<string, mixed>
      */
@@ -458,7 +458,8 @@ final class RecordPlanner
         foreach ($mapped->fields as $field => $value) {
             $values[(string) $field] = $value;
         }
-        if (null !== $t->slug()) {
+        if (null !== $t->slug() && null !== $mapped->slug) {
+            // A blank slug writes none, so it is no mapping to compare (template-format.md §1).
             $values['slug'] = $mapped->slug;
         }
         if ($mapped->hasPublishAt) {
