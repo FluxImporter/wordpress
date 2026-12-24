@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "2a2e0f441300647e93044a7188b6a549",
+    "content-hash": "1211cf8a8c545d0afe201f25dd056433",
     "packages": [
         {
             "name": "dflydev/dot-access-data",
@@ -83,16 +83,16 @@
         },
         {
             "name": "fluximporter/jsonata-php",
-            "version": "v0.2.2",
+            "version": "v0.2.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/FluxImporter/jsonata-php.git",
-                "reference": "abc9b50a7ed854da24dc1e36984e03934bf685da"
+                "reference": "a700b9003599fea4b358873571b73feb6c765341"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/FluxImporter/jsonata-php/zipball/abc9b50a7ed854da24dc1e36984e03934bf685da",
-                "reference": "abc9b50a7ed854da24dc1e36984e03934bf685da",
+                "url": "https://api.github.com/repos/FluxImporter/jsonata-php/zipball/a700b9003599fea4b358873571b73feb6c765341",
+                "reference": "a700b9003599fea4b358873571b73feb6c765341",
                 "shasum": ""
             },
             "require": {
@@ -143,9 +143,9 @@
                 "php"
             ],
             "support": {
-                "source": "https://github.com/FluxImporter/jsonata-php/tree/v0.2.2"
+                "source": "https://github.com/FluxImporter/jsonata-php/tree/v0.2.3"
             },
-            "time": "2026-12-01T06:53:04+00:00"
+            "time": "2026-12-24T09:12:50+00:00"
         },
         {
             "name": "league/commonmark",
