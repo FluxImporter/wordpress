@@ -352,6 +352,7 @@ final class FetchRunner
             null === $previous ? null : $this->staged->path($previous->stagedId),
             $tokens,
             $this->files,
+            (string) $row['id'],
         );
         try {
             $result = $provider->fetchStep($input);
