@@ -186,7 +186,8 @@ final class Scheduler
      * - a busy one (its launch in flight) is left alone: its run's end is the moment to mark it again, through
      *   `RUN_FINISHED`;
      * - one whose last trigger was less than 60 s ago is deferred, not refused: it is due at that trigger plus 60 s
-     *   (`due.notBefore`), which also counts as its last trigger, and a tick is scheduled for then;
+     *   (`due.notBefore`), never more than 60 s from now, which also counts as its last trigger, and a tick is
+     *   scheduled for then;
      * - any other is marked due now, as the trigger marks it (`webhookMark()`), with a tick at once.
      *
      * A schedule already due stays due, never later than it was. The mark is only a mark, as the trigger's is: the tick
@@ -208,7 +209,12 @@ final class Scheduler
                 $now = $this->clock();
                 $last = is_string($row['lastTriggerAt']) ? strtotime($row['lastTriggerAt']) : false;
                 $due = is_array($row['due']) ? $row['due'] : null;
-                $from = false === $last ? $now : max($now, (float) ($last + self::MARK_INTERVAL_SECONDS));
+                // Never more than the interval away: a last trigger in the future (the clock moved back) defers no
+                // further than the trigger's own refusal does.
+                $from = false === $last ? $now : min(
+                    max($now, (float) ($last + self::MARK_INTERVAL_SECONDS)),
+                    $now + self::MARK_INTERVAL_SECONDS,
+                );
                 $held = is_string($due['notBefore'] ?? null) ? (float) strtotime($due['notBefore']) : null;
                 if (null !== $due && (null === $held || $held <= $from)) {
                     // Already due then or sooner.
@@ -1051,11 +1057,12 @@ final class Scheduler
         try {
             do_action(self::RUN_FINISHED, (string) $row['sourceId'], (string) $row['id'], $outcome);
         } catch (Throwable $e) {
+            // The class only: the free core can't vouch that an add-on's message holds no token or upstream text.
             ($this->log)(sprintf(
-                'Flux Importer: schedule %s: a listener of %s failed: %s',
+                'Flux Importer: schedule %s: a listener of %s failed (%s)',
                 $row['id'],
                 self::RUN_FINISHED,
-                $e->getMessage(),
+                $e::class,
             ));
         }
     }

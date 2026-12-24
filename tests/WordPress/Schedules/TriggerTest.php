@@ -134,6 +134,16 @@ final class TriggerTest extends TestCase
         $at = (int) strtotime((string) $due['notBefore']);
         self::assertSame($at, wp_next_scheduled(Scheduler::HOOK, ['soon', $at]), 'a tick at that moment');
         wp_clear_scheduled_hook(Scheduler::HOOK, ['soon', $at]);
+
+        // Run now doesn't wait for a pending deferral: its mark has no notBefore, so the next tick runs it.
+        wp_set_current_user($this->owner());
+        $run = $this->call('POST', '/schedules/' . $id . '/run');
+        wp_set_current_user(0);
+        self::assertSame(200, $run->get_status(), (string) wp_json_encode($run->get_data()));
+        self::assertArrayNotHasKey('notBefore', (array) (self::schedules()->find($id)['due'] ?? null));
+        self::scheduler()->tick();
+        self::assertNull(self::schedules()->find($id)['due'], 'the tick ran it at once');
+        self::assertSame('unchanged', self::schedules()->find($id)['lastLaunch']['outcome'] ?? null);
     }
 
     /**

@@ -51,13 +51,13 @@ final class SourcesEndpoint extends BaseEndpoint
     public const UPLOAD_NAME_MAX = 255;
 
     /**
-     * Fired after a source is saved through these routes (created or updated), with its ID, its config and the config
-     * before the save (null for a new source); a URL source's config is `[]` (`connectors.md` §11.6). Flux Importer
-     * Pro manages a source's push settings from it.
+     * Fired after a source is saved through these routes (created or updated), with its ID, its config, the config
+     * before the save (null for a new source) and its kind; a URL source's config is `[]` and its kind `url`
+     * (`connectors.md` §11.6). Flux Importer Pro manages a source's push settings from it.
      */
     public const SOURCE_SAVED = 'flux_importer_source_saved';
 
-    /** Fired after a source is deleted through these routes, with its ID and the config it had. */
+    /** Fired after a source is deleted through these routes, with its ID, the config it had and its kind. */
     public const SOURCE_DELETED = 'flux_importer_source_deleted';
 
     /** C0 and C1 controls, and the bidi marks, embeddings, overrides and isolates. */
@@ -292,7 +292,13 @@ final class SourcesEndpoint extends BaseEndpoint
         if (null === $row) {
             return $this->taken($name);
         }
-        self::announce(self::SOURCE_SAVED, (string) $row['id'], (array) ($row['config'] ?? []), null);
+        self::announce(
+            self::SOURCE_SAVED,
+            (string) $row['id'],
+            (array) ($row['config'] ?? []),
+            null,
+            (string) $row['kind'],
+        );
 
         return new WP_REST_Response(self::json($row), 201);
     }
@@ -371,6 +377,7 @@ final class SourcesEndpoint extends BaseEndpoint
                     (string) $saved['id'],
                     (array) ($saved['config'] ?? []),
                     (array) ($row['config'] ?? []),
+                    (string) $saved['kind'],
                 );
                 return new WP_REST_Response(self::json($saved));
             }
@@ -402,7 +409,12 @@ final class SourcesEndpoint extends BaseEndpoint
             $this->runner->deleteIfUnused($row['lastFetch']->stagedId);
         }
         $this->runner->files()->release($row['config'], null);
-        self::announce(self::SOURCE_DELETED, (string) $row['id'], (array) ($row['config'] ?? []));
+        self::announce(
+            self::SOURCE_DELETED,
+            (string) $row['id'],
+            (array) ($row['config'] ?? []),
+            (string) $row['kind'],
+        );
 
         return new WP_REST_Response(['deleted' => true]);
     }
@@ -419,8 +431,9 @@ final class SourcesEndpoint extends BaseEndpoint
         try {
             do_action($hook, $id, ...$args);
         } catch (Throwable $e) {
+            // The class only: the free core can't vouch that an add-on's message holds no token or upstream text.
             // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-            error_log(sprintf('Flux Importer: source %s: a listener of %s failed: %s', $id, $hook, $e->getMessage()));
+            error_log(sprintf('Flux Importer: source %s: a listener of %s failed (%s)', $id, $hook, $e::class));
         }
     }
 

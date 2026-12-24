@@ -50,8 +50,8 @@ final class SourceActionsTest extends TestCase
             $c->get(ScheduleRepository::class),
             new TemplateValidator(),
         );
-        add_action(SourcesEndpoint::SOURCE_SAVED, [$this, 'saved'], 10, 3);
-        add_action(SourcesEndpoint::SOURCE_DELETED, [$this, 'deleted'], 10, 2);
+        add_action(SourcesEndpoint::SOURCE_SAVED, [$this, 'saved'], 10, 4);
+        add_action(SourcesEndpoint::SOURCE_DELETED, [$this, 'deleted'], 10, 3);
     }
 
     protected function tearDown(): void
@@ -68,17 +68,17 @@ final class SourceActionsTest extends TestCase
         self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
         $id = (string) $created->get_data()['id'];
         $first = ['store' => 'a.example.com'];
-        self::assertSame([[SourcesEndpoint::SOURCE_SAVED, [$id, $first, null]]], $this->fired, 'a new source has no previous config');
+        self::assertSame([[SourcesEndpoint::SOURCE_SAVED, [$id, $first, null, 'test-shop']]], $this->fired, 'a new source has no previous config');
 
         $this->fired = [];
         $changed = $this->send('update', ['config' => ['store' => 'b.example.com', 'push' => true]], $id);
         self::assertSame(200, $changed->get_status(), (string) wp_json_encode($changed->get_data()));
         $second = ['store' => 'b.example.com', 'push' => true];
-        self::assertSame([[SourcesEndpoint::SOURCE_SAVED, [$id, $second, $first]]], $this->fired);
+        self::assertSame([[SourcesEndpoint::SOURCE_SAVED, [$id, $second, $first, 'test-shop']]], $this->fired);
 
         $this->fired = [];
         self::assertSame(200, $this->send('update', ['name' => 'Shop products'], $id)->get_status());
-        self::assertSame([[SourcesEndpoint::SOURCE_SAVED, [$id, $second, $second]]], $this->fired, 'a rename is a save too');
+        self::assertSame([[SourcesEndpoint::SOURCE_SAVED, [$id, $second, $second, 'test-shop']]], $this->fired, 'a rename is a save too');
 
         // A refused save fires nothing: a name taken, a source that isn't there.
         $this->fired = [];
@@ -93,21 +93,37 @@ final class SourceActionsTest extends TestCase
         self::assertNotNull($repository->update($id, (int) $row['revision'], ['lastError' => ['code' => 'HTTP_ERROR']]));
         self::assertSame([], $this->fired);
 
-        // A URL source has no config: its actions carry [].
+        // A URL source has no config: its actions carry [] and the kind url.
         $url = $this->send('create', ['name' => 'Feed', 'url' => 'https://example.com/feed.csv']);
         self::assertSame(201, $url->get_status(), (string) wp_json_encode($url->get_data()));
         $urlId = (string) $url->get_data()['id'];
-        self::assertSame([[SourcesEndpoint::SOURCE_SAVED, [$urlId, [], null]]], $this->fired);
+        self::assertSame([[SourcesEndpoint::SOURCE_SAVED, [$urlId, [], null, 'url']]], $this->fired);
 
         $this->fired = [];
         self::assertSame(200, $this->send('delete', [], $id)->get_status());
         self::assertSame(200, $this->send('delete', [], $urlId)->get_status());
         self::assertSame([
-            [SourcesEndpoint::SOURCE_DELETED, [$id, $second]],
-            [SourcesEndpoint::SOURCE_DELETED, [$urlId, []]],
+            [SourcesEndpoint::SOURCE_DELETED, [$id, $second, 'test-shop']],
+            [SourcesEndpoint::SOURCE_DELETED, [$urlId, [], 'url']],
         ], $this->fired);
         self::assertSame(404, $this->send('delete', [], $id)->get_status());
         self::assertCount(2, $this->fired, 'a delete of a source that is gone fires nothing');
+    }
+
+    public function test_a_listener_with_fewer_arguments_gets_the_first_ones(): void
+    {
+        $short = [];
+        add_action(SourcesEndpoint::SOURCE_SAVED, static function (string $id, array $config, ?array $previous) use (&$short): void {
+            $short[] = [$id, $config, $previous];
+        }, 10, 3);
+        add_action(SourcesEndpoint::SOURCE_DELETED, static function (string $id, array $config) use (&$short): void {
+            $short[] = [$id, $config];
+        }, 10, 2);
+
+        $id = (string) $this->send('create', ['name' => 'Shop', 'kind' => 'test-shop', 'config' => ['store' => 'a.example.com']])->get_data()['id'];
+        $this->send('delete', [], $id);
+
+        self::assertSame([[$id, ['store' => 'a.example.com'], null], [$id, ['store' => 'a.example.com']]], $short);
     }
 
     public function test_a_throwing_listener_never_undoes_the_save(): void

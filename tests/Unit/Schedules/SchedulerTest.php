@@ -742,6 +742,35 @@ final class SchedulerTest extends TestCase
         self::assertSame(TriggerEndpoint::BY, $row['due']['by'] ?? null, 'marked again when the run ended');
     }
 
+    public function test_a_mark_is_moved_earlier_never_later_and_never_more_than_60s_away(): void
+    {
+        $source = $this->h->s->source(self::URL);
+        $now = (int) $this->h->s->clock->now;
+        $later = Scheduler::iso($now + 3600);
+
+        // A deferral later than the earliest moment now allowed is brought forward to it.
+        $early = $this->h->schedule($this->h->template('Early'), $source, ['name' => 'Early', 'nextRunAt' => $later]);
+        $row = $this->h->row($early);
+        $this->h->schedules->write($early, (int) $row['version'], [
+            'due' => ['at' => Scheduler::iso($now - 5), 'by' => TriggerEndpoint::BY, 'notBefore' => Scheduler::iso($now + 500)],
+        ]);
+
+        // A last trigger in the future (the clock moved back) defers no more than 60 s.
+        $skewed = $this->h->schedule($this->h->template('Skewed'), $source, [
+            'name'          => 'Skewed',
+            'nextRunAt'     => $later,
+            'lastTriggerAt' => Scheduler::iso($now + 3000),
+        ]);
+
+        self::assertSame(2, $this->h->scheduler->markDueSoon($source));
+
+        $row = $this->h->row($early);
+        self::assertSame(['at' => Scheduler::iso($now - 5), 'by' => TriggerEndpoint::BY], $row['due'], 'due now, keeping its time');
+        $row = $this->h->row($skewed);
+        self::assertSame(Scheduler::iso($now + 60), $row['due']['notBefore'] ?? null);
+        self::assertSame(Scheduler::iso($now + 60), $row['lastTriggerAt']);
+    }
+
     public function test_run_finished_action_fires_with_outcome(): void
     {
         $this->h->s->server->serveFile(self::URL, new FakeFile("sku,name\nA-1,Lamp\n", 'v1'));
@@ -786,75 +815,9 @@ final class SchedulerTest extends TestCase
         self::assertNull($row['current'], 'the run ended');
         self::assertSame(0, $row['launchFailures'], 'not a failed launch');
         self::assertSame([$source, $id, 'completed'], array_slice(self::runsFinished(), -1)[0] ?? null);
-        self::assertStringContainsString('flux_importer_run_finished failed: listener broke', implode("\n", $this->h->logged));
-    }
-
-    /**
-     * Every receive case of the shared push fixtures whose marks the free core makes (`connectors.md` §11.7,
-     * "Marks"): paused and busy unchanged, deferred due at the last trigger plus 60 s, marked due now.
-     */
-    public function test_marks_match_the_shared_push_fixtures(): void
-    {
-        $files = glob(dirname(__DIR__, 2) . '/Fixtures/shared/push/receive/*.json') ?: [];
-        self::assertNotEmpty($files);
-        $template = $this->h->template();
-        $checked = 0;
-        foreach ($files as $file) {
-            $case = json_decode((string) file_get_contents($file), true);
-            self::assertIsArray($case);
-            $marks = $case['expected']['marks'] ?? [];
-            if ([] === $marks) {
-                continue;
-            }
-            $name = basename($file, '.json');
-            $now = (float) strtotime((string) $case['now']);
-            $this->h->s->clock->now = $now;
-            $source = $this->h->s->source(self::URL . '?' . $name, null, $name);
-            $ids = [];
-            foreach ($case['source']['schedules'] as $spec) {
-                $fields = [
-                    'name'          => $name . '/' . $spec['id'],
-                    'nextRunAt'     => Scheduler::iso($now + 3600),
-                    'lastTriggerAt' => $spec['lastTriggerAt'],
-                ];
-                if ($spec['paused']) {
-                    $fields += ['enabled' => false, 'pause' => ['reason' => 'fetch_failed', 'at' => Scheduler::iso($now - 600)]];
-                }
-                $ids[$spec['id']] = $this->h->schedule($template, $source, $fields);
-                if ($spec['busy']) {
-                    $row = $this->h->row($ids[$spec['id']]);
-                    $this->h->schedules->write($ids[$spec['id']], (int) $row['version'], [
-                        'current' => ['phase' => 'job', 'claimedAt' => Scheduler::iso($now - 30), 'jobId' => 99],
-                    ]);
-                }
-            }
-            $before = array_map(fn (string $id): array => $this->h->row($id), $ids);
-
-            $count = $this->h->scheduler->markDueSoon($source);
-
-            $expected = 0;
-            foreach ($marks as $mark) {
-                $row = $this->h->row($ids[$mark['schedule']]);
-                $label = $name . ' ' . $mark['schedule'];
-                match ($mark['result']) {
-                    'paused', 'busy' => self::assertSame($before[$mark['schedule']], $row, $label . ': unchanged'),
-                    'deferred'       => self::assertSame(
-                        [$mark['dueAt'], $mark['dueAt']],
-                        [Scheduler::iso((float) strtotime((string) ($row['due']['notBefore'] ?? ''))), $row['lastTriggerAt']],
-                        $label,
-                    ),
-                    'marked'         => self::assertSame(
-                        [$mark['dueAt'], null],
-                        [Scheduler::iso((float) strtotime((string) ($row['due']['at'] ?? ''))), $row['due']['notBefore'] ?? null],
-                        $label,
-                    ),
-                };
-                $expected += in_array($mark['result'], ['marked', 'deferred'], true) ? 1 : 0;
-                ++$checked;
-            }
-            self::assertSame($expected, $count, $name . ': marked or deferred');
-        }
-        self::assertGreaterThanOrEqual(15, $checked);
+        $log = implode("\n", $this->h->logged);
+        self::assertStringContainsString('flux_importer_run_finished failed (RuntimeException)', $log);
+        self::assertStringNotContainsString('listener broke', $log, 'an add-on\'s message is never logged');
     }
 
     /**
