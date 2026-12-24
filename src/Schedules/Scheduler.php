@@ -84,6 +84,16 @@ final class Scheduler
      */
     public const TRIGGER_USERS_CODE = 'TRIGGER_USERS_REFUSED';
 
+    /**
+     * Fired when a launch ends (`connectors.md` §11.6, the end-of-run re-mark), with the schedule's source ID, its ID
+     * and the outcome: `completed`, `failed` or `cancelled` (its job's end), `unchanged` (the feed hadn't changed, so
+     * no job), `busy` (another import of the template held it) or `failed` (the launch failed before its job).
+     */
+    public const RUN_FINISHED = 'flux_importer_run_finished';
+
+    /** A webhook's mark within this many seconds of the last is deferred to then (`TriggerEndpoint::INTERVAL_SECONDS`). */
+    private const MARK_INTERVAL_SECONDS = 60;
+
     /** @var Closure(): float */
     private readonly Closure $now;
 
@@ -164,6 +174,123 @@ final class Scheduler
         $next = CronSyntax::next($cron, $after ?? $this->clock());
 
         return null === $next ? null : self::iso((float) $next);
+    }
+
+    /**
+     * Marks the source's schedules due at the earliest moment the trigger's rules allow (`connectors.md` §11.3 step
+     * 9 and §11.7 "Marks"), for an add-on that hears a source changed (Flux Importer Pro's push). Each schedule of the
+     * source, in turn:
+     *
+     * - a paused one is left alone, and so is one whose template imports users (a webhook never starts a user
+     *   import; WordPress only);
+     * - a busy one (its launch in flight) is left alone: its run's end is the moment to mark it again, through
+     *   `RUN_FINISHED`;
+     * - one whose last trigger was less than 60 s ago is deferred, not refused: it is due at that trigger plus 60 s
+     *   (`due.notBefore`), which also counts as its last trigger, and a tick is scheduled for then;
+     * - any other is marked due now, as the trigger marks it (`webhookMark()`), with a tick at once.
+     *
+     * A schedule already due stays due, never later than it was. The mark is only a mark, as the trigger's is: the tick
+     * starts the run under the schedule's lock, and every write compares the row's version. Answers how many schedules
+     * are marked or deferred.
+     */
+    public function markDueSoon(string $sourceId): int
+    {
+        $count = 0;
+        $wake = null;
+        foreach ($this->schedules->usingSource($sourceId) as $row) {
+            for ($attempt = 0; $attempt < 5 && null !== $row; $attempt++) {
+                if (
+                    ! $row['enabled'] || null !== $row['current']
+                    || TriggerEndpoint::importsUsers($this->templates, (string) $row['templateId'])
+                ) {
+                    break;
+                }
+                $now = $this->clock();
+                $last = is_string($row['lastTriggerAt']) ? strtotime($row['lastTriggerAt']) : false;
+                $due = is_array($row['due']) ? $row['due'] : null;
+                $from = false === $last ? $now : max($now, (float) ($last + self::MARK_INTERVAL_SECONDS));
+                $held = is_string($due['notBefore'] ?? null) ? (float) strtotime($due['notBefore']) : null;
+                if (null !== $due && (null === $held || $held <= $from)) {
+                    // Already due then or sooner.
+                    ++$count;
+                    $wake = min($wake ?? PHP_FLOAT_MAX, $held ?? $now);
+                    break;
+                }
+                $mark = self::webhookMark($due, self::iso($now));
+                if ($from > $now) {
+                    $mark['notBefore'] = self::iso($from);
+                }
+                $written = $this->schedules->write((string) $row['id'], (int) $row['version'], [
+                    'due'           => $mark,
+                    'lastTriggerAt' => self::iso($from),
+                ]);
+                if (null !== $written) {
+                    ++$count;
+                    $wake = min($wake ?? PHP_FLOAT_MAX, $from);
+                    break;
+                }
+                // A tick, a route or another mark changed the row: decide again on the newest.
+                $row = $this->schedules->find((string) $row['id']);
+            }
+        }
+        if (null !== $wake) {
+            if ($wake > $this->clock()) {
+                $at = (int) ceil($wake);
+                // Its time in the arguments: WP-Cron drops an event like one already due within 10 minutes.
+                wp_schedule_single_event($at, self::HOOK, ['soon', $at]);
+            } else {
+                self::tickNow();
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * The due mark a webhook sets (the trigger, and `markDueSoon()`): the time of a mark already there, else `$at`;
+     * `force` kept; and `by: "trigger"` unless Run now or the clock set the mark first, so the tick refuses the run if
+     * the schedule now imports users. A deferral (`notBefore`) isn't kept: the trigger's mark is due now.
+     *
+     * @param  array<string, mixed>|null $due The schedule's due mark, if any.
+     * @return array<string, mixed>
+     */
+    public static function webhookMark(?array $due, string $at): array
+    {
+        $due ??= [];
+        $mark = ['at' => is_string($due['at'] ?? null) ? $due['at'] : $at];
+        if (true === ($due['force'] ?? null)) {
+            $mark['force'] = true;
+        }
+        // Only a mark a webhook made says so: one Run now or the clock set first stays theirs.
+        if ([] === $due || TriggerEndpoint::BY === ($due['by'] ?? null)) {
+            $mark['by'] = TriggerEndpoint::BY;
+        }
+
+        return $mark;
+    }
+
+    /**
+     * As Run now: a tick at once. WP-Cron is woken too, so a site without visitors runs it; a site on real cron
+     * (`DISABLE_WP_CRON`) runs it at its next cron call.
+     */
+    public static function tickNow(): void
+    {
+        wp_schedule_single_event(time(), self::HOOK, ['now']);
+        if (! defined('DISABLE_WP_CRON') || ! DISABLE_WP_CRON) {
+            spawn_cron();
+        }
+    }
+
+    /**
+     * Whether the schedule's due mark is deferred past `$now` (`markDueSoon()`).
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function waiting(array $row, float $now): bool
+    {
+        $at = $row['due']['notBefore'] ?? null;
+
+        return is_string($at) && (float) strtotime($at) > $now;
     }
 
     public function tick(): void
@@ -410,12 +537,14 @@ final class Scheduler
     }
 
     /**
-     * Whether a launch is in flight or a schedule is due.
+     * Whether a launch is in flight or a schedule is due. A mark deferred past now isn't work yet: its own tick comes
+     * at its time (`markDueSoon()`).
      */
     public function workLeft(): bool
     {
+        $now = $this->clock();
         foreach ($this->schedules->all() as $row) {
-            if (null !== $row['current'] || ($row['enabled'] && null !== $row['due'])) {
+            if (null !== $row['current'] || ($row['enabled'] && null !== $row['due'] && ! self::waiting($row, $now))) {
                 return true;
             }
         }
@@ -464,10 +593,11 @@ final class Scheduler
                     + (null === $jobId ? [] : ['jobId' => $jobId]);
             } elseif (null === $row['due']) {
                 $patch['due'] = ['at' => $next];
-            } elseif (TriggerEndpoint::BY === ($row['due']['by'] ?? null)) {
-                // Its own time has come too, so the run is a scheduled one, not only the webhook's.
+            } elseif (TriggerEndpoint::BY === ($row['due']['by'] ?? null) || isset($row['due']['notBefore'])) {
+                // Its own time has come too, so the run is a scheduled one, not only the webhook's, and a webhook's
+                // deferral (`markDueSoon()`) no longer holds it back.
                 $due = $row['due'];
-                unset($due['by']);
+                unset($due['by'], $due['notBefore']);
                 $patch['due'] = $due;
             }
             // A lost write is another tick's: it marked the schedule.
@@ -476,7 +606,8 @@ final class Scheduler
     }
 
     /**
-     * The next schedule to work on: a launch in flight (oldest claim first), else the oldest due mark.
+     * The next schedule to work on: a launch in flight (oldest claim first), else the oldest due mark, leaving out a
+     * mark deferred past now.
      *
      * @param  array<string, true> $skip
      * @return array<string, mixed>|null
@@ -485,13 +616,14 @@ final class Scheduler
     {
         $flight = [];
         $due = [];
+        $now = $this->clock();
         foreach ($this->schedules->all() as $row) {
             if (isset($skip[$row['id']])) {
                 continue;
             }
             if (null !== $row['current']) {
                 $flight[] = $row;
-            } elseif ($row['enabled'] && null !== $row['due']) {
+            } elseif ($row['enabled'] && null !== $row['due'] && ! self::waiting($row, $now)) {
                 $due[] = $row;
             }
         }
@@ -518,7 +650,7 @@ final class Scheduler
             return false;
         }
         if (null === $row['current']) {
-            if (! $row['enabled'] || null === $row['due']) {
+            if (! $row['enabled'] || null === $row['due'] || self::waiting($row, $this->clock())) {
                 return false;
             }
             $row = $this->start($row);
@@ -804,7 +936,7 @@ final class Scheduler
                 return true;
             }
         }
-        $written = $this->end($row, $patch);
+        $written = $this->end($row, $patch, $status);
         if ($crashed && $pausing && null !== $written && null !== $this->notifier) {
             // Fix round 1 (M4): the job never finished, so there is no run to tell; the pause is told on its own.
             $this->notifier->stepCrashed((string) $row['id'], $jobId, (string) $reason);
@@ -874,14 +1006,15 @@ final class Scheduler
     }
 
     /**
-     * Ends the launch: no claim, no due mark; a launch that started or found nothing new resets the failures. Returns
-     * the row written, or null when the schedule is gone or every write lost.
+     * Ends the launch: no claim, no due mark; a launch that started or found nothing new resets the failures. Once
+     * written, `RUN_FINISHED` is fired with `$finished` (the job's end status), else the outcome on `lastLaunch`.
+     * Returns the row written, or null when the schedule is gone or every write lost.
      *
      * @param  array<string, mixed> $row
      * @param  array<string, mixed> $patch
      * @return array<string, mixed>|null
      */
-    private function end(array $row, array $patch): ?array
+    private function end(array $row, array $patch, ?string $finished = null): ?array
     {
         $outcome = $patch['lastLaunch']['outcome'] ?? null;
         if ('unchanged' === $outcome) {
@@ -891,6 +1024,7 @@ final class Scheduler
         for ($attempt = 0; $attempt < 5; $attempt++) {
             $written = $this->schedules->write((string) $row['id'], (int) $row['version'], $patch);
             if (null !== $written) {
+                $this->finished($written, $finished ?? (is_string($outcome) ? $outcome : 'failed'));
                 return $written;
             }
             // A route changed the row meanwhile (a rename, a pause): end the launch on the newest row.
@@ -905,6 +1039,25 @@ final class Scheduler
         }
 
         return null;
+    }
+
+    /**
+     * Fires `RUN_FINISHED` for the launch that ended on `$row`. A listener that throws is logged, and the tick goes on.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function finished(array $row, string $outcome): void
+    {
+        try {
+            do_action(self::RUN_FINISHED, (string) $row['sourceId'], (string) $row['id'], $outcome);
+        } catch (Throwable $e) {
+            ($this->log)(sprintf(
+                'Flux Importer: schedule %s: a listener of %s failed: %s',
+                $row['id'],
+                self::RUN_FINISHED,
+                $e->getMessage(),
+            ));
+        }
     }
 
     /**

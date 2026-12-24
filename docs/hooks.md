@@ -12,6 +12,9 @@ stable from 1.0.0: a context key may be added in a later version, and none is re
 The constants are on `FluxImporter\Jobs\Hooks`: `Hooks::RECORD_WRITTEN`, `Hooks::RECORD_REMOVED` and
 `Hooks::JOB_FINISHED`.
 
+Three more actions, and `Scheduler::markDueSoon()`, are for add-ons such as Flux Importer Pro: see
+[Actions for add-ons](#actions-for-add-ons).
+
 ## What every listener must know
 
 - **Dry runs fire nothing.** A dry run plans every record and writes nothing, so no hook runs. A dry rollback, which
@@ -146,6 +149,49 @@ add_action( 'flux_importer/job_finished', function ( int $job_id, array $summary
 	}
 }, 10, 2 );
 ```
+
+## Actions for add-ons
+
+These let an add-on follow a source's changes and start its schedules when the source tells it something changed
+(Flux Importer Pro's push for Shopify and WooCommerce). IDs are strings, as everywhere in the plugin. A listener that
+throws is logged with `error_log()` and changes nothing else: the save, the delete or the tick goes on.
+
+### `flux_importer_source_saved` and `flux_importer_source_deleted`
+
+```php
+do_action( 'flux_importer_source_saved', string $source_id, array $config, ?array $previous_config );
+do_action( 'flux_importer_source_deleted', string $source_id, array $config );
+```
+
+`flux_importer_source_saved` runs after a source is created or updated through the plugin's routes (the Sources
+screen), a rename included. `$previous_config` is the config before the save, and null for a new source.
+`flux_importer_source_deleted` runs after a source is deleted, with the config it had. A URL source has no config, so
+its configs are `[]`. A save the routes refuse fires nothing, and neither do the plugin's own writes to the source,
+such as a fetch recording what it read. The constants are `SourcesEndpoint::SOURCE_SAVED` and
+`SourcesEndpoint::SOURCE_DELETED`.
+
+### `flux_importer_run_finished`
+
+```php
+do_action( 'flux_importer_run_finished', string $source_id, string $schedule_id, string $outcome );
+```
+
+Runs once each time a schedule's launch ends, in the tick, often as the schedule's owner. `$outcome` is `completed`,
+`failed` or `cancelled` when the launch's job ended; `unchanged` when the feed hadn't changed, so no job ran; `busy`
+when another import of the template held it; and `failed` when the launch failed before it had a job. A run committed
+what it fetched when the outcome is `completed` or `unchanged`. The constant is `Scheduler::RUN_FINISHED`.
+
+### `Scheduler::markDueSoon()`
+
+```php
+$count = $scheduler->markDueSoon( string $source_id );
+```
+
+Marks each schedule of the source due at the earliest moment the push trigger's rules allow, and answers how many it
+marked or deferred. A paused schedule, a busy one and one whose template imports users are left alone; a busy one's
+moment is its run's end, so listen to `flux_importer_run_finished` and mark it again then. One whose last trigger was
+less than 60 seconds ago is deferred to that trigger plus 60 seconds, not refused, with a tick scheduled for then. Any
+other is due at once, with a tick at once. The run starts in the tick, under the schedule's lock, as a webhook's does.
 
 ## Filters
 
