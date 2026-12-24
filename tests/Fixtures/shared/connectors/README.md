@@ -143,6 +143,12 @@ Train 5B needs no `fileField` key: the WXR cases have their own layout, below, w
   invalidates. Token requests themselves aren't replayed here: they are the core's and the protocol's, pinned by
   `docs/shared/fixtures/oauth/token/`. Tokens are fake: `test-…-not-real`.
 
+  Train 5C adds a second form (`connectors.md` §2.8, D51): `{ "kind", "profile", "shop"?, "answers": [ … ] }`, the
+  token source's `kind`, `profile` and, for the `shopify` profile, `shop`, with the answers as above. The replay's
+  token source carries them, so a case can pin a connector's refusal of a credential made for another provider or
+  another store. A plain list gives the field's first kind and its profile (or `generic`), and no `shop`. Every
+  Shopify case with a token source uses the second form.
+
 #### Wave 6
 
 Wave 6 (`connectors.md` §2.14 to §2.17; the Wave 6 design appendix,
@@ -423,7 +429,7 @@ exchange names it, as above. No key is new. In each:
 - `previous.sha256` is the SHA-256 of `previous.jsonl`, and `previous.state.configHash` is the case's own
   configuration's hash, so only `full-refresh-due` is a full refresh.
 
-Cases, 39:
+Cases, 40:
 
 - **Finding the API**: `discover-link-header` (three links in one `Link` header, the root's second, and a quoted
   `title="JSON, v2"` holding a comma), `discover-fallback-wp-json` (no
@@ -450,8 +456,10 @@ Cases, 39:
   (a draft and a pending post whose `date_gmt` WordPress filled in: `null`), `name-collision` (a taxonomy named
   `featured_image`: `featured_image_2` and `featured_image_slugs`).
 - **List and reuse**: `incremental-reuse` (one post edited: one `include` request, two lines reused byte for byte),
-  `incremental-new-and-gone`, `incremental-within-minute` (an unchanged `modified_gmt` 30 s before the previous
-  start: read again), `full-refresh-due` (`fullAt` exactly 24 hours ago: a full read, no listing), `unchanged` (no
+  `incremental-new-and-gone` (6 left out of the listing, and an `include=6` request after the changed posts' that
+  answers none: gone), `incremental-skipped-confirmed` (the listing leaves out 6, which a post deleted and another
+  published between its pages can do; `include=6` returns it as it was: kept, and unchanged by the bytes rule),
+  `incremental-within-minute` (an unchanged `modified_gmt` 30 s before the previous start: read again), `full-refresh-due` (`fullAt` exactly 24 hours ago: a full read, no listing), `unchanged` (no
   `include` request: `{ "unchanged": true }`).
 - **Errors**: `auth-401-header-dropped` (`401 rest_forbidden_context` on the `context=edit` page),
   `auth-401-wrong-password` (`401 incorrect_password` on the first request, `types/post`), `rest-no-route` (`event`,
@@ -472,7 +480,7 @@ reader opens it). The others:
   exactly `items`, and the case has no `.jsonl`.
 - `<case>.jsonl`: the staged output, byte for byte, as `expected.jsonl` above (0 bytes for no records).
 
-The cases, 25: `wxr-1.2-posts` (the container's own export, whole), `wxr-1.1`, `wxr-1.0` (no `wp:author`, each term
+The cases, 35: `wxr-1.2-posts` (the container's own export, whole), `wxr-1.1`, `wxr-1.0` (no `wp:author`, each term
 twice), `pages-and-custom-type` (`page`, from a file with posts and books), `statuses-filter` (a pending post left out),
 `featured-from-thumbnail-id` (the attachment after the post), `thumbnail-id-missing-attachment`, `terms-domains`
 (keys in order of first appearance, `post_format` included, empty lists where a post has none), `custom-domain`
@@ -485,8 +493,23 @@ title in entities, a title in CDATA kept as written, `]]>` split across CDATA se
 `doctype-internal-entities-only` (nested entities, no external identifier), `doctype-external-dtd` (an external DTD,
 no subset), `encoding-not-utf8` (`encoding="ISO-8859-1"`: `not-wxr`'s error), `utf8-bom` (a UTF-8 byte order mark and
 `encoding="utf-8"`: read), `protected-post` (a non-empty `wp:post_password`: `protected: true`, and the password not
-output), `no-items-of-type`, and the picker's `picker-post-types` (`post`, `page` and `book`; the attachment, a
-`wp_navigation` and a `nav_menu_item` left out). A WXR case's state isn't pinned: `{ upload, configHash }` needs no fixture.
+output), `no-items-of-type`, `undeclared-prefix` (`wxr-1.2-posts` with a channel-level `<atom:link rel="hub">`, two
+`<itunes:…>` elements in an item and an `itunes:order` attribute on one of its terms, none declared: read, and
+`wxr-1.2-posts`'s output), `leading-whitespace` (`wxr-1.2-posts` after a blank line and a line of spaces, before
+`<?xml`: read, and its output), `control-characters` (`comments-approved-only` with a U+000B in the post's content
+and a U+0008 in a comment, both written as themselves: dropped, and `comments-approved-only`'s output),
+`control-characters-anywhere` (`wxr-1.2-posts` with a U+000B before the XML declaration and after the root,
+`\r` U+000B `\n` in a post's content, a U+000C in a `wp:post_name` and in a `nicename`, and a U+0001 in a
+`wp:post_type`'s start and end tags: all dropped before parsing, so its output with one `\n` in the content),
+`nbsp-in-tag` (an NBSP between `category` and `domain`: `BAD_CONFIG`), `nbsp-in-name` (`<title` NBSP `>` and
+`</title` NBSP `>`: `BAD_CONFIG`), `numbers-and-lone-cr` (`wxr-1.2-posts` with a lone `\r` in a post's content, that
+post's `wp:menu_order` as `\r 3\t\r`, and the next post's as NBSP `7` and its `wp:post_parent` as `6abc`: `3`, `0` and
+`0`, and `\n` in the content), `crlf-line-ends` (the whole of `wxr-1.2-posts` with `\r\n` line ends: its output, with
+`\n` in the content),
+`depth-64` (`wxr-1.2-posts` with 61 nested `<x>` elements in its first post, so the deepest element is 64 deep counting
+`rss` as 1: read, and its output), `depth-over-64` (62 of them, one deeper: `BAD_CONFIG`, "nest more than 64 deep"),
+and the picker's `picker-post-types` (`post`, `page` and `book`; the attachment, a `wp_navigation`, a `nav_menu_item`
+and a hand-edited `Book Type` left out). A WXR case's state isn't pinned: `{ upload, configHash }` needs no fixture.
 
 ### `mirror/<case>/`
 
@@ -499,17 +522,22 @@ The list-and-reuse helper (`connectors.md` §4.3) on its own, with no API and no
   - `now`, `configHash` (this fetch's), `force`, and `previous`: `{ "state" }` or `null` (no previous output);
   - `listing`: what the listing answers, in the API's order, each `{ id, modified }`, or `null` when the plan makes
     no listing (a case fails if the helper asks for one then);
-  - `plan`: `{ "kind": "full" | "list" | "hint-only", "fetch": "all" | [<IDs in order>], "unchanged" }`;
+  - `plan`: `{ "kind": "full" | "list" | "hint-only", "fetch": "all" | [<IDs in order>], "confirm": [<IDs in
+    order>], "unchanged" }`; `confirm` is the previous IDs the listing doesn't have, requested after `fetch`
+    (`connectors.md` §4.3, "Confirming"), and `[]` without a listing;
   - `state`: the state the fetch records;
-- `fetched.jsonl`: what the fetch of `plan.fetch` returns, in any order, so the helper sorts (`connectors.md` §4.3; a
-  hinted ID gone upstream is missing);
+- `fetched.jsonl`: what the fetch of `plan.fetch` and `plan.confirm` returns, in any order, so the helper sorts
+  (`connectors.md` §4.3; a hinted ID gone upstream is missing, and so is a confirmed ID that is really gone);
 - `expected.jsonl`: the output, byte for byte;
 - `hints.json` (train 5D): `{ "seq", "overflow", "rows": [{ "seq", "recordId" }] }`, the inbox the fetch read up to
   `seq` (design appendix §9.4).
 
-Every case uses the clock `2026-12-01T12:00:00.000Z` and a previous start of `11:00:00.000Z`. The cases, 18:
+Every case uses the clock `2026-12-01T12:00:00.000Z` and a previous start of `11:00:00.000Z`. The cases, 19:
 `first-fetch`, `nothing-changed`, `one-changed` (the reused line for 3 keeps its escaped `"Caf\u00e9"`, which
-parse-and-stringify would rewrite), `one-new`, `one-gone`, `within-minute-refetched` (an unchanged time 30 s before
+parse-and-stringify would rewrite), `one-new`, `one-gone` (2 confirmed and not returned: gone),
+`gone-confirmed-kept` (a post deleted and another published between the listing's pages: the listing leaves out 2
+and has the new 4; 2 is confirmed and returned renamed, which the output writes instead of the previous
+line), `within-minute-refetched` (an unchanged time 30 s before
 the previous start), `within-minute-boundary` (exactly 60 s before the start counts, 61 s doesn't, a time after the
 start counts), `refetched-identical` (the re-read line is byte for byte the previous one: unchanged by the bytes
 rule), `full-due-24h` (exactly 24 hours), `config-changed`, `state-malformed-full` (a previous state without
@@ -527,6 +555,124 @@ inbox's `seq` recorded after a full fetch).
 (`connectors.md` §2.18.6): `wptexturize`'s and `esc_html`'s references, the six named entities, hexadecimal and
 decimal references, one pass only, and what stays as written (other named entities, a missing `;`, invalid code
 points, tags).
+
+## Wave 5, train 5C: Shopify and WooCommerce
+
+`connectors.md` §2.19 (the `shopify` source) and §2.20 (the `woocommerce` source). Both use the layout above and
+the Wave 5 `tokens` key; products use list and reuse, so `expected.state.json` and `previous` follow the WordPress
+cases' rules (`previous.sha256` is the SHA-256 of `previous.jsonl`, and `previous.state.configHash` the case's own
+configuration's hash).
+
+**`expected.warnings.json`** (new, optional): a JSON array of strings, one per warning the fetch must give, in order,
+each contained in that warning's text (`connectors.md` D49). A case without it gives no warning. The replay helpers
+check it once their core has the warnings channel; until then they ignore the file.
+
+### `shopify/<case>/`
+
+**Where they come from.** No Shopify store exists for the fixtures, so every Shopify answer is **doc-derived**: built
+on 2026-12-24 from the `2026-10` GraphQL Admin reference (the objects and queries `connectors.md` §2.19.9 lists),
+the rate-limit, response-code and access-scope pages, and the access-token pages. The `extensions.cost` values follow
+the bound of §2.19.8 (`requestedQueryCost` as that section's table gives it, `actualQueryCost` an estimate), and the
+error bodies of `401`, `402`, `404` and `423` the response-code page's descriptions. They are re-recorded by hand
+against the owner's dev store at article capture, as the Wave 6 recordings are, and any fact that fails is fixed on
+both platforms before 5C ships.
+
+- The shop is `flux-fixture-shop.myshopify.com` (the custom domain `shop.example.com` in `custom-domain-refused`);
+  every request is `POST /admin/api/2026-10/graphql.json`, whose `body` pins the document and variables byte for byte
+  and whose `headers` pin `x-shopify-access-token`.
+- **Credentials.** The token `test-shopify-access-token-1-not-real` (the secret `token`, or the first `tokens` answer),
+  and `test-shopify-access-token-2-not-real`, the answer after `invalidate()` in `code-auth`. Nothing looks like a
+  Shopify token (`shpat_…`, `shpca_…`). A token source names its kind, the `shopify` profile and the shop
+  `flux-fixture-shop.myshopify.com`, except in the three refusal cases.
+- Every answer carries `x-shopify-api-version: 2026-10`, except `version-fallforward-warning` (`2027-01`).
+- Every `requests[].response.body` of a `200` carries `extensions.cost`.
+- IDs are GIDs; CDN URLs carry a `?v=` query, which `media-identity` shows doesn't enter the media ID.
+
+Cases, 40:
+
+- **Auth**: `token-auth`, `client-credentials-auth` (`auth: "client-credentials"`, one `tokens` answer, never
+  invalidated), `code-auth` (`auth: "authorization-code"`: a `401`, `invalidate()`, the same request with the second
+  token), `credential-wrong-profile` (an `oauth2-client` token source of the `generic` profile: `BAD_CONFIG`, no
+  request), `credential-other-shop` (a token source for `other-fixture-shop.myshopify.com`: `BAD_CONFIG` naming both
+  shops, no request), `credential-no-shop` (a token source of the right kind and profile that names no shop:
+  `BAD_CONFIG`, no request), `version-fallforward-warning` (the answer names `2027-01`: the records as usual and one warning).
+- **Products**: `products-basic` (three products: three variants, two media and two collections; one each; two
+  variants and no media), `products-paging` (seven products over two pages, the second with `after`),
+  `variants-over-50-followup` (55 variants: one `FluxProductVariants` request after the page, `after` the page's
+  `endCursor`), `images-over-10-followup` (12 media and 12 collections: one `FluxProductMedia` and one
+  `FluxProductCollections` request), `variants-over-1000-refused` (1,050 variants: ten follow-ups, stopping once more
+  than 1,000 are held, and the record written with 1,010, which the import fails with `too_many_children`),
+  `metafields` (two keys; a product without the second has `null`), `inventory-forces-full` (a previous output with
+  the same configuration, and still no listing; variants carry `inventoryQuantity`), `status-filter` (`["DRAFT",
+  "ACTIVE"]`: `status:active,draft`, and the `configHash` of the ordered list), `media-identity` (one `MediaImage` as
+  `featuredImage`, in `images` and as a variant's `image`: one ID; a file name with `%20` decoded),
+  `products-mixed-id-lengths` (an older store's 9-digit ID beside 13-digit ones: Shopify answers in numeric order,
+  and the output is in code-unit order, `…/8000000000001` before `…/932910392`), `status-lag-dropped`
+  (`products-basic` with its second product a `DRAFT` on the `status:active` page, as a lagging search gives it: two
+  records), `cursor-shared-by-followups` (`products-basic` with two products whose 10th collection is the same, so
+  both collections connections end on one `endCursor`: two `FluxProductCollections` requests with it, both answered).
+- **Collections, articles, pages**: `collections` (a manual collection with an image, a smart one with a `ruleSet`
+  and no image), `collections-products-over-250` (260 products: one `FluxCollectionProducts` request after the page,
+  250 handles, and a warning naming the collection), `articles` (a published article and a hidden one with `null`
+  `publishedAt`, `author`, `summary` and `image`), `pages`.
+- **List and reuse**: `incremental-reuse` (one product's `updatedAt` moved: one `FluxProductNodes` request, two lines
+  reused), `incremental-nodes-batches` (seven changed products in batches of 5 and 2; one of them is `null` in its
+  batch, deleted since the listing, so it is gone), `incremental-mixed-id-lengths` (the same mixed IDs: the listing in
+  numeric order, the changed 9-digit and 13-digit products in one batch in code-unit order, the reused line placed by
+  the same order), `unchanged` (the listing only).
+- **Throttling**: `cost-wait` (page 1 leaves `currentlyAvailable` 400 under the 727 of the next page: a 3,270 ms wait),
+  `throttled-then-ok` (`THROTTLED` with 227 available: a 5,000 ms wait, then the page), `throttled-exhausted` (four
+  `THROTTLED` answers: `RATE_LIMITED`), `cost-wait-timeout` (`cost-wait` whose page 1 leaves 0 points at 1 a second:
+  the 727 s wait doesn't fit in the 240 s total, so `TIMEOUT` with no second request).
+- **Errors**: `access-denied-scope` (articles without `read_content`: `AUTH_FAILED` naming the scope),
+  `unauthorized` (`401` with a token: no retry), `frozen-402`, `locked-423`, `shop-404`, `errors-beside-data`
+  (`QUERY_FAILED`), `repeat-cursor` (page 2 gives page 1's `endCursor` again: `QUERY_FAILED`, no third request),
+  `page-node-without-id` (`collections` whose second collection has no `id`: `NOT_FOUND`),
+  `custom-domain-refused` (`BAD_CONFIG`, no request).
+
+### `woocommerce/<case>/`
+
+**Where the recordings come from.** The product, variation and category answers and every error body were recorded
+on 2026-12-24 from a throwaway local WooCommerce 11.3.2 (the wordpress.org zip, sha256
+`fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455`) on the official `wordpress` image with MariaDB
+11.4 (`WP_ENVIRONMENT_TYPE=local`), seeded with a simple product with a gallery, sale dates, stock, dimensions, tags
+and meta; a variable product with three variations; a draft and a private product; categories, one a child with
+`&` in its name; and API keys with Read, with Read for a subscriber, and with Write only. They were then trimmed
+(`_links` and `price_html` removed), the container's address `https://127.0.0.1:9472` replaced by
+`https://shop.example.com`, and the capture day's dates moved to 2026-11-20. The container is gone. The same
+capture recorded that saving a variation, and an order-style stock change, move the parent's `date_modified_gmt`
+(`connectors.md` §2.20.7, F8). These parts are **doc-derived**, written to the recorded shapes rather than recorded:
+
+- the generated products of `paging`, `total-changed-restart`, `variations-paging` and `timeout-progress` (each cut
+  to the fields the connector reads), and their variations;
+- the edits between the two fetches of the incremental cases;
+- the `429` answer of `rate-limited-429` (WooCommerce has no rate limit of its own; a host or plugin gives it);
+- the discovery answer's HTML body.
+
+- **Credentials.** The connector refuses a key that isn't WooCommerce's shape, so the keys are plainly made-up hex,
+  as Ghost's are: the consumer key `ck_0123456789abcdef0123456789abcdef01234567` (in `config`) and the secret
+  `cs_abcdef0123456789abcdef0123456789abcdef01` (in `secrets`). No store accepts them. Every authenticated request
+  pins `authorization: Basic …` of that pair, except in `key-in-query`, whose requests carry `consumer_key` and
+  `consumer_secret` last in `query`.
+- The store is `https://shop.example.com` (`http://shop.example.com` in `http-refused`). The first request is always
+  the discovery `GET /`, with no key, whose `Link` names the root `https://shop.example.com/wp-json/`.
+
+Cases, 21:
+
+- **Reading**: `products-basic` (the simple and the variable product), `paging` (101 products over two pages),
+  `variable-with-variations`, `variations-paging` (101 variations over two pages), `variations-off` (`variations`
+  `null`, and no variations request), `categories` (an escaped name decoded, a category image),
+  `status-filter` (`["private", "publish"]`: `include_status=publish,private`; the answer also holds a draft, which
+  is dropped), `meta-named` (three keys, the third on neither product: `null`), `images-and-featured` (the product
+  image first, then the gallery).
+- **List and reuse**: `incremental-reuse` (one product changed: one `include` request), `incremental-variations-refetched`
+  (the variable product changed: its `include` request, then its variations), `unchanged`, `total-changed-restart`
+  (page 2 answers `200 []` with `X-WP-Total` 100: page 1 again, now the only page).
+- **Errors and limits**: `key-in-query`, `cannot-view-401` (no key arrived: `AUTH_FAILED` suggesting the key in the
+  address), `cannot-view-403` (a subscriber's key), `auth-error-401` (a wrong secret: WooCommerce's message quoted),
+  `no-route-404`, `rate-limited-429` (`Retry-After: 2`, then the page), `http-refused` (`BAD_CONFIG`, no request),
+  `timeout-progress` (`delayMs` 14,500 on every answer after the discovery: the 240 s total runs out during the 16th product's
+  variations, `TIMEOUT` naming 15 of 20).
 
 ## `s3-sigv4/cases.json`
 

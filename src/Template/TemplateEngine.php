@@ -253,7 +253,9 @@ final class TemplateEngine
                 $text = ValueConverters::scalarText($raw);
                 if (null === $text) {
                     $out->addError('slug', 'not_scalar', ValueConverters::NOT_SCALAR_MESSAGE);
-                } else {
+                } elseif ('' !== ValueConverters::jsTrim($text)) {
+                    // A missing, null or blank value writes no slug, as a `slug` mapping reads it (template-format.md
+                    // §1, ruling 12-24): a new entity gets WordPress's own, and an update keeps the one it has.
                     $out->slug = ValueConverters::slugify($text);
                     if ('' === $out->slug) {
                         $out->addError('slug', 'empty_slug', 'The slug would be empty');
