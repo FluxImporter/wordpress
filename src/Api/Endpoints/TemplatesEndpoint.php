@@ -488,6 +488,8 @@ final class TemplatesEndpoint extends BaseEndpoint
             'postStatus'  => self::plain($row['template'])['fields']['post_status'] ?? null,
             'publishAt'   => null !== $template->publishAt(),
             'publishWarning' => PublishWarnings::of((string) $row['id'], $row['template']),
+            // connectors.md §2.18.5 (D50): the schedule dialog checks the inserted filter is the source's own guard.
+            'filter'      => $template->filter(),
             'needsRewrite' => is_array($notes) && true === ($notes['filterRewriteNeeded'] ?? false),
             'needsRemap'  => true === $row['needs_remap'],
             'notes'       => is_array($notes) ? count((array) ($notes['notes'] ?? [])) : 0,

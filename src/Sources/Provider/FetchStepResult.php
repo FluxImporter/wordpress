@@ -11,6 +11,12 @@ namespace FluxImporter\Sources\Provider;
  * `pin` (`withPin()`): values to keep in the source's config, such as an SFTP host key from the first successful key
  * exchange (EmDash `ProviderFetchResult.pin`). `FetchRunner` adds only the keys the config lacks, re-parsed with the
  * provider's `parseConfig`, and lists them in the row's `pinnedKeys`.
+ *
+ * `warnings` (`withWarnings()`, connectors.md D49; EmDash `ProviderFetchResult.warnings`): what the run should tell the
+ * admin, such as an answered API version that differs or a list cut short, each a plain sentence with quoted text
+ * through `quoteSafely`. A step of any kind may give them, `more` included: `FetchRunner` gathers every step's, keeps
+ * at most 20 of them, each cut to 500 characters, on the fetch's `LastFetch::$warnings` (never in its `state`), and
+ * every job that reads that fetch's file carries them. They never change whether the fetch is unchanged.
  */
 final class FetchStepResult
 {
@@ -23,12 +29,14 @@ final class FetchStepResult
     /**
      * @param array<string, mixed>|null  $cursor
      * @param array<string, string>|null $pin
+     * @param list<string>               $warnings
      */
     private function __construct(
         public readonly string $kind,
         public readonly ?array $cursor,
         public readonly ?LastFetch $fetch,
-        public readonly ?array $pin = null
+        public readonly ?array $pin = null,
+        public readonly array $warnings = []
     ) {
     }
 
@@ -39,7 +47,17 @@ final class FetchStepResult
      */
     public function withPin(array $pin): self
     {
-        return new self($this->kind, $this->cursor, $this->fetch, $pin);
+        return new self($this->kind, $this->cursor, $this->fetch, $pin, $this->warnings);
+    }
+
+    /**
+     * This result with `$warnings`: what the run should tell the admin (see the class).
+     *
+     * @param list<string> $warnings
+     */
+    public function withWarnings(array $warnings): self
+    {
+        return new self($this->kind, $this->cursor, $this->fetch, $this->pin, array_values($warnings));
     }
 
     /**

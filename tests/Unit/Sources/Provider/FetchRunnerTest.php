@@ -513,6 +513,52 @@ final class FetchRunnerTest extends TestCase
         ], $wrong);
     }
 
+    public function test_a_fetch_s_warnings_from_every_step_are_kept_on_its_last_fetch(): void
+    {
+        // connectors.md D49: a step ending with more to do keeps its warnings for the fetch's end.
+        $seen = [];
+        $provider = self::provider('shop', static function (FetchStepInput $in) use (&$seen): FetchStepResult {
+            $seen[] = $in->previous;
+            if (null === $in->cursor) {
+                return FetchStepResult::more(['page' => 2])->withWarnings(['Shopify answered with API version 2027-01']);
+            }
+            return self::staging($in, "{\"_id\":\"a\"}\n")->withWarnings(['Collection a has more than 250 products']);
+        });
+        $id = $this->connectorSource('shop');
+        $runner = $this->runnerWith([$provider]);
+
+        $outcome = $runner->run($id);
+        $expected = ['Shopify answered with API version 2027-01', 'Collection a has more than 250 products'];
+        self::assertSame($expected, $outcome->fetch?->warnings);
+        self::assertSame($expected, $this->h->row($id)['lastFetch']?->warnings);
+        self::assertSame($expected, $this->h->row($id)['lastFetch']?->toArray()['warnings'] ?? null);
+
+        // The next fetch's previous doesn't carry them, and an unchanged fetch keeps only its own.
+        $provider2 = self::provider('shop', static function (FetchStepInput $in) use (&$seen): FetchStepResult {
+            $seen[] = $in->previous;
+            return FetchStepResult::unchanged($in->previous ?? throw new \LogicException('no previous'));
+        });
+        $outcome = $this->runnerWith([$provider2])->run($id);
+        self::assertNull(end($seen)?->warnings);
+        self::assertNull($outcome->fetch?->warnings);
+        self::assertNull($this->h->row($id)['lastFetch']?->warnings);
+        self::assertArrayNotHasKey('warnings', (array) $this->h->row($id)['lastFetch']?->toArray());
+    }
+
+    public function test_a_fetch_keeps_at_most_20_warnings_each_cut_to_500_characters(): void
+    {
+        $many = array_map(static fn (int $i): string => 'warning ' . $i, range(0, 24));
+        $provider = self::provider('shop', static fn (FetchStepInput $in): FetchStepResult
+            => self::staging($in, "x\n")->withWarnings([str_repeat('é', 600), '', '  ', ...$many]));
+        $id = $this->connectorSource('shop');
+
+        $warnings = $this->runnerWith([$provider])->run($id)->fetch?->warnings ?? [];
+        self::assertCount(20, $warnings);
+        self::assertSame(str_repeat('é', 500), $warnings[0]);
+        self::assertSame('warning 0', $warnings[1]);
+        self::assertSame('warning 18', $warnings[19]);
+    }
+
     /**
      * A provider of another kind whose steps run `$step`, declaring `$totalSeconds` when given (`DeclaresLimits`).
      *

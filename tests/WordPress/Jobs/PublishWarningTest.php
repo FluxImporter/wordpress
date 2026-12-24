@@ -27,14 +27,16 @@ use WP_REST_Request;
 use WP_REST_Response;
 
 /**
- * The WordPress publish warning on every job (connectors.md §2.18.5, D43): a job or dry run of a saved `wordpress`
- * source that publishes carries the warning, whether the wizard, a re-run, a schedule or an agent makes it, unless
+ * The publish warning on every job (connectors.md §2.18.5, D43, D50): a job or dry run of a saved `wordpress`,
+ * `shopify` or `woocommerce` source that publishes carries its resource's warning, whether the wizard, a re-run, a schedule or an agent makes it, unless
  * the template carries the wizard's filter and `rules.missing: unpublish` and the job runs that rule, or the warning
  * was dismissed for the template.
  */
 final class PublishWarningTest extends TestCase
 {
     private const FEED = '{"id":1,"title":"Public","status":"publish","protected":false}' . "\n";
+
+    private const VERSION_WARNING = 'Shopify answered with API version 2027-01, not 2026-10: update Flux Importer Pro';
 
     private string $run = '';
 
@@ -43,37 +45,9 @@ final class PublishWarningTest extends TestCase
         parent::setUp();
         $this->run = 'pw-' . bin2hex(random_bytes(4));
         add_filter(ProviderRegistry::FILTER, static fn (array $providers): array => array_merge($providers, [
-            new class implements SourceProviderInterface, DescribesForm {
-                public function kind(): string
-                {
-                    return 'wordpress';
-                }
-
-                public function parseConfig(array $config): array
-                {
-                    return $config;
-                }
-
-                public function form(): array
-                {
-                    return ['label' => 'WordPress', 'fields' => [['name' => 'site', 'label' => 'Site', 'type' => 'text']]];
-                }
-
-                public function fetchStep(FetchStepInput $in): FetchStepResult
-                {
-                    file_put_contents($in->partPath, PublishWarningTest::feed());
-
-                    return FetchStepResult::changed(new LastFetch(
-                        LastFetch::iso($in->now()),
-                        200,
-                        null,
-                        null,
-                        hash('sha256', PublishWarningTest::feed()),
-                        strlen(PublishWarningTest::feed()),
-                        '',
-                    ));
-                }
-            },
+            self::provider('wordpress', []),
+            // A store whose fetch gives a warning (connectors.md D49).
+            self::provider('shopify', [self::VERSION_WARNING]),
         ]));
         // The site's services were built before this test's provider was added: build them again with it.
         self::rebuild();
@@ -208,6 +182,91 @@ final class PublishWarningTest extends TestCase
         self::assertContains(PublishWarnings::TEXT, $warnings);
     }
 
+    public function test_a_store_source_warns_in_its_resource_s_words_and_carries_its_fetch_s_warnings(): void
+    {
+        wp_set_current_user(1);
+        $articles = PublishWarnings::GUARDS['shopify']['articles'];
+        $source = $this->source('shopify', ['resource' => 'articles']);
+        $plain = $this->template(false);
+
+        $job = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $plain, 'sourceId' => $source]);
+        self::assertSame(201, $job->get_status(), (string) wp_json_encode($job->get_data()));
+        self::assertContains($articles['text'], $job->get_data()['warnings']);
+        self::assertNotContains(PublishWarnings::TEXT, $job->get_data()['warnings']);
+        // The fetch's own warning comes after it, and stays on the source's last fetch.
+        self::assertSame(
+            [$articles['text'], self::VERSION_WARNING],
+            array_values(array_intersect($job->get_data()['warnings'], [$articles['text'], self::VERSION_WARNING])),
+        );
+        $row = Plugin::getInstance()->container()->get(SourceRepository::class)->find($source);
+        self::assertSame([self::VERSION_WARNING], $row['lastFetch']?->warnings);
+
+        // Guarded only by its own resource's filter.
+        $guarded = $this->template(true, null, $articles['filter']);
+        $safe = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $guarded, 'sourceId' => $source]);
+        self::assertNotContains($articles['text'], $safe->get_data()['warnings']);
+        self::assertContains(self::VERSION_WARNING, $safe->get_data()['warnings']);
+        $products = $this->template(true, null, PublishWarnings::GUARDS['shopify']['products']['filter']);
+        $other = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $products, 'sourceId' => $source]);
+        self::assertContains($articles['text'], $other->get_data()['warnings']);
+
+        // Collections have no status at the source: no warning.
+        $collections = $this->source('shopify', ['resource' => 'collections']);
+        $none = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $plain, 'sourceId' => $collections]);
+        self::assertSame(201, $none->get_status(), (string) wp_json_encode($none->get_data()));
+        self::assertSame([self::VERSION_WARNING], array_values(array_filter(
+            $none->get_data()['warnings'],
+            static fn (string $w): bool => str_starts_with($w, 'This job publishes') || self::VERSION_WARNING === $w,
+        )));
+    }
+
+    /**
+     * A provider of `$kind` that stages the feed, giving `$warnings` with it.
+     *
+     * @param list<string> $warnings
+     */
+    private static function provider(string $kind, array $warnings): SourceProviderInterface
+    {
+        return new class ($kind, $warnings) implements SourceProviderInterface, DescribesForm {
+            /**
+             * @param list<string> $warnings
+             */
+            public function __construct(private readonly string $kind, private readonly array $warnings)
+            {
+            }
+
+            public function kind(): string
+            {
+                return $this->kind;
+            }
+
+            public function parseConfig(array $config): array
+            {
+                return $config;
+            }
+
+            public function form(): array
+            {
+                return ['label' => $this->kind, 'fields' => [['name' => 'site', 'label' => 'Site', 'type' => 'text']]];
+            }
+
+            public function fetchStep(FetchStepInput $in): FetchStepResult
+            {
+                file_put_contents($in->partPath, PublishWarningTest::feed());
+
+                return FetchStepResult::changed(new LastFetch(
+                    LastFetch::iso($in->now()),
+                    200,
+                    null,
+                    null,
+                    hash('sha256', PublishWarningTest::feed()),
+                    strlen(PublishWarningTest::feed()),
+                    '',
+                ))->withWarnings($this->warnings);
+            }
+        };
+    }
+
     /**
      * Runs the schedule's launch and gives its job.
      *
@@ -243,13 +302,19 @@ final class PublishWarningTest extends TestCase
 
     /**
      * A saved source of the kind, fetched once.
+     *
+     * @param array<string, mixed> $config Added to a provider's config.
      */
-    private function source(string $kind): string
+    private function source(string $kind, array $config = []): string
     {
         $container = Plugin::getInstance()->container();
         $fields = 'url' === $kind
             ? ['name' => $this->run . '-url', 'url' => 'https://feeds.example.com/posts.jsonl']
-            : ['name' => $this->run . '-wp', 'kind' => $kind, 'config' => ['site' => 'https://blog.example.com']];
+            : [
+                'name'   => $this->run . '-' . $kind . '-' . wp_rand(),
+                'kind'   => $kind,
+                'config' => ['site' => 'https://blog.example.com'] + $config,
+            ];
         $row = $container->get(SourceRepository::class)->create($fields);
         self::assertIsArray($row);
         if ('url' === $kind) {
@@ -274,9 +339,9 @@ final class PublishWarningTest extends TestCase
      *
      * @param array<string, mixed>|null $status
      */
-    private function template(bool $guarded, ?array $status = null): string
+    private function template(bool $guarded, ?array $status = null, ?string $filter = null): string
     {
-        $filter = PublishWarnings::FILTERS['wordpress'];
+        $filter ??= PublishWarnings::GUARDS['wordpress']['*']['filter'];
         $template = [
             'version' => 1,
             'source'  => ['format' => 'jsonl'] + ($guarded ? ['filter' => $filter] : []),

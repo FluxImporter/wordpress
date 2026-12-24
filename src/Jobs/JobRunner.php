@@ -281,8 +281,8 @@ final class JobRunner
         }
 
         $warnings = $this->validator->jobWarnings($template);
-        // connectors.md §2.18.5 (D43): a saved `wordpress` source's job that publishes without the guard it runs (a
-        // provider's source only: an upload or a file never loads the class).
+        // connectors.md §2.18.5 (D43, D50): a saved `wordpress`, `shopify` or `woocommerce` source's job that publishes
+        // without its resource's guard it runs (a provider's source only: an upload or a file never loads the class).
         if (
             null !== $sourceRow && UrlProvider::KIND !== $sourceRow['kind']
             && in_array($sourceRow['kind'], PublishWarnings::KINDS, true)
@@ -292,10 +292,17 @@ final class JobRunner
                 $row['template'],
                 (bool) $publish,
                 is_array($guardLimit) && ! $skipsMissing,
+                (string) $sourceRow['kind'],
+                PublishWarnings::resourceOf($sourceRow['config'] ?? null),
             );
             if (null !== $publishWarning) {
                 $warnings[] = $publishWarning;
             }
+        }
+        // connectors.md D49: the warnings of the fetch whose file the job reads (`resolve()` reads the latest).
+        $fetched = null === $sourceRow ? null : ($sourceRow['lastFetch'] ?? null);
+        if ($fetched instanceof LastFetch && $fetched->stagedId === $fetchedId && null !== $fetched->warnings) {
+            $warnings = array_merge($warnings, $fetched->warnings);
         }
         $layout = self::layoutOf($template);
         $converted = false;

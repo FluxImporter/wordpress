@@ -16,6 +16,34 @@ use PHPUnit\Framework\TestCase;
  */
 final class LastFetchTest extends TestCase
 {
+    public function test_warnings_round_trip_and_a_result_keeps_them_with_its_pin(): void
+    {
+        // connectors.md D49.
+        $fetch = new LastFetch('2026-12-01T10:00:00.250Z', 200, null, null, str_repeat('a', 64), 1, 'x', warnings: ['w']);
+        self::assertSame(['w'], $fetch->toArray()['warnings']);
+        self::assertEquals($fetch, LastFetch::fromArray(json_decode((string) json_encode($fetch->toArray()), true)));
+        self::assertNull($fetch->with(['warnings' => null])->warnings);
+        self::assertNull(LastFetch::fromArray(['warnings' => 'w'] + $fetch->toArray())?->warnings);
+
+        $result = FetchStepResult::changed($fetch)->withWarnings(['a'])->withPin(['hostKey' => 'k']);
+        self::assertSame(['a'], $result->warnings);
+        self::assertSame(['hostKey' => 'k'], $result->pin);
+        self::assertSame([], FetchStepResult::more([])->warnings);
+    }
+
+    public function test_each_shared_fixture_s_warnings_pass_the_channel_unchanged(): void
+    {
+        // The fixtures' expected.warnings.json (connectors README, D49): kept as given, in order, within the limits.
+        $files = glob(dirname(__DIR__, 3) . '/Fixtures/shared/connectors/*/*/expected.warnings.json') ?: [];
+        self::assertNotEmpty($files);
+        foreach ($files as $file) {
+            $warnings = json_decode((string) file_get_contents($file), true);
+            self::assertIsArray($warnings, $file);
+            self::assertLessThanOrEqual(LastFetch::MAX_WARNINGS, count($warnings), $file);
+            self::assertSame($warnings, LastFetch::warningsOf($warnings), $file);
+        }
+    }
+
     public function test_round_trips_through_its_stored_form(): void
     {
         $fetch = new LastFetch(
