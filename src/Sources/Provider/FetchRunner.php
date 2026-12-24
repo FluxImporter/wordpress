@@ -50,6 +50,9 @@ use Throwable;
  * the provider as a token source (`FetchStepInput::tokens()`), never as a secret. A step whose token source finds
  * another request refreshing the credential yields instead of sleeping: the step ends with `retryAt` 2 s later, its
  * cursor and part file kept, and `run()` waits until then.
+ *
+ * **File fields** (connectors.md §2.8, §4.2, Wave 5 train 5B). A provider reads the upload a `file` field names with
+ * `FetchStepInput::file()`, which `files()` resolves; the runner never refuses a fetch for a field with no upload.
  */
 final class FetchRunner
 {
@@ -79,12 +82,15 @@ final class FetchRunner
     /** @var Closure(float): void */
     private readonly Closure $sleep;
 
+    private readonly FileFields $files;
+
     /**
      * @param Closure(): float|null     $now         The clock, in seconds.
      * @param Closure(): float|null     $stepSeconds One step's length; `defaultStepSeconds()` by default.
      * @param Closure(): int|null       $maxBytes    The size limit; `wp_max_upload_size()` by default.
      * @param OAuthTokenStore|null      $oauth       The OAuth tokens; none, and OAuth credentials can't be used.
      * @param Closure(float): void|null $sleep       How `run()` waits for a step's `retryAt`.
+     * @param FileFields|null           $files       The file fields' uploads; beside the staged files by default.
      */
     public function __construct(
         private readonly SourceRepository $sources,
@@ -95,7 +101,8 @@ final class FetchRunner
         ?Closure $stepSeconds = null,
         ?Closure $maxBytes = null,
         private readonly ?OAuthTokenStore $oauth = null,
-        ?Closure $sleep = null
+        ?Closure $sleep = null,
+        ?FileFields $files = null
     ) {
         $this->now = $now ?? static fn (): float => microtime(true);
         $this->stepSeconds = $stepSeconds ?? static fn (): float => self::defaultStepSeconds();
@@ -103,6 +110,15 @@ final class FetchRunner
         $this->sleep = $sleep ?? static function (float $seconds): void {
             usleep((int) round($seconds * 1_000_000));
         };
+        $this->files = $files ?? new FileFields($staged->baseDir(), $sources, $this->now);
+    }
+
+    /**
+     * The file fields' uploads (connectors.md §2.8): what `sources/files` stages, and their retention.
+     */
+    public function files(): FileFields
+    {
+        return $this->files;
     }
 
     /**
@@ -328,6 +344,7 @@ final class FetchRunner
             $this->now,
             null === $previous ? null : $this->staged->path($previous->stagedId),
             $tokens,
+            $this->files,
         );
         try {
             $result = $provider->fetchStep($input);

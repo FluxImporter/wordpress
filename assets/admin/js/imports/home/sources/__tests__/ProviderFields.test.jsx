@@ -12,6 +12,7 @@ import {
 	fieldOfMessage,
 	initialValues,
 	numberOf,
+	pickerRequest,
 	providerReady,
 	providerSave,
 	ProviderFields,
@@ -1154,5 +1155,160 @@ describe( 'the credential field', () => {
 		expect(
 			screen.getByRole( 'option', { name: 'gone (missing)' } )
 		).toBeInTheDocument();
+	} );
+} );
+
+describe( 'the file field', () => {
+	// `connectors.md` §2.8, Wave 5 train 5B: the `wordpress` form's WXR upload.
+	const WXR = {
+		label: 'WordPress',
+		fields: [
+			{
+				name: 'file',
+				label: 'Export file',
+				type: 'file',
+				accept: [ '.xml' ],
+				maxBytes: 1048576,
+				required: true,
+			},
+			{
+				name: 'postType',
+				label: 'Post type',
+				type: 'choice',
+				choices: {
+					route: 'flux-importer-pro/v1/wordpress/post-types',
+					after: [ 'file' ],
+				},
+			},
+		],
+	};
+	const UPLOADED = {
+		uploadId: '0123456789abcdef0123456789abcdef',
+		name: 'blog.WordPress.2026-12-01.xml',
+		bytes: 48213,
+		sha256: 'a'.repeat( 64 ),
+	};
+
+	function Fields( { stored, kind = 'wordpress', form = WXR } ) {
+		const [ values, setValues ] = useState( () =>
+			initialValues( form, stored )
+		);
+		latest = values;
+		return (
+			<ProviderFields
+				form={ form }
+				kind={ kind }
+				values={ values }
+				stored={ stored }
+				onChange={ setValues }
+			/>
+		);
+	}
+
+	const choose = ( name, size = 10 ) => {
+		const file = new window.File( [ 'x'.repeat( size ) ], name, {
+			type: 'text/xml',
+		} );
+		fireEvent.change( screen.getByLabelText( 'Export file (required)' ), {
+			target: { files: [ file ] },
+		} );
+		return file;
+	};
+
+	beforeEach( () => apiFetch.mockReset() );
+
+	it( 'uploads the file chosen and keeps what the server staged as the value', async () => {
+		apiFetch.mockResolvedValueOnce( UPLOADED );
+		render( <Fields /> );
+		const input = screen.getByLabelText( 'Export file (required)' );
+		expect( input ).toHaveAttribute( 'type', 'file' );
+		expect( input ).toHaveAttribute( 'accept', '.xml' );
+		expect( screen.getByText( /Up to 1 MB\./ ) ).toBeInTheDocument();
+		expect( providerReady( WXR, latest ) ).toBe( false );
+		expect(
+			screen.getByText( 'Fill in Export file first.' )
+		).toBeInTheDocument();
+
+		const file = choose( 'blog.WordPress.2026-12-01.XML' );
+
+		await screen.findByText( /blog\.WordPress\.2026-12-01\.xml/ );
+		const sent = apiFetch.mock.calls[ 0 ][ 0 ];
+		expect( sent.path ).toBe( '/flux-importer/v1/sources/files' );
+		expect( sent.method ).toBe( 'POST' );
+		expect( sent.body.get( 'kind' ) ).toBe( 'wordpress' );
+		expect( sent.body.get( 'field' ) ).toBe( 'file' );
+		expect( sent.body.get( 'file' ) ).toBe( file );
+		expect( latest.fields.file ).toEqual( UPLOADED );
+		expect( providerReady( WXR, latest ) ).toBe( true );
+		expect(
+			pickerRequest( WXR, WXR.fields[ 1 ], latest, undefined ).config
+		).toEqual( { file: UPLOADED } );
+		expect(
+			providerSave( WXR, latest, {
+				sourceName: 'Blog',
+				credentials: [],
+				sources: [],
+			} ).config
+		).toEqual( { file: UPLOADED } );
+	} );
+
+	it( 'refuses another extension or a file past the limit before sending it', async () => {
+		render( <Fields /> );
+
+		choose( 'blog.csv' );
+		expect(
+			await screen.findByText( 'Choose a file whose name ends in .xml.' )
+		).toBeInTheDocument();
+		choose( 'big.xml', 1048577 );
+		expect(
+			await screen.findByText(
+				'The file is larger than this site’s upload limit of 1 MB.'
+			)
+		).toBeInTheDocument();
+		expect( apiFetch ).not.toHaveBeenCalled();
+		expect( latest.fields.file ).toBeNull();
+	} );
+
+	it( 'shows the server’s refusal and keeps the saved upload', async () => {
+		apiFetch.mockRejectedValueOnce( {
+			code: 'TOO_LARGE',
+			message: 'The file is larger than this site’s upload limit of 1 MB',
+		} );
+		render( <Fields stored={ { file: UPLOADED } } /> );
+		expect(
+			screen.getByText( /blog\.WordPress\.2026-12-01\.xml/ )
+		).toBeInTheDocument();
+
+		choose( 'other.xml' );
+
+		expect(
+			await screen.findByText(
+				'The file is larger than this site’s upload limit of 1 MB'
+			)
+		).toBeInTheDocument();
+		expect( latest.fields.file ).toEqual( UPLOADED );
+		// An edit that keeps the upload doesn't write it again.
+		expect(
+			providerSave( WXR, latest, {
+				sourceName: 'Blog',
+				source: { id: 's1', config: { file: UPLOADED } },
+				credentials: [],
+				sources: [],
+			} ).config
+		).toEqual( { file: UPLOADED } );
+	} );
+
+	it( 'says, for a WordPress export, that it holds the stored content and points at REST mode', () => {
+		render( <Fields /> );
+		expect(
+			screen.getByText(
+				'A WordPress export holds each post as it is stored: block markup, unexpanded shortcodes, and line breaks instead of paragraphs in classic posts. For the content as visitors see it, use REST mode.'
+			)
+		).toBeInTheDocument();
+	} );
+
+	it( 'gives another kind’s file field no WordPress note', () => {
+		render( <Fields kind="other" /> );
+		expect( screen.queryByText( /A WordPress export/ ) ).toBeNull();
 	} );
 } );

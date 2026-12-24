@@ -15,30 +15,14 @@ import {
 	mappingNames,
 	MIN_RECORDS_MAX,
 	minRecordsProblem,
+	runsSaved,
 } from '../state.js';
+import { PublishWarning } from './PublishWarning.jsx';
+
+export { runsSaved };
 
 /** `rules.missing.maxPercent` when the template doesn't set it (`Rules::MAX_PERCENT_DEFAULT`). */
 const MAX_PERCENT = 25;
-
-/**
- * Whether the run will be of a saved template: one being saved now, or the base unchanged.
- *
- * @param {Object} state The wizard's state.
- * @return {boolean} Whether it will.
- */
-export function runsSaved( state ) {
-	if ( 'new' === state.save.kind ) {
-		return true;
-	}
-	if ( null === state.base ) {
-		return false;
-	}
-	return (
-		null !== state.remap ||
-		'update' === state.save.kind ||
-		! isEdited( state )
-	);
-}
 
 /**
  * Update only these fields (EmDash Options, `rules.updateFields`): a box for each name the draft
@@ -470,6 +454,7 @@ export function Options() {
 				<div className="flux-wizard-options__wide">
 					<OwnerField />
 				</div>
+				<PublishWarning />
 			</div>
 		</fieldset>
 	);

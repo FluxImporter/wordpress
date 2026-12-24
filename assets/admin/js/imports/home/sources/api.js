@@ -100,6 +100,44 @@ export const disconnectOAuth = ( name ) =>
 	} );
 
 /**
+ * Uploads a provider `file` field's file (`POST sources/files`, multipart, `connectors.md` §2.8):
+ * the server stages it in the plugin's protected folder and answers the value the config holds.
+ *
+ * @param {string} kind  The provider's kind.
+ * @param {string} field The file field's name.
+ * @param {File}   file  The file chosen.
+ * @return {Promise<{uploadId: string, name: string, bytes: number, sha256: string}>} The value.
+ */
+export async function uploadProviderFile( kind, field, file ) {
+	const body = new window.FormData();
+	body.append( 'kind', kind );
+	body.append( 'field', field );
+	body.append( 'file', file );
+	const answer = await apiFetch( {
+		path: `${ NAMESPACE }/sources/files`,
+		method: 'POST',
+		body,
+	} );
+	if (
+		'string' !== typeof answer?.uploadId ||
+		'string' !== typeof answer?.name ||
+		! Number.isInteger( answer?.bytes ) ||
+		'string' !== typeof answer?.sha256
+	) {
+		throw {
+			code: 'invalid_answer',
+			message: __( 'The upload could not be read.', 'flux-importer' ),
+		};
+	}
+	return {
+		uploadId: answer.uploadId,
+		name: answer.name,
+		bytes: answer.bytes,
+		sha256: answer.sha256,
+	};
+}
+
+/**
  * The source kinds besides URL, with their forms, and the add-ons' setup options:
  * `GET flux-importer/v1/sources/kinds` (EmDash's `sources/kinds`, plus `setups`). A site without
  * the route lists none.

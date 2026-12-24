@@ -424,7 +424,8 @@ final class Scheduler
     }
 
     /**
-     * Deletes part files no fetch has touched for `PART_MAX_AGE` and none names (spec C16).
+     * Deletes part files no fetch has touched for `PART_MAX_AGE` and none names (spec C16), and file fields' uploads
+     * no source names a day after they were staged.
      */
     private function sweep(float $now): void
     {
@@ -435,6 +436,8 @@ final class Scheduler
             }
         }
         $this->staged->sweepParts(self::PART_MAX_AGE, $named, $now);
+        // File fields' uploads no source named for 24 hours (connectors.md §2.8 "Retention").
+        $this->fetches->files()->sweep();
         try {
             // Dry runs idle for an hour go too (parity slice 6, spec J12).
             $this->jobs->clearDryRuns();

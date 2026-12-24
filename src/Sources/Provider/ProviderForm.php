@@ -35,10 +35,22 @@ use InvalidArgumentException;
  *   accepts (`header`, `secret`, `oauth2-client`, `oauth2-code`), and an optional `profile`. The dialog lists the saved
  *   credentials of those kinds and that profile; the config names the chosen one in `credentials`, as a secret's.
  *   Saving a source whose credential has another kind or profile is `BAD_CONFIG` (`checkCredentials()`).
+ * - A `file` field (connectors.md §2.8, Wave 5 train 5B) takes `accept`, the 1 to 10 extensions an upload may end in
+ *   (`[".xml"]` for WXR). The dialog uploads the file (`sources/files`), and the config holds
+ *   `{uploadId, name, bytes, sha256}` under the field's name. Like a secret, it takes no `default` and isn't
+ *   `readOnly`: its value is always an upload made on this site.
  */
 final class ProviderForm
 {
-    public const TYPES = ['text', 'number', 'boolean', 'textarea', 'secret', 'secret-textarea', 'choice', 'credential'];
+    public const TYPES = [
+        'text', 'number', 'boolean', 'textarea', 'secret', 'secret-textarea', 'choice', 'credential', 'file',
+    ];
+
+    /** One extension a `file` field accepts (connectors.md §2.8): a dot and 1 to 10 of a-z and 0-9. */
+    public const ACCEPT = '/^\.[a-z0-9]{1,10}$/D';
+
+    /** The most extensions a `file` field lists. */
+    public const ACCEPT_MAX = 10;
 
     /** The kinds a `credential` field may accept. */
     public const CREDENTIAL_KINDS = ['header', 'secret', 'oauth2-client', 'oauth2-code'];
@@ -357,6 +369,7 @@ final class ProviderForm
         $out = ['name' => $name, 'label' => self::text($field, 'label', self::LABEL_MAX, $where), 'type' => $type];
         // A credential field names a credential, never shows one: like a secret, it has no default and isn't readOnly.
         $secret = in_array($type, self::SECRET_TYPES, true) || 'credential' === $type;
+        $file = 'file' === $type;
         $choices = 'choice' === $type ? self::choices($field['choices'] ?? null, $where) : null;
         // A choice's value is a number when its valueType says so, else text.
         $valueType = 'choice' === $type && 'number' === ($choices['valueType'] ?? 'text') ? 'number' : $type;
@@ -370,11 +383,17 @@ final class ProviderForm
             if ('readOnly' === $flag && $secret && $field[$flag]) {
                 throw new InvalidArgumentException($where . ' is a secret, never shown, so it can\'t be readOnly');
             }
+            if ('readOnly' === $flag && $file && $field[$flag]) {
+                throw new InvalidArgumentException($where . ' is an upload, so it can\'t be readOnly');
+            }
             $out[$flag] = $field[$flag];
         }
         if (array_key_exists('default', $field)) {
             if ($secret) {
                 throw new InvalidArgumentException($where . ' is a secret, which takes no default');
+            }
+            if ($file) {
+                throw new InvalidArgumentException($where . ' is an upload, which takes no default');
             }
             $default = $field['default'];
             $fits = match ($valueType) {
@@ -399,6 +418,38 @@ final class ProviderForm
         }
         if ('credential' === $type) {
             $out += self::credentialRule($field, $where);
+        }
+        if ($file) {
+            $out['accept'] = self::accept($field['accept'] ?? null, $where);
+        }
+
+        return $out;
+    }
+
+    /**
+     * A `file` field's `accept`: 1 to 10 extensions, each once, in the order given.
+     *
+     * @return list<string>
+     * @throws InvalidArgumentException When it is anything else.
+     */
+    private static function accept(mixed $accept, string $where): array
+    {
+        $refused = sprintf(
+            '%s\'s accept must list 1 to %d extensions, each a dot and 1 to 10 of a-z and 0-9, as in [".xml"]',
+            $where,
+            self::ACCEPT_MAX,
+        );
+        if (! is_array($accept) || [] === $accept || ! array_is_list($accept) || count($accept) > self::ACCEPT_MAX) {
+            throw new InvalidArgumentException($refused);
+        }
+        $out = [];
+        foreach ($accept as $ext) {
+            if (! is_string($ext) || 1 !== preg_match(self::ACCEPT, $ext)) {
+                throw new InvalidArgumentException($refused);
+            }
+            if (! in_array($ext, $out, true)) {
+                $out[] = $ext;
+            }
         }
 
         return $out;

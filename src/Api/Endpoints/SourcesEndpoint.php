@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace FluxImporter\Api\Endpoints;
 
+use Closure;
 use FluxImporter\Api\BaseEndpoint;
 use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Security\CredentialError;
@@ -24,6 +25,7 @@ use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Storage\Repositories\SourceRepository;
 use FluxImporter\Template\TemplateValidator;
+use RuntimeException;
 use Throwable;
 use WP_Error;
 use WP_REST_Request;
@@ -34,6 +36,7 @@ use WP_REST_Response;
  * update, delete, and one step of a fetch. A URL source takes `url` and `credential`; a provider's source (`kind`)
  * takes `config`. Bodies are capped at 262,144 bytes (`SOURCE_BODY_MAX_BYTES`). `sources/kinds` lists the other kinds
  * with their forms (EmDash `sources/kinds`), and the add-ons' setups, for the admin's Sources dialog and wizard.
+ * `sources/files` takes a `file` field's upload (connectors.md §2.8, Wave 5 train 5B).
  */
 final class SourcesEndpoint extends BaseEndpoint
 {
@@ -44,14 +47,28 @@ final class SourcesEndpoint extends BaseEndpoint
     /** A secret's name in `config.credentials`, such as `password` (`plugin/sources.ts:251`). */
     private const SECRET_NAME = '/^[A-Za-z][A-Za-z0-9_-]{0,63}$/D';
 
+    /** The longest name an upload keeps, in bytes (a file name's limit on most file systems). */
+    public const UPLOAD_NAME_MAX = 255;
+
+    /** @var Closure(string, string): bool */
+    private readonly Closure $moveUpload;
+
+    /**
+     * @param Closure(string, string): bool|null $moveUpload How `sources/files` moves a request's upload; PHP's
+     *                                                       `move_uploaded_file()`, for a file PHP received, by
+     *                                                       default.
+     */
     public function __construct(
         private readonly SourceRepository $sources,
         private readonly ProviderRegistry $providers,
         private readonly CredentialStore $credentials,
         private readonly FetchRunner $runner,
         private readonly ScheduleRepository $schedules,
-        private readonly TemplateValidator $validator
+        private readonly TemplateValidator $validator,
+        ?Closure $moveUpload = null
     ) {
+        $this->moveUpload = $moveUpload ?? static fn (string $from, string $to): bool =>
+            is_uploaded_file($from) && move_uploaded_file($from, $to);
     }
 
     public function register(): void
@@ -59,6 +76,12 @@ final class SourcesEndpoint extends BaseEndpoint
         $id = 'sources/(?P<id>[A-Za-z0-9-]+)';
         // Before `sources/{id}`, whose pattern takes "kinds" too: WordPress matches routes in the order they came.
         $this->registerRoute('sources/kinds', ['methods' => 'GET', 'callback' => [$this, 'kinds']]);
+        // Before `sources/{id}` too, whose POST is an update.
+        $this->registerRoute('sources/files', [
+            'methods'             => 'POST',
+            'callback'            => [$this, 'upload'],
+            'permission_callback' => [$this, 'canUpload'],
+        ]);
         // Two calls for one route: WordPress adds the second method's handler to the first.
         $this->registerRoute('sources', ['methods' => 'GET', 'callback' => [$this, 'list']]);
         $this->registerRoute('sources', ['methods' => 'POST', 'callback' => [$this, 'create']]);
@@ -85,10 +108,111 @@ final class SourcesEndpoint extends BaseEndpoint
      */
     public function kinds(): WP_REST_Response
     {
+        $kinds = $this->providers->described();
+        foreach ($kinds as $i => $kind) {
+            foreach ($kind['form']['fields'] ?? [] as $j => $field) {
+                if ('file' === ($field['type'] ?? null)) {
+                    // The site's upload limit, which the dialog says and checks before it sends (connectors.md §2.8).
+                    $kinds[$i]['form']['fields'][$j]['maxBytes'] = (int) wp_max_upload_size();
+                }
+            }
+        }
+
         return new WP_REST_Response([
-            'kinds'  => $this->providers->described(),
+            'kinds'  => $kinds,
             'setups' => $this->providers->setups(),
         ]);
+    }
+
+    /**
+     * Who may upload a `file` field's file: `manage_options`, as every source route, with the REST nonce
+     * (`X-WP-Nonce`) of the admin's own screen, whatever else authenticates the request.
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function canUpload(WP_REST_Request $request): bool|WP_Error
+    {
+        if (! self::canManageOptions()) {
+            return false;
+        }
+        $nonce = $request->get_header('X-WP-Nonce');
+        if (! is_string($nonce) || false === wp_verify_nonce($nonce, 'wp_rest')) {
+            return $this->error('rest_cookie_invalid_nonce', 'The upload needs the admin screen\'s nonce', 403);
+        }
+
+        return true;
+    }
+
+    /**
+     * `POST sources/files` (connectors.md §2.8): a multipart upload of `file` for the `file` field `field` of the
+     * provider `kind`. The name must end in one of the field's `accept` extensions, whatever its case (`BAD_CONFIG`),
+     * and the file must fit the site's upload limit, `wp_max_upload_size()` (`TOO_LARGE`, 413); either way nothing is
+     * staged. Answers 201 with `{uploadId, name, bytes, sha256}`, the value the config holds under the field's name.
+     * An upload no source names is deleted 24 hours later (`FileFields::sweep()`).
+     *
+     * @param WP_REST_Request<array<string, mixed>> $request
+     */
+    public function upload(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $kind = $request->get_param('kind');
+        $name = $request->get_param('field');
+        $form = null;
+        foreach ($this->providers->described() as $described) {
+            if (is_string($kind) && $described['kind'] === $kind) {
+                $form = $described['form'];
+            }
+        }
+        if (! is_array($form)) {
+            return $this->error('BAD_CONFIG', 'No source provider with a form is registered for this kind', 400);
+        }
+        $field = null;
+        foreach ($form['fields'] as $candidate) {
+            if ($candidate['name'] === $name && 'file' === $candidate['type']) {
+                $field = $candidate;
+            }
+        }
+        if (null === $field) {
+            return $this->error('BAD_CONFIG', sprintf('The "%s" form has no such file field', $form['label']), 400);
+        }
+        $file = $request->get_file_params()['file'] ?? null;
+        if (! is_array($file) || ! is_string($file['tmp_name'] ?? null) || ! is_string($file['name'] ?? null)) {
+            return $this->error('BAD_CONFIG', 'No file was uploaded', 400);
+        }
+        $limit = (int) wp_max_upload_size();
+        $error = (int) ($file['error'] ?? UPLOAD_ERR_OK);
+        $tooLarge = $this->error('TOO_LARGE', sprintf(
+            'The file is larger than this site\'s upload limit of %s',
+            size_format($limit),
+        ), 413);
+        if (UPLOAD_ERR_INI_SIZE === $error || UPLOAD_ERR_FORM_SIZE === $error) {
+            return $tooLarge;
+        }
+        if (UPLOAD_ERR_OK !== $error || ! is_file($file['tmp_name'])) {
+            return $this->error('upload_failed', 'The file did not arrive; try again', 400);
+        }
+        $original = wp_basename($file['name']);
+        $ext = strtolower((string) strrchr($original, '.'));
+        if (
+            '' === $original || strlen($original) > self::UPLOAD_NAME_MAX || ! mb_check_encoding($original, 'UTF-8')
+            || ! in_array($ext, $field['accept'], true)
+        ) {
+            return $this->error('BAD_CONFIG', sprintf(
+                '"%s" takes a file whose name ends in %s',
+                $field['name'],
+                implode(' or ', $field['accept']),
+            ), 400);
+        }
+        clearstatcache(true, $file['tmp_name']);
+        if ((int) filesize($file['tmp_name']) > $limit) {
+            return $tooLarge;
+        }
+        try {
+            $value = $this->runner->files()->stage($file['tmp_name'], $original, $this->moveUpload);
+        } catch (RuntimeException $e) {
+            return $this->error('upload_failed', $e->getMessage(), 400);
+        }
+
+        return new WP_REST_Response($value, 201);
     }
 
     public function get(WP_REST_Request $request): WP_REST_Response|WP_Error
@@ -201,6 +325,10 @@ final class SourcesEndpoint extends BaseEndpoint
                         $this->runner->deleteIfUnused($row['lastFetch']->stagedId);
                     }
                 }
+                if (array_key_exists('config', $patch)) {
+                    // A file field's upload replaced goes (connectors.md §2.8 "Retention").
+                    $this->runner->files()->release($row['config'], $saved['config']);
+                }
                 return new WP_REST_Response(self::json($saved));
             }
         }
@@ -230,6 +358,7 @@ final class SourcesEndpoint extends BaseEndpoint
         if ($row['lastFetch'] instanceof LastFetch) {
             $this->runner->deleteIfUnused($row['lastFetch']->stagedId);
         }
+        $this->runner->files()->release($row['config'], null);
 
         return new WP_REST_Response(['deleted' => true]);
     }

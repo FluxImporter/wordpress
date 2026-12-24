@@ -260,6 +260,50 @@ final class TemplatesApiTest extends TestCase
         self::assertSame($ready, $kept['templateId']);
     }
 
+    public function test_the_wordpress_publish_warning_s_record_and_dismissal_are_kept_beside_the_template(): void
+    {
+        // connectors.md §2.18.5 (D43): "inserted by the wizard" is recorded when the wizard inserts the filter, and
+        // lapses when source.filter is edited; the record and the dismissal live beside the template, not in it.
+        $filter = "status = 'publish' and protected = false";
+        $template = self::template();
+        $template['source'] = ['format' => 'jsonl', 'filter' => $filter];
+        $created = $this->call('POST', '/templates', [
+            'name'           => 'WordPress posts',
+            'template'       => $template,
+            'publishWarning' => ['insertedFilter' => $filter, 'dismissed' => false],
+        ]);
+        self::assertSame(201, $created->get_status(), (string) wp_json_encode($created->get_data()));
+        $row = $created->get_data()['template'];
+        self::assertSame(['filterInserted' => true, 'dismissed' => false], $row['publishWarning']);
+        self::assertArrayNotHasKey('publishWarning', $row['template']);
+        $id = (string) $row['id'];
+        self::assertStringNotContainsString('publishWarning', (string) wp_json_encode($this->call('GET', '/templates/' . $id . '/export')->get_data()));
+
+        // A filter the request names but the template doesn't hold is never recorded.
+        $other = $this->call('POST', '/templates', [
+            'name'           => 'Hand-made',
+            'template'       => $template,
+            'publishWarning' => ['insertedFilter' => 'status = \'publish\''],
+        ]);
+        self::assertSame(['filterInserted' => false, 'dismissed' => false], $other->get_data()['template']['publishWarning']);
+
+        // Dismissed, then the filter edited: the record lapses, the dismissal stays, and editing it back doesn't revive it.
+        $dismissed = $this->call('PATCH', '/templates/' . $id, ['revision' => 1, 'publishWarning' => ['dismissed' => true]]);
+        self::assertSame(['filterInserted' => true, 'dismissed' => true], $dismissed->get_data()['template']['publishWarning']);
+        $edited = $template;
+        $edited['source']['filter'] = "status = 'publish'";
+        $this->call('PATCH', '/templates/' . $id, ['revision' => 2, 'template' => $edited]);
+        $back = $this->call('PATCH', '/templates/' . $id, ['revision' => 3, 'template' => $template]);
+        self::assertSame(['filterInserted' => false, 'dismissed' => true], $back->get_data()['template']['publishWarning']);
+        self::assertSame(['filterInserted' => false, 'dismissed' => true], $this->call('GET', '/templates/' . $id)->get_data()['publishWarning']);
+
+        $bad = $this->call('PATCH', '/templates/' . $id, ['revision' => 4, 'publishWarning' => ['dismissed' => 'yes']]);
+        self::assertSame([400, 'invalid_publish_warning'], [$bad->get_status(), $bad->get_data()['code']]);
+
+        self::assertSame(200, $this->call('DELETE', '/templates/' . $id . '?revision=4')->get_status());
+        self::assertArrayNotHasKey($id, (array) get_option('flux_importer_publish_warnings', []));
+    }
+
     private function create(string $name): string
     {
         $created = $this->call('POST', '/templates', ['name' => $name, 'template' => self::template()]);

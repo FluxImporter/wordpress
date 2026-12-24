@@ -70,7 +70,7 @@ final class PresetsTest extends TestCase
     public function test_every_shipped_preset_is_pinned(): void
     {
         self::assertSame(
-            ['contentful', 'ghost', 'google-merchant', 'rss', 'sanity', 'strapi'],
+            ['contentful', 'ghost', 'google-merchant', 'rss', 'sanity', 'strapi', 'wordpress'],
             array_keys(self::shippedPresets()),
         );
     }
@@ -188,11 +188,11 @@ final class PresetsTest extends TestCase
             ],
             'role mapped to a core field it can not be' => [
                 static fn (array $p): array => self::withRole($p, 'title', ['wordpress' => 'post_name']),
-                'roles.title.wordpress: Map to post_title, post_content, post_excerpt, post_thumbnail or a meta:<key>',
+                'roles.title.wordpress: Map to post_title, post_content, post_excerpt, post_thumbnail, post_status or a meta:<key>',
             ],
             'role mapped to an ACF field' => [
                 static fn (array $p): array => self::withRole($p, 'title', ['wordpress' => 'acf:title']),
-                'roles.title.wordpress: Map to post_title, post_content, post_excerpt, post_thumbnail or a meta:<key>',
+                'roles.title.wordpress: Map to post_title, post_content, post_excerpt, post_thumbnail, post_status or a meta:<key>',
             ],
             'match name over 100 characters' => [
                 static fn (array $p): array => self::withRole($p, 'title', ['match' => ['title', str_repeat('a', 101)]]),
@@ -902,5 +902,23 @@ final class PresetsTest extends TestCase
                 return false;
             }
         };
+    }
+
+    public function test_the_wordpress_preset_maps_post_status_and_keeps_its_published_date_expression(): void
+    {
+        // connectors.md §2.18.5 (D43): the wp_post_status role's WordPress target is post_status.
+        $preset = self::preset('wordpress');
+        $role = self::withRole($preset, 'title', ['wordpress' => 'post_status']);
+        self::assertSame([], Presets::problems($role));
+
+        $applied = Presets::apply($preset, $preset['variants'][0], 'post', self::site(thumbnails: true, taxonomies: ['category', 'post_tag']));
+
+        self::assertSame(
+            ['expr' => "protected = true or status = 'future' ? 'draft' : status"],
+            array_diff_key((array) $applied['template']['fields']['post_status'], ['type' => true]),
+        );
+        self::assertSame(['expr' => "status = 'future' ? null : date_gmt"], $applied['template']['publishedAt']);
+        self::assertSame(['mode' => 'upsert'], $applied['template']['rules']);
+        self::assertSame([], $applied['unmatched']);
     }
 }

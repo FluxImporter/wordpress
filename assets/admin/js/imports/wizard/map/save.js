@@ -1,6 +1,6 @@
 import { __ } from '@wordpress/i18n';
 import { createTemplate, updateTemplate } from '../api.js';
-import { draftOf } from '../state.js';
+import { draftOf, publishWarningOf } from '../state.js';
 import { failure } from '../source/tabs.jsx';
 
 /**
@@ -22,6 +22,7 @@ export const baseOf = ( row ) => ( {
 	template: row.template,
 	needsRemap: true === row.needsRemap,
 	remap: row.remap ?? null,
+	publishWarning: row.publishWarning ?? null,
 } );
 
 /**
@@ -36,14 +37,16 @@ export async function saveChoice( state ) {
 		const answer = await updateTemplate(
 			base.id,
 			base.revision,
-			draftOf( state )
+			draftOf( state ),
+			publishWarningOf( state )
 		);
 		return baseOf( answer.template );
 	}
 	if ( 'new' === save.kind ) {
 		const answer = await createTemplate(
 			save.name.trim(),
-			draftOf( state )
+			draftOf( state ),
+			publishWarningOf( state )
 		);
 		return baseOf( answer.template );
 	}

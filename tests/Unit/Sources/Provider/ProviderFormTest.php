@@ -479,4 +479,57 @@ final class ProviderFormTest extends TestCase
         $this->expectExceptionMessageMatches('/' . preg_quote($named, '/') . '/');
         ProviderForm::of(['label' => 'X', 'fields' => [['name' => 'c', 'label' => 'C', 'type' => 'credential'] + $extra]]);
     }
+
+    public function test_a_file_field_keeps_its_accept_list_and_counts_for_after(): void
+    {
+        // connectors.md §2.8, Wave 5 train 5B: the WordPress form's WXR upload, which a picker waits for.
+        $form = ProviderForm::of([
+            'label'  => 'WordPress',
+            'fields' => [
+                ['name' => 'file', 'label' => 'Export file', 'type' => 'file', 'accept' => ['.xml', '.wxr', '.xml'], 'help' => 'Tools, Export.'],
+                [
+                    'name'    => 'postType',
+                    'label'   => 'Post type',
+                    'type'    => 'choice',
+                    'choices' => ['route' => 'flux-importer-pro/v1/wordpress/post-types', 'after' => ['file']],
+                ],
+            ],
+        ]);
+
+        self::assertSame(
+            ['name' => 'file', 'label' => 'Export file', 'type' => 'file', 'help' => 'Tools, Export.', 'accept' => ['.xml', '.wxr']],
+            $form['fields'][0],
+        );
+        self::assertContains('file', ProviderForm::TYPES);
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string}>
+     */
+    public static function badFileFields(): array
+    {
+        return [
+            'no accept'              => [[], 'accept'],
+            'an empty accept'        => [['accept' => []], 'accept'],
+            'eleven extensions'      => [['accept' => array_map(static fn (int $i): string => '.x' . $i, range(1, 11))], 'accept'],
+            'no dot'                 => [['accept' => ['xml']], 'accept'],
+            'capitals'               => [['accept' => ['.XML']], 'accept'],
+            'an extension too long'  => [['accept' => ['.abcdefghijk']], 'accept'],
+            'a dot alone'            => [['accept' => ['.']], 'accept'],
+            'not a list'             => [['accept' => '.xml'], 'accept'],
+            'a default'              => [['accept' => ['.xml'], 'default' => 'x'], 'default'],
+            'read-only'              => [['accept' => ['.xml'], 'readOnly' => true], 'readOnly'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $extra
+     */
+    #[DataProvider('badFileFields')]
+    public function test_a_malformed_file_field_is_refused(array $extra, string $named): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/' . preg_quote($named, '/') . '/');
+        ProviderForm::of(['label' => 'X', 'fields' => [['name' => 'f', 'label' => 'F', 'type' => 'file'] + $extra]]);
+    }
 }

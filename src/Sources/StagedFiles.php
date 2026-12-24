@@ -32,6 +32,12 @@ final class StagedFiles
         return new self(PrivateFolder::forSite()->baseDir());
     }
 
+    /** The plugin's folder the store is in, `<uploads>/flux-importer`. */
+    public function baseDir(): string
+    {
+        return $this->baseDir;
+    }
+
     public function newPartName(): string
     {
         return bin2hex(random_bytes(16)) . '.part';

@@ -10,6 +10,7 @@ use FluxImporter\Sources\Provider\DeclaresLimits;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\FetchStepInput;
 use FluxImporter\Sources\Provider\FetchStepResult;
+use FluxImporter\Sources\Provider\FileFields;
 use FluxImporter\Sources\Provider\LastFetch;
 use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\Provider\ProviderRegistry;
@@ -729,5 +730,185 @@ final class FetchRunnerTest extends TestCase
         } finally {
             $h->cleanup();
         }
+    }
+
+    /**
+     * Stages `$body` as a file field's upload, as `sources/files` does, and returns the config value.
+     *
+     * @return array{uploadId: string, name: string, bytes: int, sha256: string}
+     */
+    private function upload(FetchRunner $runner, string $body, string $name = 'blog.WordPress.2026-12-01.xml'): array
+    {
+        $from = $this->h->dir . '/incoming-' . bin2hex(random_bytes(4));
+        file_put_contents($from, $body);
+
+        return $runner->files()->stage($from, $name, static fn (string $a, string $b): bool => rename($a, $b));
+    }
+
+    /**
+     * A source of `$kind` whose config holds `$config`.
+     *
+     * @param array<string, mixed> $config
+     */
+    private function sourceWith(string $kind, array $config, string $name = 'WXR'): string
+    {
+        $row = $this->h->sources->create(['name' => $name, 'kind' => $kind, 'config' => $config]);
+        self::assertIsArray($row);
+
+        return (string) $row['id'];
+    }
+
+    public function test_a_file_field_s_upload_is_a_path_the_provider_reads_twice(): void
+    {
+        // connectors.md §4.2: the WXR reader makes two passes over the upload.
+        $reads = [];
+        $provider = self::provider('wxr', static function (FetchStepInput $in) use (&$reads): FetchStepResult {
+            $path = $in->file('file');
+            $reads[] = [$path, file_get_contents($path), file_get_contents($in->file('file'))];
+            return self::staging($in, "{\"_id\":1}\n");
+        });
+        $runner = $this->runnerWith([$provider]);
+        $value = $this->upload($runner, '<rss>export</rss>');
+
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $value['uploadId']);
+        self::assertSame('blog.WordPress.2026-12-01.xml', $value['name']);
+        self::assertSame(17, $value['bytes']);
+        self::assertSame(hash('sha256', '<rss>export</rss>'), $value['sha256']);
+
+        $outcome = $runner->run($this->sourceWith('wxr', ['mode' => 'wxr', 'file' => $value]));
+
+        self::assertTrue($outcome->changed);
+        self::assertSame($this->h->dir . '/flux-importer/fields/' . $value['uploadId'], $reads[0][0]);
+        self::assertSame(['<rss>export</rss>', '<rss>export</rss>'], [$reads[0][1], $reads[0][2]]);
+        foreach (['index.php', '.htaccess', 'web.config'] as $guard) {
+            self::assertFileExists($this->h->dir . '/flux-importer/fields/' . $guard);
+        }
+        self::assertStringNotContainsString(
+            $value['uploadId'],
+            implode(',', $this->h->stagedFiles()),
+            'an upload is not a fetch output',
+        );
+    }
+
+    public function test_a_file_field_without_an_upload_fails_only_when_the_provider_reads_it(): void
+    {
+        // connectors.md §2.8 "Not required by the core": the wordpress form's file in rest mode has no upload.
+        $rest = self::provider('wp-rest', static fn (FetchStepInput $in): FetchStepResult => self::staging($in, "{}\n"));
+        $wxr = self::provider('wp-wxr', static function (FetchStepInput $in): FetchStepResult {
+            $in->file('file');
+            return self::staging($in, "{}\n");
+        });
+        $runner = $this->runnerWith([$rest, $wxr]);
+
+        self::assertTrue($runner->run($this->sourceWith('wp-rest', ['mode' => 'rest'], 'REST'))->changed);
+
+        $id = $this->sourceWith('wp-wxr', ['mode' => 'wxr'], 'No upload');
+        try {
+            $runner->run($id);
+            self::fail('A field with no upload is BAD_CONFIG when read');
+        } catch (ProviderError $e) {
+            self::assertSame('BAD_CONFIG', $e->errorCode);
+            self::assertSame('Upload the file again', $e->getMessage());
+            self::assertSame(400, $e->httpStatus);
+        }
+        self::assertSame('BAD_CONFIG', $this->h->row($id)['lastError']['code'] ?? null);
+    }
+
+    public function test_an_upload_that_is_gone_or_does_not_match_its_record_is_bad_config(): void
+    {
+        $provider = self::provider('wxr', static function (FetchStepInput $in): FetchStepResult {
+            $in->file('file');
+            return self::staging($in, "{}\n");
+        });
+        $plain = self::provider('plain', static fn (FetchStepInput $in): FetchStepResult => self::staging($in, "{}\n"));
+        $runner = $this->runnerWith([$provider, $plain]);
+        $good = $this->upload($runner, 'one');
+        $gone = $this->upload($runner, 'two');
+        unlink($this->h->dir . '/flux-importer/fields/' . $gone['uploadId']);
+        $fetched = $runner->run($this->connectorSource('plain'))->fetch;
+        self::assertNotNull($fetched);
+        $edited = $this->upload($runner, 'three');
+        file_put_contents($this->h->dir . '/flux-importer/fields/' . $edited['uploadId'], 'three!');
+
+        $cases = [
+            'gone'                      => $gone,
+            'another sha256'            => ['sha256' => hash('sha256', 'other')] + $good,
+            'another size'              => ['bytes' => 4] + $good,
+            'a fetch output'            => ['uploadId' => $fetched->stagedId, 'bytes' => $fetched->bytes, 'sha256' => $fetched->sha256] + $good,
+            'an id never staged'        => ['uploadId' => str_repeat('a', 32)] + $good,
+            'not an id'                 => ['uploadId' => '../staged/' . $fetched->stagedId] + $good,
+            'the file changed on disk'  => $edited,
+            'not an object'             => 'blog.xml',
+        ];
+        foreach ($cases as $why => $value) {
+            try {
+                $runner->run($this->sourceWith('wxr', ['file' => $value], 'Case ' . $why), true);
+                self::fail($why . ': expected BAD_CONFIG');
+            } catch (ProviderError $e) {
+                self::assertSame(['BAD_CONFIG', 'Upload the file again'], [$e->errorCode, $e->getMessage()], $why);
+            }
+        }
+        self::assertTrue($runner->run($this->sourceWith('wxr', ['file' => $good], 'Good'))->changed);
+    }
+
+    public function test_the_picker_reader_opens_an_unsaved_upload_and_refuses_others(): void
+    {
+        // connectors.md §2.8 "The picker reader": FileFields::pickerPath for Pro's picker routes, on this site's folder.
+        $GLOBALS['wp_test_uploads_base'] = $this->h->dir;
+        try {
+            $runner = $this->runnerWith([]);
+            $value = $this->upload($runner, '<rss/>');
+
+            self::assertSame('<rss/>', file_get_contents(FileFields::pickerPath($value)));
+            foreach ([['sha256' => str_repeat('0', 64)] + $value, null, ['uploadId' => $value['uploadId']]] as $i => $bad) {
+                try {
+                    FileFields::pickerPath($bad);
+                    self::fail('case ' . $i . ' should be refused');
+                } catch (ProviderError $e) {
+                    self::assertSame(['BAD_CONFIG', 400], [$e->errorCode, $e->httpStatus]);
+                }
+            }
+        } finally {
+            unset($GLOBALS['wp_test_uploads_base']);
+        }
+    }
+
+    public function test_an_upload_is_kept_while_a_source_names_it_and_deleted_when_replaced_or_unsaved_for_a_day(): void
+    {
+        // connectors.md §2.8 "Retention".
+        $runner = $this->runnerWith([]);
+        $files = $runner->files();
+        $path = fn (array $v): string => $this->h->dir . '/flux-importer/fields/' . $v['uploadId'];
+        $old = $this->upload($runner, 'old');
+        $new = $this->upload($runner, 'new');
+        $shared = $this->upload($runner, 'shared');
+        $id = $this->sourceWith('wxr', ['file' => $old, 'other' => $shared]);
+        $this->sourceWith('wxr', ['file' => $shared], 'Another');
+
+        // Replaced (once the source is saved): the old upload goes; one another source still names stays.
+        $this->h->sources->update($id, (int) $this->h->row($id)['revision'], ['config' => ['file' => $new]]);
+        $files->release(['file' => $old, 'other' => $shared], ['file' => $new]);
+        self::assertFileDoesNotExist($path($old));
+        self::assertFileDoesNotExist($path($old) . '.json');
+        self::assertFileExists($path($shared));
+        self::assertFileExists($path($new));
+
+        // Unsaved for 24 hours: swept; a younger one and a named one stay, however old.
+        $this->h->clock->advance(3600.0);
+        $young = $this->upload($runner, 'young');
+        $unsaved = $this->upload($runner, 'unsaved');
+        $this->h->clock->advance(86400.0 - 3600.0 + 1.0);
+        self::assertSame(0, $files->sweep());
+        $this->h->clock->advance(3600.0);
+        self::assertSame(2, $files->sweep());
+        self::assertFileDoesNotExist($path($unsaved));
+        self::assertFileDoesNotExist($path($young));
+        self::assertFileExists($path($new));
+        self::assertFileExists($path($shared));
+
+        // The source deleted: its upload goes.
+        self::assertTrue($this->h->sources->delete($id, (int) $this->h->row($id)['revision']));
+        $files->release(['file' => $new], null);
+        self::assertFileDoesNotExist($path($new));
     }
 }

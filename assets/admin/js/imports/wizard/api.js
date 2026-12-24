@@ -124,25 +124,43 @@ export const listLayouts = ( cursor = null ) =>
 /**
  * Saves a new template: `POST templates`.
  *
- * @param {string} name     The name.
- * @param {Object} template The template.
+ * @param {string}  name           The name.
+ * @param {Object}  template       The template.
+ * @param {Object=} publishWarning What the WordPress publish warning keeps beside it.
  * @return {Promise<Object>} `{ template, check }`.
  */
-export const createTemplate = ( name, template ) =>
-	call( 'templates', { method: 'POST', data: { name, template } } );
+export const createTemplate = ( name, template, publishWarning = undefined ) =>
+	call( 'templates', {
+		method: 'POST',
+		data: {
+			name,
+			template,
+			...( publishWarning ? { publishWarning } : {} ),
+		},
+	} );
 
 /**
  * Saves a template's new revision: `PATCH templates/{id}`.
  *
- * @param {string} id       The template.
- * @param {number} revision The revision read.
- * @param {Object} template The template.
+ * @param {string}  id             The template.
+ * @param {number}  revision       The revision read.
+ * @param {Object}  template       The template.
+ * @param {Object=} publishWarning What the WordPress publish warning keeps beside it.
  * @return {Promise<Object>} `{ template, check }`.
  */
-export const updateTemplate = ( id, revision, template ) =>
+export const updateTemplate = (
+	id,
+	revision,
+	template,
+	publishWarning = undefined
+) =>
 	call( `templates/${ encodeURIComponent( id ) }`, {
 		method: 'PATCH',
-		data: { revision, template },
+		data: {
+			revision,
+			template,
+			...( publishWarning ? { publishWarning } : {} ),
+		},
 	} );
 
 /**

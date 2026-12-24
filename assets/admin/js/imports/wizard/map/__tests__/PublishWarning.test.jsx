@@ -1,0 +1,226 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useReducer } from '@wordpress/element';
+import { WizardContext } from '../../context.js';
+import { PublishWarning } from '../PublishWarning.jsx';
+import {
+	initialState,
+	publishWarningOf,
+	publishWarningShown,
+	reducer,
+	WORDPRESS_FILTER,
+} from '../../state.js';
+
+/**
+ * The WordPress publish warning (`connectors.md` §2.18.5, D43): for a `wordpress` source the wizard
+ * offers the filter and the unpublish rule, shows the warning while the job publishes without them,
+ * lets the admin dismiss it for the template, and lets the record lapse when the filter is edited.
+ */
+
+const WARNING =
+	'This job publishes WordPress posts. Posts that are private, protected or drafts at the source, now or later, can be published here. Use the wizard’s filter and unpublish rule, or keep publish off.';
+
+/** The `wordpress` preset's template as `presets/apply` gives it on WordPress. */
+const PRESET_TEMPLATE = {
+	version: 1,
+	source: { format: 'jsonl' },
+	target: { entity: 'post', postType: 'post' },
+	key: { from: '_id' },
+	fields: {
+		post_title: { type: 'text', from: 'title' },
+		post_status: {
+			type: 'text',
+			expr: "protected = true or status = 'future' ? 'draft' : status",
+		},
+	},
+	publishedAt: { expr: "status = 'future' ? null : date_gmt" },
+	rules: { mode: 'upsert' },
+};
+
+const WORDPRESS_SOURCE = {
+	kind: 'saved',
+	id: 's1',
+	label: 'Blog',
+	sourceKind: 'wordpress',
+};
+
+function show( patch = {} ) {
+	const out = {};
+	function Harness() {
+		const [ state, dispatch ] = useReducer( reducer, {
+			...initialState,
+			source: WORDPRESS_SOURCE,
+			template: PRESET_TEMPLATE,
+			...patch,
+		} );
+		out.state = state;
+		out.dispatch = ( action ) => act( () => dispatch( action ) );
+		return (
+			<WizardContext.Provider value={ { state, dispatch } }>
+				<PublishWarning />
+			</WizardContext.Provider>
+		);
+	}
+	render( <Harness /> );
+	return out;
+}
+
+describe( 'The WordPress publish warning', () => {
+	it( 'warns a wordpress source’s job that publishes, and offers the filter and unpublish rule', () => {
+		const out = show( { save: { kind: 'new', name: 'Blog posts' } } );
+		expect( screen.getByText( WARNING ) ).toBeInTheDocument();
+
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		);
+
+		expect( out.state.template.source ).toEqual( {
+			format: 'jsonl',
+			filter: WORDPRESS_FILTER,
+		} );
+		expect( out.state.template.rules ).toEqual( {
+			mode: 'upsert',
+			missing: { action: 'unpublish', maxPercent: 25 },
+		} );
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+		expect(
+			screen.getByText( /Only posts that are public at the source/ )
+		).toBeInTheDocument();
+		expect( publishWarningOf( out.state ) ).toEqual( {
+			insertedFilter: WORDPRESS_FILTER,
+			dismissed: false,
+		} );
+	} );
+
+	it( 'keeps warning a one-off run, which finds nothing missing, and says to save the template', () => {
+		show();
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		);
+
+		expect( screen.getByText( WARNING ) ).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'The unpublish rule runs only for a saved template: save this one as a template below.'
+			)
+		).toBeInTheDocument();
+	} );
+
+	it( 'lets the inserted filter lapse once the filter is edited, even back to the same text', () => {
+		const out = show( { save: { kind: 'new', name: 'Blog posts' } } );
+		fireEvent.click(
+			screen.getByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		);
+		const edit = ( filter ) =>
+			out.dispatch( {
+				type: 'sourceBlockChanged',
+				sourceBlock: { format: 'jsonl', filter },
+			} );
+
+		edit( "status = 'publish'" );
+		expect( publishWarningShown( out.state ) ).toBe( true );
+		edit( WORDPRESS_FILTER );
+		expect( publishWarningShown( out.state ) ).toBe( true );
+		expect( publishWarningOf( out.state ).insertedFilter ).toBeNull();
+	} );
+
+	it( 'is dismissed for the template, which the save keeps beside it', () => {
+		const out = show( { save: { kind: 'new', name: 'Blog posts' } } );
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Dismiss for this template' } )
+		);
+
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+		expect( publishWarningOf( out.state ) ).toEqual( {
+			insertedFilter: null,
+			dismissed: true,
+		} );
+	} );
+
+	it( 'reads the record and the dismissal from a saved template', () => {
+		const template = {
+			...PRESET_TEMPLATE,
+			source: { format: 'jsonl', filter: WORDPRESS_FILTER },
+			rules: { mode: 'upsert', missing: { action: 'unpublish' } },
+		};
+		const out = show();
+		out.dispatch( {
+			type: 'templateLoaded',
+			base: {
+				id: 't1',
+				name: 'Blog posts',
+				revision: 2,
+				template,
+				needsRemap: false,
+				remap: null,
+				publishWarning: { filterInserted: true, dismissed: false },
+			},
+		} );
+		expect( publishWarningShown( out.state ) ).toBe( false );
+
+		out.dispatch( {
+			type: 'templateLoaded',
+			base: {
+				id: 't1',
+				name: 'Blog posts',
+				revision: 2,
+				template,
+				needsRemap: false,
+				remap: null,
+				publishWarning: { filterInserted: false, dismissed: false },
+			},
+		} );
+		// The same text, found by matching, never counts.
+		expect( publishWarningShown( out.state ) ).toBe( true );
+	} );
+
+	it( 'says nothing for a job that writes drafts, or for another source', () => {
+		const drafts = {
+			...PRESET_TEMPLATE,
+			fields: {
+				post_title: { type: 'text', from: 'title' },
+				post_status: { type: 'text', expr: "'draft'" },
+			},
+		};
+		const a = show( { template: drafts } );
+		expect( publishWarningShown( a.state ) ).toBe( false );
+		expect( screen.queryByText( WARNING ) ).toBeNull();
+
+		const noStatus = {
+			...PRESET_TEMPLATE,
+			fields: { post_title: { type: 'text', from: 'title' } },
+		};
+		expect(
+			publishWarningShown( {
+				...a.state,
+				template: noStatus,
+				publish: false,
+			} )
+		).toBe( false );
+		expect(
+			publishWarningShown( {
+				...a.state,
+				template: noStatus,
+				publish: true,
+			} )
+		).toBe( true );
+		expect(
+			publishWarningShown( {
+				...a.state,
+				source: { kind: 'saved', id: 's2', sourceKind: 'url' },
+			} )
+		).toBe( false );
+		expect(
+			publishWarningOf( {
+				...a.state,
+				source: { kind: 'upload', id: 3 },
+			} )
+		).toBeUndefined();
+	} );
+} );
