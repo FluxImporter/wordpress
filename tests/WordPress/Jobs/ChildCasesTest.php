@@ -22,7 +22,8 @@ use WP_Post;
  * run's planned parent: its key). A `batches` count of batch size `n` is `n × batches` steps of no time, one unit each.
  * `refuse` refuses the matching children's insert through `wp_insert_post_empty_content`, whose error differs from
  * EmDash's: only the row's status and action are compared then. The case `a retry re-writes only the failed child` is
- * skipped: WordPress has no retry of failed records.
+ * skipped: WordPress has no retry of failed records. `edit` is an editor's save: the title through `wp_update_post()`,
+ * any other field as its meta.
  */
 final class ChildCasesTest extends TestCase
 {
@@ -90,7 +91,7 @@ final class ChildCasesTest extends TestCase
 
     public function test_fixture_has_every_case(): void
     {
-        self::assertCount(28 + 2, self::cases());
+        self::assertCount(30 + 2, self::cases());
     }
 
     /**
@@ -114,6 +115,8 @@ final class ChildCasesTest extends TestCase
                 $this->lock((string) $step['lock']['collection'], (string) $step['lock']['key']);
             } elseif (isset($step['block'])) {
                 $this->blocked = self::post((string) $step['block']['collection'], (string) $step['block']['key'])->ID;
+            } elseif (isset($step['edit'])) {
+                $this->edit((string) $step['edit']['collection'], (string) $step['edit']['key'], (array) $step['edit']['data']);
             } elseif (isset($step['run'])) {
                 $jobId = $this->runStep($templateId, $step);
             }
@@ -199,6 +202,24 @@ final class ChildCasesTest extends TestCase
         return $post->ID === $this->blocked ? new \WP_Error('blocked', 'The course has enrolments') : $check;
     }
 
+    /**
+     * An editor saves the post with these fields (`edit`): the title as the post's, any other field as its meta.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function edit(string $type, string $key, array $data): void
+    {
+        $id = self::post($type, $key)->ID;
+        foreach ($data as $name => $value) {
+            $target = ChildCases::field((string) $name);
+            if ('post_title' === $target) {
+                wp_update_post(['ID' => $id, 'post_title' => (string) $value]);
+            } else {
+                update_post_meta($id, substr($target, 5), is_scalar($value) ? (string) $value : $value);
+            }
+        }
+    }
+
     private function lock(string $type, string $key): void
     {
         if (0 === $this->locker) {
@@ -281,7 +302,13 @@ final class ChildCasesTest extends TestCase
             $out['errors'] = $row['errors'];
         }
         if (isset($row['warnings'])) {
-            $out['warnings'] = $row['warnings'];
+            // A warning's field as WordPress targets it.
+            $out['warnings'] = array_map(
+                static fn (array $w): array => isset($w['field'])
+                    ? ['field' => ChildCases::field((string) $w['field'])] + $w
+                    : $w,
+                $row['warnings'],
+            );
         }
 
         return $out;
@@ -312,9 +339,13 @@ final class ChildCasesTest extends TestCase
                 );
         }
         if (isset($like['warnings'])) {
+            // The field only where EmDash's warning names one.
             $out['warnings'] = array_map(
-                static fn (array $w): array => ['code' => $w['code'], 'message' => $w['message']],
+                static fn (array $w, int $i): array => (isset($like['warnings'][$i]['field']) && isset($w['field'])
+                    ? ['field' => $w['field']]
+                    : []) + ['code' => $w['code'], 'message' => $w['message']],
                 $row->warnings,
+                array_keys($row->warnings),
             );
         }
 

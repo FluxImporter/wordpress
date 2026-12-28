@@ -21,8 +21,10 @@ use WP_User;
 /**
  * What a mapped record would do (spec J8, J9; EmDash's `planRecord`): find its entity by key, apply `rules.mode`,
  * then `create`, `update` with the changed fields, or `unchanged`. A mapping name whose fingerprint equals the one
- * the entity keeps is unchanged; any other compares the entity's value with what the mapping would write
- * (`Diff::same`). Nothing is written, and no term is created.
+ * the entity keeps, on an entity that still holds what the import last wrote for it (the written state), is
+ * unchanged; any other compares the entity's value with what the mapping would write (`Diff::same`), so a re-import
+ * writes the feed's value over an editor's change unless `rules.protectEdited` keeps it. Nothing is written, and no
+ * term is created.
  *
  * @phpstan-type Change array{field: string, before: mixed, after: mixed}
  * @phpstan-type Issue array{field?: string, code: string, message: string}
@@ -241,12 +243,20 @@ final class RecordPlanner
             }
         }
         $protect = true === ($t->rules()['protectEdited'] ?? false);
+        $written = Owner::written($entity, $existing);
         $current = [];
         foreach ($names as $name) {
             $value = $values[$name];
             $media = self::isMedia($t, $name);
-            // A media mapping with `refresh` is always compared: its file may have changed (spec I7).
-            if (($stored[$name] ?? null) === $fingerprints[$name] && ! ($media && self::refreshes($t, $name))) {
+            // Skipped only while the feed sends what it sent last and the entity still holds what that write left:
+            // what kses or slug uniquing made of it stays unchanged, and an editor's change is compared like any
+            // other (template-format.md §1, `rules` as on EmDash). A media mapping with `refresh` is always compared:
+            // its file may have changed (spec I7).
+            if (
+                ($stored[$name] ?? null) === $fingerprints[$name]
+                && ! ($media && self::refreshes($t, $name))
+                && $this->holdsWritten($t, $entity, $existing, $name, $written)
+            ) {
                 continue;
             }
             if ($media) {
@@ -285,7 +295,7 @@ final class RecordPlanner
         if ($protect) {
             // Only a mapping the plan changes can be guarded (EmDash's `protectedMappings`).
             $changed = array_values(array_intersect($names, array_column($decision['changes'], 'field')));
-            $guarded = Rules::edited($changed, Owner::written($entity, $existing), $current);
+            $guarded = Rules::edited($changed, $written, $current);
             $kept = Rules::protect(
                 ['action' => $decision['action'], 'changes' => $decision['changes']],
                 $names,
@@ -378,6 +388,20 @@ final class RecordPlanner
         }
 
         return $out;
+    }
+
+    /**
+     * Whether the entity still holds, for the mapping name, what the import's last write left: its written-state
+     * fingerprint (`Owner::META_WRITTEN`) equals the fingerprint of what it holds now, read as `held()` reads it. False
+     * without a written state for the name.
+     *
+     * @param array<string, string>|null $written
+     */
+    private function holdsWritten(Template $t, string $entity, int $id, string $name, ?array $written): bool
+    {
+        $was = $written[$name] ?? null;
+
+        return null !== $was && $was === Fingerprints::fingerprint($this->current($t, $entity, $id, $name, null)[0]);
     }
 
     /** How far up a parent's ancestors a loop is looked for (EmDash's `pathOf` walks at most as far). */
