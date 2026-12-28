@@ -12,6 +12,7 @@ use FluxImporter\Jobs\Retention;
 use FluxImporter\Notifications\Notifier;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Sources\Provider\ProviderRegistry;
 use FluxImporter\Sources\StagedFiles;
 use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
@@ -96,7 +97,9 @@ final class Scheduler
      * `[]` with the source's kind and config, so an add-on that owns push (Flux Importer Pro) names its toggle field,
      * any push-only field and the secret field its receiver names (Shopify's `webhookSecret` with an access token).
      * Each is left out as a config key and as a name in the config's `credentials` map. Turning push on or off, or
-     * setting or rotating a push-only secret, then pauses no schedule.
+     * setting or rotating a push-only secret, then pauses no schedule. Only a field of the kind's form that isn't
+     * `required`, isn't a `credential` field and isn't `credentials` is left out; any other name still pins, with a
+     * `_doing_it_wrong` notice.
      */
     public const PUSH_KEYS_FILTER = 'flux_importer/push_keys';
 
@@ -146,6 +149,14 @@ final class Scheduler
     }
 
     /**
+     * The site's source providers, for `sourcePin()`.
+     */
+    public function providers(): ProviderRegistry
+    {
+        return $this->fetches->providers();
+    }
+
+    /**
      * The option row that locks schedule `$id`.
      */
     public static function lockName(string $id): string
@@ -156,13 +167,14 @@ final class Scheduler
     /**
      * A source's pin (EmDash `sourcePinOf`): the SHA-256 of its URL and credential name, or of a provider's kind and
      * config without the keys a fetch pinned (`pinnedKeys`, such as an SFTP host key), so a fetch's pin never pauses
-     * a schedule, and without the keys push owns (`PUSH_KEYS_FILTER`), so push's toggle and secret never do either.
-     * A config holding none of those keys has the pin it always had. A change to either pauses the schedule at its
-     * next launch.
+     * a schedule, and without the keys push owns (`PUSH_KEYS_FILTER`, bounded by the kind's form in `$providers`), so
+     * push's toggle and secret never do either. Without `$providers`, every config key pins. A config holding none of
+     * the push keys has the pin it always had. A change to either pauses the schedule at its next launch.
      *
-     * @param array<string, mixed> $source A source row.
+     * @param array<string, mixed>  $source    A source row.
+     * @param ProviderRegistry|null $providers The site's providers, whose forms bound the push keys.
      */
-    public static function sourcePin(array $source): string
+    public static function sourcePin(array $source, ?ProviderRegistry $providers = null): string
     {
         $kind = (string) ($source['kind'] ?? UrlProvider::KIND);
         $config = $source['config'] ?? null;
@@ -170,8 +182,8 @@ final class Scheduler
         if (is_array($config) && is_array($keys) && [] !== $keys) {
             $config = array_diff_key($config, array_flip(array_filter($keys, 'is_string')));
         }
-        if (UrlProvider::KIND !== $kind && is_array($config)) {
-            $config = self::withoutPushKeys($kind, $config);
+        if (UrlProvider::KIND !== $kind && is_array($config) && null !== $providers) {
+            $config = self::withoutPushKeys($kind, $config, $providers->form($kind));
         }
         $pinned = UrlProvider::KIND === $kind
             ? ['url' => $source['url'] ?? null, 'credential' => $source['credential'] ?? null]
@@ -192,17 +204,24 @@ final class Scheduler
 
     /**
      * `$config` without the keys push owns (`PUSH_KEYS_FILTER`), as config keys and as names in its `credentials` map;
-     * a map that leaves empty goes too (EmDash `withoutKeys`).
+     * a map that leaves empty goes too (EmDash `withoutKeys`). Only the names `pushKeyOf()` allows for the kind's
+     * form are left out.
      *
-     * @param  string                  $kind   The source's kind.
-     * @param  array<array-key, mixed> $config The source's config.
+     * @param  string                    $kind   The source's kind.
+     * @param  array<array-key, mixed>   $config The source's config.
+     * @param  array<string, mixed>|null $form   The kind's checked form.
      * @return array<array-key, mixed>
      */
-    private static function withoutPushKeys(string $kind, array $config): array
+    private static function withoutPushKeys(string $kind, array $config, ?array $form): array
     {
         /** @var mixed $named */
         $named = apply_filters(self::PUSH_KEYS_FILTER, [], $kind, $config);
-        $keys = is_array($named) ? array_flip(array_filter($named, 'is_string')) : [];
+        $keys = [];
+        foreach (is_array($named) ? $named : [] as $name) {
+            if (is_string($name) && self::pushKeyOf($kind, $name, $form)) {
+                $keys[$name] = true;
+            }
+        }
         if ([] === $keys) {
             return $config;
         }
@@ -219,6 +238,38 @@ final class Scheduler
         }
 
         return $config;
+    }
+
+    /**
+     * Whether the pin may leave `$name` out for push (`connectors.md` §11.6): a field of the kind's form that isn't
+     * `required`, isn't a `credential` field and isn't `credentials`, so no key that says what is fetched, or with
+     * what, ever leaves the pin. Any other name still pins, with a `_doing_it_wrong` notice.
+     *
+     * @param string                    $kind The source's kind.
+     * @param string                    $name A name the filter answered.
+     * @param array<string, mixed>|null $form The kind's checked form.
+     */
+    private static function pushKeyOf(string $kind, string $name, ?array $form): bool
+    {
+        foreach ((array) ($form['fields'] ?? []) as $field) {
+            if (is_array($field) && ($field['name'] ?? null) === $name) {
+                if (
+                    true !== ($field['required'] ?? false) && 'credential' !== ($field['type'] ?? null)
+                    && 'credentials' !== $name
+                ) {
+                    return true;
+                }
+                break;
+            }
+        }
+        _doing_it_wrong(esc_html(self::PUSH_KEYS_FILTER), esc_html(sprintf(
+            'The push key "%s" of the kind "%s" still pins: it isn\'t an optional field of the kind\'s form '
+                . '(not required, not a credential, not credentials)',
+            $name,
+            $kind,
+        )), '1.0.0');
+
+        return false;
     }
 
     /**
@@ -765,7 +816,7 @@ final class Scheduler
             null === $template => ['TEMPLATE_NOT_FOUND', 'template_gone'],
             (int) $template['revision'] !== (int) $row['templateRevision'] => ['TEMPLATE_CHANGED', 'template_changed'],
             null === $source => ['SOURCE_NOT_FOUND', 'source_gone'],
-            self::sourcePin($source) !== $row['sourcePin'] => ['SOURCE_CHANGED', 'source_changed'],
+            self::sourcePin($source, $this->providers()) !== $row['sourcePin'] => ['SOURCE_CHANGED', 'source_changed'],
             false === get_userdata($owner) || ! user_can($owner, 'manage_options') => ['CREATOR_GONE', 'creator_gone'],
             default => null,
         };

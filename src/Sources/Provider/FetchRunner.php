@@ -118,6 +118,14 @@ final class FetchRunner
     }
 
     /**
+     * The source providers, whose forms bound the keys a schedule's source pin leaves out for push.
+     */
+    public function providers(): ProviderRegistry
+    {
+        return $this->providers;
+    }
+
+    /**
      * The file fields' uploads (connectors.md §2.8): what `sources/files` stages, and their retention.
      */
     public function files(): FileFields

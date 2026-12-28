@@ -36,9 +36,12 @@ final class ScheduleHarness
 
     public float $budget = 20.0;
 
-    public function __construct()
+    /**
+     * @param list<mixed> $providers Providers of other kinds for the runner's registry.
+     */
+    public function __construct(array $providers = [])
     {
-        $this->s = new SourcesHarness();
+        $this->s = new SourcesHarness(providers: $providers);
         $this->templates = new TemplateRepository($GLOBALS['wpdb']);
         $this->schedules = new ScheduleRepository($GLOBALS['wpdb']);
         $this->jobs = new FakeScheduleJobs($this->s->clock, 1, 1.0, function (JobSource $source): ?array {
@@ -103,7 +106,7 @@ final class ScheduleHarness
             'templateId'       => $templateId,
             'templateRevision' => (int) ($template['revision'] ?? 1),
             'sourceId'         => $sourceId,
-            'sourcePin'        => null === $source ? str_repeat('0', 64) : Scheduler::sourcePin($source),
+            'sourcePin'        => null === $source ? str_repeat('0', 64) : Scheduler::sourcePin($source, $this->s->runner->providers()),
             'cron'             => '0 6 * * *',
             'publish'          => true,
             'enabled'          => true,
