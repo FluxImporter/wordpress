@@ -265,6 +265,19 @@ dialog shows next to the fields; a message that quotes a field's name in double 
 field. A malformed entry is left out of `GET flux-importer/v1/sources/kinds`, with a `_doing_it_wrong` notice, and
 never stops the site.
 
+### `flux_importer/push_keys`
+
+```php
+apply_filters( 'flux_importer/push_keys', array $keys, string $kind, array $config );
+```
+
+Names the config keys push owns for a provider source of `$kind` with `$config` (`connectors.md` §11.6): its toggle
+field, any push-only field, and the secret field its receiver names (Flux Importer Pro's `push`, and Shopify's
+`webhookSecret` with an access token). A schedule's source pin leaves each out, as a config key and as a name in the
+config's `credentials` map, so turning push on or off, or setting or rotating a push-only secret, pauses no schedule;
+every other change to the config still does. `$keys` starts empty; a listener that returns anything but an array of
+strings is ignored, and so is an entry that is not a string. A URL source's pin never asks.
+
 ### `flux_importer/presets`
 
 ```php

@@ -91,6 +91,15 @@ final class Scheduler
      */
     public const RUN_FINISHED = 'flux_importer_run_finished';
 
+    /**
+     * The config keys push owns for a source, which its schedule pin leaves out (`connectors.md` §11.6): filtered from
+     * `[]` with the source's kind and config, so an add-on that owns push (Flux Importer Pro) names its toggle field,
+     * any push-only field and the secret field its receiver names (Shopify's `webhookSecret` with an access token).
+     * Each is left out as a config key and as a name in the config's `credentials` map. Turning push on or off, or
+     * setting or rotating a push-only secret, then pauses no schedule.
+     */
+    public const PUSH_KEYS_FILTER = 'flux_importer/push_keys';
+
     /** A webhook's mark within this many seconds of the last is deferred to then (`TriggerEndpoint::INTERVAL_SECONDS`). */
     private const MARK_INTERVAL_SECONDS = 60;
 
@@ -147,7 +156,9 @@ final class Scheduler
     /**
      * A source's pin (EmDash `sourcePinOf`): the SHA-256 of its URL and credential name, or of a provider's kind and
      * config without the keys a fetch pinned (`pinnedKeys`, such as an SFTP host key), so a fetch's pin never pauses
-     * a schedule. A change to either pauses the schedule at its next launch.
+     * a schedule, and without the keys push owns (`PUSH_KEYS_FILTER`), so push's toggle and secret never do either.
+     * A config holding none of those keys has the pin it always had. A change to either pauses the schedule at its
+     * next launch.
      *
      * @param array<string, mixed> $source A source row.
      */
@@ -158,6 +169,9 @@ final class Scheduler
         $keys = $source['pinnedKeys'] ?? [];
         if (is_array($config) && is_array($keys) && [] !== $keys) {
             $config = array_diff_key($config, array_flip(array_filter($keys, 'is_string')));
+        }
+        if (UrlProvider::KIND !== $kind && is_array($config)) {
+            $config = self::withoutPushKeys($kind, $config);
         }
         $pinned = UrlProvider::KIND === $kind
             ? ['url' => $source['url'] ?? null, 'credential' => $source['credential'] ?? null]
@@ -174,6 +188,37 @@ final class Scheduler
         $next = CronSyntax::next($cron, $after ?? $this->clock());
 
         return null === $next ? null : self::iso((float) $next);
+    }
+
+    /**
+     * `$config` without the keys push owns (`PUSH_KEYS_FILTER`), as config keys and as names in its `credentials` map;
+     * a map that leaves empty goes too (EmDash `withoutKeys`).
+     *
+     * @param  string                  $kind   The source's kind.
+     * @param  array<array-key, mixed> $config The source's config.
+     * @return array<array-key, mixed>
+     */
+    private static function withoutPushKeys(string $kind, array $config): array
+    {
+        /** @var mixed $named */
+        $named = apply_filters(self::PUSH_KEYS_FILTER, [], $kind, $config);
+        $keys = is_array($named) ? array_flip(array_filter($named, 'is_string')) : [];
+        if ([] === $keys) {
+            return $config;
+        }
+        $config = array_diff_key($config, $keys);
+        if (is_array($config['credentials'] ?? null)) {
+            $kept = array_diff_key($config['credentials'], $keys);
+            if (count($kept) < count($config['credentials'])) {
+                if ([] === $kept) {
+                    unset($config['credentials']);
+                } else {
+                    $config['credentials'] = $kept;
+                }
+            }
+        }
+
+        return $config;
     }
 
     /**
