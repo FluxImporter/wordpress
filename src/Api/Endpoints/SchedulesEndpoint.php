@@ -147,7 +147,7 @@ final class SchedulesEndpoint extends BaseEndpoint
             'templateId'       => $template['id'],
             'templateRevision' => (int) $template['revision'],
             'sourceId'         => $source['id'],
-            'sourcePin'        => Scheduler::sourcePin($source),
+            'sourcePin'        => Scheduler::sourcePin($source, $this->scheduler->providers()),
             'cron'             => $cron,
             'publish'          => $flags['publish'] ?? true,
             'missing'          => $missing,
@@ -269,7 +269,10 @@ final class SchedulesEndpoint extends BaseEndpoint
             if ($source instanceof WP_Error) {
                 return $source;
             }
-            $patch += ['sourceId' => $source['id'], 'sourcePin' => Scheduler::sourcePin($source)];
+            $patch += [
+                'sourceId'  => $source['id'],
+                'sourcePin' => Scheduler::sourcePin($source, $this->scheduler->providers()),
+            ];
         }
         $cron = $first['cron'];
         if (array_key_exists('cron', $body)) {

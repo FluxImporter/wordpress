@@ -100,16 +100,8 @@ final class ProviderRegistry
      */
     public function described(): array
     {
-        if (null === $this->forms) {
-            $this->forms = [];
-            foreach ($this->providers as $kind => $provider) {
-                if (UrlProvider::KIND !== $kind) {
-                    $this->forms[$kind] = $this->formOf($provider);
-                }
-            }
-        }
         $kinds = [];
-        foreach ($this->forms as $kind => $form) {
+        foreach ($this->forms() as $kind => $form) {
             $kinds[] = [
                 'kind'  => (string) $kind,
                 'label' => is_string($form['label'] ?? null) ? $form['label'] : (string) $kind,
@@ -119,6 +111,36 @@ final class ProviderRegistry
         usort($kinds, static fn (array $a, array $b): int => strcmp($a['kind'], $b['kind']));
 
         return $kinds;
+    }
+
+    /**
+     * The checked form of `$kind` (`ProviderForm::of()`), or null for the URL kind, a kind no provider has, and a
+     * provider without a valid form.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function form(string $kind): ?array
+    {
+        return $this->forms()[$kind] ?? null;
+    }
+
+    /**
+     * Each other kind's checked form, read once.
+     *
+     * @return array<string, array<string, mixed>|null>
+     */
+    private function forms(): array
+    {
+        if (null === $this->forms) {
+            $this->forms = [];
+            foreach ($this->providers as $kind => $provider) {
+                if (UrlProvider::KIND !== $kind) {
+                    $this->forms[$kind] = $this->formOf($provider);
+                }
+            }
+        }
+
+        return $this->forms;
     }
 
     /**

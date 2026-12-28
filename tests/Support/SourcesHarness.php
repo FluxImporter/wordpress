@@ -55,7 +55,8 @@ final class SourcesHarness
         public float $stepSeconds = 20.0,
         string $keyMaterial = 'test key material, at least 32 characters long',
         bool $allowPrivateNetwork = false,
-        bool $oauth = false
+        bool $oauth = false,
+        array $providers = []
     ) {
         $this->dir = sys_get_temp_dir() . '/flux-sources-' . bin2hex(random_bytes(6));
         if (! mkdir($this->dir, 0700, true) && ! is_dir($this->dir)) {
@@ -76,7 +77,7 @@ final class SourcesHarness
         });
         $this->runner = new FetchRunner(
             $this->sources,
-            new ProviderRegistry(new UrlProvider($this->guard, $this->server)),
+            new ProviderRegistry(new UrlProvider($this->guard, $this->server), $providers),
             $this->credentials,
             $this->staged,
             $this->clock->reader(),

@@ -12,6 +12,8 @@ use FluxImporter\Jobs\Retention;
 use FluxImporter\Notifications\Notifier;
 use FluxImporter\Sources\Provider\FetchRunner;
 use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Sources\Provider\ProviderForm;
+use FluxImporter\Sources\Provider\ProviderRegistry;
 use FluxImporter\Sources\StagedFiles;
 use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
@@ -91,6 +93,18 @@ final class Scheduler
      */
     public const RUN_FINISHED = 'flux_importer_run_finished';
 
+    /**
+     * The config keys push owns for a source, which its schedule pin leaves out (`connectors.md` §11.6): filtered from
+     * `[]` with the source's kind and config, so an add-on that owns push (Flux Importer Pro) names its toggle field
+     * first, then any push-only secret and the secret field its receiver names (Shopify's `webhookSecret` with an
+     * access token).
+     * Each is left out as a config key and as a name in the config's `credentials` map. Turning push on or off, or
+     * setting or rotating a push-only secret, then pauses no schedule. The toggle must be a `boolean` field of the
+     * kind's form and every other name an optional `secret` or `secret-textarea` field; any other name still pins,
+     * with a `_doing_it_wrong` notice.
+     */
+    public const PUSH_KEYS_FILTER = 'flux_importer/push_keys';
+
     /** A webhook's mark within this many seconds of the last is deferred to then (`TriggerEndpoint::INTERVAL_SECONDS`). */
     private const MARK_INTERVAL_SECONDS = 60;
 
@@ -137,6 +151,14 @@ final class Scheduler
     }
 
     /**
+     * The site's source providers, for `sourcePin()`.
+     */
+    public function providers(): ProviderRegistry
+    {
+        return $this->fetches->providers();
+    }
+
+    /**
      * The option row that locks schedule `$id`.
      */
     public static function lockName(string $id): string
@@ -147,17 +169,23 @@ final class Scheduler
     /**
      * A source's pin (EmDash `sourcePinOf`): the SHA-256 of its URL and credential name, or of a provider's kind and
      * config without the keys a fetch pinned (`pinnedKeys`, such as an SFTP host key), so a fetch's pin never pauses
-     * a schedule. A change to either pauses the schedule at its next launch.
+     * a schedule, and without the keys push owns (`PUSH_KEYS_FILTER`, bounded by the kind's form in `$providers`), so
+     * push's toggle and secret never do either. Without `$providers`, every config key pins. A config holding none of
+     * the push keys has the pin it always had. A change to either pauses the schedule at its next launch.
      *
-     * @param array<string, mixed> $source A source row.
+     * @param array<string, mixed>  $source    A source row.
+     * @param ProviderRegistry|null $providers The site's providers, whose forms bound the push keys.
      */
-    public static function sourcePin(array $source): string
+    public static function sourcePin(array $source, ?ProviderRegistry $providers = null): string
     {
         $kind = (string) ($source['kind'] ?? UrlProvider::KIND);
         $config = $source['config'] ?? null;
         $keys = $source['pinnedKeys'] ?? [];
         if (is_array($config) && is_array($keys) && [] !== $keys) {
             $config = array_diff_key($config, array_flip(array_filter($keys, 'is_string')));
+        }
+        if (UrlProvider::KIND !== $kind && is_array($config) && null !== $providers) {
+            $config = self::withoutPushKeys($kind, $config, $providers->form($kind));
         }
         $pinned = UrlProvider::KIND === $kind
             ? ['url' => $source['url'] ?? null, 'credential' => $source['credential'] ?? null]
@@ -174,6 +202,88 @@ final class Scheduler
         $next = CronSyntax::next($cron, $after ?? $this->clock());
 
         return null === $next ? null : self::iso((float) $next);
+    }
+
+    /**
+     * `$config` without the keys push owns (`PUSH_KEYS_FILTER`), as config keys and as names in its `credentials` map;
+     * a map that leaves empty goes too (EmDash `withoutKeys`). Only the names `pushKeyOf()` allows for the kind's
+     * form are left out.
+     *
+     * @param  string                    $kind   The source's kind.
+     * @param  array<array-key, mixed>   $config The source's config.
+     * @param  array<string, mixed>|null $form   The kind's checked form.
+     * @return array<array-key, mixed>
+     */
+    private static function withoutPushKeys(string $kind, array $config, ?array $form): array
+    {
+        /** @var mixed $named */
+        $named = apply_filters(self::PUSH_KEYS_FILTER, [], $kind, $config);
+        $keys = [];
+        // The first name is the toggle; the others are push's secrets.
+        foreach (is_array($named) ? array_values($named) : [] as $i => $name) {
+            if (is_string($name) && self::pushKeyOf($kind, $name, 0 === $i, $form)) {
+                $keys[$name] = true;
+            }
+        }
+        if ([] === $keys) {
+            return $config;
+        }
+        $config = array_diff_key($config, $keys);
+        if (is_array($config['credentials'] ?? null)) {
+            $kept = array_diff_key($config['credentials'], $keys);
+            if (count($kept) < count($config['credentials'])) {
+                if ([] === $kept) {
+                    unset($config['credentials']);
+                } else {
+                    $config['credentials'] = $kept;
+                }
+            }
+        }
+
+        return $config;
+    }
+
+    /**
+     * Whether the pin may leave `$name` out for push (`connectors.md` §11.6): the toggle (`$toggle`, the filter's
+     * first name) must be a `boolean` field of the kind's form, and any other name an optional `secret` or
+     * `secret-textarea` field (never `credentials`). A text or choice field (`store`, `shop`, `resource`, `status`,
+     * `auth`) says what is fetched, so it always pins. Any other name still pins, with a `_doing_it_wrong` notice.
+     *
+     * @param string                    $kind   The source's kind.
+     * @param string                    $name   A name the filter answered.
+     * @param bool                      $toggle Whether it is the first name, the toggle.
+     * @param array<string, mixed>|null $form   The kind's checked form.
+     */
+    private static function pushKeyOf(string $kind, string $name, bool $toggle, ?array $form): bool
+    {
+        foreach ((array) ($form['fields'] ?? []) as $field) {
+            if (is_array($field) && ($field['name'] ?? null) === $name) {
+                $type = $field['type'] ?? null;
+                $allowed = $toggle
+                    ? 'boolean' === $type
+                    : true !== ($field['required'] ?? false) && 'credentials' !== $name
+                        && in_array($type, ProviderForm::SECRET_TYPES, true);
+                if ($allowed) {
+                    return true;
+                }
+                break;
+            }
+        }
+        $message = $toggle
+            ? sprintf(
+                'The push toggle "%s" of the kind "%s" still pins: it isn\'t a boolean field of the kind\'s form',
+                $name,
+                $kind,
+            )
+            : sprintf(
+                'The push key "%s" of the kind "%s" still pins: it isn\'t an optional secret or secret-textarea field '
+                    . 'of the kind\'s form',
+                $name,
+                $kind,
+            );
+        _doing_it_wrong(esc_html(self::PUSH_KEYS_FILTER), esc_html($message), '1.0.0');
+
+        return false;
     }
 
     /**
@@ -720,7 +830,7 @@ final class Scheduler
             null === $template => ['TEMPLATE_NOT_FOUND', 'template_gone'],
             (int) $template['revision'] !== (int) $row['templateRevision'] => ['TEMPLATE_CHANGED', 'template_changed'],
             null === $source => ['SOURCE_NOT_FOUND', 'source_gone'],
-            self::sourcePin($source) !== $row['sourcePin'] => ['SOURCE_CHANGED', 'source_changed'],
+            self::sourcePin($source, $this->providers()) !== $row['sourcePin'] => ['SOURCE_CHANGED', 'source_changed'],
             false === get_userdata($owner) || ! user_can($owner, 'manage_options') => ['CREATOR_GONE', 'creator_gone'],
             default => null,
         };
