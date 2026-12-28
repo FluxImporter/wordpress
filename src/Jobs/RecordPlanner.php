@@ -319,6 +319,17 @@ final class RecordPlanner
             // Only a mapping the plan changes can be guarded (EmDash's `protectedMappings`).
             $changed = array_values(array_intersect($names, array_column($decision['changes'], 'field')));
             $guarded = Rules::edited($changed, $written, $current);
+            // A value WordPress can't read back is never protected: it is written when the feed's value changes
+            // (template-format.md §1), or a name marked unconfirmed would never hold its state and warn forever.
+            // Nor is a mapped `post_status` the missing phase unpublished while its key was gone: the import's own
+            // draft, which the record publishes again as it does an unmapped one (`republish`).
+            $unpublished = 'post' === $entity && 'unpublish' === (Owner::mark($existing)['action'] ?? null)
+                && 'draft' === get_post_status($existing);
+            $guarded = array_values(array_filter(
+                $guarded,
+                fn (string $name): bool => $this->readable($t, $entity, $name)
+                    && ! ($unpublished && 'post_status' === $name),
+            ));
             if ($unmoved) {
                 // A name with no written state on a post nobody saved since the import's last write (EmDash's
                 // `unmoved`): the import left it out then (a blank slug, an empty date) or the template gained it. A
@@ -353,7 +364,7 @@ final class RecordPlanner
             // someone's, so the stamp marks the ones this write doesn't keep, and a later unmoved post doesn't vouch
             // for them.
             foreach (self::templateNames($t) as $name) {
-                if (! array_key_exists($name, $written ?? [])) {
+                if (! array_key_exists($name, $written ?? []) && $this->readable($t, $entity, $name)) {
                     $decision['unconfirmed'][] = $name;
                 }
             }
@@ -698,6 +709,32 @@ final class RecordPlanner
             default:
                 return [null, $value, $how];
         }
+    }
+
+    /**
+     * Whether `current()` reads back what the entity holds for the mapping name. Not for a destination plugin's
+     * prefixed field, a user's role, a password, an ACF field without ACF, or a key that no longer parses: each reads
+     * as null, so it can't tell an editor's change from the import's write and is never protected or marked
+     * unconfirmed (template-format.md §1).
+     */
+    private function readable(Template $t, string $entity, string $name): bool
+    {
+        if (str_starts_with($name, 'taxonomies.') || in_array($name, ['slug', 'publishAt', 'publishedAt'], true)) {
+            return true;
+        }
+        $parsed = FieldTarget::parse($name, $entity, $this->prefixes ?? DestinationRegistry::getInstance()->prefixes());
+        if (! $parsed instanceof FieldTarget) {
+            return false;
+        }
+
+        return match ($parsed->kind) {
+            'core' => self::isMedia($t, $name)
+                ? 'post_thumbnail' === $parsed->name
+                : ! in_array($parsed->name, ['role', 'user_pass'], true),
+            'meta' => true,
+            'acf' => function_exists('get_field'),
+            default => false,
+        };
     }
 
     /**

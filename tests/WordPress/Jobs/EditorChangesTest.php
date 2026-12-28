@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Jobs;
 
+use FluxImporter\Core\Container;
+use FluxImporter\Destination\PrefixedFieldInterface;
 use FluxImporter\Jobs\Owner;
 use FluxImporter\Jobs\RecordRow;
 use FluxImporter\Jobs\Rules;
 use FluxImporter\Plugin;
 use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Tests\WordPress\TestCase;
+use ReflectionProperty;
 
 /**
  * A re-import and an editor's change on a real WordPress, as the shared template format has it (template-format.md §1:
@@ -657,5 +660,138 @@ final class EditorChangesTest extends TestCase
         $renamed = $this->import($templateId, $this->upload("sku,name,price\nWL1,Desk two,10\n"));
         self::assertSame(1, $renamed['counters']['updated'], 'and a later change at the source is written');
         self::assertSame('Desk two', get_post($desk)->post_title);
+    }
+
+    public function test_a_prefixed_field_added_to_a_protected_template_is_written_and_never_warned(): void
+    {
+        $crm = new class implements PrefixedFieldInterface {
+            /** @var list<mixed> */
+            public array $written = [];
+
+            public function entityTypes(): array
+            {
+                return ['post'];
+            }
+
+            public function write(string $entity, int $id, string $name, mixed $value): void
+            {
+                $this->written[] = $value;
+            }
+        };
+        $prefixes = static fn (): array => ['crm' => $crm];
+        add_filter('flux_importer/field_prefixes', $prefixes);
+        // The site's services were built before this test's destination was added: build them again with it.
+        self::rebuild();
+        try {
+            $templateId = $this->saveTemplate('Prefixed field', self::protecting(true));
+            $this->import($templateId, $this->upload("sku,name,price,note\nWX1,Desk,10,hello\n"));
+            $desk = self::postFor('WX1')->ID;
+            self::writtenLongAgo($desk);
+            wp_update_post(['ID' => $desk, 'post_excerpt' => 'Saved by an editor']);
+
+            $templates = Plugin::getInstance()->container()->get(TemplateRepository::class);
+            $row = $templates->find($templateId);
+            self::assertIsArray($row);
+            $grown = self::protecting(true);
+            $grown['fields']['crm:note'] = ['type' => 'text', 'from' => 'note'];
+            self::assertIsArray($templates->update($templateId, (int) $row['revision'], ['template' => $grown]));
+
+            // WordPress can't read the destination back, so a post saved since can't show it as an editor's: the
+            // write that changes the price writes it too.
+            $priced = $this->import($templateId, $this->upload("sku,name,price,note\nWX1,Desk,11,hello\n"));
+            $row = self::rows((int) $priced['id'])[0];
+            self::assertEqualsCanonicalizing(['meta:price', 'crm:note'], array_column($row->changes, 'field'));
+            self::assertSame([], $row->warnings);
+            self::assertSame(['hello'], $crm->written);
+            self::assertNotSame(Owner::UNCONFIRMED, Owner::written('post', $desk)['crm:note'] ?? null);
+
+            $same = $this->import($templateId, $this->upload("sku,name,price,note\nWX1,Desk,11,hello\n"));
+            self::assertSame(1, $same['counters']['unchanged']);
+            self::assertSame([], self::rows((int) $same['id'])[0]->warnings, 'no lasting warning');
+
+            $noted = $this->import($templateId, $this->upload("sku,name,price,note\nWX1,Desk,11,bye\n"));
+            $row = self::rows((int) $noted['id'])[0];
+            self::assertSame(['crm:note'], array_column($row->changes, 'field'), 'written when the feed changes it');
+            self::assertSame([], $row->warnings);
+            self::assertSame(['hello', 'bye'], $crm->written);
+        } finally {
+            remove_filter('flux_importer/field_prefixes', $prefixes);
+            self::rebuild();
+        }
+    }
+
+    /**
+     * Forgets the services the container built, and the REST server whose routes hold them, so the next request builds
+     * them over the destinations registered now.
+     */
+    private static function rebuild(): void
+    {
+        global $wp_rest_server;
+        (new ReflectionProperty(Container::class, 'resolved'))->setValue(Plugin::getInstance()->container(), []);
+        $wp_rest_server = null;
+    }
+
+    public function test_a_mapped_status_the_import_unpublished_is_published_again_under_protection(): void
+    {
+        $template = self::protecting(true);
+        $template['rules']['owner'] = 'editor-changes-status';
+        $template['rules']['missing'] = ['action' => 'unpublish', 'maxPercent' => 100];
+        $template['fields']['post_status'] = ['type' => 'text', 'from' => 'status'];
+        $templateId = $this->saveTemplate('Mapped status unpublished then back', $template);
+        $head = "sku,name,price,status\n";
+        $this->import($templateId, $this->upload($head . "WN1,Desk,10,publish\nWN2,Chair,5,publish\n"));
+        $chair = self::postFor('WN2')->ID;
+        self::writtenLongAgo($chair);
+
+        $gone = $this->import($templateId, $this->upload($head . "WN1,Desk,10,publish\n"));
+        self::assertSame(1, $gone['counters']['removed']);
+        self::assertSame('draft', get_post_status($chair), 'the missing phase unpublished it');
+
+        $back = $this->import($templateId, $this->upload($head . "WN1,Desk,10,publish\nWN2,Chair,5,publish\n"));
+        $row = self::rows((int) $back['id'])[1];
+        self::assertSame([], $row->warnings, 'the draft is the import\'s own');
+        self::assertSame(['post_status'], array_column($row->changes, 'field'));
+        self::assertSame('publish', get_post_status($chair));
+    }
+
+    public function test_a_new_published_date_replaces_an_editor_schedule_unless_protected(): void
+    {
+        foreach ([[false, 'WY1'], [true, 'WY2']] as [$protect, $key]) {
+            $template = self::protecting($protect);
+            $template['publishedAt'] = ['from' => 'date'];
+            $templateId = $this->saveTemplate('Rescheduled ' . $key, $template);
+            $this->import(
+                $templateId,
+                $this->upload("sku,name,price,date\n{$key},Desk,10,2024-03-01T09:30:00Z\n"),
+                ['publish' => true],
+            );
+            $desk = self::postFor($key)->ID;
+            $week = gmdate('Y-m-d H:i:s', time() + WEEK_IN_SECONDS);
+            wp_update_post([
+                'ID' => $desk,
+                'post_status' => 'future',
+                'post_date' => $week,
+                'post_date_gmt' => $week,
+                'edit_date' => true,
+            ]);
+
+            // On WordPress the date is the schedule (§11.3), so the feed's new date replaces the editor's.
+            $job = $this->import(
+                $templateId,
+                $this->upload("sku,name,price,date\n{$key},Desk,10,2024-04-01T09:30:00Z\n"),
+                ['publish' => true],
+            );
+            $row = self::rows((int) $job['id'])[0];
+            clean_post_cache($desk);
+            $post = get_post($desk);
+            if ($protect) {
+                self::assertSame(self::edited('publishedAt'), $row->warnings, $key);
+                self::assertSame(['future', $week], [$post->post_status, $post->post_date_gmt], $key);
+            } else {
+                self::assertSame(['publishedAt'], array_column($row->changes, 'field'), $key);
+                self::assertSame([], $row->warnings, $key);
+                self::assertSame(['publish', '2024-04-01 09:30:00'], [$post->post_status, $post->post_date_gmt], $key);
+            }
+        }
     }
 }
