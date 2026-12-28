@@ -298,4 +298,22 @@ final class BlockLayoutJobTest extends TestCase
         self::assertSame('<!-- wp:paragraph --><p>Edited</p><!-- /wp:paragraph -->', get_post($post->ID)?->post_content,
             'protectEdited keeps the edit');
     }
+
+    public function test_an_edit_of_a_filled_layout_is_written_over_without_protect_edited(): void
+    {
+        $pattern = (string) self::pattern('<!-- wp:paragraph --><p>{{description}}</p><!-- /wp:paragraph -->');
+        $template = self::example($pattern);
+        $template['rules'] = ['mode' => 'upsert'];
+        $templateId = $this->saveTemplate('Block layout written over', $template);
+        $csv = $this->csv($this->row('BO1', 'Lamp', 'active', 'First'));
+        $this->import($templateId, $this->upload($csv));
+        $post = self::postFor('BO1');
+
+        wp_update_post(['ID' => $post->ID, 'post_content' => '<!-- wp:paragraph --><p>Edited</p><!-- /wp:paragraph -->']);
+        $job = $this->import($templateId, $this->upload($csv));
+
+        self::assertSame(1, $job['counters']['updated'], (string) wp_json_encode($job));
+        self::assertSame(['post_content'], array_column(self::rows((int) $job['id'])[0]->changes, 'field'));
+        self::assertSame('<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->', get_post($post->ID)?->post_content);
+    }
 }

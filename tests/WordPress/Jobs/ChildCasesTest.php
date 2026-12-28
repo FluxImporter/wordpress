@@ -22,8 +22,8 @@ use WP_Post;
  * run's planned parent: its key). A `batches` count of batch size `n` is `n × batches` steps of no time, one unit each.
  * `refuse` refuses the matching children's insert through `wp_insert_post_empty_content`, whose error differs from
  * EmDash's: only the row's status and action are compared then. The case `a retry re-writes only the failed child` is
- * skipped: WordPress has no retry of failed records. `edit` is an editor's save: the title through `wp_update_post()`,
- * any other field as its meta.
+ * skipped: WordPress has no retry of failed records. `edit` is an editor's save through `wp_update_post()`: the
+ * title as the post's, any other field as its meta.
  */
 final class ChildCasesTest extends TestCase
 {
@@ -203,21 +203,24 @@ final class ChildCasesTest extends TestCase
     }
 
     /**
-     * An editor saves the post with these fields (`edit`): the title as the post's, any other field as its meta.
+     * An editor saves the post with these fields (`edit`), in one `wp_update_post()`: the title as the post's, any other
+     * field as its meta.
      *
      * @param array<string, mixed> $data
      */
     private function edit(string $type, string $key, array $data): void
     {
-        $id = self::post($type, $key)->ID;
+        $save = ['ID' => self::post($type, $key)->ID, 'meta_input' => []];
         foreach ($data as $name => $value) {
             $target = ChildCases::field((string) $name);
             if ('post_title' === $target) {
-                wp_update_post(['ID' => $id, 'post_title' => (string) $value]);
+                $save['post_title'] = (string) $value;
             } else {
-                update_post_meta($id, substr($target, 5), is_scalar($value) ? (string) $value : $value);
+                $save['meta_input'][substr($target, 5)] = is_scalar($value) ? (string) $value : $value;
             }
         }
+        // One save, as the editor makes it.
+        wp_update_post(wp_slash($save));
     }
 
     private function lock(string $type, string $key): void

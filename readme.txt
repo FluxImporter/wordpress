@@ -129,7 +129,7 @@ The admin screens' JavaScript ships minified in `build/`. Its unminified sources
 
 = 1.1.0 =
 
-* Changed: a re-import now writes the feed's value over a change someone made to an imported post, user or term in WordPress, even when the source didn't change, as Flux Importer for EmDash does. To keep editors' changes, tick "Never overwrite fields edited in the admin" (the template's `protectEdited`): the edited value then stays, and the record warns that it was left as it is.
+* Changed: a re-import now writes the feed's value over a change someone made to an imported post, user or term in WordPress, even when the source didn't change, as Flux Importer for EmDash does. To keep editors' changes, tick "Never overwrite fields edited in the admin" (the template's `protectEdited`): the edited value then stays, and the record warns that it was left as it is. A field WordPress can't read back, such as one a destination plugin writes, is still left as it is.
 
 = 1.0.0 =
 

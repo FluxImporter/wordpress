@@ -39,6 +39,7 @@ use WP_User;
  *     adopted: bool,
  *     names: list<string>,
  *     refreshed: list<string>,
+ *     held: list<string>,
  *     republish: bool
  * }
  */
@@ -126,6 +127,7 @@ final class RecordPlanner
             'adopted' => $adopted,
             'names' => array_map('strval', array_keys($values)),
             'refreshed' => [],
+            'held' => [],
             'republish' => false,
         ];
         if (null !== $refused) {
@@ -244,10 +246,16 @@ final class RecordPlanner
         }
         $protect = true === ($t->rules()['protectEdited'] ?? false);
         $written = Owner::written($entity, $existing);
+        $ahead = 'post' === $entity && RecordWriter::scheduledAhead($existing);
         $current = [];
         foreach ($names as $name) {
             $value = $values[$name];
             $media = self::isMedia($t, $name);
+            if ($ahead && 'publishedAt' === $name && ($stored[$name] ?? null) === $fingerprints[$name]) {
+                // A post scheduled ahead, by an editor too, keeps its date while the feed's is the same: on WordPress
+                // the date is the schedule (§11.3), which EmDash's scheduling leaves apart from the published date.
+                continue;
+            }
             // Skipped only while the feed sends what it sent last and the entity still holds what that write left:
             // what kses or slug uniquing made of it stays unchanged, and an editor's change is compared like any
             // other (template-format.md §1, `rules` as on EmDash). A media mapping with `refresh` is always compared:
@@ -257,6 +265,8 @@ final class RecordPlanner
                 && ! ($media && self::refreshes($t, $name))
                 && $this->holdsWritten($t, $entity, $existing, $name, $written)
             ) {
+                // The import's a moment ago, so what this record's write does to it is the write's: the stamp keeps it.
+                $decision['held'][] = $name;
                 continue;
             }
             if ($media) {
@@ -296,6 +306,14 @@ final class RecordPlanner
             // Only a mapping the plan changes can be guarded (EmDash's `protectedMappings`).
             $changed = array_values(array_intersect($names, array_column($decision['changes'], 'field')));
             $guarded = Rules::edited($changed, $written, $current);
+            if (null !== $written && self::unmoved($entity, $existing, $written)) {
+                // A name with no written state on a post nobody saved since the import's last write (EmDash's
+                // `unmoved`): the import left it out then (a blank slug, an empty date) or the template gained it.
+                $guarded = array_values(array_filter(
+                    $guarded,
+                    static fn (string $name): bool => array_key_exists($name, $written),
+                ));
+            }
             $kept = Rules::protect(
                 ['action' => $decision['action'], 'changes' => $decision['changes']],
                 $names,
@@ -391,9 +409,26 @@ final class RecordPlanner
     }
 
     /**
+     * Whether the post was saved by nobody since the import's last write (EmDash's `writtenRev`, which WordPress
+     * doesn't have): its `post_modified_gmt` is still the written state's `@modified`. Users and terms keep no such
+     * time, so they never read as unmoved.
+     *
+     * @param array<string, string> $written
+     */
+    private static function unmoved(string $entity, int $id, array $written): bool
+    {
+        $post = 'post' === $entity ? get_post($id) : null;
+
+        return $post instanceof WP_Post && isset($written[Owner::MODIFIED])
+            && $written[Owner::MODIFIED] === $post->post_modified_gmt;
+    }
+
+    /**
      * Whether the entity still holds, for the mapping name, what the import's last write left: its written-state
      * fingerprint (`Owner::META_WRITTEN`) equals the fingerprint of what it holds now, read as `held()` reads it. False
-     * without a written state for the name.
+     * without a written state for the name, so such a name (a legacy entity's included) is compared on every run until
+     * a write or a refresh keeps one. It costs one read per mapping of an unchanged record: the post and meta caches
+     * hold most, and each taxonomy mapping reads its terms.
      *
      * @param array<string, string>|null $written
      */
@@ -604,6 +639,11 @@ final class RecordPlanner
                     return [null, $value, Diff::PLAIN];
                 }
                 $after = null === $value ? '' : RecordWriter::text($value);
+                $future = 'post' === $entity && 'post_status' === $parsed->name && 'future' === $after;
+                if ($future && ! self::ahead($id)) {
+                    // What WordPress stores for a `future` post whose date has passed (its cron publishes one too).
+                    $after = 'publish';
+                }
                 return [self::core($entity, $id, $parsed->name), $after, Diff::PLAIN];
             case 'meta':
                 $before = metadata_exists($entity, $id, $parsed->name)
@@ -736,6 +776,18 @@ final class RecordPlanner
         $listed = $t->rules()['updateFields'] ?? null;
 
         return ! is_array($listed) || in_array($name, $listed, true);
+    }
+
+    /**
+     * Whether the post's date is still a minute or more ahead, so WordPress keeps a `future` status (`wp_insert_post()`
+     * publishes one whose date is nearer, as its cron does once the date comes).
+     */
+    private static function ahead(int $id): bool
+    {
+        $post = get_post($id);
+        $at = $post instanceof WP_Post ? strtotime($post->post_date_gmt . ' UTC') : false;
+
+        return false !== $at && $at - time() >= MINUTE_IN_SECONDS;
     }
 
     private static function postDate(int $id): ?string

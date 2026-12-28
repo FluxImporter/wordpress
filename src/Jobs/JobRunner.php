@@ -1920,7 +1920,13 @@ final class JobRunner
         $created = 'create' === $action;
         $names = $created || $plan['adopted']
             ? $plan['names']
-            : array_merge(array_intersect($plan['names'], array_column($changes, 'field')), $plan['refreshed']);
+            // The names that still held their written state are kept again too: what this write did to them is its own
+            // (WordPress making a published slug unique, say), not an editor's.
+            : array_merge(
+                array_intersect($plan['names'], array_column($changes, 'field')),
+                $plan['refreshed'],
+                $plan['held'],
+            );
         $this->stamp($job, $template, $entityId, $names, $created);
         Owner::drop($entity, $entityId, $owner);
         if ($journaled) {

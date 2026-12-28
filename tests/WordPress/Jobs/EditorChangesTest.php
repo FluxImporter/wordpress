@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace FluxImporter\Tests\WordPress\Jobs;
 
+use FluxImporter\Jobs\Owner;
 use FluxImporter\Jobs\RecordRow;
 use FluxImporter\Jobs\Rules;
+use FluxImporter\Plugin;
+use FluxImporter\Storage\Repositories\TemplateRepository;
 use FluxImporter\Tests\WordPress\TestCase;
 
 /**
  * A re-import and an editor's change on a real WordPress, as the shared template format has it (template-format.md §1:
  * `rules` mean what they mean on EmDash). Without `rules.protectEdited` the feed's value is written over the editor's,
  * even when the source didn't change; with it the editor's value stays and the record warns `field_edited`. What kses
- * or slug uniquing makes of a written value is no editor's change, so it never makes an update of its own (spec J9).
+ * or slug uniquing makes of a written value is no editor's change, so it never makes an update of its own (spec J9),
+ * and neither is what WordPress does to it later (a published slug made unique, its cron publishing a post).
  */
 final class EditorChangesTest extends TestCase
 {
@@ -183,5 +187,310 @@ final class EditorChangesTest extends TestCase
             $job = $this->import($templateId, $this->upload($csv));
             self::assertSame(2, $job['counters']['unchanged'], 'run ' . $run . ' writes nothing');
         }
+    }
+
+    /**
+     * @return list<array{field: string, code: string, message: string}>
+     */
+    private static function edited(string ...$fields): array
+    {
+        return array_map(
+            static fn (string $field): array => [
+                'field' => $field,
+                'code' => 'field_edited',
+                'message' => Rules::FIELD_EDITED_MESSAGE,
+            ],
+            $fields,
+        );
+    }
+
+    /**
+     * Moves the post's modified time, and its written state's, back a while: as if the import wrote it long ago, so an
+     * editor's save now is seen to move it.
+     */
+    private static function writtenLongAgo(int $id): void
+    {
+        global $wpdb;
+        $old = '2001-01-01 00:00:00';
+        $wpdb->update($wpdb->posts, ['post_modified' => $old, 'post_modified_gmt' => $old], ['ID' => $id]);
+        clean_post_cache($id);
+        $written = Owner::written('post', $id);
+        self::assertIsArray($written);
+        $written[Owner::MODIFIED] = $old;
+        update_post_meta($id, Owner::META_WRITTEN, $written);
+    }
+
+    public function test_a_draft_with_no_slug_or_date_gets_both_when_the_source_publishes_it(): void
+    {
+        // A WordPress to WordPress sync with the preset's keys: a draft's REST slug is blank and its date null.
+        $template = self::protecting(true);
+        $template['fields']['post_status'] = ['type' => 'text', 'from' => 'status'];
+        $template['slug'] = ['from' => 'slug'];
+        $template['publishedAt'] = ['from' => 'date'];
+        $templateId = $this->saveTemplate('Draft then published', $template);
+        $head = "sku,name,price,status,slug,date\n";
+        $this->import($templateId, $this->upload($head . "WW1,Desk,10,draft,,\n"));
+        $desk = self::postFor('WW1')->ID;
+        self::assertSame('draft', get_post_status($desk));
+        $written = Owner::written('post', $desk);
+        self::assertIsArray($written);
+        self::assertArrayNotHasKey('slug', $written, 'the create wrote no slug');
+        self::assertArrayNotHasKey('publishedAt', $written, 'nor a date');
+
+        $csv = $head . "WW1,Desk,10,publish,desk-from-source,2024-03-01T09:30:00Z\n";
+        $job = $this->import($templateId, $this->upload($csv));
+        $row = self::rows((int) $job['id'])[0];
+        self::assertSame([], $row->warnings, 'nobody saved the post since, so neither is an editor\'s');
+        self::assertEqualsCanonicalizing(['post_status', 'slug', 'publishedAt'], array_column($row->changes, 'field'));
+        $post = get_post($desk);
+        self::assertSame(['publish', 'desk-from-source', '2024-03-01 09:30:00'], [
+            $post->post_status,
+            $post->post_name,
+            $post->post_date_gmt,
+        ]);
+
+        $again = $this->import($templateId, $this->upload($csv));
+        self::assertSame(1, $again['counters']['unchanged']);
+        self::assertSame([], self::rows((int) $again['id'])[0]->warnings);
+    }
+
+    public function test_a_mapping_added_to_a_protected_template_is_written_unless_the_post_was_saved_since(): void
+    {
+        $templateId = $this->saveTemplate('Grown template', self::protecting(true));
+        $csv = "sku,name,price,color\nWG1,Desk,10,red\nWG2,Chair,5,blue\n";
+        $this->import($templateId, $this->upload($csv));
+        $desk = self::postFor('WG1')->ID;
+        $chair = self::postFor('WG2')->ID;
+        self::writtenLongAgo($desk);
+        self::writtenLongAgo($chair);
+        // An editor saves the chair; nobody touches the desk.
+        wp_update_post(['ID' => $chair, 'post_excerpt' => 'Saved by an editor']);
+
+        $templates = Plugin::getInstance()->container()->get(TemplateRepository::class);
+        $row = $templates->find($templateId);
+        self::assertIsArray($row);
+        $grown = self::protecting(true);
+        $grown['fields']['meta:color'] = ['type' => 'text', 'from' => 'color'];
+        self::assertIsArray($templates->update($templateId, (int) $row['revision'], ['template' => $grown]));
+
+        $job = $this->import($templateId, $this->upload($csv));
+        $rows = self::rows((int) $job['id']);
+        self::assertSame(['meta:color'], array_column($rows[0]->changes, 'field'));
+        self::assertSame([], $rows[0]->warnings);
+        self::assertSame('red', get_post_meta($desk, 'color', true), 'the new mapping is written');
+        self::assertSame([], $rows[1]->changes);
+        self::assertSame(self::edited('meta:color'), $rows[1]->warnings, 'a post saved since counts as edited');
+        self::assertSame('', get_post_meta($chair, 'color', true));
+    }
+
+    public function test_a_slug_wordpress_makes_unique_on_publishing_is_no_edit(): void
+    {
+        $taken = wp_insert_post(['post_title' => 'Desk', 'post_name' => 'desk', 'post_status' => 'publish']);
+        self::assertIsInt($taken);
+        foreach ([[false, 'WU1'], [true, 'WU2']] as [$protect, $key]) {
+            $template = self::protecting($protect);
+            $template['fields']['post_status'] = ['type' => 'text', 'from' => 'status'];
+            $template['slug'] = ['from' => 'slug'];
+            $templateId = $this->saveTemplate('Uniqued ' . $key, $template);
+            $head = "sku,name,price,status,slug\n";
+            $this->import($templateId, $this->upload($head . "{$key},Desk,10,draft,desk\n"));
+            $desk = self::postFor($key)->ID;
+            self::assertSame('desk', get_post($desk)->post_name, 'a draft\'s slug isn\'t made unique');
+
+            $csv = $head . "{$key},Desk,10,publish,desk\n";
+            $published = $this->import($templateId, $this->upload($csv));
+            self::assertSame(['post_status'], array_column(self::rows((int) $published['id'])[0]->changes, 'field'));
+            self::assertNotSame('desk', get_post($desk)->post_name, 'publishing made it unique');
+
+            foreach ([1, 2] as $run) {
+                $job = $this->import($templateId, $this->upload($csv));
+                self::assertSame(1, $job['counters']['unchanged'], $key . ' run ' . $run);
+                self::assertSame([], self::rows((int) $job['id'])[0]->warnings, $key . ' run ' . $run);
+            }
+        }
+    }
+
+    public function test_a_future_post_the_cron_published_is_no_edit(): void
+    {
+        global $wpdb;
+        foreach ([[false, 'WC1'], [true, 'WC2']] as [$protect, $key]) {
+            $template = self::protecting($protect);
+            $template['fields']['post_status'] = ['type' => 'text', 'from' => 'status'];
+            $template['fields']['post_date'] = ['type' => 'date', 'from' => 'date'];
+            $templateId = $this->saveTemplate('Cron ' . $key, $template);
+            $head = "sku,name,price,status,date\n";
+            $ahead = gmdate('Y-m-d\TH:i:s\Z', time() + DAY_IN_SECONDS);
+            $this->import($templateId, $this->upload($head . "{$key},Desk,10,future,{$ahead}\n"));
+            $desk = self::postFor($key)->ID;
+            self::assertSame('future', get_post_status($desk));
+
+            // Its time comes (the source's date has passed too), and WordPress's cron publishes it.
+            $past = time() - HOUR_IN_SECONDS;
+            $wpdb->update(
+                $wpdb->posts,
+                ['post_date' => gmdate('Y-m-d H:i:s', $past), 'post_date_gmt' => gmdate('Y-m-d H:i:s', $past)],
+                ['ID' => $desk],
+            );
+            clean_post_cache($desk);
+            wp_publish_post($desk);
+            self::assertSame('publish', get_post_status($desk));
+
+            $csv = $head . "{$key},Desk,10,future," . gmdate('Y-m-d\TH:i:s\Z', $past) . "\n";
+            foreach ([1, 2] as $run) {
+                $job = $this->import($templateId, $this->upload($csv));
+                self::assertSame(1, $job['counters']['unchanged'], $key . ' run ' . $run);
+                self::assertSame([], self::rows((int) $job['id'])[0]->warnings, $key . ' run ' . $run);
+                self::assertSame('publish', get_post_status($desk));
+            }
+        }
+    }
+
+    public function test_an_editor_schedule_stays_while_the_published_date_is_the_same(): void
+    {
+        foreach ([[false, 'WS1'], [true, 'WS2']] as [$protect, $key]) {
+            $template = self::protecting($protect);
+            $template['publishedAt'] = ['from' => 'date'];
+            $templateId = $this->saveTemplate('Scheduled ' . $key, $template);
+            $csv = "sku,name,price,date\n{$key},Desk,10,2024-03-01T09:30:00Z\n";
+            $this->import($templateId, $this->upload($csv), ['publish' => true]);
+            $desk = self::postFor($key)->ID;
+            self::assertSame('publish', get_post_status($desk));
+
+            // An editor schedules it for next week, which on WordPress moves its date.
+            $week = gmdate('Y-m-d H:i:s', time() + WEEK_IN_SECONDS);
+            wp_update_post([
+                'ID' => $desk,
+                'post_status' => 'future',
+                'post_date' => $week,
+                'post_date_gmt' => $week,
+                'edit_date' => true,
+            ]);
+            self::assertSame('future', get_post_status($desk));
+
+            $job = $this->import($templateId, $this->upload($csv), ['publish' => true]);
+            self::assertSame(1, $job['counters']['unchanged'], $key);
+            self::assertSame([], self::rows((int) $job['id'])[0]->warnings, $key);
+            clean_post_cache($desk);
+            self::assertSame(['future', $week], [get_post_status($desk), get_post($desk)->post_date_gmt], $key);
+        }
+    }
+
+    public function test_an_editor_change_to_terms_and_the_published_date_is_written_over(): void
+    {
+        wp_insert_term('Lamps', 'category', ['slug' => 'lamps']);
+        wp_insert_term('Desks', 'category', ['slug' => 'desks']);
+        $template = self::postsTemplate();
+        $template['taxonomies'] = ['category' => ['from' => 'cat']];
+        $template['publishedAt'] = ['from' => 'date'];
+        $templateId = $this->saveTemplate('Terms and date', $template);
+        $csv = "sku,name,price,cat,date\nWT1,Desk,10,desks,2024-03-01T09:30:00Z\n";
+        $this->import($templateId, $this->upload($csv));
+        $desk = self::postFor('WT1')->ID;
+
+        wp_set_object_terms($desk, ['lamps'], 'category');
+        wp_update_post([
+            'ID' => $desk,
+            'post_date' => '2023-01-01 10:00:00',
+            'post_date_gmt' => '2023-01-01 10:00:00',
+            'edit_date' => true,
+        ]);
+
+        $job = $this->import($templateId, $this->upload($csv));
+        self::assertEqualsCanonicalizing(
+            ['taxonomies.category', 'publishedAt'],
+            array_column(self::rows((int) $job['id'])[0]->changes, 'field'),
+        );
+        self::assertSame(['desks'], wp_get_object_terms($desk, 'category', ['fields' => 'slugs']));
+        clean_post_cache($desk);
+        self::assertSame('2024-03-01 09:30:00', get_post($desk)->post_date_gmt);
+    }
+
+    public function test_an_editor_change_to_a_user_or_a_term_follows_the_same_rule(): void
+    {
+        foreach ([false, true] as $protect) {
+            $suffix = $protect ? 'p' : 'o';
+            $users = [
+                'version' => 1,
+                'source' => ['format' => 'csv'],
+                'target' => ['entity' => 'user'],
+                'key' => ['from' => 'sku'],
+                'fields' => [
+                    'user_login' => ['type' => 'text', 'from' => 'sku'],
+                    'user_email' => ['type' => 'text', 'expr' => 'sku & "@example.test"'],
+                    'display_name' => ['type' => 'text', 'from' => 'name'],
+                ],
+            ] + ($protect ? ['rules' => ['protectEdited' => true]] : []);
+            $userTemplate = $this->saveTemplate('Users ' . $suffix, $users);
+            $userCsv = "sku,name\nwu-{$suffix},Ada\n";
+            $this->import($userTemplate, $this->upload($userCsv));
+            $user = get_user_by('login', 'wu-' . $suffix);
+            self::assertInstanceOf(\WP_User::class, $user);
+            wp_update_user(['ID' => $user->ID, 'display_name' => 'Ada (edited)']);
+
+            $terms = [
+                'version' => 1,
+                'source' => ['format' => 'csv'],
+                'target' => ['entity' => 'term', 'taxonomy' => 'category'],
+                'key' => ['from' => 'sku'],
+                'fields' => ['name' => ['type' => 'text', 'from' => 'name']],
+            ] + ($protect ? ['rules' => ['protectEdited' => true]] : []);
+            $termTemplate = $this->saveTemplate('Terms ' . $suffix, $terms);
+            $termCsv = "sku,name\nWT-{$suffix},Shelves {$suffix}\n";
+            $this->import($termTemplate, $this->upload($termCsv));
+            $term = get_term_by('name', 'Shelves ' . $suffix, 'category');
+            self::assertInstanceOf(\WP_Term::class, $term);
+            wp_update_term($term->term_id, 'category', ['name' => 'Shelves (edited) ' . $suffix]);
+
+            $userJob = $this->import($userTemplate, $this->upload($userCsv));
+            $termJob = $this->import($termTemplate, $this->upload($termCsv));
+            $userRow = self::rows((int) $userJob['id'])[0];
+            $termRow = self::rows((int) $termJob['id'])[0];
+            $name = get_userdata($user->ID)->display_name;
+            $label = get_term($term->term_id, 'category')->name;
+            if ($protect) {
+                self::assertSame(['Ada (edited)', 'Shelves (edited) p'], [$name, $label]);
+                self::assertSame(self::edited('display_name'), $userRow->warnings);
+                self::assertSame(self::edited('name'), $termRow->warnings);
+            } else {
+                self::assertSame(['Ada', 'Shelves o'], [$name, $label]);
+                self::assertSame(['display_name'], array_column($userRow->changes, 'field'));
+                self::assertSame(['name'], array_column($termRow->changes, 'field'));
+            }
+        }
+    }
+
+    public function test_an_entity_with_no_written_state_is_compared_until_one_is_kept(): void
+    {
+        $templateId = $this->saveTemplate('No written state', self::protecting(true));
+        $csv = "sku,name,price\nWN1,Desk,10\n";
+        $this->import($templateId, $this->upload($csv));
+        $desk = self::postFor('WN1')->ID;
+        // Written before the written state existed.
+        delete_post_meta($desk, Owner::META_WRITTEN);
+
+        $job = $this->import($templateId, $this->upload($csv));
+        self::assertSame(1, $job['counters']['unchanged']);
+        self::assertSame([], self::rows((int) $job['id'])[0]->warnings, 'the same values are no edit');
+        $written = Owner::written('post', $desk);
+        self::assertIsArray($written, 'the compare keeps a written state');
+        self::assertArrayHasKey('post_title', $written);
+        self::assertArrayHasKey('meta:price', $written);
+    }
+
+    public function test_protection_lifts_when_the_editor_puts_the_import_value_back(): void
+    {
+        [$templateId, $desk] = $this->editedDesk('WL1', true);
+        $csv = "sku,name,price\nWL1,Desk,10\n";
+        $warned = $this->import($templateId, $this->upload($csv));
+        self::assertSame(self::edited('post_title'), self::rows((int) $warned['id'])[0]->warnings);
+
+        wp_update_post(['ID' => $desk, 'post_title' => 'Desk']);
+        $job = $this->import($templateId, $this->upload($csv));
+        self::assertSame(1, $job['counters']['unchanged']);
+        self::assertSame([], self::rows((int) $job['id'])[0]->warnings);
+
+        $renamed = $this->import($templateId, $this->upload("sku,name,price\nWL1,Desk two,10\n"));
+        self::assertSame(1, $renamed['counters']['updated'], 'and a later change at the source is written');
+        self::assertSame('Desk two', get_post($desk)->post_title);
     }
 }

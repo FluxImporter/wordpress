@@ -443,6 +443,23 @@ final class ThumbnailTest extends TestCase
         self::assertSame(0, $this->server?->hits('/img/blue.png'), (string) wp_json_encode($job));
     }
 
+    public function test_an_editor_featured_image_goes_back_without_protect_edited(): void
+    {
+        $templateId = $this->saveTemplate('Thumbnail written over', self::template());
+        $csv = $this->csv('TO1', '/img/red.png');
+        $this->import($templateId, $this->upload($csv));
+        $post = self::postFor('TO1')->ID;
+        $red = (int) get_post_thumbnail_id($post);
+        // An editor picks another featured image.
+        set_post_thumbnail($post, self::factoryAttachment());
+
+        $job = $this->import($templateId, $this->upload($csv));
+
+        self::assertSame(1, $job['counters']['updated'], (string) wp_json_encode($job));
+        self::assertSame($red, (int) get_post_thumbnail_id($post), 'the imported image is back');
+        self::assertSame(1, $this->server?->hits('/img/red.png'), 'and reused, not downloaded again');
+    }
+
     private static function factoryAttachment(): int
     {
         return (int) wp_insert_attachment(['post_title' => 'Chosen', 'post_mime_type' => 'image/png'], 'chosen.png');
