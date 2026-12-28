@@ -26,8 +26,13 @@ final class FormProvider implements SourceProviderInterface, DescribesForm
     public static function woocommerce(): self
     {
         return new self('woocommerce', [
-            ['name' => 'store', 'label' => 'Store', 'type' => 'text', 'required' => true],
+            // As WP Pro's `WooProvider::form()`: `store` is optional there.
+            ['name' => 'store', 'label' => 'Store', 'type' => 'text'],
+            ['name' => 'consumerKey', 'label' => 'Consumer key', 'type' => 'text'],
+            ['name' => 'consumerSecret', 'label' => 'Consumer secret', 'type' => 'secret'],
             ['name' => 'resource', 'label' => 'Resource', 'type' => 'text'],
+            ['name' => 'status', 'label' => 'Status', 'type' => 'text'],
+            ['name' => 'variations', 'label' => 'Variations', 'type' => 'boolean'],
             ['name' => 'push', 'label' => 'Push changes', 'type' => 'boolean'],
         ]);
     }
@@ -38,6 +43,8 @@ final class FormProvider implements SourceProviderInterface, DescribesForm
             ['name' => 'shop', 'label' => 'Shop', 'type' => 'text', 'required' => true],
             ['name' => 'auth', 'label' => 'Auth', 'type' => 'text'],
             ['name' => 'resource', 'label' => 'Resource', 'type' => 'text'],
+            ['name' => 'status', 'label' => 'Status', 'type' => 'text'],
+            ['name' => 'inventory', 'label' => 'Inventory', 'type' => 'boolean'],
             ['name' => 'token', 'label' => 'Token', 'type' => 'secret'],
             ['name' => 'credential', 'label' => 'Credential', 'type' => 'credential', 'kinds' => ['oauth2-client']],
             ['name' => 'push', 'label' => 'Push changes', 'type' => 'boolean'],

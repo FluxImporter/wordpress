@@ -129,43 +129,62 @@ final class PushPinTest extends TestCase
         add_filter(
             Scheduler::PUSH_KEYS_FILTER,
             static fn (array $keys, string $kind): array => 'shopify' === $kind
-                ? ['push', 'shop', 'credentials', 'credential', 'nope', 7]
-                : ['store', 'push'],
+                ? ['push', 'shop', 'auth', 'resource', 'inventory', 'credentials', 'credential', 'nope', 7]
+                : ['push', 'store', 'resource', 'status', 'variations', 'consumerKey'],
             10,
             2,
         );
-        // A declared store still moves the pin, while the toggle stays out.
-        self::assertNotSame(
-            $this->pin('woocommerce', ['store' => 'https://a.example', 'push' => true]),
-            $this->pin('woocommerce', ['store' => 'https://b.example', 'push' => true]),
-        );
+        // On Pro's forms (`store` optional), store, resource and status still move the pin; the toggle stays out.
+        $woo = ['store' => 'https://a.example', 'resource' => 'products', 'status' => 'publish', 'push' => true];
+        foreach ([['store' => 'https://b.example'], ['resource' => 'orders'], ['status' => 'draft']] as $change) {
+            self::assertNotSame($this->pin('woocommerce', $woo), $this->pin('woocommerce', array_merge($woo, $change)));
+        }
         self::assertSame(
-            $this->pin('woocommerce', ['store' => 'https://a.example']),
-            $this->pin('woocommerce', ['store' => 'https://a.example', 'push' => true]),
+            $this->pin('woocommerce', array_merge($woo, ['push' => false])),
+            $this->pin('woocommerce', $woo),
         );
-        // A declared `credentials` or `credential` still pins the fetch credential's name.
-        $shop = static fn (string $credential): array => [
+        // Shopify's shop, auth and resource still move it, and so does the fetch credential's name.
+        $shop = ['shop' => 'a', 'auth' => 'token', 'resource' => 'products', 'push' => true];
+        foreach ([['shop' => 'b'], ['auth' => 'client-credentials'], ['resource' => 'collections']] as $change) {
+            self::assertNotSame($this->pin('shopify', $shop), $this->pin('shopify', array_merge($shop, $change)));
+        }
+        $keyed = static fn (string $credential): array => [
             'shop'        => 's',
             'auth'        => 'client-credentials',
             'credential'  => 'x',
             'credentials' => ['credential' => $credential],
         ];
-        self::assertNotSame($this->pin('shopify', $shop('one')), $this->pin('shopify', $shop('two')));
-        self::assertNotSame(
-            $this->pin('shopify', ['shop' => 'a', 'push' => true]),
-            $this->pin('shopify', ['shop' => 'b', 'push' => true]),
-        );
+        self::assertNotSame($this->pin('shopify', $keyed('one')), $this->pin('shopify', $keyed('two')));
         $notices = array_map(
             static fn (array $call): string => html_entity_decode((string) $call['message'], ENT_QUOTES),
             $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? [],
         );
-        foreach (['"store"', '"shop"', '"credentials"', '"credential"', '"nope"'] as $name) {
+        $names = ['"store"', '"resource"', '"status"', '"variations"', '"consumerKey"', '"shop"', '"auth"', '"inventory"',
+            '"credentials"', '"credential"', '"nope"'];
+        foreach ($names as $name) {
             self::assertNotSame(
                 [],
                 array_filter($notices, static fn (string $m): bool => str_contains($m, $name)),
                 $name . ' is noticed',
             );
         }
+    }
+
+    public function test_the_first_name_is_the_toggle_and_must_be_a_boolean_field(): void
+    {
+        add_filter(Scheduler::PUSH_KEYS_FILTER, static fn (): array => ['consumerSecret', 'push']);
+
+        // `consumerSecret` isn't a boolean, so it pins; `push` isn't a secret, so it pins too.
+        self::assertNotSame(
+            $this->pin('woocommerce', ['store' => 's']),
+            $this->pin('woocommerce', ['store' => 's', 'push' => true]),
+        );
+        $notices = implode("\n", array_map(
+            static fn (array $call): string => html_entity_decode((string) $call['message'], ENT_QUOTES),
+            $GLOBALS['wp_test_calls']['_doing_it_wrong'] ?? [],
+        ));
+        self::assertStringContainsString('The push toggle "consumerSecret"', $notices);
+        self::assertStringContainsString('The push key "push"', $notices);
     }
 
     public function test_a_url_source_s_pin_never_asks_the_filter(): void

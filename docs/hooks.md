@@ -272,13 +272,14 @@ apply_filters( 'flux_importer/push_keys', array $keys, string $kind, array $conf
 ```
 
 Names the config keys push owns for a provider source of `$kind` with `$config` (`connectors.md` §11.6): its toggle
-field, any push-only field, and the secret field its receiver names (Flux Importer Pro's `push`, and Shopify's
-`webhookSecret` with an access token). A schedule's source pin leaves each out, as a config key and as a name in the
-config's `credentials` map, so turning push on or off, or setting or rotating a push-only secret, pauses no schedule;
-every other change to the config still does. Only a field of the kind's form that isn't `required`, isn't a
-`credential` field and isn't `credentials` is left out: any other name (`store`, `shop`, the fetch token's field)
-still pins, with a `_doing_it_wrong` notice, so no listener can let a change of what is fetched, or with what, past
-the pin. `$keys` starts empty; a listener that returns anything but an array is ignored, and so is an entry that is
+field first, then any push-only secret and the secret field its receiver names (Flux Importer Pro answers `push`,
+plus Shopify's `webhookSecret` with an access token). A schedule's source pin leaves each out, as a config key and as
+a name in the config's `credentials` map, so turning push on or off, or setting or rotating a push-only secret,
+pauses no schedule; every other change to the config still does. The first name must be a `boolean` field of the
+kind's form, and every other name an optional `secret` or `secret-textarea` field (never `credentials`): any other
+name, such as `store`, `shop`, `resource`, `status` or `auth`, still pins, with a `_doing_it_wrong` notice, so no
+listener can let a change of what is fetched past the pin. A fetch token is a secret field too; naming one only skips
+the pause for a rotated token, which isn't another source. `$keys` starts empty; a listener that returns anything but an array is ignored, and so is an entry that is
 not a string. A URL source's pin never asks. No pin is rewritten: a config holding none of the keys pins as it always
 did, so hook the filter in the same release that first writes them (a schedule whose source already holds one when
 the filter starts naming it pauses once).
