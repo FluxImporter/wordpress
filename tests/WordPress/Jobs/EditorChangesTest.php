@@ -263,8 +263,8 @@ final class EditorChangesTest extends TestCase
         $chair = self::postFor('WG2')->ID;
         self::writtenLongAgo($desk);
         self::writtenLongAgo($chair);
-        // An editor saves the chair; nobody touches the desk.
-        wp_update_post(['ID' => $chair, 'post_excerpt' => 'Saved by an editor']);
+        // An editor saves the chair, with a colour of their own; nobody touches the desk.
+        wp_update_post(['ID' => $chair, 'post_excerpt' => 'Saved by an editor', 'meta_input' => ['color' => 'green']]);
 
         $templates = Plugin::getInstance()->container()->get(TemplateRepository::class);
         $row = $templates->find($templateId);
@@ -280,7 +280,172 @@ final class EditorChangesTest extends TestCase
         self::assertSame('red', get_post_meta($desk, 'color', true), 'the new mapping is written');
         self::assertSame([], $rows[1]->changes);
         self::assertSame(self::edited('meta:color'), $rows[1]->warnings, 'a post saved since counts as edited');
-        self::assertSame('', get_post_meta($chair, 'color', true));
+        self::assertSame('green', get_post_meta($chair, 'color', true));
+
+        // The feed changes the chair's price: that write's stamp makes the post read as unmoved again, and the
+        // colour, which the import still hasn't written, stays the editor's (EmDash's `unconfirmed`).
+        $priced = $this->import($templateId, $this->upload("sku,name,price,color\nWG1,Desk,10,red\nWG2,Chair,6,blue\n"));
+        $row = self::rows((int) $priced['id'])[1];
+        self::assertSame(['meta:price'], array_column($row->changes, 'field'));
+        self::assertSame(self::edited('meta:color'), $row->warnings);
+        self::assertSame(Owner::UNCONFIRMED, Owner::written('post', $chair)['meta:color'] ?? null);
+
+        $third = $this->import($templateId, $this->upload("sku,name,price,color\nWG1,Desk,10,red\nWG2,Chair,6,blue\n"));
+        $row = self::rows((int) $third['id'])[1];
+        self::assertSame([], $row->changes);
+        self::assertSame(self::edited('meta:color'), $row->warnings, 'still protected on the third run');
+        self::assertSame('green', get_post_meta($chair, 'color', true), 'and the editor\'s colour is kept');
+    }
+
+    public function test_an_editor_slug_on_a_blank_slug_draft_survives_later_writes(): void
+    {
+        $template = self::protecting(true);
+        $template['fields']['post_status'] = ['type' => 'text', 'from' => 'status'];
+        $template['slug'] = ['from' => 'slug'];
+        $templateId = $this->saveTemplate('Editor slug', $template);
+        $head = "sku,name,price,status,slug\n";
+        $this->import($templateId, $this->upload($head . "WB1,Desk,10,draft,\n"));
+        $desk = self::postFor('WB1')->ID;
+        self::writtenLongAgo($desk);
+        // An editor gives the draft a slug of their own.
+        wp_update_post(['ID' => $desk, 'post_name' => 'my-slug']);
+        self::assertSame('my-slug', get_post($desk)->post_name);
+
+        $renamed = $this->import($templateId, $this->upload($head . "WB1,Desk two,10,draft,\n"));
+        self::assertSame(['post_title'], array_column(self::rows((int) $renamed['id'])[0]->changes, 'field'));
+        self::assertSame(Owner::UNCONFIRMED, Owner::written('post', $desk)['slug'] ?? null, 'the stamp marks the slug');
+
+        $published = $this->import($templateId, $this->upload($head . "WB1,Desk two,10,publish,source-slug\n"));
+        $row = self::rows((int) $published['id'])[0];
+        self::assertSame(['post_status'], array_column($row->changes, 'field'));
+        self::assertSame(self::edited('slug'), $row->warnings);
+        $post = get_post($desk);
+        self::assertSame(['publish', 'my-slug'], [$post->post_status, $post->post_name], 'the editor\'s slug stays');
+    }
+
+    public function test_the_import_own_unpublish_is_no_edit(): void
+    {
+        $template = self::protecting(true);
+        $template['rules']['owner'] = 'editor-changes';
+        $template['rules']['missing'] = ['action' => 'unpublish', 'maxPercent' => 100];
+        $template['slug'] = ['from' => 'slug'];
+        $templateId = $this->saveTemplate('Unpublished then back', $template);
+        $head = "sku,name,price,slug\n";
+        $this->import($templateId, $this->upload($head . "WM1,Desk,10,\nWM2,Chair,5,\n"));
+        $chair = self::postFor('WM2')->ID;
+        self::writtenLongAgo($chair);
+
+        $gone = $this->import($templateId, $this->upload($head . "WM1,Desk,10,\n"));
+        self::assertSame(1, $gone['counters']['removed']);
+        self::assertSame('draft', get_post_status($chair), 'the missing phase unpublished it');
+
+        $back = $this->import($templateId, $this->upload($head . "WM1,Desk,10,\nWM2,Chair,5,chair-from-source\n"));
+        $row = self::rows((int) $back['id'])[1];
+        self::assertSame([], $row->warnings, 'only the import touched the post');
+        self::assertEqualsCanonicalizing(['slug', 'post_status'], array_column($row->changes, 'field'));
+        $post = get_post($chair);
+        self::assertSame(['publish', 'chair-from-source'], [$post->post_status, $post->post_name]);
+    }
+
+    public function test_a_mapped_publish_status_leaves_an_editor_schedule_without_an_update(): void
+    {
+        $template = self::postsTemplate();
+        $template['fields']['post_status'] = ['type' => 'text', 'from' => 'status'];
+        $template['publishedAt'] = ['from' => 'date'];
+        $templateId = $this->saveTemplate('Mapped publish', $template);
+        $csv = "sku,name,price,status,date\nWP1,Desk,10,publish,2024-03-01T09:30:00Z\n";
+        $this->import($templateId, $this->upload($csv));
+        $desk = self::postFor('WP1')->ID;
+        $week = gmdate('Y-m-d H:i:s', time() + WEEK_IN_SECONDS);
+        wp_update_post([
+            'ID' => $desk,
+            'post_status' => 'future',
+            'post_date' => $week,
+            'post_date_gmt' => $week,
+            'edit_date' => true,
+        ]);
+
+        $job = $this->import($templateId, $this->upload($csv));
+        self::assertSame(1, $job['counters']['unchanged'], 'WordPress would keep it scheduled, so nothing is written');
+        self::assertSame([], self::rows((int) $job['id'])[0]->changes);
+        clean_post_cache($desk);
+        self::assertSame(['future', $week], [get_post_status($desk), get_post($desk)->post_date_gmt]);
+    }
+
+    public function test_an_editor_change_to_publish_at_is_written_over(): void
+    {
+        $template = self::postsTemplate();
+        $template['publishAt'] = ['from' => 'at'];
+        $templateId = $this->saveTemplate('Publish at', $template);
+        $at = time() + DAY_IN_SECONDS;
+        $csv = "sku,name,price,at\nWA1,Desk,10," . gmdate('Y-m-d\TH:i:s\Z', $at) . "\n";
+        $this->import($templateId, $this->upload($csv));
+        $desk = self::postFor('WA1')->ID;
+        self::assertSame('future', get_post_status($desk));
+        $later = gmdate('Y-m-d H:i:s', $at + DAY_IN_SECONDS);
+        wp_update_post(['ID' => $desk, 'post_date' => $later, 'post_date_gmt' => $later, 'edit_date' => true]);
+
+        $job = $this->import($templateId, $this->upload($csv));
+        self::assertSame(['publishAt'], array_column(self::rows((int) $job['id'])[0]->changes, 'field'));
+        clean_post_cache($desk);
+        self::assertSame(gmdate('Y-m-d H:i:s', $at), get_post($desk)->post_date_gmt, 'the feed\'s schedule is back');
+    }
+
+    public function test_protection_lifts_when_the_feed_adopts_the_editor_value(): void
+    {
+        [$templateId, $desk] = $this->editedDesk('WF1', true);
+
+        $adopted = $this->import($templateId, $this->upload("sku,name,price\nWF1,Editor desk,10\n"));
+        self::assertSame(1, $adopted['counters']['unchanged']);
+        self::assertSame([], self::rows((int) $adopted['id'])[0]->warnings);
+
+        $renamed = $this->import($templateId, $this->upload("sku,name,price\nWF1,Desk three,10\n"));
+        self::assertSame(1, $renamed['counters']['updated']);
+        self::assertSame('Desk three', get_post($desk)->post_title);
+    }
+
+    public function test_a_mapping_added_to_a_user_or_term_template_counts_as_edited(): void
+    {
+        $templates = Plugin::getInstance()->container()->get(TemplateRepository::class);
+        $users = [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'user'],
+            'key' => ['from' => 'sku'],
+            'fields' => [
+                'user_login' => ['type' => 'text', 'from' => 'sku'],
+                'user_email' => ['type' => 'text', 'expr' => 'sku & "@example.test"'],
+            ],
+            'rules' => ['protectEdited' => true],
+        ];
+        $terms = [
+            'version' => 1,
+            'source' => ['format' => 'csv'],
+            'target' => ['entity' => 'term', 'taxonomy' => 'category'],
+            'key' => ['from' => 'sku'],
+            'fields' => ['name' => ['type' => 'text', 'from' => 'name']],
+            'rules' => ['protectEdited' => true],
+        ];
+        $userTemplate = $this->saveTemplate('Grown users', $users);
+        $termTemplate = $this->saveTemplate('Grown terms', $terms);
+        $userCsv = "sku,name,about\nwg-user,Ada,Writes\n";
+        $termCsv = "sku,name,about\nWG-TERM,Grown shelves,Wood\n";
+        $this->import($userTemplate, $this->upload($userCsv));
+        $this->import($termTemplate, $this->upload($termCsv));
+
+        $users['fields']['description'] = ['type' => 'text', 'from' => 'about'];
+        $terms['fields']['description'] = ['type' => 'text', 'from' => 'about'];
+        foreach ([[$userTemplate, $users], [$termTemplate, $terms]] as [$id, $grown]) {
+            $row = $templates->find($id);
+            self::assertIsArray($row);
+            self::assertIsArray($templates->update($id, (int) $row['revision'], ['template' => $grown]));
+        }
+
+        // Users and terms keep no modified time to vouch for them, so the new mapping counts as edited.
+        $userJob = $this->import($userTemplate, $this->upload($userCsv));
+        $termJob = $this->import($termTemplate, $this->upload($termCsv));
+        self::assertSame(self::edited('description'), self::rows((int) $userJob['id'])[0]->warnings);
+        self::assertSame(self::edited('description'), self::rows((int) $termJob['id'])[0]->warnings);
     }
 
     public function test_a_slug_wordpress_makes_unique_on_publishing_is_no_edit(): void

@@ -42,6 +42,13 @@ final class Owner
      */
     public const LINK_PREFIX = '_flux_importer_parent:';
 
+    /**
+     * The written state's value for a mapping name the import hasn't written and someone may have changed (EmDash's
+     * link `unconfirmed`): no fingerprint equals it, so the name reads as changed until a write or a refresh keeps its
+     * fingerprint in its place.
+     */
+    public const UNCONFIRMED = '!unconfirmed';
+
     /** The written state's own entries for a post. */
     public const STATUS = '@status';
     public const MODIFIED = '@modified';

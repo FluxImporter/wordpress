@@ -40,6 +40,7 @@ use WP_User;
  *     names: list<string>,
  *     refreshed: list<string>,
  *     held: list<string>,
+ *     unconfirmed: list<string>,
  *     republish: bool
  * }
  */
@@ -128,6 +129,7 @@ final class RecordPlanner
             'names' => array_map('strval', array_keys($values)),
             'refreshed' => [],
             'held' => [],
+            'unconfirmed' => [],
             'republish' => false,
         ];
         if (null !== $refused) {
@@ -246,7 +248,12 @@ final class RecordPlanner
         }
         $protect = true === ($t->rules()['protectEdited'] ?? false);
         $written = Owner::written($entity, $existing);
+        $unmoved = null !== $written && self::unmoved($entity, $existing, $written);
         $ahead = 'post' === $entity && RecordWriter::scheduledAhead($existing);
+        // The update leaves the post's date, its schedule, alone: so WordPress keeps it `future` (§11.3).
+        $keepsDate = $ahead && ! array_key_exists('publishAt', $values) && ! in_array('post_date', $names, true)
+            && (! in_array('publishedAt', $names, true)
+                || ($stored['publishedAt'] ?? null) === $fingerprints['publishedAt']);
         $current = [];
         foreach ($names as $name) {
             $value = $values[$name];
@@ -266,6 +273,8 @@ final class RecordPlanner
                 && $this->holdsWritten($t, $entity, $existing, $name, $written)
             ) {
                 // The import's a moment ago, so what this record's write does to it is the write's: the stamp keeps it.
+                // A save by someone else between this plan and that stamp would be kept as the import's too: WordPress
+                // has no revision to refuse the write on, as EmDash's `rev_conflict` does.
                 $decision['held'][] = $name;
                 continue;
             }
@@ -287,6 +296,10 @@ final class RecordPlanner
                 // publishes it: compared by status, never by date.
                 ? [get_post_status($existing), 'publish', Diff::PLAIN]
                 : $this->current($t, $entity, $existing, $name, $value);
+            if ('post_status' === $name && $keepsDate && 'publish' === $after) {
+                // What WordPress stores for a `publish` post whose date stays ahead: it stays scheduled.
+                $after = 'future';
+            }
             $current[$name] = Fingerprints::fingerprint($before);
             if (! isset($newTerms[substr($name, 11)]) || [] === $newTerms[substr($name, 11)]) {
                 if (Diff::same($before, $after, $how)) {
@@ -306,9 +319,10 @@ final class RecordPlanner
             // Only a mapping the plan changes can be guarded (EmDash's `protectedMappings`).
             $changed = array_values(array_intersect($names, array_column($decision['changes'], 'field')));
             $guarded = Rules::edited($changed, $written, $current);
-            if (null !== $written && self::unmoved($entity, $existing, $written)) {
+            if ($unmoved) {
                 // A name with no written state on a post nobody saved since the import's last write (EmDash's
-                // `unmoved`): the import left it out then (a blank slug, an empty date) or the template gained it.
+                // `unmoved`): the import left it out then (a blank slug, an empty date) or the template gained it. A
+                // name the written state marks unconfirmed has a state, `Owner::UNCONFIRMED`, so it stays guarded.
                 $guarded = array_values(array_filter(
                     $guarded,
                     static fn (string $name): bool => array_key_exists($name, $written),
@@ -329,8 +343,22 @@ final class RecordPlanner
                 } else {
                     unset($decision['fingerprints'][$name]);
                 }
+                if (! array_key_exists($name, $written ?? [])) {
+                    $decision['unconfirmed'][] = $name;
+                }
             }
         }
+        if ('post' === $entity && ! $unmoved) {
+            // Saved since the import's last write (EmDash's `unconfirmedOf`): a name the import hasn't written may be
+            // someone's, so the stamp marks the ones this write doesn't keep, and a later unmoved post doesn't vouch
+            // for them.
+            foreach (self::templateNames($t) as $name) {
+                if (! array_key_exists($name, $written ?? [])) {
+                    $decision['unconfirmed'][] = $name;
+                }
+            }
+        }
+        $decision['unconfirmed'] = array_values(array_unique($decision['unconfirmed']));
         if ($publish && 'post' === $entity && ! array_key_exists('post_status', $values)) {
             $mark = Owner::mark($existing);
             if ('unpublish' === ($mark['action'] ?? null) && 'draft' === get_post_status($existing)) {
@@ -368,17 +396,25 @@ final class RecordPlanner
      * The written state after a write (spec M3): the fingerprint of what the entity holds now for each of `$names`
      * over `$base` (the state it kept), and a post's status and modified time.
      *
+     * `$unconfirmed` names (the plan's) that the state still lacks get `Owner::UNCONFIRMED`.
+     *
      * @param  list<string>               $names
      * @param  array<string, string>|null $base
+     * @param  list<string>               $unconfirmed
      * @return array<string, string>
      */
-    public function writtenState(Template $t, int $id, array $names, ?array $base): array
+    public function writtenState(Template $t, int $id, array $names, ?array $base, array $unconfirmed = []): array
     {
         $entity = $t->entity() ?? 'post';
         $state = $base ?? [];
         unset($state[Owner::STATUS], $state[Owner::MODIFIED]);
         foreach ($this->held($t, $id, $names) as $name => $fp) {
             $state[$name] = $fp;
+        }
+        foreach ($unconfirmed as $name) {
+            if (! array_key_exists($name, $state)) {
+                $state[$name] = Owner::UNCONFIRMED;
+            }
         }
         if ('post' === $entity) {
             clean_post_cache($id);
@@ -640,7 +676,7 @@ final class RecordPlanner
                 }
                 $after = null === $value ? '' : RecordWriter::text($value);
                 $future = 'post' === $entity && 'post_status' === $parsed->name && 'future' === $after;
-                if ($future && ! self::ahead($id)) {
+                if ($future && ! RecordWriter::dateAhead($id)) {
                     // What WordPress stores for a `future` post whose date has passed (its cron publishes one too).
                     $after = 'publish';
                 }
@@ -779,15 +815,25 @@ final class RecordPlanner
     }
 
     /**
-     * Whether the post's date is still a minute or more ahead, so WordPress keeps a `future` status (`wp_insert_post()`
-     * publishes one whose date is nearer, as its cron does once the date comes).
+     * Every mapping name the template has: its fields' targets, `slug`, `publishAt`, `publishedAt` and
+     * `taxonomies.<name>`, whether or not a record gives each a value.
+     *
+     * @return list<string>
      */
-    private static function ahead(int $id): bool
+    private static function templateNames(Template $t): array
     {
-        $post = get_post($id);
-        $at = $post instanceof WP_Post ? strtotime($post->post_date_gmt . ' UTC') : false;
+        $names = array_map('strval', array_keys($t->fields()));
+        $optional = ['slug' => $t->slug(), 'publishAt' => $t->publishAt(), 'publishedAt' => $t->publishedAt()];
+        foreach ($optional as $name => $map) {
+            if (null !== $map) {
+                $names[] = $name;
+            }
+        }
+        foreach (array_keys($t->taxonomies()) as $taxonomy) {
+            $names[] = 'taxonomies.' . $taxonomy;
+        }
 
-        return false !== $at && $at - time() >= MINUTE_IN_SECONDS;
+        return array_values(array_diff($names, ['user_pass']));
     }
 
     private static function postDate(int $id): ?string
