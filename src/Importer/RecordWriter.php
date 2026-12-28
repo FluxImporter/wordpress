@@ -789,10 +789,19 @@ final class RecordWriter
     public static function scheduledAhead(int $id): bool
     {
         $post = get_post($id);
-        if (! $post instanceof \WP_Post || 'future' !== $post->post_status) {
-            return false;
-        }
-        $at = strtotime($post->post_date_gmt . ' UTC');
+
+        return $post instanceof \WP_Post && 'future' === $post->post_status && self::dateAhead($id);
+    }
+
+    /**
+     * Whether the post's date is a minute or more ahead, so WordPress keeps (or makes) it `future`: `wp_insert_post()`
+     * publishes a `future` post whose date is nearer, as its cron does once the date comes, and schedules a `publish`
+     * one whose date is ahead.
+     */
+    public static function dateAhead(int $id): bool
+    {
+        $post = get_post($id);
+        $at = $post instanceof \WP_Post ? strtotime($post->post_date_gmt . ' UTC') : false;
 
         return false !== $at && $at - time() >= MINUTE_IN_SECONDS;
     }

@@ -957,7 +957,8 @@ final class Missing
         }
         $names = array_values(array_filter(
             array_map('strval', array_keys($written)),
-            static fn (string $n): bool => ! str_starts_with($n, '@'),
+            // An unconfirmed name is none the import wrote: a post's edit shows in `@modified` (EmDash reads the rev).
+            static fn (string $n): bool => ! str_starts_with($n, '@') && Owner::UNCONFIRMED !== $written[$n],
         ));
         foreach ($this->planner->held($t, $post->ID, $names) as $name => $fp) {
             if ($fp !== $written[$name]) {
@@ -1020,6 +1021,13 @@ final class Missing
         $fired = $action;
         if ($exists) {
             update_post_meta($id, Owner::META_JOB, (string) $jobId);
+            $written = 'unpublish' === $action ? Owner::written('post', $id) : null;
+            if (null !== $written) {
+                // The phase's own unpublish saved the post: its status and modified time are the import's, so the key
+                // coming back finds it unmoved (EmDash keeps the rev after its unpublish).
+                clean_post_cache($id);
+                update_post_meta($id, Owner::META_WRITTEN, array_merge($written, Owner::postState($id)));
+            }
             $this->journal->wrote($jobId, $t, $key, $id);
             if (null === Owner::mark($id)) {
                 Owner::setMark($id, $jobId, $action);

@@ -28,6 +28,13 @@ Three more actions, and `Scheduler::markDueSoon()`, are for add-ons such as Flux
   `job_finished` listener is logged with `error_log()`.
 - **Listeners run as the import's user.** A schedule's import runs as the person who turned the schedule on; WP-CLI
   runs as the user `--user` names.
+- **A listener that saves the post reads as an editor.** `record_written` fires after the import notes what it wrote
+  and when, and so does `record_removed` after the missing-entries phase unpublishes a post. A listener that then
+  saves the post (`wp_update_post()`, for instance) moves its modified time, so the next run reads the post as saved
+  by someone. A mapped value the listener changed is then an editor's change, written over at the next run unless
+  `rules.protectEdited` keeps it, and with `rules.protectEdited` a field the import hasn't written yet counts as
+  edited too. To keep data of your own on the post, use `update_post_meta()` on a key the template doesn't map: it
+  doesn't save the post.
 
 ## `flux_importer/record_written`
 

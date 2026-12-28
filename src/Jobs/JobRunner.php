@@ -1842,7 +1842,7 @@ final class JobRunner
         if ('unchanged' === $plan['action'] && ! $repairing) {
             if ($plan['refresh'] && null !== $plan['entityId']) {
                 update_metadata($entity, $plan['entityId'], Fingerprints::META_KEY, $plan['fingerprints']);
-                $this->stamp($job, $template, $plan['entityId'], $plan['refreshed'], false);
+                $this->stamp($job, $template, $plan['entityId'], $plan['refreshed'], false, $plan['unconfirmed']);
                 Owner::drop($entity, $plan['entityId'], $owner);
             }
             return $this->saved($id, $seq, new RecordRow(
@@ -1920,8 +1920,14 @@ final class JobRunner
         $created = 'create' === $action;
         $names = $created || $plan['adopted']
             ? $plan['names']
-            : array_merge(array_intersect($plan['names'], array_column($changes, 'field')), $plan['refreshed']);
-        $this->stamp($job, $template, $entityId, $names, $created);
+            // The names that still held their written state are kept again too: what this write did to them is its own
+            // (WordPress making a published slug unique, say), not an editor's.
+            : array_merge(
+                array_intersect($plan['names'], array_column($changes, 'field')),
+                $plan['refreshed'],
+                $plan['held'],
+            );
+        $this->stamp($job, $template, $entityId, $names, $created, $plan['unconfirmed']);
         Owner::drop($entity, $entityId, $owner);
         if ($journaled) {
             $this->journal->wrote($id, $template, $key, $entityId);
@@ -1989,14 +1995,24 @@ final class JobRunner
     }
 
     /**
-     * Keeps the job, the written state of `$names` (spec M3) and, for a create from a saved source, that source on the
-     * entity; any missing mark goes.
+     * Keeps the job, the written state of `$names` (spec M3), `$unconfirmed` marked (`Owner::UNCONFIRMED`) and, for a
+     * create from a saved source, that source on the entity; any missing mark goes. `flux_importer/record_written`
+     * fires after this, so a listener that saves the post moves its modified time past the written one: the next
+     * run reads it as saved by someone (names the import hasn't written count as edited), and a mapped value it
+     * changes as an editor's change.
      *
      * @param array<string, mixed> $job
      * @param list<string>         $names
+     * @param list<string>         $unconfirmed
      */
-    private function stamp(array $job, Template $template, int $entityId, array $names, bool $created): void
-    {
+    private function stamp(
+        array $job,
+        Template $template,
+        int $entityId,
+        array $names,
+        bool $created,
+        array $unconfirmed = []
+    ): void {
         $entity = $template->entity() ?? 'post';
         $base = $created ? null : Owner::written($entity, $entityId);
         $child = $this->childOf;
@@ -2004,7 +2020,13 @@ final class JobRunner
             $entity,
             $entityId,
             (int) $job['id'],
-            $this->planner->writtenState($template, $entityId, array_values(array_unique($names)), $base),
+            $this->planner->writtenState(
+                $template,
+                $entityId,
+                array_values(array_unique($names)),
+                $base,
+                $unconfirmed,
+            ),
             $created && JobSource::SOURCE === $job['sourceKind'] ? (string) $job['sourceRef'] : null,
             null === $child || null === $child['parentId']
                 ? null
