@@ -9,7 +9,8 @@ use RuntimeException;
 /**
  * PHP's built-in web server on 127.0.0.1 serving files by path, for the media tests: each route has its bytes, its
  * headers, its status and optionally an `ETag` that a matching `If-None-Match` answers with 304; a body is sent with
- * its `Content-Length`, or `chunked` without one. Every request is logged, so a test can count what was downloaded.
+ * its `Content-Length`, or `chunked` without one. A route with `authorization` answers 401 to a request without that
+ * exact `Authorization` header. Every request is logged, so a test can count what was downloaded.
  */
 final class MediaServer
 {
@@ -26,19 +27,23 @@ final class MediaServer
 
     /**
      * @param array<string, array{body: string, headers?: array<string, string>, status?: int, etag?: string,
-     *     chunked?: bool}> $routes
+     *     chunked?: bool, authorization?: string}> $routes
      */
     public static function start(array $routes): self
     {
         $dir = sys_get_temp_dir() . '/flux-media-' . bin2hex(random_bytes(6));
         mkdir($dir, 0700, true);
         file_put_contents($dir . '/log', '');
+        file_put_contents($dir . '/authorization', '');
         file_put_contents($dir . '/router.php', '<?php '
             . '$path = (string) parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH); '
             . 'file_put_contents(__DIR__ . "/log", $path . "\n", FILE_APPEND | LOCK_EX); '
+            . 'file_put_contents(__DIR__ . "/authorization", json_encode([$path, getallheaders()["Authorization"] ?? null]) . "\n", FILE_APPEND | LOCK_EX); '
             . '$routes = json_decode((string) file_get_contents(__DIR__ . "/routes.json"), true); '
             . '$route = $routes[$path] ?? null; '
             . 'if (null === $route) { http_response_code(404); echo "not found"; return true; } '
+            . 'if (isset($route["authorization"]) && (getallheaders()["Authorization"] ?? null) !== $route["authorization"]) { '
+            . 'http_response_code(401); return true; } '
             . 'if (isset($route["etag"]) && ($_SERVER["HTTP_IF_NONE_MATCH"] ?? null) === $route["etag"]) { '
             . 'http_response_code(304); return true; } '
             . 'http_response_code($route["status"] ?? 200); '
@@ -85,7 +90,7 @@ final class MediaServer
      * Replaces the routes from the next request on.
      *
      * @param array<string, array{body: string, headers?: array<string, string>, status?: int, etag?: string,
-     *     chunked?: bool}> $routes
+     *     chunked?: bool, authorization?: string}> $routes
      */
     public function routes(array $routes): void
     {
@@ -109,6 +114,24 @@ final class MediaServer
         $lines = array_filter(explode("\n", (string) file_get_contents($this->dir . '/log')));
 
         return count(null === $path ? $lines : array_filter($lines, static fn (string $l): bool => $l === $path));
+    }
+
+    /**
+     * The `Authorization` header each request for `$path` carried (null for none), in order.
+     *
+     * @return list<?string>
+     */
+    public function authorizations(string $path): array
+    {
+        $out = [];
+        foreach (array_filter(explode("\n", (string) file_get_contents($this->dir . '/authorization'))) as $line) {
+            $entry = json_decode($line, true);
+            if (is_array($entry) && $entry[0] === $path) {
+                $out[] = is_string($entry[1]) ? $entry[1] : null;
+            }
+        }
+
+        return $out;
     }
 
     public function stop(): void

@@ -78,9 +78,9 @@ final class MediaCasesTest extends TestCase
                 continue;
             }
             self::assertIsArray($got, $type);
-            // `expiresAt` and `refresh` too: there when the case has them, and only then.
+            // `expiresAt`, `refresh` and `auth` too: there when the case has them, and only then.
             $request = array_filter(
-                array_intersect_key($got, array_flip(['url', 'key', 'expiresAt', 'refresh'])),
+                array_intersect_key($got, array_flip(['url', 'key', 'expiresAt', 'refresh', 'auth'])),
                 static fn (mixed $v): bool => null !== $v,
             );
             ksort($request);

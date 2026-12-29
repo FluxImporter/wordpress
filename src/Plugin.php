@@ -551,6 +551,15 @@ final class Plugin
                     static fn (string $sourceId, int $made): \FluxImporter\Media\AttachmentRefresher => $c
                         ->get(\FluxImporter\Sources\Provider\FetchRunner::class)
                         ->refresher($sourceId, $made),
+                    // Wave 7: a saved source's provider supplies the headers of downloads that need its credentials.
+                    static fn (
+                        string $sourceId,
+                        \Closure $clock,
+                        float $mediaDeadline,
+                        float $stopAt
+                    ): \FluxImporter\Media\DownloadAuthoriser => $c
+                        ->get(\FluxImporter\Sources\Provider\FetchRunner::class)
+                        ->authoriser($sourceId, $clock, $mediaDeadline, $stopAt),
                 );
             },
         );

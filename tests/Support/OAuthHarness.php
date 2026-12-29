@@ -31,7 +31,7 @@ final class OAuthHarness
     /** @var list<float> */
     public array $slept = [];
 
-    public function __construct(bool $register = true, ?FakeClock $clock = null)
+    public function __construct(bool $register = true, ?FakeClock $clock = null, ?FakeOAuthProtocol $protocol = null)
     {
         $this->clock = $clock ?? new FakeClock(1_796_126_400.0);
         $this->db = new OptionsDb();
@@ -42,7 +42,7 @@ final class OAuthHarness
             $this->clock->advance($seconds);
         });
         $this->credentials = new CredentialStore($box, $this->tokens);
-        $this->protocol = new FakeOAuthProtocol();
+        $this->protocol = $protocol ?? new FakeOAuthProtocol();
         OAuthProtocols::clear();
         if ($register) {
             OAuthProtocols::register($this->protocol);
@@ -51,9 +51,15 @@ final class OAuthHarness
 
     /**
      * @param float|null $deadline The fetch's deadline, as `OAuthTokenSource` takes it.
+     * @param int|null   $requestSeconds     A header call's token request seconds (null for a fetch's).
+     * @param int|null   $writeMarginSeconds A header call's write margin (null for a fetch's).
      */
-    public function source(string $name, ?float $deadline = null): OAuthTokenSource
-    {
+    public function source(
+        string $name,
+        ?float $deadline = null,
+        ?int $requestSeconds = null,
+        ?int $writeMarginSeconds = null
+    ): OAuthTokenSource {
         return new OAuthTokenSource(
             $name,
             $this->credentials,
@@ -61,6 +67,8 @@ final class OAuthHarness
             OAuthProtocols::get(),
             $this->clock->reader(),
             $deadline,
+            $requestSeconds,
+            $writeMarginSeconds,
         );
     }
 

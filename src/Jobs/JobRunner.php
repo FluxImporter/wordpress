@@ -181,7 +181,12 @@ final class JobRunner
      * `$refreshers` gives the refresher of a saved source's job, from the source's id and the refreshes the job made
      * so far (template-format.md §12.2, Wave 3); without it, no expiring link is refreshed.
      *
+     * `$authorisers` gives the download authoriser of a saved source's job step, from the source's id, the media
+     * importer's clock, the step's media deadline and its stop point (template-format.md §12.3, Wave 7); without it,
+     * no download asks for the source's credentials.
+     *
      * @phpstan-param (Closure(string, int): \FluxImporter\Media\AttachmentRefresher)|null $refreshers
+     * @phpstan-param (Closure(string, Closure, float, float): \FluxImporter\Media\DownloadAuthoriser)|null $authorisers
      */
     public function __construct(
         private readonly TemplateRepository $templates,
@@ -201,7 +206,8 @@ final class JobRunner
         ?Closure $clock = null,
         private readonly ?MediaImporter $media = null,
         ?Closure $steady = null,
-        private readonly ?Closure $refreshers = null
+        private readonly ?Closure $refreshers = null,
+        private readonly ?Closure $authorisers = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
         $this->steady = $steady ?? static fn (): float => ImportBudget::steadyNow();
@@ -944,6 +950,18 @@ final class JobRunner
             // `AttachmentRefresher::MAX` times over the job's steps (the count is kept in the job's stats).
             $refresher = ($this->refreshers)((string) $job['sourceRef'], (int) ($job['stats']['refreshes'] ?? 0));
             $media->refreshWith($refresher);
+        }
+        if (null !== $media && null !== $this->authorisers && $sourced) {
+            // Wave 7: the job's source provider supplies the headers of downloads that need its credentials, for
+            // this step only. The step's media deadline on the wall clock: the session's steady one, capped at the
+            // stop point.
+            $mediaLeft = $steadyStart + $seconds + MediaImporter::DEADLINE_GRACE_SECONDS - ($this->steady)();
+            $media->authoriseWith(($this->authorisers)(
+                (string) $job['sourceRef'],
+                $this->clock,
+                min((float) $stopAt, ($this->clock)() + $mediaLeft),
+                (float) $stopAt,
+            ));
         }
         $carried = $job['stats']['mediaCarried'] ?? null;
         if (null !== $media && is_array($carried) && is_array($carried['failed'] ?? null)) {

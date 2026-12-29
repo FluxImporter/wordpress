@@ -21,7 +21,11 @@ use FluxImporter\Sources\Url\TransportResult;
  * One guarded download for an `image` or `file` mapping (EmDash's `createMediaFetcher`, `sources/media-fetch.ts`; spec
  * I8): the URL guard checks and pins every hop, at most 5 redirects are followed, the body streams to a temporary file
  * and is cut once it passes the limit. 10 s to the final response's headers, 30 s in all, never past the caller's
- * deadline. No credential is ever sent.
+ * deadline.
+ *
+ * The only credential it sends is the `Authorization` header a source's provider supplied (template-format.md §12.3,
+ * Wave 7): only while each hop's origin is the first URL's (`ResolvedUrl::origin()`), dropped for good at the first hop
+ * to another, as `UrlProvider` drops a URL source's credential header. It never logs a header or puts one in a message.
  *
  * @phpstan-type Fetched array{status: 200, path: string, contentType: ?string, finalUrl: string, etag: ?string,
  *     lastModified: ?string}|array{status: 304}
@@ -66,7 +70,7 @@ final class MediaFetcher
 
     /**
      * Downloads `$url` into a temporary file the caller deletes. A `304` comes back only to a conditional request
-     * (`$etag` or `$lastModified`).
+     * (`$etag` or `$lastModified`). `$authorization` is sent as `Authorization` to the first URL's origin only.
      *
      * @return Fetched
      * @throws MediaError With `deadline` set when the caller's deadline, not the 30 s limit, cut it short.
@@ -77,7 +81,8 @@ final class MediaFetcher
         int $maxBytes,
         float $deadline,
         ?string $etag = null,
-        ?string $lastModified = null
+        ?string $lastModified = null,
+        ?string $authorization = null
     ): array {
         $now = ($this->clock)();
         $total = max(0.0, min(self::TOTAL_SECONDS, $deadline - $now));
@@ -93,6 +98,7 @@ final class MediaFetcher
         }
         $conditional = null !== $etag || null !== $lastModified;
         $path = (string) tempnam(get_temp_dir(), 'flux-media-');
+        $firstOrigin = null;
         try {
             for ($hop = 0;; $hop++) {
                 try {
@@ -103,7 +109,13 @@ final class MediaFetcher
                         $e->getMessage(),
                     );
                 }
-                $r = $this->exchange($target, $headers, $headersBy, $until, $path, $maxBytes, $conditional);
+                $firstOrigin ??= $target->origin();
+                if (null !== $authorization && $target->origin() !== $firstOrigin) {
+                    // Another origin: the header goes no further, not even back to the first origin.
+                    $authorization = null;
+                }
+                $sent = null === $authorization ? $headers : $headers + ['Authorization' => $authorization];
+                $r = $this->exchange($target, $sent, $headersBy, $until, $path, $maxBytes, $conditional);
                 if ('redirect' === $r->mode) {
                     if (UrlGuard::MAX_REDIRECTS === $hop) {
                         throw new MediaError('media_fetch_failed', sprintf(
@@ -147,6 +159,7 @@ final class MediaFetcher
                         'media_http_error',
                         sprintf('The server answered HTTP %d', $r->status),
                         $r->status,
+                        DownloadAuthoriser::origin($target->url),
                     );
                 }
                 if (0 === $r->written) {
