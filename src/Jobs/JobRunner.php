@@ -181,9 +181,9 @@ final class JobRunner
      * `$refreshers` gives the refresher of a saved source's job, from the source's id and the refreshes the job made
      * so far (template-format.md §12.2, Wave 3); without it, no expiring link is refreshed.
      *
-     * `$authorisers` gives the download authoriser of a saved source's job step, from the source's id, the media
-     * importer's clock, the step's media deadline and its stop point (template-format.md §12.3, Wave 7); without it,
-     * no download asks for the source's credentials.
+     * `$authorisers` gives the download authoriser of a saved source's job step, from the source's id, this runner's
+     * wall clock (the one the step's media deadline and its stop point are on), that deadline and that stop point
+     * (template-format.md §12.3, Wave 7); without it, no download asks for the source's credentials.
      *
      * @phpstan-param (Closure(string, int): \FluxImporter\Media\AttachmentRefresher)|null $refreshers
      * @phpstan-param (Closure(string, Closure, float, float): \FluxImporter\Media\DownloadAuthoriser)|null $authorisers

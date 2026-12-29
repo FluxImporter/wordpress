@@ -482,7 +482,7 @@ final class MediaImporter
     {
         return new MediaError(
             'media_http_error',
-            'Not downloaded: this server refused the source\'s credentials earlier in this import',
+            'The server refused the source\'s credentials for this host earlier in this step',
             401,
             DownloadAuthoriser::origin($url),
         );

@@ -70,7 +70,8 @@ final class MediaFetcher
 
     /**
      * Downloads `$url` into a temporary file the caller deletes. A `304` comes back only to a conditional request
-     * (`$etag` or `$lastModified`). `$authorization` is sent as `Authorization` to the first URL's origin only.
+     * (`$etag` or `$lastModified`). `$authorization` is sent as `Authorization` to the first URL's origin only; it is
+     * `#[\SensitiveParameter]`, so a stack trace through this call never shows it (PHP 8.2 and later).
      *
      * @return Fetched
      * @throws MediaError With `deadline` set when the caller's deadline, not the 30 s limit, cut it short.
@@ -82,7 +83,7 @@ final class MediaFetcher
         float $deadline,
         ?string $etag = null,
         ?string $lastModified = null,
-        ?string $authorization = null
+        #[\SensitiveParameter] ?string $authorization = null
     ): array {
         $now = ($this->clock)();
         $total = max(0.0, min(self::TOTAL_SECONDS, $deadline - $now));

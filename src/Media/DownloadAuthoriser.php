@@ -91,8 +91,8 @@ final class DownloadAuthoriser
     /**
      * The authoriser of a step whose job's source is `$provider`'s, with the source's config and secrets: a no-op
      * unless the provider implements `SuppliesDownloadHeaders`. `$tokens` builds the token sources for one header
-     * call, given its deadline (Unix seconds); `$clock` is the closure clock `AttachmentRefresher` and `MediaFetcher`
-     * use; `$mediaDeadline` is the step's media deadline and `$stopAt` its stop point (its lease's end less
+     * call, given its deadline (Unix seconds); `$clock` is the wall clock both deadlines are on (the job runner's);
+     * `$mediaDeadline` is the step's media deadline and `$stopAt` its stop point (its lease's end less
      * `JobRunner::LEASE_MARGIN_SECONDS`), both Unix seconds.
      *
      * @param array<string, mixed>                                                      $config

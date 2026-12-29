@@ -483,7 +483,7 @@ final class FetchRunner
      * registered, or a credential that can't be read, or that needs Flux Importer Pro while it isn't active, asks
      * nothing, so the download goes without a header.
      *
-     * @param Closure(): float $clock         The media importer's clock, Unix seconds.
+     * @param Closure(): float $clock         The job runner's wall clock, Unix seconds: the one both deadlines are on.
      * @param float            $mediaDeadline The step's media deadline, Unix seconds.
      * @param float            $stopAt        The step's stop point (its lease's end less the lease margin).
      */

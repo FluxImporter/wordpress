@@ -154,4 +154,17 @@ final class MediaFetcherTest extends TestCase
 
         return $got;
     }
+
+    public function test_the_header_argument_is_marked_sensitive_so_a_stack_trace_hides_it(): void
+    {
+        $param = array_values(array_filter(
+            (new \ReflectionMethod(MediaFetcher::class, 'fetch'))->getParameters(),
+            static fn (\ReflectionParameter $p): bool => 'authorization' === $p->getName(),
+        ))[0];
+
+        self::assertSame(['SensitiveParameter'], array_map(
+            static fn (\ReflectionAttribute $a): string => $a->getName(),
+            $param->getAttributes(),
+        ));
+    }
 }
