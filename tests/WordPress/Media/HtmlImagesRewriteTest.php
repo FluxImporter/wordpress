@@ -40,6 +40,7 @@ final class HtmlImagesRewriteTest extends TestCase
                 'key' => $key,
                 'refresh' => 'block:7f1c',
                 'expiresAt' => '2026-12-01T13:00:00.000Z',
+                'auth' => null,
             ],
             'https://x.test/b.png' => [
                 'url' => 'https://x.test/b.png',
@@ -47,8 +48,23 @@ final class HtmlImagesRewriteTest extends TestCase
                 'key' => null,
                 'refresh' => null,
                 'expiresAt' => null,
+                'auth' => null,
             ],
         ], HtmlImages::images($html), 'one image per attachment id, whatever its signed URL; a ref without an id counts for nothing');
+    }
+
+    public function test_an_image_with_an_attachment_id_and_auth_source_needs_the_sources_credentials(): void
+    {
+        $html = '<p><img src="https://pim.test/a.jpg" data-flux-attachment-id="pim:1" data-flux-attachment-auth="source">'
+            . '<img src="https://pim.test/b.jpg" data-flux-attachment-id="pim:2" data-flux-attachment-auth="Source">'
+            . '<img src="https://pim.test/c.jpg" data-flux-attachment-auth="source"></p>';
+
+        self::assertSame(
+            ['source', null, null],
+            array_values(array_map(static fn (array $image): ?string => $image['auth'], HtmlImages::images($html))),
+            'only "source", and only with an attachment id',
+        );
+        self::assertStringNotContainsString('data-flux-', HtmlImages::rewrite($html, [], []));
     }
 
     public function test_attachment_attributes_outside_their_limits_count_for_nothing(): void

@@ -30,10 +30,23 @@ final class PresetsTest extends TestCase
     private const FEEDS = __DIR__ . '/../../Fixtures/shared/presets/';
 
     /** The clock the feeds are read at: after every date in them, so none is in the future. */
-    private const NOW = '2026-12-01T00:00:00Z';
+    private const NOW = '2027-01-01T00:00:00Z';
 
     /** The presets over the CMS connectors, by the sample name prefix that picks each. */
-    private const CMS_PRESETS = ['contentful', 'sanity', 'strapi', 'ghost'];
+    private const CMS_PRESETS = [
+        'contentful',
+        'sanity',
+        'strapi',
+        'ghost',
+        'akeneo',
+        'webflow',
+        'drupal',
+        'hubspot',
+        'odoo',
+    ];
+
+    /** The Wave 6 CMS presets, which all map an author, tags and a featured image the same way. */
+    private const WAVE_6_CMS_PRESETS = ['contentful', 'sanity', 'strapi', 'ghost'];
 
     protected function setUp(): void
     {
@@ -61,7 +74,22 @@ final class PresetsTest extends TestCase
     public function test_every_shipped_preset_is_pinned(): void
     {
         self::assertSame(
-            ['contentful', 'ghost', 'google-merchant', 'rss', 'sanity', 'shopify', 'strapi', 'woocommerce', 'wordpress'],
+            [
+                'akeneo',
+                'contentful',
+                'drupal',
+                'ghost',
+                'google-merchant',
+                'hubspot',
+                'odoo',
+                'rss',
+                'sanity',
+                'shopify',
+                'strapi',
+                'webflow',
+                'woocommerce',
+                'wordpress',
+            ],
             array_keys(self::shippedPresets()),
         );
     }
@@ -412,7 +440,7 @@ final class PresetsTest extends TestCase
     }
 
     /**
-     * The presets a sample is read with, as `docs/shared/fixtures/README.md` picks them: one, or all four CMS presets
+     * The presets a sample is read with, as `docs/shared/fixtures/README.md` picks them: one, or all nine CMS presets
      * for a `.jsonl` sample with none of their prefixes.
      *
      * @return list<string>
@@ -606,7 +634,7 @@ final class PresetsTest extends TestCase
 
     public function test_a_cms_preset_applies_to_posts(): void
     {
-        foreach (self::CMS_PRESETS as $id) {
+        foreach (self::WAVE_6_CMS_PRESETS as $id) {
             $preset = self::preset($id);
             $site = self::site(thumbnails: true, taxonomies: ['category', 'post_tag']);
 
@@ -768,9 +796,14 @@ final class PresetsTest extends TestCase
         foreach ($template['fields'] as $role => $mapping) {
             $value = $bare->fields[$role] ?? null;
             if (is_array($value) && is_string($value['url'] ?? null)) {
-                // The URL and key, and an attachment's filename.
+                // The URL and key, and an attachment's filename and `auth` (template-format.md §12.3).
                 $value = array_filter(
-                    ['url' => $value['url'], 'key' => $value['key'], 'filename' => $value['filename']],
+                    [
+                        'url' => $value['url'],
+                        'key' => $value['key'],
+                        'filename' => $value['filename'],
+                        'auth' => $value['auth'] ?? null,
+                    ],
                     static fn (mixed $v): bool => null !== $v,
                 );
             }

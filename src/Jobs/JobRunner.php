@@ -181,7 +181,12 @@ final class JobRunner
      * `$refreshers` gives the refresher of a saved source's job, from the source's id and the refreshes the job made
      * so far (template-format.md §12.2, Wave 3); without it, no expiring link is refreshed.
      *
+     * `$authorisers` gives the download authoriser of a saved source's job step, from the source's id, this runner's
+     * wall clock (the one the step's media deadline and its stop point are on), that deadline and that stop point
+     * (template-format.md §12.3, Wave 7); without it, no download asks for the source's credentials.
+     *
      * @phpstan-param (Closure(string, int): \FluxImporter\Media\AttachmentRefresher)|null $refreshers
+     * @phpstan-param (Closure(string, Closure, float, float): \FluxImporter\Media\DownloadAuthoriser)|null $authorisers
      */
     public function __construct(
         private readonly TemplateRepository $templates,
@@ -201,7 +206,8 @@ final class JobRunner
         ?Closure $clock = null,
         private readonly ?MediaImporter $media = null,
         ?Closure $steady = null,
-        private readonly ?Closure $refreshers = null
+        private readonly ?Closure $refreshers = null,
+        private readonly ?Closure $authorisers = null
     ) {
         $this->clock = $clock ?? static fn (): float => microtime(true);
         $this->steady = $steady ?? static fn (): float => ImportBudget::steadyNow();
@@ -281,11 +287,15 @@ final class JobRunner
         }
 
         $warnings = $this->validator->jobWarnings($template);
-        // connectors.md §2.18.5 (D43, D50): a saved `wordpress`, `shopify` or `woocommerce` source's job that publishes
-        // without its resource's guard it runs (a provider's source only: an upload or a file never loads the class).
+        // connectors.md §2.18.5 (D43, D50, D72): a saved `wordpress`, `shopify` or `woocommerce` source's job, or one
+        // of a source in a draft mode, that publishes without the guard it runs (a provider's source only: an upload or
+        // a file never loads the class).
+        $guardKey = null === $sourceRow
+            ? null
+            : PublishWarnings::guardKeyOf((string) $sourceRow['kind'], $sourceRow['config'] ?? null);
         if (
-            null !== $sourceRow && UrlProvider::KIND !== $sourceRow['kind']
-            && in_array($sourceRow['kind'], PublishWarnings::KINDS, true)
+            null !== $sourceRow && null !== $guardKey && UrlProvider::KIND !== $sourceRow['kind']
+            && null !== PublishWarnings::guardOf((string) $sourceRow['kind'], $guardKey)
         ) {
             $publishWarning = PublishWarnings::forJob(
                 $templateId,
@@ -293,7 +303,7 @@ final class JobRunner
                 (bool) $publish,
                 is_array($guardLimit) && ! $skipsMissing,
                 (string) $sourceRow['kind'],
-                PublishWarnings::resourceOf($sourceRow['config'] ?? null),
+                $guardKey,
             );
             if (null !== $publishWarning) {
                 $warnings[] = $publishWarning;
@@ -940,6 +950,18 @@ final class JobRunner
             // `AttachmentRefresher::MAX` times over the job's steps (the count is kept in the job's stats).
             $refresher = ($this->refreshers)((string) $job['sourceRef'], (int) ($job['stats']['refreshes'] ?? 0));
             $media->refreshWith($refresher);
+        }
+        if (null !== $media && null !== $this->authorisers && $sourced) {
+            // Wave 7: the job's source provider supplies the headers of downloads that need its credentials, for
+            // this step only. The step's media deadline on the wall clock: the session's steady one, capped at the
+            // stop point.
+            $mediaLeft = $steadyStart + $seconds + MediaImporter::DEADLINE_GRACE_SECONDS - ($this->steady)();
+            $media->authoriseWith(($this->authorisers)(
+                (string) $job['sourceRef'],
+                $this->clock,
+                min((float) $stopAt, ($this->clock)() + $mediaLeft),
+                (float) $stopAt,
+            ));
         }
         $carried = $job['stats']['mediaCarried'] ?? null;
         if (null !== $media && is_array($carried) && is_array($carried['failed'] ?? null)) {

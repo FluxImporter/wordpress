@@ -12,9 +12,9 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 import {
 	carries,
 	guarded,
+	guardKeyOf,
 	guardOf,
 	publishes,
-	resourceOf,
 } from '../../publishWarning.js';
 import { formatNumber } from '../../ui/format.js';
 import {
@@ -399,11 +399,14 @@ function ScheduleForm( {
 	// What the chosen template asks of `missing` (its `rules.missing`, from the list).
 	const listed = templates.find( ( t ) => t.id === form.templateId );
 	const rule = listed?.missing ?? null;
-	// connectors.md §2.18.5 (D43, D50): the publish warning in the chosen source's resource's words,
-	// as the server adds it to each run.
+	// connectors.md §2.18.5 (D43, D50, D72): the publish warning in the words of the chosen source's
+	// resource or draft mode, as the server adds it to each run.
 	const chosenSource = sources.find( ( s ) => s.id === form.sourceId );
 	const guard = chosenSource
-		? guardOf( chosenSource.kind, resourceOf( chosenSource.config ) )
+		? guardOf(
+				chosenSource.kind,
+				guardKeyOf( chosenSource.kind, chosenSource.config )
+		  )
 		: null;
 	const publishWarned =
 		undefined !== listed &&

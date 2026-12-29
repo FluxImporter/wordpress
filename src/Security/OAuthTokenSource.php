@@ -30,7 +30,13 @@ use FluxImporter\Sources\Provider\TokenSource;
  * `invalid_grant` sets `needsReconnect`, and every source using the credential then fails with `AUTH_FAILED`. So does
  * a sign-in with no refresh token that expires or gets a `401`, which keeps its tokens so a later delete or Disconnect
  * can still revoke them. With too little of the fetch left to refresh, `get()` answers the stored token if it hasn't
- * expired yet; `invalidate()` never does.
+ * expired yet; `invalidate()` never does. Otherwise it fails with `ProviderError::tooLate()`, before anything is sent.
+ *
+ * A media download's header call (`Media\DownloadAuthoriser`, template-format.md §12.3) builds its token sources with a
+ * shorter allowance, `$requestSeconds` 15 and `$writeMarginSeconds` 5, so they refuse a refresh only with less than
+ * 20 s to their deadline. With a protocol that implements `TimeLimitedOAuthProtocol`, such a source also gives the
+ * token request itself those 15 s (`refreshWithin()`, `clientCredentialsWithin()`); with one that doesn't, or without
+ * `$requestSeconds` (a fetch's sources), it calls `refresh()` and `clientCredentials()`.
  */
 final class OAuthTokenSource implements TokenSource
 {
@@ -40,7 +46,10 @@ final class OAuthTokenSource implements TokenSource
     /** A waiter yields for this long. */
     public const RETRY_SECONDS = 2.0;
 
-    /** The longest a token request takes (connectors.md §10.5: capped at 30 s). */
+    /**
+     * The longest a token request takes (connectors.md §10.5: capped at 30 s, by Flux Importer Pro's own deadline).
+     * Here it only feeds the threshold: a refresh doesn't start with less than this and the write margin left.
+     */
     public const TOKEN_REQUEST_SECONDS = 30;
 
     /**
@@ -57,6 +66,11 @@ final class OAuthTokenSource implements TokenSource
      * @param float|null            $deadline When the fetch using this source must end (epoch seconds), or null
      *                                        outside a fetch. A token request doesn't start when less than its own
      *                                        time and the write margin is left (connectors.md §10.4).
+     * @param int|null              $requestSeconds     A token request's time, for the threshold; set, it is also
+     *                                                  the request's own limit on a `TimeLimitedOAuthProtocol`. Null:
+     *                                                  `TOKEN_REQUEST_SECONDS`, and no limit is passed.
+     * @param int|null              $writeMarginSeconds The write margin, for the threshold; null:
+     *                                                  `OAuthTokenStore::WRITE_MARGIN_SECONDS`.
      */
     public function __construct(
         private readonly string $name,
@@ -64,7 +78,9 @@ final class OAuthTokenSource implements TokenSource
         private readonly OAuthTokenStore $store,
         private readonly ?OAuthProtocol $protocol,
         ?Closure $now = null,
-        private readonly ?float $deadline = null
+        private readonly ?float $deadline = null,
+        private readonly ?int $requestSeconds = null,
+        private readonly ?int $writeMarginSeconds = null
     ) {
         $this->now = $now ?? static fn (): float => microtime(true);
     }
@@ -232,7 +248,9 @@ final class OAuthTokenSource implements TokenSource
         $identity = CredentialStore::identity($credential['kind'], $fields);
         if (CredentialStore::OAUTH_CLIENT === $credential['kind']) {
             $this->checkTimeLeft();
-            $answer = $protocol->clientCredentials($call, (string) $credential['clientSecret']);
+            $answer = null !== $this->requestSeconds && $protocol instanceof TimeLimitedOAuthProtocol
+                ? $protocol->clientCredentialsWithin($call, (string) $credential['clientSecret'], $this->requestSeconds)
+                : $protocol->clientCredentials($call, (string) $credential['clientSecret']);
             $tokens = self::fromAnswer($answer, null, self::requestedScope($fields, $protocol));
         } else {
             if (null === $state) {
@@ -249,7 +267,14 @@ final class OAuthTokenSource implements TokenSource
             // under the lock's own deadline, however late it comes.
             $this->checkTimeLeft();
             try {
-                $answer = $protocol->refresh($call, $credential['clientSecret'], $state['refreshToken']);
+                $answer = null !== $this->requestSeconds && $protocol instanceof TimeLimitedOAuthProtocol
+                    ? $protocol->refreshWithin(
+                        $call,
+                        $credential['clientSecret'],
+                        $state['refreshToken'],
+                        $this->requestSeconds,
+                    )
+                    : $protocol->refresh($call, $credential['clientSecret'], $state['refreshToken']);
             } catch (OAuthInvalidGrant) {
                 $this->markReconnect($state, $identity, $deadline);
                 throw $this->reconnect();
@@ -271,16 +296,14 @@ final class OAuthTokenSource implements TokenSource
 
     /**
      * Fails, before anything is sent, when the fetch's deadline leaves less than a token request and the write margin.
+     * The error is marked (`ProviderError::$tooLate`), so a header call can tell it from the provider's other failures.
      *
-     * @throws ProviderError CONNECT_FAILED.
+     * @throws ProviderError CONNECT_FAILED (`ProviderError::tooLate()`).
      */
     private function checkTimeLeft(): void
     {
         if ($this->tooLate()) {
-            throw new ProviderError('CONNECT_FAILED', sprintf(
-                'Too little of the fetch\'s time was left to refresh the sign-in for %s; fetch again',
-                $this->name,
-            ));
+            throw ProviderError::tooLate($this->name);
         }
     }
 
@@ -289,7 +312,8 @@ final class OAuthTokenSource implements TokenSource
      */
     private function tooLate(): bool
     {
-        $needed = self::TOKEN_REQUEST_SECONDS + OAuthTokenStore::WRITE_MARGIN_SECONDS;
+        $needed = ($this->requestSeconds ?? self::TOKEN_REQUEST_SECONDS)
+            + ($this->writeMarginSeconds ?? OAuthTokenStore::WRITE_MARGIN_SECONDS);
 
         return null !== $this->deadline && $this->clock() + $needed > $this->deadline;
     }

@@ -861,11 +861,12 @@ export function runsSaved( state ) {
 }
 
 /**
- * The guard of the saved source the data comes from (`connectors.md` §2.18.5, D43, D50): by its
- * kind and resource (Flux Importer Pro's WordPress, Shopify or WooCommerce source), or null.
+ * The guard of the saved source the data comes from (`connectors.md` §2.18.5, D43, D50, D72): by
+ * its kind and guard key (Flux Importer Pro's WordPress, Shopify or WooCommerce source, or a source
+ * set to read drafts), or null.
  *
  * @param {Object} state The wizard's state.
- * @return {?{filter: string, warning: string, note: string}} The guard.
+ * @return {?{filter: ?string, warning: string, note: ?string}} The guard.
  */
 export const sourceGuardOf = ( state ) =>
 	'saved' === state.source?.kind
@@ -908,15 +909,17 @@ export const publishesPosts = ( state ) =>
 
 /**
  * Whether the filter the wizard inserted is still the template's, unedited, and carries this
- * source's guard (`carries()`): a filter inserted for another resource doesn't count.
+ * source's guard (`carries()`): a filter inserted for another resource doesn't count, and a guard
+ * without a filter (a draft mode's) is never inserted.
  *
  * @param {Object} state The wizard's state.
  * @return {boolean} Whether it is.
  */
 export const filterInserted = ( state ) =>
+	null !== guardFilterOf( state ) &&
 	null !== state.publishGuard.inserted &&
 	state.template.source?.filter === state.publishGuard.inserted &&
-	carries( state.publishGuard.inserted, guardFilterOf( state ) ?? '' );
+	carries( state.publishGuard.inserted, guardFilterOf( state ) );
 
 /**
  * Whether the draft carries the guard the wizard offers (`guarded()`): the filter it inserted,

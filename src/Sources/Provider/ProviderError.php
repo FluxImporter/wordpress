@@ -16,6 +16,10 @@ use RuntimeException;
  *
  * `retryAt` (`waiting()`): another request is refreshing an OAuth credential this fetch needs (connectors.md §10.5).
  * `FetchRunner` ends the step with that time instead of failing; a picker route answers the 503 as it is.
+ *
+ * `tooLate` (`tooLate()`): an OAuth token source refused to start a refresh because its deadline leaves too little time
+ * for one (`OAuthTokenSource`). A media download's header call defers its record on it, as on `waiting()`, instead of
+ * caching the failure (template-format.md §12.3).
  */
 final class ProviderError extends RuntimeException
 {
@@ -24,6 +28,8 @@ final class ProviderError extends RuntimeException
      * @param array{code: string, message: string}|null $remote        The `{error: {code, message}}` it sent.
      * @param array<string, string>|null                $pin           Config values to keep (`FetchRunner`).
      * @param float|null                                $retryAt       When to try again (`waiting()`), in seconds.
+     * @param bool                                      $tooLate       Too little time was left to refresh a token
+     *                                                                 (`tooLate()`).
      */
     public function __construct(
         public readonly string $errorCode,
@@ -32,7 +38,8 @@ final class ProviderError extends RuntimeException
         public readonly ?int $responseStatus = null,
         public readonly ?array $remote = null,
         public readonly ?array $pin = null,
-        public readonly ?float $retryAt = null
+        public readonly ?float $retryAt = null,
+        public readonly bool $tooLate = false
     ) {
         parent::__construct($message);
     }
@@ -66,6 +73,19 @@ final class ProviderError extends RuntimeException
     public static function waiting(float $retryAt): self
     {
         return new self('CONNECT_FAILED', 'Signing in again; try in a moment', 503, null, null, null, $retryAt);
+    }
+
+    /**
+     * An OAuth token source's deadline leaves less than a token request and the write margin, so it doesn't start a
+     * refresh (connectors.md §10.4, template-format.md §12.3). Nothing was sent.
+     */
+    public static function tooLate(string $credential): self
+    {
+        return new self(
+            'CONNECT_FAILED',
+            sprintf('Too little of the fetch\'s time was left to refresh the sign-in for %s; fetch again', $credential),
+            tooLate: true,
+        );
     }
 
     public static function tooLarge(int $limit): self

@@ -11,7 +11,7 @@ import {
 	waitFor,
 	within,
 } from '@testing-library/react';
-import { SourcesTab } from '../SourcesTab.jsx';
+import { draftedSchedulesText, SourcesTab } from '../SourcesTab.jsx';
 import { FETCH_STEPS_MAX } from '../../../wizard/api.js';
 
 const FORM = {
@@ -321,6 +321,87 @@ describe( 'Sources tab', () => {
 				},
 			},
 		] );
+	} );
+
+	it( 'says which schedules a change into a draft mode set to drafts, and reloads them (D72)', async () => {
+		answer( {
+			'PATCH sources/s2': ( data ) =>
+				Promise.resolve( {
+					...FILES,
+					...data,
+					draftedSchedules: [
+						{ id: 'h1', name: 'Nightly', revision: 4 },
+						{ id: 'h2', name: 'Weekly', revision: 2 },
+					],
+				} ),
+		} );
+		const schedules = ready( [] );
+		render(
+			<SourcesTab list={ ready( [ FILES ] ) } schedules={ schedules } />
+		);
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Edit Nightly files' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		fireEvent.change( within( dialog ).getByLabelText( 'Port' ), {
+			target: { value: '21' },
+		} );
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save' } )
+		);
+
+		expect(
+			await screen.findByText(
+				'Saved Nightly files. 2 schedules of this source now save drafts. Turn Publish on in a schedule if you want drafts published.'
+			)
+		).toBeInTheDocument();
+		expect( schedules.refresh ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'says as an alert a schedule the save couldn’t set to drafts (D72)', async () => {
+		const STILL =
+			'Schedule Nightly (h1) still publishes: turn Publish off in it, so it saves drafts';
+		answer( {
+			'PATCH sources/s2': ( data ) =>
+				Promise.resolve( {
+					...FILES,
+					...data,
+					draftedSchedules: [
+						{ id: 'h2', name: 'Weekly', revision: 2 },
+					],
+					warnings: [ STILL ],
+				} ),
+		} );
+		render(
+			<SourcesTab list={ ready( [ FILES ] ) } schedules={ ready( [] ) } />
+		);
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Edit Nightly files' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		fireEvent.change( within( dialog ).getByLabelText( 'Port' ), {
+			target: { value: '21' },
+		} );
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save' } )
+		);
+
+		const alert = await screen.findByRole( 'alert' );
+		expect( alert ).toHaveTextContent(
+			`Saved Nightly files. 1 schedule of this source now saves drafts. Turn Publish on in the schedule if you want drafts published. ${ STILL }`
+		);
+	} );
+
+	it( 'counts one drafted schedule in the singular, and says nothing of none', () => {
+		expect(
+			draftedSchedulesText( [ { id: 'h1', name: 'Nightly' } ] )
+		).toBe(
+			'1 schedule of this source now saves drafts. Turn Publish on in the schedule if you want drafts published.'
+		);
+		expect( draftedSchedulesText( [] ) ).toBeNull();
+		expect( draftedSchedulesText( undefined ) ).toBeNull();
 	} );
 
 	it( 'names the schedules a changed source pauses', async () => {

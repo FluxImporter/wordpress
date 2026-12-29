@@ -433,6 +433,30 @@ function SourcesTable( { items, kinds, credentials, busy, onFetch, onEdit } ) {
  * @param {Object} [props.schedules] The schedules, from `useList`.
  * @return {JSX.Element} The tab.
  */
+/**
+ * What the save of a source says of its schedules set to drafts (`connectors.md` §2.18.5, D72): a
+ * change into a draft mode turns Publish off in each schedule of the source that had it on.
+ *
+ * @param {Object[]} [drafted] The schedules (`draftedSchedules` in the saved row, each `{ id, name }`).
+ * @return {?string} The sentence, or null for none.
+ */
+export function draftedSchedulesText( drafted ) {
+	const count = Array.isArray( drafted ) ? drafted.length : 0;
+	if ( count < 1 ) {
+		return null;
+	}
+	return sprintf(
+		/* translators: %d: how many schedules. */
+		_n(
+			'%d schedule of this source now saves drafts. Turn Publish on in the schedule if you want drafts published.',
+			'%d schedules of this source now save drafts. Turn Publish on in a schedule if you want drafts published.',
+			count,
+			'flux-importer'
+		),
+		count
+	);
+}
+
 export function SourcesTab( { list, schedules } ) {
 	const kinds = useKinds();
 	const credentials = useCredentials();
@@ -558,12 +582,24 @@ export function SourcesTab( { list, schedules } ) {
 							__( 'Saved %s.', 'flux-importer' ),
 							row.name
 						);
+						// connectors.md §2.18.5 (D72): a change into a draft mode set its schedules to drafts.
+						const drafted = draftedSchedulesText(
+							row.draftedSchedules
+						);
+						const warnings = row.warnings ?? [];
 						setSaid( {
-							error: false,
-							// A setup's own words, such as the Flux Relay version it reached.
-							text: message ? `${ saved } ${ message }` : saved,
+							// A schedule the save couldn't set to drafts still publishes: said as an alert.
+							error: warnings.length > 0,
+							// A setup's own words, such as the Flux Relay version it reached, and a
+							// schedule the save couldn't set to drafts.
+							text: [ saved, message, drafted, ...warnings ]
+								.filter( Boolean )
+								.join( ' ' ),
 						} );
 						list.retry();
+						if ( drafted ) {
+							schedules?.refresh?.();
+						}
 					} }
 				/>
 			) : null }

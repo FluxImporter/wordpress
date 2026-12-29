@@ -13,6 +13,7 @@ use FluxImporter\Importer\ImportBudget;
 use FluxImporter\Importer\ImportedHtml;
 use FluxImporter\Jobs\Journal;
 use FluxImporter\Security\UrlGuard;
+use FluxImporter\Sources\Provider\ProviderError;
 use FluxImporter\Sources\Url\HttpTransport;
 use WP_Error;
 use WP_Post;
@@ -45,6 +46,16 @@ use WP_Post;
  * `expiresAt` is less than `AttachmentRefresher::LEAD_SECONDS` away, or once after a download refused with one of
  * `AttachmentRefresher::STATUSES`. The fresh link is checked as any media URL; without one the download's message
  * says the link may have expired. A refresh counts as part of its download against the step's time.
+ *
+ * Downloads that need the source's credentials (template-format.md §12.3, Wave 7): with the step's
+ * `DownloadAuthoriser` (`authoriseWith()`), an attachment with `auth: "source"` (or an HTML image with an attachment id
+ * and `data-flux-attachment-auth="source"`) that is downloaded gets the header the job's source provider supplies for
+ * its URL's origin, sent only to that origin. After a `401` from that origin it asks once more (`fresh`) and downloads
+ * again; a second `401`, or no fresh header, refuses the origin for the step, so later downloads to it fail without a
+ * request. Only then does a Wave 3 refresh run; its URL is downloaded without a header on a refused origin. A header
+ * call counts against the step's time as a download does, and a token source that can't answer now defers the record.
+ * Such a download's refusal adds one sentence: `CREDENTIALS_HINT` for a `401`, `PERMISSION_HINT` for a `403`,
+ * `EXPIRED_HINT` for a `404` or `410`. No header reaches a message, the media map or a log.
  */
 final class MediaImporter
 {
@@ -60,6 +71,14 @@ final class MediaImporter
 
     /** What a refused download of an attachment object adds to its message (template-format.md §12.2). */
     public const EXPIRED_HINT = 'The attachment link may have expired: fetch the source again.';
+
+    /** What a `401` (or a refused origin) adds for a download that needs the source's credentials (§12.3). */
+    public const CREDENTIALS_HINT = 'This file needs the source\'s credentials: check the source\'s sign-in, and that'
+        . ' Flux Importer Pro is active.';
+
+    /** What a `403` adds for a download that needs the source's credentials (§12.3). */
+    public const PERMISSION_HINT = 'The source doesn\'t allow this file: check that the source\'s account can read it,'
+        . ' and that Flux Importer Pro is active.';
 
     /** The statuses that add `EXPIRED_HINT`. */
     private const EXPIRED_STATUSES = [403, 404, 410];
@@ -124,6 +143,9 @@ final class MediaImporter
     /** The job's refresher for expiring links, or null for none. */
     private ?AttachmentRefresher $refresher = null;
 
+    /** The step's authoriser for downloads that need the source's credentials, or null for none. */
+    private ?DownloadAuthoriser $authoriser = null;
+
     /**
      * @param (Closure(): float)|null $clock  Unix seconds; `microtime(true)` by default.
      * @param (Closure(): float)|null $steady A steady clock in seconds, for the steady deadline; `hrtime()` by default.
@@ -171,6 +193,7 @@ final class MediaImporter
         $session->dryRun = $dryRun;
         $session->carried = null;
         $session->refresher = null;
+        $session->authoriser = null;
 
         return $session;
     }
@@ -192,6 +215,15 @@ final class MediaImporter
     public function refreshWith(?AttachmentRefresher $refresher): void
     {
         $this->refresher = $refresher;
+    }
+
+    /**
+     * Asks `$authoriser` for the headers of the session's downloads that need the source's credentials (Wave 7); null
+     * asks no one. It belongs to this session (step) only.
+     */
+    public function authoriseWith(?DownloadAuthoriser $authoriser): void
+    {
+        $this->authoriser = $authoriser;
     }
 
     /**
@@ -243,7 +275,8 @@ final class MediaImporter
      * and its `$filename`, which names a new file. Its download refused with 403, 404 or 410 says the link may have
      * expired. Its `$refreshRef` and `$expiresAt` (Wave 3) let the session's refresher replace a link that expires
      * or is refused; a download still refused after a refresh, or with no fresh link, says so for any of
-     * `AttachmentRefresher::STATUSES`.
+     * `AttachmentRefresher::STATUSES`. `$sourceAuth` (an attachment's `auth: "source"`, Wave 7) sends the header the
+     * session's authoriser gives, and picks the refusal's sentence by its final status.
      *
      * @throws MediaDeferred     When the step has no time left for this download.
      * @throws MediaConfigError When the site can't store uploads at all.
@@ -257,7 +290,8 @@ final class MediaImporter
         ?string $key = null,
         ?string $filename = null,
         ?string $refreshRef = null,
-        ?string $expiresAt = null
+        ?string $expiresAt = null,
+        bool $sourceAuth = false
     ): MediaResult {
         try {
             $url = MediaUrl::normalize($url);
@@ -289,11 +323,29 @@ final class MediaImporter
             $url = $this->refreshed($ref) ?? $url;
         }
         $this->downloads++;
+        // Wave 7: only an attachment's download (or an HTML image's with an attachment id) asks for a header.
+        $auth = $sourceAuth && null !== $key && true === $this->authoriser?->active() ? $this->authoriser : null;
+        // A refused origin fails a download without a request; a refreshed link is still downloaded once.
+        $refusedFails = true;
+        // The header the re-ask after a `401` gave, for the next request.
+        $reasked = null;
         while (true) {
-            $now = ($this->clock)();
-            $left = $this->left();
             $fetched = null;
+            $header = null;
+            $fresh = null !== $reasked;
             try {
+                if (null !== $auth) {
+                    if (null !== $reasked) {
+                        $header = $reasked;
+                        $reasked = null;
+                    } elseif (! $auth->isRefused($url)) {
+                        $header = $this->header($auth, $url, false, $first);
+                    } elseif ($refusedFails) {
+                        throw self::refusedOrigin($url);
+                    }
+                }
+                $now = ($this->clock)();
+                $left = $this->left();
                 $fetched = $this->fetcher->fetch(
                     $url,
                     $kind,
@@ -302,6 +354,7 @@ final class MediaImporter
                     $now + ($first ? max($left, self::MIN_LEFT_SECONDS) : $left),
                     null === $hit ? null : self::validator($hit['row']['etag'] ?? null),
                     null === $hit ? null : self::validator($hit['row']['lastModified'] ?? null),
+                    $header,
                 );
                 if (304 === $fetched['status']) {
                     if (null === $hit) {
@@ -364,24 +417,34 @@ final class MediaImporter
                 if ($e->deadline && ! $first) {
                     throw $this->deferred();
                 }
+                $headerRefused = null !== $header && 401 === $e->httpStatus && self::sameOrigin($e->origin, $url);
+                if (null !== $auth && $headerRefused) {
+                    // The header's own origin refused it (§12.3 step 6): once per origin, a fresh header and one more
+                    // request; a fresh header refused too, or none, refuses the origin for the step.
+                    if ($fresh) {
+                        $auth->refuse($url);
+                    } else {
+                        $reasked = $this->header($auth, $url, true, $first);
+                        if (null !== $reasked) {
+                            continue;
+                        }
+                    }
+                }
                 if (null !== $ref && ! $asked && in_array($e->httpStatus, AttachmentRefresher::STATUSES, true)) {
                     // Refused: one fresh link, downloaded in this call, unless the step has no time left for it.
                     if (! $first && $this->left() < self::MIN_LEFT_SECONDS) {
                         throw $this->deferred();
                     }
                     $asked = true;
-                    $fresh = $this->refreshed($ref);
-                    if (null !== $fresh) {
-                        $url = $fresh;
+                    $link = $this->refreshed($ref);
+                    if (null !== $link) {
+                        $url = $link;
+                        $refusedFails = false;
                         continue;
                     }
                 }
                 $issue = $e->issue();
-                $expired = in_array($e->httpStatus, self::EXPIRED_STATUSES, true)
-                    || ($asked && in_array($e->httpStatus, AttachmentRefresher::STATUSES, true));
-                if (null !== $key && $expired) {
-                    $issue['message'] .= '. ' . self::EXPIRED_HINT;
-                }
+                $issue['message'] .= self::hint($e->httpStatus, null !== $key, $sourceAuth, $asked);
                 $this->failed[$known] = $issue;
                 return MediaResult::failed($issue['code'], $issue['message']);
             } finally {
@@ -390,6 +453,74 @@ final class MediaImporter
                 }
             }
         }
+    }
+
+    /**
+     * The header for a download that needs the source's credentials (§12.3 steps 3 and 7). A call to the provider,
+     * other than for the step's first download, needs `MIN_LEFT_SECONDS` left; a token source that can't answer now
+     * defers the record too, keeping nothing of its error.
+     *
+     * @throws MediaDeferred When the call can't be made or answered in this step.
+     */
+    private function header(DownloadAuthoriser $auth, string $url, bool $fresh, bool $first): ?string
+    {
+        if (! $first && $this->left() < self::MIN_LEFT_SECONDS && $auth->wouldCall($url, $fresh)) {
+            throw $this->deferred();
+        }
+        try {
+            return $auth->headerFor($url, $fresh);
+        } catch (ProviderError) {
+            // `waiting()` or `tooLate()`, the only errors the authoriser lets through.
+            throw $this->deferred();
+        }
+    }
+
+    /**
+     * A refused origin's download: a `401` received without a request (§12.3 step 6).
+     */
+    private static function refusedOrigin(string $url): MediaError
+    {
+        return new MediaError(
+            'media_http_error',
+            'The server refused the source\'s credentials for this host earlier in this step',
+            401,
+            DownloadAuthoriser::origin($url),
+        );
+    }
+
+    /**
+     * Whether `$origin` (a failed request's) is `$url`'s.
+     */
+    private static function sameOrigin(?string $origin, string $url): bool
+    {
+        try {
+            return null !== $origin && DownloadAuthoriser::origin($url) === $origin;
+        } catch (ProviderError) {
+            return false;
+        }
+    }
+
+    /**
+     * The sentence a refused download of an attachment adds, if any (§12.2, §12.3 step 8): for one that needs the
+     * source's credentials, `CREDENTIALS_HINT` for a `401`, `PERMISSION_HINT` for a `403`; otherwise `EXPIRED_HINT`
+     * for a `403` (unless it needs the credentials), `404` or `410`, or after a refresh for any of
+     * `AttachmentRefresher::STATUSES`. One sentence at most.
+     */
+    private static function hint(?int $status, bool $attachment, bool $sourceAuth, bool $refreshed): string
+    {
+        if (! $attachment) {
+            return '';
+        }
+        if ($sourceAuth && 401 === $status) {
+            return '. ' . self::CREDENTIALS_HINT;
+        }
+        if ($sourceAuth && 403 === $status) {
+            return '. ' . self::PERMISSION_HINT;
+        }
+        $expired = in_array($status, self::EXPIRED_STATUSES, true)
+            || ($refreshed && in_array($status, AttachmentRefresher::STATUSES, true));
+
+        return $expired ? '. ' . self::EXPIRED_HINT : '';
     }
 
     /**

@@ -15,6 +15,9 @@ namespace FluxImporter\Media;
  * `data-flux-attachment-expires`. `images()` keys such an image by the attachment's media key (`Attachment::key()`),
  * whatever its signed URL, and `rewrite()` matches it the same way and removes the three attributes from every image,
  * so the stored post content keeps none.
+ *
+ * Wave 7 (template-format.md §12.3): `data-flux-attachment-auth="source"` on such an image says its URL needs the
+ * source's credentials, as an attachment's `auth` does; without the id it counts for nothing. It is removed too.
  */
 final class HtmlImages
 {
@@ -24,14 +27,18 @@ final class HtmlImages
 
     public const EXPIRES_ATTRIBUTE = 'data-flux-attachment-expires';
 
-    private const ATTRIBUTES = [self::ID_ATTRIBUTE, self::REF_ATTRIBUTE, self::EXPIRES_ATTRIBUTE];
+    public const AUTH_ATTRIBUTE = 'data-flux-attachment-auth';
+
+    private const ATTRIBUTES = [self::ID_ATTRIBUTE, self::REF_ATTRIBUTE, self::EXPIRES_ATTRIBUTE, self::AUTH_ATTRIBUTE];
 
     /**
      * Each distinct image in document order, by its identity: the attachment's media key for an image with a valid
-     * `data-flux-attachment-id`, else its URL. The first image of an identity gives its URL, alt and refresh data. A
-     * `refresh` outside 1 to 500 characters, or an `expiresAt` that isn't an ISO 8601 time with a zone, is ignored.
+     * `data-flux-attachment-id`, else its URL. The first image of an identity gives its URL, alt, refresh data and
+     * `auth`. A `refresh` outside 1 to 500 characters, an `expiresAt` that isn't an ISO 8601 time with a zone, or an
+     * `auth` other than `source`, is ignored.
      *
-     * @return array<string, array{url: string, alt: ?string, key: ?string, refresh: ?string, expiresAt: ?string}>
+     * @return array<string, array{url: string, alt: ?string, key: ?string, refresh: ?string, expiresAt: ?string,
+     *     auth: ?string}>
      */
     public static function images(string $html): array
     {
@@ -50,12 +57,14 @@ final class HtmlImages
             $alt = $tags->text('alt');
             $refresh = null === $key ? null : $tags->get_attribute(self::REF_ATTRIBUTE);
             $expires = null === $key ? null : $tags->get_attribute(self::EXPIRES_ATTRIBUTE);
+            $auth = null === $key ? null : $tags->get_attribute(self::AUTH_ATTRIBUTE);
             $images[$identity] = [
                 'url' => $src,
                 'alt' => '' === $alt ? null : $alt,
                 'key' => $key,
                 'refresh' => Attachment::isRef($refresh) ? $refresh : null,
                 'expiresAt' => is_string($expires) && null !== Attachment::expiry($expires) ? $expires : null,
+                'auth' => Attachment::AUTH_SOURCE === $auth ? Attachment::AUTH_SOURCE : null,
             ];
         }
 

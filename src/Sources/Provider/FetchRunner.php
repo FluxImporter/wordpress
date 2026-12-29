@@ -11,6 +11,7 @@ namespace FluxImporter\Sources\Provider;
 use Closure;
 use FluxImporter\Importer\StepBudget;
 use FluxImporter\Media\AttachmentRefresher;
+use FluxImporter\Media\DownloadAuthoriser;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
 use FluxImporter\Security\OAuthProtocols;
@@ -474,23 +475,63 @@ final class FetchRunner
     }
 
     /**
+     * The download authoriser of a job step that reads the source (template-format.md §12.3, connectors.md §3.6,
+     * Wave 7): its provider, config and secrets, read now, when the provider supplies download headers
+     * (`SuppliesDownloadHeaders`), and its token sources built as `inputs()` builds a fetch's, for each header call:
+     * `OAuthTokenSource`'s deadline is a constructor argument, and each call has its own (`DownloadAuthoriser`), with a
+     * header call's allowance (a 15 s token request and a 5 s write margin). A source that is gone, a kind no longer
+     * registered, or a credential that can't be read, or that needs Flux Importer Pro while it isn't active, asks
+     * nothing, so the download goes without a header.
+     *
+     * @param Closure(): float $clock         The job runner's wall clock, Unix seconds: the one both deadlines are on.
+     * @param float            $mediaDeadline The step's media deadline, Unix seconds.
+     * @param float            $stopAt        The step's stop point (its lease's end less the lease margin).
+     */
+    public function authoriser(
+        string $sourceId,
+        Closure $clock,
+        float $mediaDeadline,
+        float $stopAt
+    ): DownloadAuthoriser {
+        $row = $this->sources->find($sourceId);
+        $provider = null === $row ? null : $this->providers->get((string) $row['kind']);
+        if (null === $row || ! $provider instanceof SuppliesDownloadHeaders) {
+            return DownloadAuthoriser::none();
+        }
+        try {
+            [$config, $secrets] = $this->inputs($row, $provider);
+        } catch (ProviderError) {
+            return DownloadAuthoriser::none();
+        }
+        $tokens = fn (float $deadline): array => $this->inputs($row, $provider, $deadline, true)[2];
+
+        return DownloadAuthoriser::forJob($provider, $config, $secrets, $tokens, $clock, $mediaDeadline, $stopAt);
+    }
+
+    /**
      * The provider's config, secrets and token sources: for a URL source, its URL and its header or OAuth credential;
      * for another kind, its config and each credential `config.credentials` names (`plugin/sources.ts:527-546`,
      * `:718-722`), an OAuth credential as a token source.
      *
      * @param  array<string, mixed> $row
      * @param  float|null           $deadline The fetch's deadline, for the token sources; null outside a fetch.
+     * @param  bool                 $header   The token sources are a download header call's (`authoriser()`).
      * @return array{array<string, mixed>, array<string, string>, array<string, TokenSource>}
      * @throws ProviderError CREDENTIAL_MISSING, CREDENTIALS_UNAVAILABLE.
      */
-    private function inputs(array $row, SourceProviderInterface $provider, ?float $deadline = null): array
-    {
+    private function inputs(
+        array $row,
+        SourceProviderInterface $provider,
+        ?float $deadline = null,
+        bool $header = false
+    ): array {
         if (UrlProvider::KIND === $provider->kind()) {
             // The source's id names it in a message that tells how to fetch it with WP-CLI.
             $config = ['url' => (string) $row['url'], 'sourceId' => (string) $row['id']];
             $secrets = [];
             if (is_string($row['credential']) && $this->isOAuth($row['credential'])) {
-                return [$config, $secrets, ['credential' => $this->tokenSource($row['credential'], $deadline)]];
+                $token = $this->tokenSource($row['credential'], $deadline, $header);
+                return [$config, $secrets, ['credential' => $token]];
             }
             if (is_string($row['credential'])) {
                 $credential = $this->credential($row['credential']);
@@ -510,7 +551,7 @@ final class FetchRunner
         $tokens = [];
         foreach (is_array($config['credentials'] ?? null) ? $config['credentials'] : [] as $secret => $name) {
             if ($this->isOAuth((string) $name)) {
-                $tokens[(string) $secret] = $this->tokenSource((string) $name, $deadline);
+                $tokens[(string) $secret] = $this->tokenSource((string) $name, $deadline, $header);
                 continue;
             }
             $secrets[(string) $secret] = $this->credential((string) $name)['value'];
@@ -527,16 +568,28 @@ final class FetchRunner
     }
 
     /**
+     * A token source for the credential: a fetch's, or with `$header` a download header call's, whose refresh needs
+     * `DownloadAuthoriser::TOKEN_ALLOWANCE_SECONDS` before its deadline instead of a fetch's 40 s.
+     *
      * @throws ProviderError PRO_REQUIRED without a protocol, before any request.
      */
-    private function tokenSource(string $name, ?float $deadline): TokenSource
+    private function tokenSource(string $name, ?float $deadline, bool $header = false): TokenSource
     {
         $protocol = OAuthProtocols::get();
         if (null === $protocol || null === $this->oauth) {
             throw ProviderError::proRequired();
         }
 
-        return new OAuthTokenSource($name, $this->credentials, $this->oauth, $protocol, $this->now, $deadline);
+        return new OAuthTokenSource(
+            $name,
+            $this->credentials,
+            $this->oauth,
+            $protocol,
+            $this->now,
+            $deadline,
+            $header ? DownloadAuthoriser::TOKEN_REQUEST_SECONDS : null,
+            $header ? DownloadAuthoriser::TOKEN_WRITE_MARGIN_SECONDS : null,
+        );
     }
 
     /**

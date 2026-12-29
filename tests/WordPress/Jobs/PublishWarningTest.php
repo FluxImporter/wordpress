@@ -27,8 +27,9 @@ use WP_REST_Request;
 use WP_REST_Response;
 
 /**
- * The publish warning on every job (connectors.md §2.18.5, D43, D50): a job or dry run of a saved `wordpress`,
- * `shopify` or `woocommerce` source that publishes carries its resource's warning, whether the wizard, a re-run, a schedule or an agent makes it, unless
+ * The publish warning on every job (connectors.md §2.18.5, D43, D50, D72): a job or dry run of a saved `wordpress`,
+ * `shopify` or `woocommerce` source, or of a source set to read drafts, that publishes carries its resource's or
+ * mode's warning, whether the wizard, a re-run, a schedule or an agent makes it, unless
  * the template carries the wizard's filter and `rules.missing: unpublish` and the job runs that rule, or the warning
  * was dismissed for the template.
  */
@@ -48,6 +49,9 @@ final class PublishWarningTest extends TestCase
             self::provider('wordpress', []),
             // A store whose fetch gives a warning (connectors.md D49).
             self::provider('shopify', [self::VERSION_WARNING]),
+            // Kinds with a draft mode (connectors.md D72).
+            self::provider('sanity', []),
+            self::provider('notion', []),
         ]));
         // The site's services were built before this test's provider was added: build them again with it.
         self::rebuild();
@@ -220,6 +224,53 @@ final class PublishWarningTest extends TestCase
         )));
     }
 
+    public function test_a_source_set_to_read_drafts_warns_in_its_mode_s_words_and_no_filter_silences_it(): void
+    {
+        wp_set_current_user(1);
+        $sanity = PublishWarnings::GUARDS['sanity'][PublishWarnings::DRAFT_MODE]['text'];
+        $drafts = $this->source('sanity', ['perspective' => 'drafts']);
+        $plain = $this->template(false, ['type' => 'text', 'from' => 'status']);
+
+        $job = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $plain, 'sourceId' => $drafts]);
+        self::assertSame(201, $job->get_status(), (string) wp_json_encode($job->get_data()));
+        self::assertContains($sanity, $job->get_data()['warnings']);
+
+        // No filter is a guard for a draft mode: a template carrying another guard's inserted filter and the unpublish
+        // rule still warns.
+        $guarded = $this->template(true, ['type' => 'text', 'from' => 'status']);
+        self::assertSame(['filterInserted' => true, 'dismissed' => false], $this->record($guarded));
+        $still = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $guarded, 'sourceId' => $drafts]);
+        self::assertSame(201, $still->get_status(), (string) wp_json_encode($still->get_data()));
+        self::assertContains($sanity, $still->get_data()['warnings']);
+
+        // Writing drafts, or a dismissal, silences it.
+        $off = $this->template(false, []);
+        $on = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $off, 'sourceId' => $drafts, 'publish' => true]);
+        self::assertContains($sanity, $on->get_data()['warnings']);
+        $draft = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $off, 'sourceId' => $drafts, 'publish' => false]);
+        self::assertSame(201, $draft->get_status(), (string) wp_json_encode($draft->get_data()));
+        self::assertNotContains($sanity, $draft->get_data()['warnings']);
+        $row = (new TemplateRepository($GLOBALS['wpdb']))->find($plain);
+        PublishWarnings::save($plain, $row['template'] ?? null, ['dismissed' => true]);
+        $dismissed = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $plain, 'sourceId' => $drafts]);
+        self::assertNotContains($sanity, $dismissed->get_data()['warnings']);
+
+        // The published perspective has no warning; Notion's archived pages have their own.
+        $published = $this->source('sanity', ['perspective' => 'published']);
+        $none = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $guarded, 'sourceId' => $published]);
+        self::assertSame(201, $none->get_status(), (string) wp_json_encode($none->get_data()));
+        self::assertSame([], array_values(array_filter(
+            $none->get_data()['warnings'],
+            static fn (string $w): bool => str_starts_with($w, 'This job publishes'),
+        )));
+        $archived = $this->source('notion', ['archived' => true]);
+        $notion = $this->call('POST', '/jobs', ['dryRun' => true, 'templateId' => $guarded, 'sourceId' => $archived]);
+        self::assertContains(
+            PublishWarnings::GUARDS['notion'][PublishWarnings::DRAFT_MODE]['text'],
+            $notion->get_data()['warnings'],
+        );
+    }
+
     /**
      * A provider of `$kind` that stages the feed, giving `$warnings` with it.
      *
@@ -334,8 +385,9 @@ final class PublishWarningTest extends TestCase
     }
 
     /**
-     * The preset's kind of template (connectors.md §2.18.5): `post_status` from the source's status; guarded, it has
-     * the wizard's filter, recorded as inserted, and `rules.missing: unpublish`.
+     * The preset's kind of template (connectors.md §2.18.5): `post_status` from the source's status (`$status` `[]`:
+     * none, so the job option decides); guarded, it has the wizard's filter, recorded as inserted, and
+     * `rules.missing: unpublish`.
      *
      * @param array<string, mixed>|null $status
      */
@@ -347,13 +399,12 @@ final class PublishWarningTest extends TestCase
             'source'  => ['format' => 'jsonl'] + ($guarded ? ['filter' => $filter] : []),
             'target'  => ['entity' => 'post', 'postType' => 'post'],
             'key'     => ['from' => 'id'],
-            'fields'  => [
-                'post_title'  => ['type' => 'text', 'from' => 'title'],
+            'fields'  => ['post_title' => ['type' => 'text', 'from' => 'title']] + ([] === $status ? [] : [
                 'post_status' => $status ?? [
                     'type' => 'text',
                     'expr' => "protected = true or status = 'future' ? 'draft' : status",
                 ],
-            ],
+            ]),
         ] + ($guarded ? ['rules' => ['owner' => $this->run, 'missing' => ['action' => 'unpublish']]] : []);
         $created = $this->call('POST', '/templates', [
             'name'     => $this->run . '-' . wp_rand(),

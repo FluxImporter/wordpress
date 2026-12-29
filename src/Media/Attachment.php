@@ -16,6 +16,10 @@ use FluxImporter\Template\ValueConverters;
  * or an offset (any other value is ignored, as if absent), and `refresh`, an opaque reference of 1 to 500 characters
  * that the source's provider turns into a fresh URL (`AttachmentRefresher`); a `refresh` that isn't one makes the
  * value no attachment, as a bad `id` does.
+ *
+ * Wave 7 adds `auth` (template-format.md §12.3): the string `"source"` says the file's URL needs the source's
+ * credentials, which the job's source provider supplies as an `Authorization` header (`DownloadAuthoriser`). Any other
+ * value, or another type, is ignored as if absent. It doesn't change the media key.
  */
 final class Attachment
 {
@@ -25,6 +29,9 @@ final class Attachment
     public const KEY_PREFIX = 'a';
 
     public const MAX_REFRESH_LENGTH = 500;
+
+    /** The one `auth` value that counts: the URL needs the source's credentials. */
+    public const AUTH_SOURCE = 'source';
 
     /** An ISO 8601 date and time with `Z` or an offset (`2026-12-01T13:00:00.000Z`). */
     private const ISO_TIME = '/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/D';
@@ -36,7 +43,8 @@ final class Attachment
         public readonly ?string $type,
         public readonly int|float|null $size,
         public readonly ?string $expiresAt = null,
-        public readonly ?string $refresh = null
+        public readonly ?string $refresh = null,
+        public readonly ?string $auth = null
     ) {
     }
 
@@ -77,6 +85,7 @@ final class Attachment
             is_int($size) || is_float($size) ? $size : null,
             is_string($expiresAt) && null !== self::expiry($expiresAt) ? $expiresAt : null,
             $refresh,
+            self::AUTH_SOURCE === ($raw['auth'] ?? null) ? self::AUTH_SOURCE : null,
         );
     }
 

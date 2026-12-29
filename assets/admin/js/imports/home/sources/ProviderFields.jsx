@@ -7,6 +7,12 @@ import {
 } from '@wordpress/components';
 import { useEffect, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
+import {
+	DRAFT_MODE,
+	DRAFT_MODE_HELP,
+	DRAFT_MODES,
+	guardKeyOf,
+} from '../../publishWarning.js';
 import { formatNumber } from '../../ui/format.js';
 import { pick, uploadProviderFile } from './api.js';
 import { credentialsOf } from './display.js';
@@ -1049,6 +1055,43 @@ const labelOf = ( f ) =>
 		: f.label;
 
 /**
+ * The form with the draft-mode help line (`connectors.md` D72) after the help of the field that
+ * sets the kind's draft mode (`DRAFT_MODES`), such as Sanity's perspective, while the values are
+ * in that mode (EmDash's source dialog says it only then too).
+ *
+ * @param {Object} form     The provider's form.
+ * @param {string} kind     The provider's kind.
+ * @param {Object} [fields] The values' fields (`values.fields`).
+ * @return {Object} The form.
+ */
+export function withDraftModeHelp( form, kind, fields ) {
+	const mode = Object.hasOwn( DRAFT_MODES, kind )
+		? DRAFT_MODES[ kind ]
+		: null;
+	if (
+		null === mode ||
+		! Array.isArray( form?.fields ) ||
+		DRAFT_MODE !== guardKeyOf( kind, fields )
+	) {
+		return form;
+	}
+	return {
+		...form,
+		fields: form.fields.map( ( f ) =>
+			f.name === mode.key
+				? {
+						...f,
+						help:
+							'string' === typeof f.help && '' !== f.help
+								? `${ f.help } ${ DRAFT_MODE_HELP }`
+								: DRAFT_MODE_HELP,
+				  }
+				: f
+		),
+	};
+}
+
+/**
  * The form's notice and fields.
  *
  * @param {Object}   props
@@ -1062,7 +1105,7 @@ const labelOf = ( f ) =>
  * @return {JSX.Element} The fields.
  */
 export function ProviderFields( {
-	form,
+	form: given,
 	kind = '',
 	values,
 	stored,
@@ -1070,6 +1113,7 @@ export function ProviderFields( {
 	credentials = [],
 	onChange,
 } ) {
+	const form = withDraftModeHelp( given, kind, values.fields );
 	const storedNames = credentialMap( stored );
 	const [ replacing, setReplacing ] = useState( [] );
 	const setField = ( name, value ) =>
