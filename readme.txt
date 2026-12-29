@@ -4,7 +4,7 @@ Tags: import, csv, json, xml, scheduled import
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -129,9 +129,31 @@ The admin screens' JavaScript ships minified in `build/`. Its unminified sources
 
 = 1.1.0 =
 
-* Added: a source can sign the downloads of its own files, such as Flux Importer Pro's Akeneo media files and Drupal private files. Its header goes only to the file's own host, is dropped at a redirect to any other host, and is never stored, logged or shown; a refused file says whether the source's sign-in or its permissions stopped it. As with a URL source's saved header, WordPress's own HTTP hooks and debugging plugins such as Query Monitor can see it.
-* Added: an import from a source set to read drafts (Flux Importer Pro's Sanity with drafts, Strapi drafts, Ghost all posts, Contentful preview, or Notion with archived pages) warns when it publishes, as one from a WordPress, Shopify or WooCommerce source does. No filter silences it: import as drafts, or dismiss it for the template. Changing a source to read drafts sets its schedules to save drafts.
 * Changed: a re-import now writes the feed's value over a change someone made to an imported post, user or term in WordPress, even when the source didn't change, as Flux Importer for EmDash does. To keep editors' changes, tick "Never overwrite fields edited in the admin" (the template's `protectEdited`): the edited value then stays, and the record warns that it was left as it is. A field WordPress can't read back, such as one a destination plugin writes, is written when the feed's value changes, and never warned about.
+* Child records: a template's children maps import each item of a list inside a record (a course's sessions, a product's variants) as a post of its own, linked to the record's post through post_parent, a meta field or an ACF field. The wizard's Map step has a Child records section, Preview lists the children under their record, and runs, rollbacks and the run log count them. The run log CSV ends with two new columns, map and parent_key.
+* Dates can be read as RSS feeds write them: choose the date format "rfc2822". GMT, UT, US zone names such as EST, one-digit days, a missing or wrong weekday and two-digit years are all read. A date without a zone is read in the mapping's timezone.
+* Image and file mappings take attachment objects (an object with a url and an id, or a list of them, whose first one is imported), as API sources such as Airtable write them. An attachment is stored once and reused by its id, even when its link changes, and it keeps its file name. When its link has expired, the error says so.
+* A blank top-level slug (missing, null or only spaces) writes no slug: WordPress makes one, a draft keeps its slug empty until it is published, and an update keeps the post's slug. Before, the record failed with empty_slug.
+* JSON keys that hold a dot are now offered as paths that always read their value: once a key in a path holds a dot, every key that isn't a plain name is written in backticks (`product-info`.`No. of units`). Before, a path such as product-info.`No. of units` was offered and read nothing in an import.
+* OAuth credentials: the Credentials section can keep OAuth 2.0 credentials (client credentials, or a sign-in in your browser) for Google, Shopify or any provider, with their tokens encrypted, and a URL source can send a credential's token. Signing in and using a token need Flux Importer Pro.
+* When a job for a WordPress, Shopify or WooCommerce source (from Flux Importer Pro) publishes, the wizard and the schedule dialog warn that it may publish what the source doesn't show publicly, and offer a filter and an unpublish rule instead. The warning can be dismissed for each template.
+* An import from a source set to read drafts (Flux Importer Pro's Sanity with drafts, Strapi drafts, Ghost all posts, Contentful preview, or Notion with archived pages) warns when it publishes, as one from a WordPress, Shopify or WooCommerce source does. No filter silences it: import as drafts, or dismiss it for the template. Changing a source to read drafts sets its schedules to save drafts.
+* A source's warnings about a fetch that still succeeded (such as a newer API version, or a list cut short) show on the fetch and on the jobs that import it.
+* A saved source's list fields (such as the statuses and meta keys in Flux Importer Pro's dialogs) show their saved values when the source is edited, instead of a blank field that replaced the list when typed into.
+* A fetch in several steps whose step was stopped right after it saved its file now starts its download again, instead of saving a cut-short file as finished, which a rule for missing entries could have acted on.
+* Turning push on or off on a source, or changing its push-only secret, no longer pauses the source's schedules. Every other change to a source still pauses them.
+* SQL sources from Flux Importer Pro (SQL Server, MySQL, MariaDB and PostgreSQL) are read as JSON Lines without asking.
+* Batch time budgets use a steady clock (hrtime), so a server clock that jumps forward or back no longer cuts a batch short or lets it overrun. Every step still stops before its lease ends.
+* A schedule switched to a template that imports users no longer runs from a webhook trigger made before the switch. The run is refused when it would start, and Run now still works.
+* A user meta key is refused when the database check that decides whether it holds roles fails, instead of being accepted.
+* Messages use the singular for one: "1 record had no readable key", "try again in 1 second" and "1 byte".
+* JSONata expressions: a selector list such as a.b[[0..1]] on a single value gives that value, as Flux Importer for EmDash does (jsonata-php 0.2.3).
+* For add-ons: presets, ready mappings for well-known feeds, through the filter flux_importer/presets. The New import wizard lists them under Start from a preset, only for the kinds of source each preset names. A preset reads the feed as it needs and maps it onto the chosen post type. Map lists any parts of the feed the post type has no field for, so they can be mapped by hand. The result is an ordinary template, and it never removes entries that leave the feed. Without an add-on, nothing changes.
+* For add-ons: source providers can offer choice fields (a list their own REST route answers, or fixed options), take an uploaded file, name their output format and the keys that identify and link records, send requests to an address the admin typed with the same safety checks as URL sources (public addresses only, no redirects), read their previous fetch's file, learn which source a fetch reads, give warnings, and declare a longer total time of up to 270 seconds.
+* For add-ons: an attachment whose link expires (Notion's last an hour) can carry when it expires and a reference its source turns into a new link. Before downloading it, or once after a download is refused, the import asks the source for a new link and downloads that, at most 1,000 times per import. Images inside HTML content can carry the same data as data-flux-attachment-* attributes. Without an add-on, nothing changes.
+* For add-ons: a source can sign the downloads of its own files. Its header goes only to the file's own host, is dropped at a redirect to any other host, and is never stored, logged or shown; a refused file says whether the source's sign-in or its permissions stopped it. As with a URL source's saved header, WordPress's own HTTP hooks and debugging plugins such as Query Monitor can see it.
+* For add-ons: Scheduler::markDueSoon() marks a source's schedules due, the actions flux_importer_run_finished, flux_importer_source_saved and flux_importer_source_deleted follow runs and source changes, and the filter flux_importer/push_keys names the keys push owns. docs/hooks.md describes them.
+* Updating adds child-record columns and an index to the plugin's tables (database version 21).
 
 = 1.0.0 =
 
