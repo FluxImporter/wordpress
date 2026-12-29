@@ -784,9 +784,14 @@ final class PresetsTest extends TestCase
         foreach ($template['fields'] as $role => $mapping) {
             $value = $bare->fields[$role] ?? null;
             if (is_array($value) && is_string($value['url'] ?? null)) {
-                // The URL and key, and an attachment's filename.
+                // The URL and key, and an attachment's filename and `auth` (template-format.md §12.3).
                 $value = array_filter(
-                    ['url' => $value['url'], 'key' => $value['key'], 'filename' => $value['filename']],
+                    [
+                        'url' => $value['url'],
+                        'key' => $value['key'],
+                        'filename' => $value['filename'],
+                        'auth' => $value['auth'] ?? null,
+                    ],
                     static fn (mixed $v): bool => null !== $v,
                 );
             }
