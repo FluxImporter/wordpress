@@ -20,7 +20,7 @@ import {
 	publishWarningShown,
 	reducer,
 } from '../../state.js';
-import { PUBLISH_GUARDS } from '../../../publishWarning.js';
+import { DRAFT_MODE, PUBLISH_GUARDS } from '../../../publishWarning.js';
 
 const WORDPRESS_FILTER = PUBLISH_GUARDS.wordpress[ '*' ].filter;
 
@@ -453,5 +453,82 @@ describe( 'The publish warning for a store source (connectors.md D50)', () => {
 		expect( kept.state.template.source.filter ).toBe(
 			"(vendor = 'Acme') and isPublished = true"
 		);
+	} );
+} );
+
+describe( 'The publish warning for a source in a draft mode (connectors.md D72)', () => {
+	const SANITY =
+		'This job publishes Sanity documents read with drafts. Drafts and unpublished changes at the source can be published here. Keep publish off, or read published documents only.';
+	const sanity = ( sourceResource ) => ( {
+		source: {
+			kind: 'saved',
+			id: 's3',
+			label: 'Studio',
+			sourceKind: 'sanity',
+			sourceResource,
+		},
+		template: {
+			...PRESET_TEMPLATE,
+			fields: { post_title: PRESET_TEMPLATE.fields.post_title },
+		},
+		save: { kind: 'new', name: 'Studio' },
+	} );
+
+	it( 'warns in the mode’s words, with no filter to add, and can be dismissed', () => {
+		const out = show( sanity( DRAFT_MODE ) );
+		expect( screen.getByText( SANITY ) ).toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', {
+				name: 'Add the filter and unpublish rule',
+			} )
+		).toBeNull();
+
+		fireEvent.click(
+			screen.getByRole( 'button', { name: 'Dismiss for this template' } )
+		);
+		expect( screen.queryByText( SANITY ) ).toBeNull();
+		expect( publishWarningOf( out.state ) ).toEqual( {
+			insertedFilter: null,
+			dismissed: true,
+		} );
+	} );
+
+	it( 'goes once the job writes drafts', () => {
+		const out = show( sanity( DRAFT_MODE ) );
+		out.dispatch( { type: 'publishChanged', publish: false } );
+		expect( screen.queryByText( SANITY ) ).toBeNull();
+	} );
+
+	it( 'says nothing for the published perspective', () => {
+		show( sanity( 'products' ) );
+		expect( screen.queryByText( /This job publishes/ ) ).toBeNull();
+	} );
+
+	it( 'keeps warning a template with no filter, or another guard’s inserted filter, and the unpublish rule', () => {
+		// No filter: nothing can match a guard that has none.
+		const inline = show( {
+			...sanity( DRAFT_MODE ),
+			template: {
+				...sanity( DRAFT_MODE ).template,
+				rules: { mode: 'upsert', missing: { action: 'unpublish' } },
+			},
+			publishGuard: { inserted: null, dismissed: false },
+		} );
+		expect( publishWarningShown( inline.state ) ).toBe( true );
+		expect( publishWarningOf( inline.state ).insertedFilter ).toBeNull();
+
+		const recorded = show( {
+			...sanity( DRAFT_MODE ),
+			template: {
+				...sanity( DRAFT_MODE ).template,
+				source: { format: 'jsonl', filter: WORDPRESS_FILTER },
+				rules: { mode: 'upsert', missing: { action: 'unpublish' } },
+			},
+			publishGuard: { inserted: WORDPRESS_FILTER, dismissed: false },
+		} );
+		expect( publishWarningShown( recorded.state ) ).toBe( true );
+		expect( publishWarningOf( recorded.state ).insertedFilter ).toBeNull();
+		expect( screen.getAllByText( SANITY ) ).toHaveLength( 2 );
+		expect( screen.queryByText( /Your filter was kept/ ) ).toBeNull();
 	} );
 } );

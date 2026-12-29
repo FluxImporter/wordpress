@@ -7,9 +7,9 @@ namespace FluxImporter\Template;
 use FluxImporter\Expressions\JsonValue;
 
 /**
- * The publish warning (connectors.md §2.18.5, D43, D50): what the wizard keeps beside a saved template, and the
- * warning every job for a saved `wordpress`, `shopify` or `woocommerce` source carries when it publishes unguarded,
- * worded for the source's resource (`GUARDS`).
+ * The publish warning (connectors.md §2.18.5, D43, D50, D72): what the wizard keeps beside a saved template, and the
+ * warning every job for a saved `wordpress`, `shopify` or `woocommerce` source, or a source set to read drafts
+ * (`DRAFT_MODES`), carries when it publishes unguarded, worded for the source's resource or mode (`GUARDS`).
  *
  * Kept beside the template, never in the template format, so a template file and an export never carry it:
  *
@@ -29,7 +29,8 @@ use FluxImporter\Expressions\JsonValue;
  * template carries the inserted filter and `rules.missing: {action: "unpublish"}` and the job runs that rule (a
  * schedule's or an agent's `missing: false` doesn't), or the warning was dismissed for the template.
  * `JobRunner::create()` adds it to the warnings of every job and dry run of a saved source of `KINDS`: the wizard's,
- * a schedule's, an agent's and a re-run.
+ * a schedule's, an agent's and a re-run. A draft mode's guard has no filter, so only publish off or a dismissal
+ * silences it.
  * The wizard (`wizard/state.js`) and the schedule dialog read the same rule from `imports/publishWarning.js`.
  */
 final class PublishWarnings
@@ -37,10 +38,25 @@ final class PublishWarnings
     public const OPTION_PREFIX = 'flux_importer_publish_warning_';
 
     /**
-     * The source kinds whose jobs carry the warning (D43; D50 adds `shopify` and `woocommerce`). Mirrors
-     * `PUBLISH_WARNING_KINDS` in `imports/publishWarning.js`.
+     * The source kinds whose jobs can carry the warning (D43; D50 adds `shopify` and `woocommerce`; D72 the kinds with
+     * a draft mode, which warn only in that mode). Mirrors `PUBLISH_WARNING_KINDS` in `imports/publishWarning.js`.
      */
-    public const KINDS = ['wordpress', 'shopify', 'woocommerce'];
+    public const KINDS = ['wordpress', 'shopify', 'woocommerce', 'sanity', 'strapi', 'ghost', 'contentful', 'notion'];
+
+    /**
+     * Source modes that read unpublished content (D72): by kind, the config key and the values that do. Mirrors
+     * `DRAFT_MODES` in `imports/publishWarning.js`.
+     */
+    public const DRAFT_MODES = [
+        'sanity'     => ['key' => 'perspective', 'values' => ['drafts']],
+        'strapi'     => ['key' => 'status', 'values' => ['draft']],
+        'ghost'      => ['key' => 'status', 'values' => ['all']],
+        'contentful' => ['key' => 'api', 'values' => ['preview']],
+        'notion'     => ['key' => 'archived', 'values' => [true]],
+    ];
+
+    /** The guard key a source in a draft mode is looked up by (`guardKeyOf()`). */
+    public const DRAFT_MODE = 'mode:drafts';
 
     /** The key of a kind's guard that holds for every resource (a `wordpress` source has no `resource`). */
     public const ANY_RESOURCE = '*';
@@ -57,10 +73,12 @@ final class PublishWarnings
         . 'source, now or later, can be published here. ' . self::ADVICE;
 
     /**
-     * Each guard by source kind and then by the source's `config.resource` (`resourceOf()`; `ANY_RESOURCE` for every
-     * one): the filter the wizard offers and inserts, and the warning a job carries without it (connectors.md
-     * §2.18.5, D43, D50). A kind's resource without one (Shopify collections, WooCommerce categories: no status at the
-     * source) has no filter and no warning. Mirrors `PUBLISH_GUARDS` in `imports/publishWarning.js`.
+     * Each guard by source kind and then by the source's guard key (`guardKeyOf()`: its `config.resource`, or
+     * `DRAFT_MODE`; `ANY_RESOURCE` for every resource): the filter the wizard offers and inserts, and the warning a
+     * job carries without it (connectors.md §2.18.5, D43, D50, D72). A kind's resource without one (Shopify
+     * collections, WooCommerce categories: no status at the source) has no filter and no warning. A draft mode's guard
+     * has no filter (`null`): its records carry no marker to filter on. Mirrors `PUBLISH_GUARDS` in
+     * `imports/publishWarning.js`.
      */
     public const GUARDS = [
         'wordpress'   => [
@@ -90,6 +108,42 @@ final class PublishWarnings
                     . 'the source, now or later, can be published here. ' . self::ADVICE,
             ],
         ],
+        'sanity'      => [
+            self::DRAFT_MODE => [
+                'filter' => null,
+                'text'   => 'This job publishes Sanity documents read with drafts. Drafts and unpublished changes at '
+                    . 'the source can be published here. Keep publish off, or read published documents only.',
+            ],
+        ],
+        'strapi'      => [
+            self::DRAFT_MODE => [
+                'filter' => null,
+                'text'   => 'This job publishes Strapi entries read as drafts. Drafts and unpublished changes at the '
+                    . 'source can be published here. Keep publish off, or read published entries only.',
+            ],
+        ],
+        'ghost'       => [
+            self::DRAFT_MODE => [
+                'filter' => null,
+                'text'   => 'This job publishes Ghost posts read with drafts and scheduled posts. Drafts and scheduled '
+                    . 'posts at the source can be published here. Keep publish off, or read published posts only.',
+            ],
+        ],
+        'contentful'  => [
+            self::DRAFT_MODE => [
+                'filter' => null,
+                'text'   => 'This job publishes Contentful entries read through the Preview API. Drafts and '
+                    . 'unpublished changes at the source can be published here. Keep publish off, or read entries '
+                    . 'through the Delivery API.',
+            ],
+        ],
+        'notion'      => [
+            self::DRAFT_MODE => [
+                'filter' => null,
+                'text'   => 'This job publishes Notion pages read with archived pages. Archived pages at the source '
+                    . 'can be published here. Keep publish off, or leave archived pages out.',
+            ],
+        ],
     ];
 
     /**
@@ -103,9 +157,24 @@ final class PublishWarnings
     }
 
     /**
-     * The guard of a source of `$kind` reading `$resource`, or null when it has none.
+     * The key a source's guard is looked up by (D72): `DRAFT_MODE` when its config is in its kind's draft mode, else
+     * its resource (`resourceOf()`).
+     */
+    public static function guardKeyOf(string $kind, mixed $config): string
+    {
+        $mode = self::DRAFT_MODES[$kind] ?? null;
+        $value = null !== $mode && is_array($config) ? ($config[$mode['key']] ?? null) : null;
+        if (null !== $mode && in_array($value, $mode['values'], true)) {
+            return self::DRAFT_MODE;
+        }
+
+        return self::resourceOf($config);
+    }
+
+    /**
+     * The guard of a source of `$kind` with the guard key `$resource` (`guardKeyOf()`), or null when it has none.
      *
-     * @return array{filter: string, text: string}|null
+     * @return array{filter: string|null, text: string}|null
      */
     public static function guardOf(string $kind, string $resource): ?array
     {
@@ -119,11 +188,11 @@ final class PublishWarnings
 
     /**
      * Whether `$filter` is `$guard`, alone or after a filter the wizard kept (`(<kept>) and <guard>`, as
-     * `guardedFilter()` in `imports/publishWarning.js` writes it).
+     * `guardedFilter()` in `imports/publishWarning.js` writes it). An empty guard is carried by none.
      */
     public static function carries(?string $filter, string $guard): bool
     {
-        return null !== $filter && ($filter === $guard || str_ends_with($filter, ') and ' . $guard));
+        return '' !== $guard && null !== $filter && ($filter === $guard || str_ends_with($filter, ') and ' . $guard));
     }
 
     /**
@@ -145,9 +214,9 @@ final class PublishWarnings
 
     /**
      * The warning a job of the template carries, or null (see the class docblock): the guard's text for a source of
-     * `$kind` reading `$resource`, none when that resource has no guard. The inserted filter guards only when it
-     * carries that resource's own filter. `$templateId` `''` is a one-off run, which has no record and runs no missing
-     * phase.
+     * `$kind` with the guard key `$resource` (`guardKeyOf()`), none when it has no guard. The inserted filter guards
+     * only when it carries that guard's own filter; a guard without a filter (a draft mode) is never guarded by one.
+     * `$templateId` `''` is a one-off run, which has no record and runs no missing phase.
      */
     public static function forJob(
         string $templateId,
@@ -165,7 +234,8 @@ final class PublishWarnings
         $record = '' === $templateId
             ? ['filterInserted' => false, 'dismissed' => false]
             : self::of($templateId, $template);
-        $guarded = $record['filterInserted'] && self::carries($plain['source']['filter'], $guard['filter'])
+        $guarded = null !== $guard['filter'] && $record['filterInserted']
+            && self::carries($plain['source']['filter'], $guard['filter'])
             && $runsMissing && 'unpublish' === ($plain['rules']['missing']['action'] ?? null);
 
         return $guarded || $record['dismissed'] ? null : $guard['text'];

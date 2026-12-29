@@ -14,7 +14,7 @@ import {
 import { baseOf } from './save.js';
 
 /**
- * The publish warning (`connectors.md` §2.18.5, D43, D50), in Options, for the data of a
+ * The publish warning (`connectors.md` §2.18.5, D43, D50, D72), in Options, for the data of a
  * `wordpress`, `shopify` or `woocommerce` source going into posts, in the words of the source's
  * resource (`PUBLISH_GUARDS`). The job publishes (the preset's status role maps each
  * post's status), so private, protected and draft posts at the source could be published here.
@@ -22,6 +22,9 @@ import { baseOf } from './save.js';
  * false` for WordPress posts (combined with a filter already there) and `rules.missing: { action: "unpublish" }` (a draft on
  * WordPress), recorded as inserted by the wizard until the filter is edited. The warning shows
  * while the job publishes without the guard, unless the admin dismisses it for this template.
+ *
+ * A source set to read drafts (D72, such as Sanity with drafts) warns too, in its mode's words. Its
+ * guard has no filter, so there is nothing to add: only Draft or a dismissal silences it.
  *
  * The record and the dismissal are saved beside the template: with the template when the run
  * saves it, and a dismissal of a loaded template the run doesn't save at once, on its own. With no

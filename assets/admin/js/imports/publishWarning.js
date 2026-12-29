@@ -1,7 +1,7 @@
 import { __ } from '@wordpress/i18n';
 
 /**
- * The publish warning (`connectors.md` §2.18.5, D43, D50), as the wizard and the schedule dialog
+ * The publish warning (`connectors.md` §2.18.5, D43, D50, D72), as the wizard and the schedule dialog
  * read it. The server adds the same warning to every job of such a source
  * (`PublishWarnings::forJob()`, which these functions mirror).
  */
@@ -13,20 +13,51 @@ export const PUBLISH_WARNING = __(
 );
 
 /**
- * The source kinds whose jobs carry the warning (D43; D50 adds `shopify` and `woocommerce`).
- * Mirrors `PublishWarnings::KINDS`.
+ * The source kinds whose jobs can carry the warning (D43; D50 adds `shopify` and `woocommerce`;
+ * D72 the kinds with a draft mode, which warn only in that mode). Mirrors `PublishWarnings::KINDS`.
  */
-export const PUBLISH_WARNING_KINDS = [ 'wordpress', 'shopify', 'woocommerce' ];
+export const PUBLISH_WARNING_KINDS = [
+	'wordpress',
+	'shopify',
+	'woocommerce',
+	'sanity',
+	'strapi',
+	'ghost',
+	'contentful',
+	'notion',
+];
+
+/**
+ * Source modes that read unpublished content (D72): by kind, the config key and the values that
+ * do. Mirrors `PublishWarnings::DRAFT_MODES`.
+ */
+export const DRAFT_MODES = {
+	sanity: { key: 'perspective', values: [ 'drafts' ] },
+	strapi: { key: 'status', values: [ 'draft' ] },
+	ghost: { key: 'status', values: [ 'all' ] },
+	contentful: { key: 'api', values: [ 'preview' ] },
+	notion: { key: 'archived', values: [ true ] },
+};
+
+/** The guard key a source in a draft mode is looked up by (`guardKeyOf()`). */
+export const DRAFT_MODE = 'mode:drafts';
+
+/** The help line beside a draft-mode field of a source's form (`ProviderFields`). */
+export const DRAFT_MODE_HELP = __(
+	'Reading drafts? Import them as drafts: publishing puts drafts on your live site.',
+	'flux-importer'
+);
 
 /** The key of a kind's guard that holds for every resource. */
 const ANY_RESOURCE = '*';
 
 /**
- * Each guard by source kind and then by the source's `config.resource` (`resourceOf()`): the
- * filter the wizard offers and inserts, the warning a job carries without it (verbatim from D50),
- * and what the guard does once it is in place. A kind's resource without one (Shopify
- * collections, WooCommerce categories) has no filter and no warning. Mirrors
- * `PublishWarnings::GUARDS`.
+ * Each guard by source kind and then by the source's guard key (`guardKeyOf()`: its
+ * `config.resource`, or `DRAFT_MODE`): the filter the wizard offers and inserts, the warning a job
+ * carries without it (verbatim from D50 and D72), and what the guard does once it is in place. A
+ * kind's resource without one (Shopify collections, WooCommerce categories) has no filter and no
+ * warning. A draft mode's guard has no filter (`null`), so nothing to insert and no note: only
+ * publish off or a dismissal silences it. Mirrors `PublishWarnings::GUARDS`.
  */
 export const PUBLISH_GUARDS = {
 	wordpress: {
@@ -87,6 +118,56 @@ export const PUBLISH_GUARDS = {
 			),
 		},
 	},
+	sanity: {
+		[ DRAFT_MODE ]: {
+			filter: null,
+			warning: __(
+				'This job publishes Sanity documents read with drafts. Drafts and unpublished changes at the source can be published here. Keep publish off, or read published documents only.',
+				'flux-importer'
+			),
+			note: null,
+		},
+	},
+	strapi: {
+		[ DRAFT_MODE ]: {
+			filter: null,
+			warning: __(
+				'This job publishes Strapi entries read as drafts. Drafts and unpublished changes at the source can be published here. Keep publish off, or read published entries only.',
+				'flux-importer'
+			),
+			note: null,
+		},
+	},
+	ghost: {
+		[ DRAFT_MODE ]: {
+			filter: null,
+			warning: __(
+				'This job publishes Ghost posts read with drafts and scheduled posts. Drafts and scheduled posts at the source can be published here. Keep publish off, or read published posts only.',
+				'flux-importer'
+			),
+			note: null,
+		},
+	},
+	contentful: {
+		[ DRAFT_MODE ]: {
+			filter: null,
+			warning: __(
+				'This job publishes Contentful entries read through the Preview API. Drafts and unpublished changes at the source can be published here. Keep publish off, or read entries through the Delivery API.',
+				'flux-importer'
+			),
+			note: null,
+		},
+	},
+	notion: {
+		[ DRAFT_MODE ]: {
+			filter: null,
+			warning: __(
+				'This job publishes Notion pages read with archived pages. Archived pages at the source can be published here. Keep publish off, or leave archived pages out.',
+				'flux-importer'
+			),
+			note: null,
+		},
+	},
 };
 
 /**
@@ -103,11 +184,36 @@ export function resourceOf( config ) {
 }
 
 /**
- * The guard of a source of `kind` reading `resource`, or null. Mirrors `PublishWarnings::guardOf()`.
+ * The key a source's guard is looked up by (D72): `DRAFT_MODE` when its config is in its kind's
+ * draft mode, else its resource (`resourceOf()`). Mirrors `PublishWarnings::guardKeyOf()`.
+ *
+ * @param {?string} kind   The source's kind.
+ * @param {?Object} config The source's config.
+ * @return {string} The guard key.
+ */
+export function guardKeyOf( kind, config ) {
+	const mode = Object.hasOwn( DRAFT_MODES, kind ?? '' )
+		? DRAFT_MODES[ kind ]
+		: undefined;
+	if (
+		mode &&
+		config &&
+		'object' === typeof config &&
+		Object.hasOwn( config, mode.key ) &&
+		mode.values.includes( config[ mode.key ] )
+	) {
+		return DRAFT_MODE;
+	}
+	return resourceOf( config );
+}
+
+/**
+ * The guard of a source of `kind` with the guard key `resource` (`guardKeyOf()`), or null.
+ * Mirrors `PublishWarnings::guardOf()`.
  *
  * @param {?string} kind     The source's kind.
- * @param {?string} resource The source's resource (`resourceOf()`).
- * @return {?{filter: string, warning: string, note: string}} The guard.
+ * @param {?string} resource The source's guard key (`guardKeyOf()`).
+ * @return {?{filter: ?string, warning: string, note: ?string}} The guard.
  */
 export function guardOf( kind, resource ) {
 	const byResource = PUBLISH_GUARDS[ kind ];
@@ -123,13 +229,16 @@ export function guardOf( kind, resource ) {
 
 /**
  * Whether `filter` carries `guard`: the guard alone, or after a filter the wizard kept
- * (`guardedFilter()`). Mirrors `PublishWarnings::carries()`.
+ * (`guardedFilter()`). A guard without a filter (a draft mode's) is carried by none. Mirrors
+ * `PublishWarnings::carries()`, which `forJob()` calls only for a guard with a filter.
  *
  * @param {?string} filter The template's filter.
- * @param {string}  guard  The guard filter.
+ * @param {?string} guard  The guard filter.
  * @return {boolean} Whether it does.
  */
 export const carries = ( filter, guard ) =>
+	'string' === typeof guard &&
+	'' !== guard &&
 	'string' === typeof filter &&
 	( filter === guard || filter.endsWith( `) and ${ guard }` ) );
 
@@ -186,6 +295,10 @@ export function withoutGuard( filter ) {
 	}
 	for ( const byResource of Object.values( PUBLISH_GUARDS ) ) {
 		for ( const { filter: guard } of Object.values( byResource ) ) {
+			// A draft mode's guard has no filter to take out.
+			if ( null === guard ) {
+				continue;
+			}
 			if ( filter === guard ) {
 				return '';
 			}

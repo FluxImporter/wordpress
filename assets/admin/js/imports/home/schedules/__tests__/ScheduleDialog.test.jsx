@@ -595,6 +595,38 @@ describe( 'ScheduleDialog: the WordPress publish warning', () => {
 		expect( screen.queryByText( /This job publishes/ ) ).toBeNull();
 	} );
 
+	it( 'warns for a source set to read drafts, which no filter guards (D72)', () => {
+		const SANITY =
+			'This job publishes Sanity documents read with drafts. Drafts and unpublished changes at the source can be published here. Keep publish off, or read published documents only.';
+		const studio = ( perspective ) => ( {
+			id: 's1',
+			name: 'Studio',
+			kind: 'sanity',
+			config: { perspective },
+		} );
+		// The template carries the WordPress guard, recorded as inserted: no guard for a draft mode.
+		show( { ...POSTS, postStatus: null }, studio( 'drafts' ) );
+		expect( screen.getByText( SANITY ) ).toBeInTheDocument();
+
+		fireEvent.click(
+			screen.getByRole( 'radio', { name: 'Save them as drafts' } )
+		);
+		expect( screen.queryByText( SANITY ) ).toBeNull();
+	} );
+
+	it( 'says nothing for a source reading published content only', () => {
+		show(
+			{ ...POSTS, missing: null, postStatus: null },
+			{
+				id: 's1',
+				name: 'Studio',
+				kind: 'sanity',
+				config: { perspective: 'published' },
+			}
+		);
+		expect( screen.queryByText( /This job publishes/ ) ).toBeNull();
+	} );
+
 	it( 'follows the job option when the template maps no status', () => {
 		show( { ...POSTS, missing: null, postStatus: null } );
 		expect( screen.getByText( WARNING ) ).toBeInTheDocument();

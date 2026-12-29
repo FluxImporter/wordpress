@@ -16,6 +16,7 @@ import {
 	providerReady,
 	providerSave,
 	ProviderFields,
+	withDraftModeHelp,
 } from '../ProviderFields.jsx';
 
 /** A form with every field type, as a provider's `form()` gives it through `sources/kinds`. */
@@ -1489,5 +1490,81 @@ describe( 'saved lists in text fields (connectors.md §2.8)', () => {
 				sources: [],
 			} ).config
 		).toEqual( odd );
+	} );
+} );
+
+describe( 'the draft-mode help line (connectors.md D72)', () => {
+	const LINE =
+		'Reading drafts? Import them as drafts: publishing puts drafts on your live site.';
+	const SANITY = {
+		label: 'Sanity',
+		fields: [
+			{ name: 'project', label: 'Project ID', type: 'text' },
+			{
+				name: 'perspective',
+				label: 'Documents',
+				type: 'choice',
+				choices: {
+					options: [
+						{ value: 'published', label: 'Published' },
+						{
+							value: 'drafts',
+							label: 'With drafts (needs a token)',
+						},
+					],
+				},
+				help: 'Drafts need a token.',
+			},
+		],
+	};
+
+	it( 'follows the help of the field that sets the kind’s draft mode', () => {
+		const form = withDraftModeHelp( SANITY, 'sanity' );
+		expect( form.fields[ 1 ].help ).toBe(
+			`Drafts need a token. ${ LINE }`
+		);
+		expect( form.fields[ 0 ].help ).toBeUndefined();
+		const notion = withDraftModeHelp(
+			{
+				label: 'Notion',
+				fields: [
+					{
+						name: 'archived',
+						label: 'Include archived pages',
+						type: 'boolean',
+					},
+				],
+			},
+			'notion'
+		);
+		expect( notion.fields[ 0 ].help ).toBe( LINE );
+		// Another kind's form is left as it is.
+		expect( withDraftModeHelp( SANITY, 'airtable' ) ).toBe( SANITY );
+		expect( withDraftModeHelp( FORM, 'constructor' ) ).toBe( FORM );
+	} );
+
+	it( 'shows on the source form', () => {
+		render(
+			<ProviderFields
+				form={ {
+					label: 'Notion',
+					fields: [
+						{
+							name: 'archived',
+							label: 'Include archived pages',
+							type: 'boolean',
+						},
+					],
+				} }
+				kind="notion"
+				values={ {
+					fields: { archived: false },
+					secrets: {},
+					cleared: [],
+				} }
+				onChange={ jest.fn() }
+			/>
+		);
+		expect( screen.getByText( LINE ) ).toBeInTheDocument();
 	} );
 } );
