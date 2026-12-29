@@ -10,6 +10,7 @@ namespace FluxImporter\Api\Endpoints;
 
 use Closure;
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
@@ -24,6 +25,7 @@ use FluxImporter\Sources\Readers\CsvReader;
 use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Template\PublishWarnings;
 use FluxImporter\Template\TemplateValidator;
 use RuntimeException;
 use Throwable;
@@ -307,7 +309,8 @@ final class SourcesEndpoint extends BaseEndpoint
      * Changing the URL or the credential (a provider's source: its config) clears `lastFetch`, `lastError` and the
      * fetch under way, and deletes their files (spec U3, `plugin/sources.ts:388-456`). A key a fetch pinned stays
      * pinned while the new config keeps its value; one the config drops (the admin's Forget) or changes is no longer
-     * pinned (`plugin/sources.ts:447-452`).
+     * pinned (`plugin/sources.ts:447-452`). A change into a draft mode sets the source's schedules to save drafts
+     * (`draftSchedules()`): the answer names them in `draftedSchedules`, and one it couldn't write in `warnings`.
      */
     public function update(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
@@ -372,6 +375,7 @@ final class SourcesEndpoint extends BaseEndpoint
                     // A file field's upload replaced goes (connectors.md §2.8 "Retention").
                     $this->runner->files()->release($row['config'], $saved['config']);
                 }
+                $drafted = $this->draftSchedules($row, $saved);
                 self::announce(
                     self::SOURCE_SAVED,
                     (string) $saved['id'],
@@ -379,11 +383,92 @@ final class SourcesEndpoint extends BaseEndpoint
                     (array) ($row['config'] ?? []),
                     (string) $saved['kind'],
                 );
-                return new WP_REST_Response(self::json($saved));
+                return new WP_REST_Response(
+                    self::json($saved)
+                    + ([] === $drafted['drafted'] ? [] : ['draftedSchedules' => $drafted['drafted']])
+                    + ([] === $drafted['failed'] ? [] : ['warnings' => array_map(
+                        static fn (array $s): string => sprintf(
+                            'Schedule %s (%s) still publishes: turn Publish off in it, so it saves drafts',
+                            $s['name'],
+                            $s['id'],
+                        ),
+                        $drafted['failed'],
+                    )]),
+                );
             }
         }
 
         return $this->error('conflict', 'The source kept changing; try again', 409);
+    }
+
+    /**
+     * Sets a source's schedules to drafts (connectors.md §2.18.5, D72): a save that moves a provider's source into a
+     * draft mode (`PublishWarnings::DRAFT_MODES`) sets every schedule of the source with Publish on to Publish off, as
+     * a schedule edit (its revision moves on), so a schedule saved before the change doesn't publish drafts. A save
+     * that keeps the mode, or leaves a draft mode, touches no schedule, and one that turned Publish off or moved to
+     * another source meanwhile is left as it is. A job already running keeps its `publish`.
+     *
+     * @param  array<string, mixed> $before The row before the save.
+     * @param  array<string, mixed> $saved  The row saved.
+     * @return array{drafted: list<array{id: string, name: string}>, failed: list<array{id: string, name: string}>}
+     *         The schedules set to drafts, and those that kept changing.
+     */
+    private function draftSchedules(array $before, array $saved): array
+    {
+        $result = ['drafted' => [], 'failed' => []];
+        $kind = (string) $saved['kind'];
+        if (
+            UrlProvider::KIND === $kind
+            || PublishWarnings::DRAFT_MODE !== PublishWarnings::guardKeyOf($kind, $saved['config'] ?? null)
+            || PublishWarnings::DRAFT_MODE === PublishWarnings::guardKeyOf($kind, $before['config'] ?? null)
+        ) {
+            return $result;
+        }
+        foreach ($this->schedules->usingSource((string) $saved['id']) as $listed) {
+            if (true !== $listed['publish']) {
+                continue;
+            }
+            $named = ['id' => (string) $listed['id'], 'name' => (string) $listed['name']];
+            $done = $this->draftSchedule($listed, (string) $saved['id']);
+            if (true === $done) {
+                $result['drafted'][] = $named;
+            } elseif (null === $done) {
+                $result['failed'][] = $named;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Turns Publish off in one schedule of the source, compare-and-set on its version: true when written, false when
+     * it no longer publishes or reads the source, null when it kept changing.
+     *
+     * @param array<string, mixed> $schedule The schedule as listed.
+     */
+    private function draftSchedule(array $schedule, string $sourceId): ?bool
+    {
+        $id = (string) $schedule['id'];
+        for ($attempt = 0; $attempt < self::CAS_ATTEMPTS; $attempt++) {
+            if (true !== $schedule['publish'] || $schedule['sourceId'] !== $sourceId) {
+                return false;
+            }
+            $written = $this->schedules->write($id, (int) $schedule['version'], [
+                'publish'   => false,
+                'revision'  => (int) $schedule['revision'] + 1,
+                'updatedAt' => Scheduler::iso(microtime(true)),
+                'updatedBy' => get_current_user_id(),
+            ]);
+            if (null !== $written) {
+                return true;
+            }
+            $schedule = $this->schedules->find($id);
+            if (null === $schedule) {
+                return false;
+            }
+        }
+
+        return null;
     }
 
     public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error

@@ -16,6 +16,15 @@ job (a dry run, a re-run, a schedule's or an agent's), as one from a WordPress, 
 drafts. The warning goes when the job writes drafts (the wizard's **Status: Draft**, a schedule's **Save them as
 drafts**, or `publish: false` through REST and WP-CLI), or when it is dismissed for the template.
 
+## Schedules saved before the change
+
+Saving a source with a change into one of these settings turns Publish off in every schedule of that source that had
+it on, in the same save, and the Sources tab says how many: "2 schedules of this source now save drafts. Turn Publish
+on in a schedule if you want drafts published." A save that keeps the setting changes no schedule, and changing the
+source back to published content doesn't turn Publish on again. A schedule the save couldn't change is named in a
+warning ("Schedule Nightly (…) still publishes: turn Publish off in it, so it saves drafts"); the source is saved
+anyway. A job already running keeps the Publish it started with.
+
 ## Draft only applies to new posts
 
 Writing drafts sets the status of the posts an import **creates**. A post that is already published stays published

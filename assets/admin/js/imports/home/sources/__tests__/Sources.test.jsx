@@ -11,7 +11,7 @@ import {
 	waitFor,
 	within,
 } from '@testing-library/react';
-import { SourcesTab } from '../SourcesTab.jsx';
+import { draftedSchedulesText, SourcesTab } from '../SourcesTab.jsx';
 import { FETCH_STEPS_MAX } from '../../../wizard/api.js';
 
 const FORM = {
@@ -321,6 +321,52 @@ describe( 'Sources tab', () => {
 				},
 			},
 		] );
+	} );
+
+	it( 'says which schedules a change into a draft mode set to drafts, and reloads them (D72)', async () => {
+		answer( {
+			'PATCH sources/s2': ( data ) =>
+				Promise.resolve( {
+					...FILES,
+					...data,
+					draftedSchedules: [
+						{ id: 'h1', name: 'Nightly' },
+						{ id: 'h2', name: 'Weekly' },
+					],
+				} ),
+		} );
+		const schedules = ready( [] );
+		render(
+			<SourcesTab list={ ready( [ FILES ] ) } schedules={ schedules } />
+		);
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Edit Nightly files' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		fireEvent.change( within( dialog ).getByLabelText( 'Port' ), {
+			target: { value: '21' },
+		} );
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save' } )
+		);
+
+		expect(
+			await screen.findByText(
+				'Saved Nightly files. 2 schedules of this source now save drafts. Turn Publish on in a schedule if you want drafts published.'
+			)
+		).toBeInTheDocument();
+		expect( schedules.refresh ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'counts one drafted schedule in the singular, and says nothing of none', () => {
+		expect(
+			draftedSchedulesText( [ { id: 'h1', name: 'Nightly' } ] )
+		).toBe(
+			'1 schedule of this source now saves drafts. Turn Publish on in the schedule if you want drafts published.'
+		);
+		expect( draftedSchedulesText( [] ) ).toBeNull();
+		expect( draftedSchedulesText( undefined ) ).toBeNull();
 	} );
 
 	it( 'names the schedules a changed source pauses', async () => {
