@@ -586,16 +586,13 @@ export function SourcesTab( { list, schedules } ) {
 						const drafted = draftedSchedulesText(
 							row.draftedSchedules
 						);
+						const warnings = row.warnings ?? [];
 						setSaid( {
-							error: false,
+							// A schedule the save couldn't set to drafts still publishes: said as an alert.
+							error: warnings.length > 0,
 							// A setup's own words, such as the Flux Relay version it reached, and a
 							// schedule the save couldn't set to drafts.
-							text: [
-								saved,
-								message,
-								drafted,
-								...( row.warnings ?? [] ),
-							]
+							text: [ saved, message, drafted, ...warnings ]
 								.filter( Boolean )
 								.join( ' ' ),
 						} );

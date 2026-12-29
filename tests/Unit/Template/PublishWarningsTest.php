@@ -172,6 +172,11 @@ final class PublishWarningsTest extends TestCase
         self::assertSame('products', PublishWarnings::guardKeyOf('strapi', ['status' => 'all']));
         self::assertSame('articles', PublishWarnings::guardKeyOf('shopify', ['status' => 'draft', 'resource' => 'articles']));
 
+        // Every draft mode's kind can warn, and has a guard for the mode.
+        foreach (array_keys(PublishWarnings::DRAFT_MODES) as $kind) {
+            self::assertContains($kind, PublishWarnings::KINDS);
+            self::assertArrayHasKey($drafts, PublishWarnings::GUARDS[$kind]);
+        }
         self::assertNotNull(PublishWarnings::guardOf('sanity', $drafts));
         self::assertNull(PublishWarnings::guardOf('sanity', 'products'));
         self::assertNull(PublishWarnings::guardOf('ghost', 'posts'));

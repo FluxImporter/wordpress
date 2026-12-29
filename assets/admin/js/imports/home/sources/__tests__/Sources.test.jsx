@@ -359,6 +359,39 @@ describe( 'Sources tab', () => {
 		expect( schedules.refresh ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	it( 'says as an alert a schedule the save couldn’t set to drafts (D72)', async () => {
+		const STILL =
+			'Schedule Nightly (h1) still publishes: turn Publish off in it, so it saves drafts';
+		answer( {
+			'PATCH sources/s2': ( data ) =>
+				Promise.resolve( {
+					...FILES,
+					...data,
+					draftedSchedules: [ { id: 'h2', name: 'Weekly' } ],
+					warnings: [ STILL ],
+				} ),
+		} );
+		render(
+			<SourcesTab list={ ready( [ FILES ] ) } schedules={ ready( [] ) } />
+		);
+
+		fireEvent.click(
+			await screen.findByRole( 'button', { name: 'Edit Nightly files' } )
+		);
+		const dialog = await screen.findByRole( 'dialog' );
+		fireEvent.change( within( dialog ).getByLabelText( 'Port' ), {
+			target: { value: '21' },
+		} );
+		fireEvent.click(
+			within( dialog ).getByRole( 'button', { name: 'Save' } )
+		);
+
+		const alert = await screen.findByRole( 'alert' );
+		expect( alert ).toHaveTextContent(
+			`Saved Nightly files. 1 schedule of this source now saves drafts. Turn Publish on in the schedule if you want drafts published. ${ STILL }`
+		);
+	} );
+
 	it( 'counts one drafted schedule in the singular, and says nothing of none', () => {
 		expect(
 			draftedSchedulesText( [ { id: 'h1', name: 'Nightly' } ] )

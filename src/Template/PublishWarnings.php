@@ -28,7 +28,7 @@ use FluxImporter\Expressions\JsonValue;
  * can give `publish`, which overrides the job option; else the job option `publish` or `publishAt`) unless the
  * template carries the inserted filter and `rules.missing: {action: "unpublish"}` and the job runs that rule (a
  * schedule's or an agent's `missing: false` doesn't), or the warning was dismissed for the template.
- * `JobRunner::create()` adds it to the warnings of every job and dry run of a saved source of `KINDS`: the wizard's,
+ * `JobRunner::create()` adds it to the warnings of every job and dry run of a saved source with a guard: the wizard's,
  * a schedule's, an agent's and a re-run. A draft mode's guard has no filter, so only publish off or a dismissal
  * silences it.
  * The wizard (`wizard/state.js`) and the schedule dialog read the same rule from `imports/publishWarning.js`.

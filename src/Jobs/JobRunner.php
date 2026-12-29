@@ -284,9 +284,12 @@ final class JobRunner
         // connectors.md §2.18.5 (D43, D50, D72): a saved `wordpress`, `shopify` or `woocommerce` source's job, or one
         // of a source in a draft mode, that publishes without the guard it runs (a provider's source only: an upload or
         // a file never loads the class).
+        $guardKey = null === $sourceRow
+            ? null
+            : PublishWarnings::guardKeyOf((string) $sourceRow['kind'], $sourceRow['config'] ?? null);
         if (
-            null !== $sourceRow && UrlProvider::KIND !== $sourceRow['kind']
-            && in_array($sourceRow['kind'], PublishWarnings::KINDS, true)
+            null !== $sourceRow && null !== $guardKey && UrlProvider::KIND !== $sourceRow['kind']
+            && null !== PublishWarnings::guardOf((string) $sourceRow['kind'], $guardKey)
         ) {
             $publishWarning = PublishWarnings::forJob(
                 $templateId,
@@ -294,7 +297,7 @@ final class JobRunner
                 (bool) $publish,
                 is_array($guardLimit) && ! $skipsMissing,
                 (string) $sourceRow['kind'],
-                PublishWarnings::guardKeyOf((string) $sourceRow['kind'], $sourceRow['config'] ?? null),
+                $guardKey,
             );
             if (null !== $publishWarning) {
                 $warnings[] = $publishWarning;

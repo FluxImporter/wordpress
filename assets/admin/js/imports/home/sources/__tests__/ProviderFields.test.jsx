@@ -1496,6 +1496,16 @@ describe( 'saved lists in text fields (connectors.md §2.8)', () => {
 describe( 'the draft-mode help line (connectors.md D72)', () => {
 	const LINE =
 		'Reading drafts? Import them as drafts: publishing puts drafts on your live site.';
+	const NOTION = {
+		label: 'Notion',
+		fields: [
+			{
+				name: 'archived',
+				label: 'Include archived pages',
+				type: 'boolean',
+			},
+		],
+	};
 	const SANITY = {
 		label: 'Sanity',
 		fields: [
@@ -1518,53 +1528,50 @@ describe( 'the draft-mode help line (connectors.md D72)', () => {
 		],
 	};
 
-	it( 'follows the help of the field that sets the kind’s draft mode', () => {
-		const form = withDraftModeHelp( SANITY, 'sanity' );
+	it( 'follows the help of the field that sets the kind’s draft mode, in that mode only', () => {
+		const form = withDraftModeHelp( SANITY, 'sanity', {
+			perspective: 'drafts',
+		} );
 		expect( form.fields[ 1 ].help ).toBe(
 			`Drafts need a token. ${ LINE }`
 		);
 		expect( form.fields[ 0 ].help ).toBeUndefined();
-		const notion = withDraftModeHelp(
-			{
-				label: 'Notion',
-				fields: [
-					{
-						name: 'archived',
-						label: 'Include archived pages',
-						type: 'boolean',
-					},
-				],
-			},
-			'notion'
-		);
+		expect(
+			withDraftModeHelp( SANITY, 'sanity', { perspective: 'published' } )
+		).toBe( SANITY );
+		expect( withDraftModeHelp( SANITY, 'sanity', {} ) ).toBe( SANITY );
+		const notion = withDraftModeHelp( NOTION, 'notion', {
+			archived: true,
+		} );
 		expect( notion.fields[ 0 ].help ).toBe( LINE );
 		// Another kind's form is left as it is.
-		expect( withDraftModeHelp( SANITY, 'airtable' ) ).toBe( SANITY );
-		expect( withDraftModeHelp( FORM, 'constructor' ) ).toBe( FORM );
+		expect(
+			withDraftModeHelp( SANITY, 'airtable', { perspective: 'drafts' } )
+		).toBe( SANITY );
+		expect( withDraftModeHelp( FORM, 'constructor', {} ) ).toBe( FORM );
 	} );
 
-	it( 'shows on the source form', () => {
-		render(
-			<ProviderFields
-				form={ {
-					label: 'Notion',
-					fields: [
-						{
-							name: 'archived',
-							label: 'Include archived pages',
-							type: 'boolean',
-						},
-					],
-				} }
-				kind="notion"
-				values={ {
-					fields: { archived: false },
-					secrets: {},
-					cleared: [],
-				} }
-				onChange={ jest.fn() }
-			/>
-		);
+	it( 'shows on the source form once the mode reads drafts', () => {
+		function Notion() {
+			const [ values, setValues ] = useState( {
+				fields: { archived: false },
+				secrets: {},
+				cleared: [],
+			} );
+			return (
+				<ProviderFields
+					form={ NOTION }
+					kind="notion"
+					values={ values }
+					onChange={ setValues }
+				/>
+			);
+		}
+		render( <Notion /> );
+		expect( screen.queryByText( LINE ) ).toBeNull();
+
+		fireEvent.click( screen.getByLabelText( 'Include archived pages' ) );
+
 		expect( screen.getByText( LINE ) ).toBeInTheDocument();
 	} );
 } );

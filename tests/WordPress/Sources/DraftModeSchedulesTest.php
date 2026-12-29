@@ -99,6 +99,35 @@ final class DraftModeSchedulesTest extends TestCase
         self::assertTrue($this->find($schedule)['publish']);
     }
 
+    public function test_a_schedule_the_save_can_t_write_is_named_in_a_warning_and_the_source_is_saved(): void
+    {
+        $source = $this->source(['projectId' => 'p1', 'perspective' => 'published']);
+        $schedule = $this->schedule($source, true);
+        $name = (string) $this->find($schedule)['name'];
+        // Every write to the schedules table loses its compare-and-set, as if another save always got there first.
+        $table = $GLOBALS['wpdb']->prefix . ScheduleRepository::TABLE_SUFFIX;
+        $lose = static fn (string $query): string => str_starts_with(ltrim($query), 'UPDATE `' . $table . '`')
+            ? $query . ' AND 1 = 0'
+            : $query;
+        add_filter('query', $lose);
+        try {
+            $saved = $this->patch($source, ['config' => ['projectId' => 'p1', 'perspective' => 'drafts']]);
+        } finally {
+            remove_filter('query', $lose);
+        }
+
+        self::assertSame(200, $saved->get_status(), (string) wp_json_encode($saved->get_data()));
+        self::assertSame('drafts', $saved->get_data()['config']['perspective']);
+        self::assertArrayNotHasKey('draftedSchedules', $saved->get_data());
+        self::assertSame(
+            [sprintf('Schedule %s (%s) still publishes: turn Publish off in it, so it saves drafts', $name, $schedule)],
+            $saved->get_data()['warnings'],
+        );
+        self::assertTrue($this->find($schedule)['publish']);
+        $row = Plugin::getInstance()->container()->get(SourceRepository::class)->find($source);
+        self::assertSame('drafts', $row['config']['perspective'] ?? null);
+    }
+
     private static function provider(string $kind): SourceProviderInterface
     {
         return new class ($kind) implements SourceProviderInterface {
