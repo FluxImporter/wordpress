@@ -1,8 +1,10 @@
+import CASES from '../../../../../tests/Fixtures/shared/publish-guard-cases.json';
 import {
 	carries,
 	DRAFT_MODE,
 	DRAFT_MODES,
 	guardKeyOf,
+	guarded,
 	guardOf,
 	PUBLISH_GUARDS,
 	PUBLISH_WARNING_KINDS,
@@ -79,4 +81,36 @@ describe( 'The publish guard of a source in a draft mode', () => {
 		expect( withoutGuard( 'a = 1' ) ).toBe( 'a = 1' );
 		expect( withoutGuard( '' ) ).toBe( '' );
 	} );
+} );
+
+/**
+ * Every case of the shared `publish-guard-cases.json` (connectors.md §2.18.5, D43, D50, D72), as
+ * the wizard and the schedule dialog read it. `publishDefault` is EmDash's alone; a URL source has
+ * no guard.
+ */
+describe( 'publish-guard-cases.json', () => {
+	it.each( CASES.map( ( c, i ) => [ i, c.kind ?? 'url', c ] ) )(
+		'case %i (%s) gives the same guard',
+		( _i, _kind, c ) => {
+			if ( null === c.kind ) {
+				expect( c.warning ).toBeNull();
+				return;
+			}
+			const key = guardKeyOf( c.kind, c.config );
+			expect( key ).toBe( c.guardKey );
+			const guard = guardOf( c.kind, key );
+			expect( guard?.filter ?? null ).toBe( c.filter );
+			expect( guard?.warning ?? null ).toBe( c.warning );
+			// The alternative: the inserted filter, recorded, and the unpublish rule the job runs.
+			const isGuarded = guarded( {
+				filterInserted:
+					null !== c.filter && carries( c.filter, guard?.filter ),
+				missingAction: 'unpublish',
+				runsMissing: true,
+			} );
+			expect( null === guard || isGuarded ? null : guard.warning ).toBe(
+				c.warningWithAlternative
+			);
+		}
+	);
 } );
