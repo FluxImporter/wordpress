@@ -94,6 +94,7 @@ describe( 'publish-guard-cases.json', () => {
 		( _i, _kind, c ) => {
 			if ( null === c.kind ) {
 				expect( c.warning ).toBeNull();
+				expect( c.warningWithRecordedFilter ).toBeNull();
 				return;
 			}
 			const key = guardKeyOf( c.kind, c.config );
@@ -110,6 +111,18 @@ describe( 'publish-guard-cases.json', () => {
 			} );
 			expect( null === guard || isGuarded ? null : guard.warning ).toBe(
 				c.warningWithAlternative
+			);
+			// A filter recorded as the wizard's that is no guard's own guards nothing.
+			const recorded = guarded( {
+				filterInserted: carries(
+					"status = 'published'",
+					guard?.filter
+				),
+				missingAction: 'unpublish',
+				runsMissing: true,
+			} );
+			expect( null === guard || recorded ? null : guard.warning ).toBe(
+				c.warningWithRecordedFilter
 			);
 		}
 	);

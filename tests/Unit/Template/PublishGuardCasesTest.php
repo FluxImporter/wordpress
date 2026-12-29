@@ -57,6 +57,7 @@ final class PublishGuardCasesTest extends TestCase
         if (null === $kind) {
             self::assertNull($case['warning']);
             self::assertNull($case['warningWithAlternative']);
+            self::assertNull($case['warningWithRecordedFilter']);
 
             return;
         }
@@ -85,5 +86,15 @@ final class PublishGuardCasesTest extends TestCase
             PublishWarnings::forJob('t-guarded', $guarded, true, true, $kind, $key),
         );
         self::assertNull(PublishWarnings::forJob('t-guarded', $guarded, false, true, $kind, $key));
+
+        // A filter recorded as the wizard's that is no guard's own guards nothing.
+        $recorded = $template + ['rules' => ['missing' => ['action' => 'unpublish']]];
+        $recorded['source']['filter'] = "status = 'published'";
+        PublishWarnings::save('t-recorded', $recorded, ['insertedFilter' => "status = 'published'"]);
+        self::assertSame(['filterInserted' => true, 'dismissed' => false], PublishWarnings::of('t-recorded', $recorded));
+        self::assertSame(
+            $case['warningWithRecordedFilter'],
+            PublishWarnings::forJob('t-recorded', $recorded, true, true, $kind, $key),
+        );
     }
 }
