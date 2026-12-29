@@ -59,6 +59,10 @@ final class DraftModeSchedulesTest extends TestCase
             [$publishing, $other],
             array_column($saved->get_data()['draftedSchedules'], 'id'),
         );
+        // Each with its new revision, which a client re-pinning the schedule sends.
+        foreach ($saved->get_data()['draftedSchedules'] as $named) {
+            self::assertSame($this->find($named['id'])['revision'], $named['revision']);
+        }
         self::assertSame($this->find($publishing)['name'], $saved->get_data()['draftedSchedules'][
             array_search($publishing, array_column($saved->get_data()['draftedSchedules'], 'id'), true)
         ]['name']);
@@ -126,6 +130,38 @@ final class DraftModeSchedulesTest extends TestCase
         self::assertTrue($this->find($schedule)['publish']);
         $row = Plugin::getInstance()->container()->get(SourceRepository::class)->find($source);
         self::assertSame('drafts', $row['config']['perspective'] ?? null);
+    }
+
+    public function test_schedules_that_can_t_be_read_are_answered_as_unchecked_and_the_source_is_saved(): void
+    {
+        $source = $this->source(['projectId' => 'p1', 'perspective' => 'published']);
+        $schedule = $this->schedule($source, true);
+        // Reading the source's schedules fails outright.
+        $table = $GLOBALS['wpdb']->prefix . ScheduleRepository::TABLE_SUFFIX;
+        $fail = static function (string $query) use ($table): string {
+            if (str_starts_with(ltrim($query), 'SELECT') && str_contains($query, $table)) {
+                throw new \RuntimeException('schedules unavailable');
+            }
+            return $query;
+        };
+        add_filter('query', $fail);
+        try {
+            $saved = $this->patch($source, ['config' => ['projectId' => 'p1', 'perspective' => 'drafts']]);
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        self::assertSame(200, $saved->get_status(), (string) wp_json_encode($saved->get_data()));
+        self::assertSame('drafts', $saved->get_data()['config']['perspective']);
+        self::assertArrayNotHasKey('draftedSchedules', $saved->get_data());
+        self::assertSame(
+            [
+                "The schedules of this source couldn't be checked: turn Publish off in each one that publishes, so it "
+                . 'saves drafts',
+            ],
+            $saved->get_data()['warnings'],
+        );
+        self::assertTrue($this->find($schedule)['publish']);
     }
 
     private static function provider(string $kind): SourceProviderInterface

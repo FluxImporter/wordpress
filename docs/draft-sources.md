@@ -22,8 +22,11 @@ Saving a source with a change into one of these settings turns Publish off in ev
 it on, in the same save, and the Sources tab says how many: "2 schedules of this source now save drafts. Turn Publish
 on in a schedule if you want drafts published." A save that keeps the setting changes no schedule, and changing the
 source back to published content doesn't turn Publish on again. A schedule the save couldn't change is named in a
-warning ("Schedule Nightly (…) still publishes: turn Publish off in it, so it saves drafts"); the source is saved
-anyway. A job already running keeps the Publish it started with.
+warning ("Schedule Nightly (…) still publishes: turn Publish off in it, so it saves drafts"), and schedules it
+couldn't read at all in "The schedules of this source couldn't be checked: turn Publish off in each one that publishes,
+so it saves drafts"; the source is saved anyway, and the Sources tab shows these as an alert. The schedules change in
+the same request, right after the source is saved, not atomically with it: if the request dies in between, they keep
+publishing, and their jobs still carry the warning. A job already running keeps the Publish it started with.
 
 ## Draft only applies to new posts
 

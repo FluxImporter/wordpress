@@ -330,8 +330,8 @@ describe( 'Sources tab', () => {
 					...FILES,
 					...data,
 					draftedSchedules: [
-						{ id: 'h1', name: 'Nightly' },
-						{ id: 'h2', name: 'Weekly' },
+						{ id: 'h1', name: 'Nightly', revision: 4 },
+						{ id: 'h2', name: 'Weekly', revision: 2 },
 					],
 				} ),
 		} );
@@ -367,7 +367,9 @@ describe( 'Sources tab', () => {
 				Promise.resolve( {
 					...FILES,
 					...data,
-					draftedSchedules: [ { id: 'h2', name: 'Weekly' } ],
+					draftedSchedules: [
+						{ id: 'h2', name: 'Weekly', revision: 2 },
+					],
 					warnings: [ STILL ],
 				} ),
 		} );
