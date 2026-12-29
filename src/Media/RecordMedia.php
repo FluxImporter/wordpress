@@ -16,10 +16,11 @@ use FluxImporter\Template\Template;
  *
  * An image in the HTML with an attachment id (`data-flux-attachment-id`, Wave 3) is known by the attachment's media
  * key, as an attachment object is, and its refresh data goes with its download; the HTML is stored without those
- * attributes, whether its images are imported or not (template-format.md §12.2).
+ * attributes, whether its images are imported or not (template-format.md §12.2). An attachment's `auth` (Wave 7), or
+ * such an image's `data-flux-attachment-auth`, goes with its download too (template-format.md §12.3).
  *
  * @phpstan-type Image array{url: string, alt: ?string, field: string, fail: ?string, key: ?string, ref: ?string,
- *     expiresAt: ?string}
+ *     expiresAt: ?string, auth: ?string}
  */
 final class RecordMedia
 {
@@ -28,9 +29,9 @@ final class RecordMedia
 
     /**
      * @var array<string, array{kind: string, url: string, alt: ?string, refresh: bool, key: ?string,
-     *     filename: ?string, ref: ?string, expiresAt: ?string}> By mapping name; `key`, `filename`, `ref` (its
-     *     `refresh` reference) and `expiresAt` are an attachment object's (template-format.md §12.2), null for a URL
-     *     given as text.
+     *     filename: ?string, ref: ?string, expiresAt: ?string, auth: ?string}> By mapping name; `key`, `filename`,
+     *     `ref` (its `refresh` reference), `expiresAt` and `auth` are an attachment object's (template-format.md
+     *     §12.2, §12.3), null for a URL given as text.
      */
     private array $fields = [];
 
@@ -78,6 +79,9 @@ final class RecordMedia
                     'filename' => is_string($value['filename'] ?? null) ? $value['filename'] : null,
                     'ref' => $attachment && is_string($value['refresh'] ?? null) ? $value['refresh'] : null,
                     'expiresAt' => $attachment && is_string($value['expiresAt'] ?? null) ? $value['expiresAt'] : null,
+                    'auth' => $attachment && Attachment::AUTH_SOURCE === ($value['auth'] ?? null)
+                        ? Attachment::AUTH_SOURCE
+                        : null,
                 ];
             }
             if ('portableText' !== $type || ! is_string($value) || 'skip' === ($mapping['images'] ?? 'import')) {
@@ -103,6 +107,7 @@ final class RecordMedia
                         'key' => $image['key'],
                         'ref' => $image['refresh'],
                         'expiresAt' => $image['expiresAt'],
+                        'auth' => $image['auth'],
                     ];
                 } elseif ($fail && null === $media->images[$identity]['fail']) {
                     $media->images[$identity]['fail'] = $name;
@@ -181,6 +186,7 @@ final class RecordMedia
                 $f['filename'],
                 $f['ref'],
                 $f['expiresAt'],
+                Attachment::AUTH_SOURCE === $f['auth'],
             );
             if (null !== $got->warning || null === $got->attachmentId) {
                 $warning = $got->warning ?? ['code' => 'media_upload_failed', 'message' => 'No attachment was stored'];
@@ -202,6 +208,7 @@ final class RecordMedia
                 null,
                 $image['ref'],
                 $image['expiresAt'],
+                Attachment::AUTH_SOURCE === $image['auth'],
             );
             unset($this->waiting[$identity]);
             $this->settle($identity, $image, $got);

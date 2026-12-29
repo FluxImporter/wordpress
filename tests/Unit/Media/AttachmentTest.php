@@ -129,4 +129,18 @@ final class AttachmentTest extends TestCase
     {
         return JsonValue::decode(JsonValue::encode($value));
     }
+
+    public function test_keeps_auth_only_when_it_is_the_string_source(): void
+    {
+        $base = ['id' => 'pim:1', 'url' => 'https://pim.example.com/media/1.jpg'];
+
+        self::assertSame('source', Attachment::of($base + ['auth' => 'source'])?->auth);
+        foreach ([true, 'Source', 'source ', 1, ['source'], null] as $other) {
+            self::assertNull(Attachment::of($base + ['auth' => $other])?->auth, (string) json_encode($other));
+        }
+        self::assertSame(Attachment::of($base)?->key(), Attachment::of($base + ['auth' => 'source'])?->key(), 'the key is the same');
+        $request = MediaUrl::request($base + ['auth' => 'source'], static fn (mixed $v): string => 'x');
+        self::assertSame('source', $request['auth'] ?? null);
+        self::assertNull(MediaUrl::request('https://pim.example.com/media/1.jpg', static fn (mixed $v): string => 'x')['auth'] ?? null);
+    }
 }

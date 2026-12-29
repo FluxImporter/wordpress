@@ -33,7 +33,17 @@ final class PresetsTest extends TestCase
     private const NOW = '2027-01-01T00:00:00Z';
 
     /** The presets over the CMS connectors, by the sample name prefix that picks each. */
-    private const CMS_PRESETS = ['contentful', 'sanity', 'strapi', 'ghost', 'webflow', 'hubspot', 'odoo'];
+    private const CMS_PRESETS = [
+        'contentful',
+        'sanity',
+        'strapi',
+        'ghost',
+        'akeneo',
+        'webflow',
+        'drupal',
+        'hubspot',
+        'odoo',
+    ];
 
     /** The Wave 6 CMS presets, which all map an author, tags and a featured image the same way. */
     private const WAVE_6_CMS_PRESETS = ['contentful', 'sanity', 'strapi', 'ghost'];
@@ -65,7 +75,9 @@ final class PresetsTest extends TestCase
     {
         self::assertSame(
             [
+                'akeneo',
                 'contentful',
+                'drupal',
                 'ghost',
                 'google-merchant',
                 'hubspot',
@@ -428,7 +440,7 @@ final class PresetsTest extends TestCase
     }
 
     /**
-     * The presets a sample is read with, as `docs/shared/fixtures/README.md` picks them: one, or all seven CMS presets
+     * The presets a sample is read with, as `docs/shared/fixtures/README.md` picks them: one, or all nine CMS presets
      * for a `.jsonl` sample with none of their prefixes.
      *
      * @return list<string>
@@ -784,9 +796,14 @@ final class PresetsTest extends TestCase
         foreach ($template['fields'] as $role => $mapping) {
             $value = $bare->fields[$role] ?? null;
             if (is_array($value) && is_string($value['url'] ?? null)) {
-                // The URL and key, and an attachment's filename.
+                // The URL and key, and an attachment's filename and `auth` (template-format.md §12.3).
                 $value = array_filter(
-                    ['url' => $value['url'], 'key' => $value['key'], 'filename' => $value['filename']],
+                    [
+                        'url' => $value['url'],
+                        'key' => $value['key'],
+                        'filename' => $value['filename'],
+                        'auth' => $value['auth'] ?? null,
+                    ],
                     static fn (mixed $v): bool => null !== $v,
                 );
             }

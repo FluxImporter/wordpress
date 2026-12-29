@@ -51,9 +51,9 @@ final class MediaCasesTest extends TestCase
         $all = JsonValue::decode((string) file_get_contents(self::FIXTURE));
         self::assertIsArray($all);
 
-        self::assertCount(16, $all);
+        self::assertCount(18, $all);
         // The one HTML case is the real-WordPress suite's.
-        self::assertCount(15, self::cases());
+        self::assertCount(17, self::cases());
     }
 
     /**
@@ -78,9 +78,9 @@ final class MediaCasesTest extends TestCase
                 continue;
             }
             self::assertIsArray($got, $type);
-            // `expiresAt` and `refresh` too: there when the case has them, and only then.
+            // `expiresAt`, `refresh` and `auth` too: there when the case has them, and only then.
             $request = array_filter(
-                array_intersect_key($got, array_flip(['url', 'key', 'expiresAt', 'refresh'])),
+                array_intersect_key($got, array_flip(['url', 'key', 'expiresAt', 'refresh', 'auth'])),
                 static fn (mixed $v): bool => null !== $v,
             );
             ksort($request);

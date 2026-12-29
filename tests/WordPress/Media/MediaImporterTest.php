@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace FluxImporter\Tests\WordPress\Media;
 
 use FluxImporter\Jobs\Journal;
+use FluxImporter\Media\DownloadAuthoriser;
 use FluxImporter\Media\MediaDeferred;
 use FluxImporter\Media\MediaImporter;
 use FluxImporter\Security\UrlGuard;
+use FluxImporter\Sources\Provider\FetchStepInput;
+use FluxImporter\Sources\Provider\FetchStepResult;
+use FluxImporter\Sources\Provider\ProviderError;
+use FluxImporter\Sources\Provider\SourceProviderInterface;
+use FluxImporter\Sources\Provider\SuppliesDownloadHeaders;
 use FluxImporter\Sources\Url\WpHttpTransport;
 use FluxImporter\Tests\Support\MediaServer;
 use FluxImporter\Tests\WordPress\TestCase;
@@ -470,5 +476,105 @@ final class MediaImporterTest extends TestCase
     private static function tempFiles(): array
     {
         return array_values(array_filter(glob(get_temp_dir() . 'flux-media-*') ?: [], 'is_file'));
+    }
+
+    public function test_a_401_from_another_origins_hop_is_not_re_asked_and_the_header_never_reaches_it(): void
+    {
+        // Two servers are two origins: the first redirects to the second, which refuses.
+        $cdn = MediaServer::start(['/signed/1.png' => ['body' => '', 'status' => 401, 'authorization' => 'Bearer never-sent']]);
+        $this->server = MediaServer::start([
+            '/media/1' => ['body' => '', 'status' => 302, 'headers' => ['Location' => $cdn->url('/signed/1.png')], 'authorization' => 'Bearer test-download-token-1'],
+            '/media/2.png' => ['body' => MediaServer::png(1, 2, 3), 'headers' => ['Content-Type' => 'image/png'], 'authorization' => 'Bearer test-download-token-1'],
+        ]);
+        try {
+            $calls = [];
+            $session = self::session(self::importer());
+            $session->authoriseWith(self::authoriser($calls, ['Bearer test-download-token-1', 'Bearer test-download-token-2']));
+
+            $first = $session->fromUrl($this->server->url('/media/1'), null, false, 0, 'image', 'a1', null, null, null, true);
+            $second = $session->fromUrl($this->server->url('/media/2.png'), null, false, 0, 'image', 'a2', null, null, null, true);
+
+            self::assertSame('media_http_error', $first->warning['code'] ?? null);
+            self::assertSame('The server answered HTTP 401. ' . MediaImporter::CREDENTIALS_HINT, $first->warning['message'] ?? null);
+            self::assertGreaterThan(0, (int) $second->attachmentId, 'the origin is not refused: the cached header still works');
+            self::assertSame([[ 'http://127.0.0.1:' . $this->server->port, false]], $calls, 'one call, no re-ask');
+            self::assertSame([null], $cdn->authorizations('/signed/1.png'), 'the other origin never got the header');
+            self::assertSame(['Bearer test-download-token-1'], $this->server->authorizations('/media/1'));
+        } finally {
+            $cdn->stop();
+        }
+    }
+
+    public function test_a_waiting_or_too_late_token_defers_the_record_and_keeps_nothing_of_the_error(): void
+    {
+        $this->server = MediaServer::start([
+            '/media/1.png' => ['body' => MediaServer::png(4, 5, 6), 'headers' => ['Content-Type' => 'image/png']],
+        ]);
+        foreach ([
+            new ProviderError('CONNECT_FAILED', 'token lock held for test-download-token-9', 503, null, null, null, microtime(true) + 2),
+            new ProviderError('CONNECT_FAILED', 'too late for test-download-token-9', tooLate: true),
+        ] as $error) {
+            $calls = [];
+            $session = self::session(self::importer());
+            $session->authoriseWith(self::authoriser($calls, [$error, 'Bearer test-download-token-1']));
+            try {
+                // The step's first download is deferred too: the next step asks again.
+                $session->fromUrl($this->server->url('/media/1.png'), null, false, 0, 'image', 'a1', null, null, null, true);
+                self::fail('The record should have been deferred');
+            } catch (MediaDeferred $e) {
+                self::assertStringNotContainsString('test-download-token', $e->getMessage() . wp_json_encode($e->failed));
+            }
+            self::assertSame(0, $this->server->hits(), 'nothing downloaded');
+            self::assertCount(1, $calls);
+        }
+    }
+
+    /**
+     * An authoriser over a provider answering `$answers` in order (a `Throwable` is thrown), recording each call's
+     * origin and `fresh`.
+     *
+     * @param list<array{string, bool}> $calls
+     * @param list<string|\Throwable>   $answers
+     */
+    private static function authoriser(array &$calls, array $answers): DownloadAuthoriser
+    {
+        $provider = new class ($calls, $answers) implements SourceProviderInterface, SuppliesDownloadHeaders {
+            /**
+             * @param list<array{string, bool}> $calls
+             * @param list<string|\Throwable>   $answers
+             */
+            public function __construct(private array &$calls, private array $answers)
+            {
+            }
+
+            public function kind(): string
+            {
+                return 'test-headers';
+            }
+
+            public function parseConfig(array $config): array
+            {
+                return $config;
+            }
+
+            public function fetchStep(FetchStepInput $in): FetchStepResult
+            {
+                throw new \RuntimeException('not fetched here');
+            }
+
+            public function downloadHeaders(array $config, array $secrets, array $tokens, string $origin, bool $fresh = false): ?array
+            {
+                $this->calls[] = [$origin, $fresh];
+                $answer = array_shift($this->answers);
+                if ($answer instanceof \Throwable) {
+                    throw $answer;
+                }
+
+                return null === $answer ? null : ['authorization' => $answer];
+            }
+        };
+        $now = microtime(true);
+
+        return DownloadAuthoriser::forJob($provider, [], [], static fn (float $deadline): array => [], static fn (): float => microtime(true), $now + 60, $now + 60);
     }
 }

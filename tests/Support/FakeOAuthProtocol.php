@@ -10,11 +10,24 @@ use FluxImporter\Security\OAuthProtocol;
 /**
  * An `OAuthProtocol` whose answers a test sets, counting each call. Each answer is a closure, so a test can throw
  * (`OAuthInvalidGrant`, a `ProviderError`) or act as a concurrent request while the call is "in flight".
+ * `$log` records each token request by its method's name; `FakeTimeLimitedOAuthProtocol` adds the time-limited
+ * methods.
  */
-final class FakeOAuthProtocol implements OAuthProtocol
+class FakeOAuthProtocol implements OAuthProtocol
 {
     /** @var array<string, int> */
-    public array $calls = ['exchange' => 0, 'refresh' => 0, 'clientCredentials' => 0, 'revoke' => 0, 'requireLicence' => 0];
+    public array $calls = [
+        'exchange' => 0,
+        'refresh' => 0,
+        'clientCredentials' => 0,
+        'revoke' => 0,
+        'requireLicence' => 0,
+        'refreshWithin' => 0,
+        'clientCredentialsWithin' => 0,
+    ];
+
+    /** @var list<string> Each token request's method (`refresh`, `refreshWithin 15`, …), in order. */
+    public array $log = [];
 
     /** @var list<array<string, mixed>> */
     public array $revoked = [];
@@ -90,6 +103,7 @@ final class FakeOAuthProtocol implements OAuthProtocol
     public function refresh(array $credential, ?string $clientSecret, string $refreshToken): array
     {
         $this->calls['refresh']++;
+        $this->log[] = 'refresh';
 
         return null === $this->onRefresh
             ? ['accessToken' => 'new-access']
@@ -99,6 +113,7 @@ final class FakeOAuthProtocol implements OAuthProtocol
     public function clientCredentials(array $credential, string $clientSecret): array
     {
         $this->calls['clientCredentials']++;
+        $this->log[] = 'clientCredentials';
 
         return null === $this->onClientCredentials
             ? ['accessToken' => 'test-client-access-not-real']

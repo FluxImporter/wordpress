@@ -16,7 +16,15 @@
 		"error": "PRESET_NO_MATCH"
 	},
 	{
+		"preset": "akeneo",
+		"error": "PRESET_NO_MATCH"
+	},
+	{
 		"preset": "webflow",
+		"error": "PRESET_NO_MATCH"
+	},
+	{
+		"preset": "drupal",
 		"error": "PRESET_NO_MATCH"
 	},
 	{
