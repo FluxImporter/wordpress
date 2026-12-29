@@ -51,9 +51,9 @@ final class MediaCasesTest extends TestCase
         $all = JsonValue::decode((string) file_get_contents(self::FIXTURE));
         self::assertIsArray($all);
 
-        self::assertCount(16, $all);
+        self::assertCount(18, $all);
         // The one HTML case is the real-WordPress suite's.
-        self::assertCount(15, self::cases());
+        self::assertCount(17, self::cases());
     }
 
     /**

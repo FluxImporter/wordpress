@@ -346,6 +346,37 @@ final class DownloadAuthoriserTest extends TestCase
         }
     }
 
+    public function test_a_token_error_wrapped_in_another_is_any_other_throw_cached_as_null(): void
+    {
+        $this->answers = [
+            new RuntimeException('connector failed', 0, ProviderError::waiting($this->clock->now + 2)),
+            ['authorization' => self::T1],
+        ];
+        $auth = $this->authoriser();
+
+        self::assertNull($auth->headerFor('https://pim.example.com/1.jpg'), 'only the error itself defers');
+        self::assertFalse($auth->wouldCall('https://pim.example.com/1.jpg'), 'cached');
+        self::assertNull($auth->headerFor('https://pim.example.com/2.jpg'));
+        self::assertCount(1, $this->calls);
+    }
+
+    public function test_past_the_cap_nothing_would_call_so_a_short_step_answers_null_rather_than_deferring(): void
+    {
+        // MediaImporter defers a header call with too little time left only when `wouldCall()` says one would be
+        // made; past the cap none would, so the answer is null (and a fresh ask refuses), as in EmDash.
+        $this->answers = array_fill(0, 50, ['authorization' => self::T1]);
+        $auth = $this->authoriser();
+        for ($i = 0; $i < DownloadAuthoriser::MAX_CALLS; ++$i) {
+            $auth->headerFor("https://img{$i}.example.com/a.jpg");
+        }
+
+        self::assertFalse($auth->wouldCall('https://late.example.com/a.jpg'));
+        self::assertFalse($auth->wouldCall('https://img0.example.com/a.jpg', true));
+        self::assertNull($auth->headerFor('https://img0.example.com/a.jpg', true));
+        self::assertTrue($auth->isRefused('https://img0.example.com/a.jpg'));
+        self::assertCount(DownloadAuthoriser::MAX_CALLS, $this->calls);
+    }
+
     public function test_a_header_call_token_source_uses_the_time_limited_methods_when_the_protocol_has_them(): void
     {
         foreach ([[new FakeOAuthProtocol(), ['refresh', 'clientCredentials']], [new FakeTimeLimitedOAuthProtocol(), ['refreshWithin 15', 'clientCredentialsWithin 15']]] as $i => [$protocol, $log]) {

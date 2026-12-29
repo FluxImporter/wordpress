@@ -107,7 +107,7 @@ final class DownloadAuthCasesTest extends TestCase
         sort($named);
 
         self::assertSame($named, $names);
-        self::assertCount(51, $names);
+        self::assertCount(52, $names);
     }
 
     /**
