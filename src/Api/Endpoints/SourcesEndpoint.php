@@ -10,6 +10,7 @@ namespace FluxImporter\Api\Endpoints;
 
 use Closure;
 use FluxImporter\Api\BaseEndpoint;
+use FluxImporter\Schedules\Scheduler;
 use FluxImporter\Schedules\ScheduleRepository;
 use FluxImporter\Security\CredentialError;
 use FluxImporter\Security\CredentialStore;
@@ -24,6 +25,7 @@ use FluxImporter\Sources\Readers\CsvReader;
 use FluxImporter\Sources\Url\Paging;
 use FluxImporter\Sources\Url\UrlProvider;
 use FluxImporter\Storage\Repositories\SourceRepository;
+use FluxImporter\Template\PublishWarnings;
 use FluxImporter\Template\TemplateValidator;
 use RuntimeException;
 use Throwable;
@@ -43,6 +45,10 @@ final class SourcesEndpoint extends BaseEndpoint
     public const BODY_MAX_BYTES = 262144;
 
     private const CAS_ATTEMPTS = 5;
+
+    /** The warning of a save into a draft mode whose schedules couldn't be read (connectors.md §2.18.5, D72). */
+    private const UNCHECKED_SCHEDULES = 'The schedules of this source couldn\'t be checked: turn Publish off in each '
+        . 'one that publishes, so it saves drafts';
 
     /** A secret's name in `config.credentials`, such as `password` (`plugin/sources.ts:251`). */
     private const SECRET_NAME = '/^[A-Za-z][A-Za-z0-9_-]{0,63}$/D';
@@ -307,7 +313,10 @@ final class SourcesEndpoint extends BaseEndpoint
      * Changing the URL or the credential (a provider's source: its config) clears `lastFetch`, `lastError` and the
      * fetch under way, and deletes their files (spec U3, `plugin/sources.ts:388-456`). A key a fetch pinned stays
      * pinned while the new config keeps its value; one the config drops (the admin's Forget) or changes is no longer
-     * pinned (`plugin/sources.ts:447-452`).
+     * pinned (`plugin/sources.ts:447-452`). A change into a draft mode sets the source's schedules to save drafts
+     * (`draftSchedules()`), in the same request right after the source's write, not atomically with it: the answer
+     * names them in `draftedSchedules` (`{id, name, revision}`), and one it couldn't write, or schedules it couldn't
+     * read, in `warnings`.
      */
     public function update(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
@@ -372,6 +381,7 @@ final class SourcesEndpoint extends BaseEndpoint
                     // A file field's upload replaced goes (connectors.md §2.8 "Retention").
                     $this->runner->files()->release($row['config'], $saved['config']);
                 }
+                $drafted = $this->draftSchedules($row, $saved);
                 self::announce(
                     self::SOURCE_SAVED,
                     (string) $saved['id'],
@@ -379,11 +389,116 @@ final class SourcesEndpoint extends BaseEndpoint
                     (array) ($row['config'] ?? []),
                     (string) $saved['kind'],
                 );
-                return new WP_REST_Response(self::json($saved));
+                $warnings = null === $drafted
+                    ? [self::UNCHECKED_SCHEDULES]
+                    : array_map(
+                        static fn (array $s): string => sprintf(
+                            'Schedule %s (%s) still publishes: turn Publish off in it, so it saves drafts',
+                            $s['name'],
+                            $s['id'],
+                        ),
+                        $drafted['failed'],
+                    );
+                return new WP_REST_Response(
+                    self::json($saved)
+                    + ([] === ($drafted['drafted'] ?? []) ? [] : ['draftedSchedules' => $drafted['drafted'] ?? []])
+                    + ([] === $warnings ? [] : ['warnings' => $warnings]),
+                );
             }
         }
 
         return $this->error('conflict', 'The source kept changing; try again', 409);
+    }
+
+    /**
+     * Sets a source's schedules to drafts (connectors.md §2.18.5, D72): a save that moves a provider's source into a
+     * draft mode (`PublishWarnings::DRAFT_MODES`) sets every schedule of the source with Publish on to Publish off, as
+     * a schedule edit (its revision moves on), so a schedule saved before the change doesn't publish drafts. A save
+     * that keeps the mode, or leaves a draft mode, touches no schedule, and one that turned Publish off or moved to
+     * another source meanwhile is left as it is. A job already running keeps its `publish`. `$before` is the row the
+     * save's compare-and-set replaced, so the change is judged against the source as it was at the write.
+     *
+     * @param  array<string, mixed> $before The row the save replaced.
+     * @param  array<string, mixed> $saved  The row saved.
+     * @return array{
+     *     drafted: list<array{id: string, name: string, revision: int}>,
+     *     failed: list<array{id: string, name: string}>
+     * }|null The schedules set to drafts (with their new revision) and those that kept changing; null when they
+     *        couldn't be read or written at all.
+     */
+    private function draftSchedules(array $before, array $saved): ?array
+    {
+        try {
+            return $this->draftSchedulesOf($before, $saved);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed> $before
+     * @param  array<string, mixed> $saved
+     * @return array{
+     *     drafted: list<array{id: string, name: string, revision: int}>,
+     *     failed: list<array{id: string, name: string}>
+     * }
+     */
+    private function draftSchedulesOf(array $before, array $saved): array
+    {
+        $result = ['drafted' => [], 'failed' => []];
+        $kind = (string) $saved['kind'];
+        if (
+            UrlProvider::KIND === $kind
+            || PublishWarnings::DRAFT_MODE !== PublishWarnings::guardKeyOf($kind, $saved['config'] ?? null)
+            || PublishWarnings::DRAFT_MODE === PublishWarnings::guardKeyOf($kind, $before['config'] ?? null)
+        ) {
+            return $result;
+        }
+        foreach ($this->schedules->usingSource((string) $saved['id']) as $listed) {
+            if (true !== $listed['publish']) {
+                continue;
+            }
+            $named = ['id' => (string) $listed['id'], 'name' => (string) $listed['name']];
+            $revision = $this->draftSchedule($listed, (string) $saved['id']);
+            if (is_int($revision)) {
+                $result['drafted'][] = $named + ['revision' => $revision];
+            } elseif (null === $revision) {
+                $result['failed'][] = $named;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Turns Publish off in one schedule of the source, compare-and-set on its version: its new revision when written,
+     * false when it no longer publishes or reads the source, null when it kept changing.
+     *
+     * @param array<string, mixed> $schedule The schedule as listed.
+     */
+    private function draftSchedule(array $schedule, string $sourceId): int|false|null
+    {
+        $id = (string) $schedule['id'];
+        for ($attempt = 0; $attempt < self::CAS_ATTEMPTS; $attempt++) {
+            if (true !== $schedule['publish'] || $schedule['sourceId'] !== $sourceId) {
+                return false;
+            }
+            $written = $this->schedules->write($id, (int) $schedule['version'], [
+                'publish'   => false,
+                'revision'  => (int) $schedule['revision'] + 1,
+                'updatedAt' => Scheduler::iso(microtime(true)),
+                'updatedBy' => get_current_user_id(),
+            ]);
+            if (null !== $written) {
+                return (int) $written['revision'];
+            }
+            $schedule = $this->schedules->find($id);
+            if (null === $schedule) {
+                return false;
+            }
+        }
+
+        return null;
     }
 
     public function delete(WP_REST_Request $request): WP_REST_Response|WP_Error

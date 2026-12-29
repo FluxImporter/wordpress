@@ -1,7 +1,7 @@
 # Connector fixtures
 
 Recorded API exchanges for the HTTPS connectors (`docs/shared/connectors.md` §2.6, §2.7, §2.9 to §2.11, §2.14 to
-§2.18, §3.3 to §3.5 and §4), and what each fetch must give, plus the rich-text cases in `../rich-text/` (below).
+§2.18, §2.23, §2.25, §2.27 to §2.29, §3.3 to §3.5 and §4), and what each fetch must give, plus the rich-text cases in `../rich-text/` (below).
 **They are hand-written and normative**, like the preset files: nothing generates them, and `shared-fixtures.mjs`
 neither compares nor removes them. Its `--check` checks their shape only: every `exchange.json` is valid JSON; every
 `notion-blocks/<case>.json` has its `<case>.html` (and the other way round); every `../rich-text/<kind>/<case>.json`
@@ -38,10 +38,17 @@ contentful/<case>/exchange.json, expected.*            (Wave 6, below)
 sanity/<case>/exchange.json, expected.*
 strapi/<case>/exchange.json, expected.*
 ghost/<case>/exchange.json, expected.*
+hubspot/<case>/exchange.json, expected.*              (Wave 7, below)
 ghost-jwt.json                                         the Ghost Admin token vector
+odoo/<case>/exchange.json, expected.*                 (Wave 7, below)
+html-attributes.json                                   data-flux-* neutralising (Wave 7, below)
+webflow/<case>/exchange.json, expected.*               (Wave 7, below)
 ../rich-text/contentful/<case>.json, <case>.html       Wave 6 rich text (below)
 ../rich-text/sanity/<case>.json, <case>.html
 ../rich-text/strapi/<case>.json, <case>.html
+google-drive/<case>/exchange.json, expected.json, object.bin    (Wave 7, below)
+dropbox/<case>/exchange.json, expected.json, object.bin
+onedrive/<case>/exchange.json, expected.json, object.bin
 wordpress/<case>/exchange.json, expected.*, previous.jsonl    (Wave 5, below)
 wxr/<case>.xml, <case>.jsonl, <case>.config.json
 mirror/<case>/previous.jsonl, listing.json, fetched.jsonl, expected.jsonl, hints.json
@@ -183,6 +190,22 @@ layout above as it is. Their conventions:
   `ghost/jwt-echo-withheld`; no Content key in the message of `ghost/redirect-key-withheld` or `ghost/guard-refused`
   (EmDash's guard names only the host; WordPress's `HostGuard` message is held to the same rule); no e-mail address in any
   Ghost output.
+
+#### Wave 7: HubSpot
+
+HubSpot's cases (`hubspot/`, `connectors.md` §2.25) add no key.
+
+- **Doc-derived.** No HubSpot account existed when they were written: every recording is built from HubSpot's public API
+  reference and guide pages (`connectors.md` §2.25.1), not captured from the service. They are re-recorded from a
+  developer test account at the article capture, with the token replaced by the test value. Until then treat a response
+  body as the documented shape, not as proof of it. The `403` and `404` bodies follow the references' error schema with
+  made-up messages, and the `FILE` value's shape isn't documented (`connectors.md` §2.25.4).
+- **Clock and credentials.** The clock is `2026-12-01T12:00:00.000Z` and the token `test-hubspot-token`, which
+  `requests[].headers` pins on every request but the public table's.
+- **Pacing is pinned in `paced-100-ms`.** Every request after the first has `wait` `{ "min": 100, "max": 100 }`: the
+  100 ms the connector keeps between requests (`connectors.md` §2.25.3).
+- **What a case can't say.** Each suite also checks: no `authorization` header in `hubdb-public-portal`, and no e-mail
+  address in any blog output, and no post's password in any output or message.
 
 ### `expected.*`
 
@@ -675,6 +698,87 @@ Cases, 21:
   `timeout-progress` (`delayMs` 14,500 on every answer after the discovery: the 240 s total runs out during the 16th product's
   variations, `TIMEOUT` naming 15 of 20).
 
+## Wave 7: Odoo
+
+## Wave 7: Webflow
+
+### `webflow/<case>/`
+
+The layout above, with no new key. **Doc-derived:** no Webflow account existed, so every recording is built from the
+reference pages `connectors.md` §2.23 lists, not captured from the service; the error messages but the `429`'s are
+made up in the documented shape. They are re-recorded from real responses when the Webflow article is captured. Every
+case uses the clock `2026-12-01T12:00:00.000Z` and the token `test-webflow-token`, pinned in each request's
+`authorization` header.
+
+Webflow (`connectors.md` §2.23 and §4), 25 cases: `live-items`, `live-draft-changes` (a live item with `isDraft`
+`true` is written `false`; an archived one is kept with `isArchived` `true`), `paging-offset` (101 items: `offset` 0
+and 100), `paging-exact-hundred` (100 items: a second, empty page), `all-field-types` (every field type, and an item with
+only a name and a slug; a `fieldData` key the schema lacks is left out), `option-names` (an ID not among the options is
+kept, a missing value is `null`), `references`, `multi-image` (an empty and a `null` `alt`, an empty list, a missing
+value), `rich-text`, `html-data-flux-stripped`, `locale-id` (`cmsLocaleId` on the check and the items), `eu-region`,
+`us-token-on-eu` (`401`), `total-absent-check`, `check-unchanged`, `check-changed`, `full-due` (the
+check sees no change, but 24 hours have passed), `token-refused`, `collection-missing`, `bad-request`, `rate-limited`
+(`429`, `Retry-After: 2`, then `200`), `paced-one-per-second` (each request's `wait` of 1,000 ms is the pacing, so the
+replay's clock must count it), `picker-sites` (a site without a `displayName` is labelled with its `shortName`),
+`picker-collections`, `picker-locales` (the primary locale first, a disabled one kept).
+
+## Wave 7: the drives
+
+`connectors.md` §2.21. One key joins `exchange.json`:
+
+- `allowPrivateNetwork`: `true` runs the case as a development site: the replay hands the connector
+  `allowPrivateNetwork: true` (EmDash) or a `local` environment (WordPress), which alone lets an `http` base URL
+  through. Absent: production. Only `odoo/http-allowed-in-development` has it.
+
+Odoo sends every request through the core's guarded fetch.
+
+### `odoo/<case>/`
+
+`exchange.json`, `expected.jsonl` with `expected.state.json`, or `expected.json`.
+
+**Where the recordings come from.** Recorded on 2026-12-29 from the official Docker images with PostgreSQL 16:
+`odoo:17.0-20260908`, `odoo:18.0-20261203` and `odoo:19.0-20261203`, each with `website_sale`, `website_blog` and
+`website_event`, their demo data, and a few seeded records (a category, a variant image, a gallery image, editor HTML
+with relative addresses and forged `data-flux-*` attributes, a French name, a second website, a product without an
+image). Then trimmed: the address is `https://odoo.example.com`, the key `test-odoo-key`, the capture day's dates
+moved to 2026-11-20, `fields_get` cut to the fields each case reads, tracebacks and the `404` page cut, and each
+resource model's rows cut to the case's records (`count` and the newest `write_date` with them). The related reads are
+real answers for those records.
+
+These parts are **made by hand** to the recorded shapes, not recorded:
+
+- `version-15-refused` and `version-saas-string` (the version answer), `redirect-refused`, `rate-limited` and `server-error-once` (the failure);
+- `key-refused-json2` and `module-missing` (the `401` and `404` bodies are the shapes Odoo 19 gave);
+- `access-denied-jsonrpc`: a portal user reads every field of §2.21 on the demo data, so the `AccessError` is the one
+  Odoo 17 gave that user for another model, with the model's name changed;
+- the records and counts of `paging-keyset`, `deleted-mid-fetch-not-skipped`, `check-unchanged`, `check-changed`,
+  `full-due`, `rate-limited` and `server-error-once`;
+- `fields-missing-skipped` and `is-published-fallback-field`: fields taken out of a recorded `fields_get`.
+
+- **Credentials.** The key is `test-odoo-key`; the database is `flux` and the login `admin`.
+- **Clock.** `2026-12-01T12:00:00.000Z`.
+
+Cases, 38:
+
+- **Protocols**: `json2-products`, `json2-database-header`, `jsonrpc-18-products`, `jsonrpc-17-products`,
+  `version-15-refused`, `version-saas-string` (`saas~18` reads as 18: JSON-RPC), `database-missing-jsonrpc`.
+- **Reading**: `paging-keyset` (102 records, the second page after ID 100), `deleted-mid-fetch-not-skipped` (ID 5 gone
+  between the pages: page 2 still starts after 100), `fields-missing-skipped` (no `compare_list_price`),
+  `variants-child-array`, `public-categories-names`, `product-image-public`, `variant-image-access`,
+  `gallery-image-access`, `no-image`, `html-relative-urls` and `website-url-absolute` (a path prefix),
+  `html-data-flux-stripped`, `blog-posts`, `events-venue`, `lang-fr`, `website-filter`, `is-published-fallback-field`.
+- **Changes**: `check-unchanged`, `check-changed`, `full-due`.
+- **Errors and limits**: `key-refused-json2`, `access-denied-jsonrpc`, `module-missing`, `rate-limited`
+  (`Retry-After: 2`), `server-error-once`, `http-refused`, `http-allowed-in-development`, `guard-refused`,
+  `redirect-refused`.
+- **Pickers**: `picker-languages`, `picker-websites`.
+
+## `html-attributes.json`
+
+`[{ "name", "html", "expected" }]`: what the rule of `connectors.md` §3.3 ("No forged Flux attributes") gives for
+each `html`, byte for byte. Each platform runs every case, and also checks that its HTML parser finds no attribute
+starting `data-flux-` in the result; every Wave 7 connector that writes HTML uses the rule.
+
 ## `s3-sigv4/cases.json`
 
 Signing vectors (`connectors.md` §2.9, "Signing"): `{ "keys": { … }, "cases": [ … ] }`. Each case has `name`,
@@ -784,6 +888,7 @@ files.
 | `service-account.fields.json` | Every field of the service-account JSON key, in the order Google Cloud writes them, with `private_key` empty. |
 | `clock.json` | `{ "now": 1798761600 }`: 2027-01-01T00:00:00Z in seconds, the JWT's `iat`. `exp` is `now + 3600`. |
 | `expected.jwt` | The JWT `connectors.md` §2.6 describes, for that clock, signed with Node's `crypto.sign("RSA-SHA256", …)`. The file's bytes are the JWT: no trailing newline. |
+| `expected-drive.jwt` | The same JWT with `scope` `https://www.googleapis.com/auth/drive.readonly` (Google Drive, Wave 7). No trailing newline. |
 
 To build them:
 

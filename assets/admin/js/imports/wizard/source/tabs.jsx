@@ -16,6 +16,7 @@ import {
 	uploadFile,
 } from '../api.js';
 import { listKinds } from '../../home/sources/api.js';
+import { guardKeyOf } from '../../publishWarning.js';
 import {
 	isUnavailable,
 	isUrlKind,
@@ -266,10 +267,8 @@ async function takeSaved( source, dispatch, live, onStep, kinds = null ) {
 			kind: 'saved',
 			// The saved source's own kind, which decides the presets offered for it.
 			sourceKind: source.kind ?? URL_KIND,
-			// Which publish guard applies (`connectors.md` §2.18.5, D50).
-			...( 'string' === typeof source.config?.resource
-				? { sourceResource: source.config.resource }
-				: {} ),
+			// Which publish guard applies (`connectors.md` §2.18.5, D50, D72): its resource or draft mode.
+			sourceResource: guardKeyOf( source.kind, source.config ),
 			id: source.id,
 			label: source.name,
 			bytes: last.bytes,

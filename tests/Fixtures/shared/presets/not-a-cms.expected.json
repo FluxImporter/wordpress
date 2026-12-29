@@ -14,5 +14,17 @@
 	{
 		"preset": "ghost",
 		"error": "PRESET_NO_MATCH"
+	},
+	{
+		"preset": "webflow",
+		"error": "PRESET_NO_MATCH"
+	},
+	{
+		"preset": "hubspot",
+		"error": "PRESET_NO_MATCH"
+	},
+	{
+		"preset": "odoo",
+		"error": "PRESET_NO_MATCH"
 	}
 ]
